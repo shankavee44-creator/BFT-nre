@@ -31,38 +31,38 @@ export const TradeBadge: React.FC<TradeBadgeProps> = React.memo(({
     <div
       data-testid="trade-badge"
       data-entry-y={top}
-      className={`absolute z-30 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl flex flex-col gap-1.5 font-mono text-[11px] font-bold select-none shadow-2xl transition-colors duration-75 trade-badge hw-accelerate bg-zinc-900/95 border pointer-events-none ${
-        isInTheMoney ? 'border-emerald-500/50' : 'border-rose-500/50'
+      className={`absolute z-30 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl flex flex-col gap-1.5 font-mono text-[11px] font-bold select-none shadow-lg transition-colors duration-75 trade-badge hw-accelerate bg-[#11141A]/95 border pointer-events-none ${
+        isInTheMoney ? 'border-[#22C55E]/45' : 'border-[#F43F5E]/45'
       }`}
       style={{
         top: `${top}px`,
         left: `${left}px`,
         transform: 'translateY(-50%) translateZ(0)',
         minWidth: '118px',
-        boxShadow: '0 8px 24px rgba(0,0,0,0.7)',
+        boxShadow: '0 8px 20px rgba(0,0,0,0.65)',
       }}
     >
       <div className="flex items-center justify-between gap-2.5">
-        <div className="flex items-center gap-1.5 text-slate-200">
+        <div className="flex items-center gap-1.5 text-[#F5F7FA]">
           {isCall ? (
-            <ArrowUp className="w-3.5 h-3.5 stroke-[3] text-emerald-400" />
+            <ArrowUp className="w-3.5 h-3.5 stroke-[3] text-[#22C55E]" />
           ) : (
-            <ArrowDown className="w-3.5 h-3.5 stroke-[3] text-rose-400" />
+            <ArrowDown className="w-3.5 h-3.5 stroke-[3] text-[#F43F5E]" />
           )}
-          <span className="tracking-wide text-white">${investment}</span>
+          <span className="tracking-wide text-white tabular-nums">${investment}</span>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-slate-300 font-medium">{formattedTimer}</span>
-          <span className={`font-black ${isInTheMoney ? 'text-emerald-400' : 'text-rose-400'}`}>
+        <div className="flex items-center gap-2 tabular-nums">
+          <span className="text-[#9BA3AF] font-medium">{formattedTimer}</span>
+          <span className={`font-black ${isInTheMoney ? 'text-[#22C55E]' : 'text-[#F43F5E]'}`}>
             {formattedPnl}
           </span>
         </div>
       </div>
       {/* Animated progress bar tracking settlement time */}
-      <div className="w-full h-1 bg-zinc-800 rounded-full overflow-hidden">
+      <div className="w-full h-1 bg-[#171B23] rounded-full overflow-hidden">
         <div
           className={`h-full transition-all duration-300 ease-linear ${
-            isInTheMoney ? 'bg-emerald-400' : 'bg-rose-400'
+            isInTheMoney ? 'bg-[#22C55E]' : 'bg-[#F43F5E]'
           }`}
           style={{ width: `${progressPct}%` }}
         />

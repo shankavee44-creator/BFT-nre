@@ -175,23 +175,23 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
         data-testid="time-timer-selector-popup"
         role="dialog"
         aria-label="Time and Timer Selector"
-        className="fixed inset-x-3 bottom-24 md:bottom-auto md:inset-x-auto md:absolute md:top-full md:right-0 md:mt-1.5 md:w-[264px] z-50 rounded-xl bg-[#161a26] border border-[#2c3347] shadow-[0_20px_50px_rgba(0,0,0,0.85)] p-3 font-mono text-white select-none"
+        className="fixed inset-x-3 bottom-24 md:bottom-auto md:inset-x-auto md:absolute md:top-full md:right-0 md:mt-1.5 md:w-[264px] z-50 rounded-xl bg-[#11141A] border border-white/[0.1] shadow-[0_20px_50px_rgba(0,0,0,0.85)] p-3 font-mono text-white select-none"
       >
         {/* Header & Mode Toggle */}
-        <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-[#262c3d]">
+        <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-white/[0.08]">
           <div className="flex items-center gap-1.5">
             {expiryMode === 'timer' ? (
-              <Timer className="w-3.5 h-3.5 text-[#3b82f6]" />
+              <Timer className="w-3.5 h-3.5 text-[#22C55E]" />
             ) : (
-              <Clock className="w-3.5 h-3.5 text-[#3b82f6]" />
+              <Clock className="w-3.5 h-3.5 text-[#22C55E]" />
             )}
-            <span className="text-[11px] font-sans font-bold text-slate-100">
+            <span className="text-[11px] font-sans font-bold text-[#F5F7FA]">
               {expiryMode === 'timer' ? 'Trade Timer' : 'Clock Expiry'}
             </span>
           </div>
 
           <div className="flex items-center gap-1.5">
-            <div className="flex items-center bg-[#0f131d] p-0.5 rounded-md border border-[#262c3d] text-[9px]">
+            <div className="flex items-center bg-[#0B0D10] p-0.5 rounded-md border border-white/[0.08] text-[9px]">
               <button
                 type="button"
                 data-testid="popup-mode-timer-btn"
@@ -201,8 +201,8 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
                 }}
                 className={`px-1.5 py-0.5 rounded font-bold cursor-pointer transition-colors ${
                   expiryMode === 'timer'
-                    ? 'bg-[#3b82f6] text-white'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-[#22C55E] text-[#07080A]'
+                    : 'text-[#9BA3AF] hover:text-white'
                 }`}
               >
                 Timer
@@ -216,8 +216,8 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
                 }}
                 className={`px-1.5 py-0.5 rounded font-bold cursor-pointer transition-colors ${
                   expiryMode === 'time'
-                    ? 'bg-[#3b82f6] text-white'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-[#22C55E] text-[#07080A]'
+                    : 'text-[#9BA3AF] hover:text-white'
                 }`}
               >
                 Clock
@@ -231,7 +231,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
                 commitTypedInputs(hoursInput, minutesInput, secondsInput);
                 onClose();
               }}
-              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-[#23293a] cursor-pointer transition-colors"
+              className="p-1 rounded-md text-[#9BA3AF] hover:text-white hover:bg-[#171B23] cursor-pointer transition-colors"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -240,23 +240,23 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
 
         {/* Custom H : M : S Stepper & Direct Input Controls (5s to 4h) */}
         <div className="mb-2.5">
-          <div className="flex items-center justify-between text-[9.5px] text-slate-400 mb-1.5 font-sans">
+          <div className="flex items-center justify-between text-[9.5px] text-[#9BA3AF] mb-1.5 font-sans">
             <span>Custom Duration (5s – 4h)</span>
-            <span className="font-mono font-bold text-cyan-400 tabular-nums">
+            <span className="font-mono font-bold text-[#22C55E] tabular-nums">
               {formatDurationHmsLabel(duration)}
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5 bg-[#0f131d] border border-[#262c3d] rounded-lg p-2">
+          <div className="grid grid-cols-3 gap-1.5 bg-[#0B0D10] border border-white/[0.08] rounded-lg p-2">
             {/* HOURS (0-4) */}
             <div className="flex flex-col items-center">
-              <span className="text-[8.5px] text-slate-400 font-sans uppercase mb-1">Hours</span>
+              <span className="text-[8.5px] text-[#9BA3AF] font-sans uppercase mb-1">Hours</span>
               <button
                 type="button"
                 aria-label="Increase Hours"
                 onClick={() => handleAdjustUnit('h', 1)}
                 disabled={hours >= 4}
-                className="w-full py-1 rounded bg-[#1d2232] hover:bg-[#272e42] disabled:opacity-40 text-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+                className="w-full py-1 rounded bg-[#171B23] hover:bg-white/10 disabled:opacity-40 text-[#F5F7FA] flex items-center justify-center cursor-pointer transition-colors"
               >
                 <Plus className="w-3 h-3" />
               </button>
@@ -282,14 +282,14 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
                   setFocusedField(null);
                   commitTypedInputs(hoursInput, minutesInput, secondsInput);
                 }}
-                className="w-full my-1 py-1 bg-[#161a26] border border-[#2a3146] rounded text-center font-black text-xs text-white tabular-nums focus:outline-none focus:border-[#3b82f6]"
+                className="w-full my-1 py-1 bg-[#11141A] border border-white/[0.1] rounded text-center font-black text-xs text-white tabular-nums focus:outline-none focus:border-[#22C55E]"
               />
               <button
                 type="button"
                 aria-label="Decrease Hours"
                 onClick={() => handleAdjustUnit('h', -1)}
                 disabled={hours <= 0}
-                className="w-full py-1 rounded bg-[#1d2232] hover:bg-[#272e42] disabled:opacity-40 text-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+                className="w-full py-1 rounded bg-[#171B23] hover:bg-white/10 disabled:opacity-40 text-[#F5F7FA] flex items-center justify-center cursor-pointer transition-colors"
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -297,13 +297,13 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
 
             {/* MINUTES (0-59) */}
             <div className="flex flex-col items-center">
-              <span className="text-[8.5px] text-slate-400 font-sans uppercase mb-1">Min</span>
+              <span className="text-[8.5px] text-[#9BA3AF] font-sans uppercase mb-1">Min</span>
               <button
                 type="button"
                 aria-label="Increase Minutes"
                 onClick={() => handleAdjustUnit('m', 1)}
                 disabled={duration >= MAX_TRADE_DURATION_SECONDS}
-                className="w-full py-1 rounded bg-[#1d2232] hover:bg-[#272e42] disabled:opacity-40 text-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+                className="w-full py-1 rounded bg-[#171B23] hover:bg-white/10 disabled:opacity-40 text-[#F5F7FA] flex items-center justify-center cursor-pointer transition-colors"
               >
                 <Plus className="w-3 h-3" />
               </button>
@@ -329,14 +329,14 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
                   setFocusedField(null);
                   commitTypedInputs(hoursInput, minutesInput, secondsInput);
                 }}
-                className="w-full my-1 py-1 bg-[#161a26] border border-[#2a3146] rounded text-center font-black text-xs text-white tabular-nums focus:outline-none focus:border-[#3b82f6]"
+                className="w-full my-1 py-1 bg-[#11141A] border border-white/[0.1] rounded text-center font-black text-xs text-white tabular-nums focus:outline-none focus:border-[#22C55E]"
               />
               <button
                 type="button"
                 aria-label="Decrease Minutes"
                 onClick={() => handleAdjustUnit('m', -1)}
                 disabled={hours === 0 && minutes <= 0}
-                className="w-full py-1 rounded bg-[#1d2232] hover:bg-[#272e42] disabled:opacity-40 text-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+                className="w-full py-1 rounded bg-[#171B23] hover:bg-white/10 disabled:opacity-40 text-[#F5F7FA] flex items-center justify-center cursor-pointer transition-colors"
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -344,13 +344,13 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
 
             {/* SECONDS (0-59) */}
             <div className="flex flex-col items-center">
-              <span className="text-[8.5px] text-slate-400 font-sans uppercase mb-1">Sec</span>
+              <span className="text-[8.5px] text-[#9BA3AF] font-sans uppercase mb-1">Sec</span>
               <button
                 type="button"
                 aria-label="Increase Seconds"
                 onClick={() => handleAdjustUnit('s', 5)}
                 disabled={duration >= MAX_TRADE_DURATION_SECONDS}
-                className="w-full py-1 rounded bg-[#1d2232] hover:bg-[#272e42] disabled:opacity-40 text-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+                className="w-full py-1 rounded bg-[#171B23] hover:bg-white/10 disabled:opacity-40 text-[#F5F7FA] flex items-center justify-center cursor-pointer transition-colors"
               >
                 <Plus className="w-3 h-3" />
               </button>
@@ -376,14 +376,14 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
                   setFocusedField(null);
                   commitTypedInputs(hoursInput, minutesInput, secondsInput);
                 }}
-                className="w-full my-1 py-1 bg-[#161a26] border border-[#2a3146] rounded text-center font-black text-xs text-white tabular-nums focus:outline-none focus:border-[#3b82f6]"
+                className="w-full my-1 py-1 bg-[#11141A] border border-white/[0.1] rounded text-center font-black text-xs text-white tabular-nums focus:outline-none focus:border-[#22C55E]"
               />
               <button
                 type="button"
                 aria-label="Decrease Seconds"
                 onClick={() => handleAdjustUnit('s', -5)}
                 disabled={duration <= MIN_SELF_CAPITAL_DURATION_SECONDS}
-                className="w-full py-1 rounded bg-[#1d2232] hover:bg-[#272e42] disabled:opacity-40 text-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+                className="w-full py-1 rounded bg-[#171B23] hover:bg-white/10 disabled:opacity-40 text-[#F5F7FA] flex items-center justify-center cursor-pointer transition-colors"
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -420,11 +420,11 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
                   className={`py-1.5 px-1 rounded-md border font-bold flex items-center justify-center gap-0.5 cursor-pointer transition-colors ${
                     isSelected
                       ? isLockedForFunded
-                        ? 'bg-rose-600 border-rose-400 text-white font-black'
-                        : 'bg-[#3b82f6] border-[#60a5fa] text-white font-black'
+                        ? 'bg-[#F43F5E] border-[#F43F5E] text-white font-black'
+                        : 'bg-[#22C55E] border-[#22C55E] text-[#07080A] font-black'
                       : isLockedForFunded
-                      ? 'bg-[#121621] text-slate-400 hover:text-rose-300 border-rose-500/30'
-                      : 'bg-[#0f131d] text-slate-300 hover:text-white hover:bg-[#1d2333] border-[#262c3d]'
+                      ? 'bg-[#0B0D10] text-[#9BA3AF] hover:text-rose-300 border-rose-500/30'
+                      : 'bg-[#0B0D10] text-[#9BA3AF] hover:text-white hover:bg-[#171B23] border-white/[0.08]'
                   }`}
                 >
                   {isLockedForFunded && <Lock className="w-2.5 h-2.5 text-rose-400 shrink-0" />}
@@ -458,7 +458,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
             commitTypedInputs(hoursInput, minutesInput, secondsInput);
             onClose();
           }}
-          className="w-full py-1.5 rounded-lg bg-[#3b82f6] hover:bg-blue-500 text-white font-sans font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          className="w-full py-1.5 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-white font-sans font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
         >
           <Check className="w-3.5 h-3.5" />
           <span>Done ({formatDurationHmsLabel(duration)})</span>

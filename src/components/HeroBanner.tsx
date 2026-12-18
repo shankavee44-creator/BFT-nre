@@ -3,7 +3,7 @@ import { ArrowRight } from 'lucide-react';
 import { PromoCodeType } from '../types';
 
 export const HERO_PORTRAIT_SRC =
-  '/assets/aistudio/Gemini_Generated_Image_dddad0deb47ea21d_bf35bbd2.jpeg';
+  '/assets/aistudio/Gemini_Generated_Image_d7833d18.jpeg';
 
 interface HeroBannerProps {
   activePromoCode: PromoCodeType;
@@ -55,29 +55,29 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
         data-testid="hero-foreground-content"
         className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col items-center text-center font-sans"
       >
-        {/* Centerpiece Portrait — Clean Dark-Blended Framing, Zero Overlaid Text/Badges */}
-        <div className="relative w-full max-w-[270px] sm:max-w-[330px] md:max-w-[370px] mx-auto mb-7 sm:mb-9">
+        {/* Centerpiece Group Portrait — Clean Dark-Blended Framing, Zero Overlaid Text/Badges */}
+        <div className="relative w-full max-w-[460px] sm:max-w-[580px] md:max-w-[680px] mx-auto mb-7 sm:mb-9">
           {!portraitFailed ? (
-            <div className="relative overflow-hidden rounded-t-2xl bg-[#0B0D10] aspect-[4/5]">
+            <div className="relative overflow-hidden rounded-2xl bg-[#0B0D10] aspect-[16/9]">
               <img
                 src={HERO_PORTRAIT_SRC}
-                alt="Binaryfundedtrader trader executing trades on mobile"
+                alt="Binaryfundedtrader traders team executing trades on mobile"
                 referrerPolicy="no-referrer"
                 onError={() => setPortraitFailed(true)}
                 className="w-full h-full object-cover object-top block select-none"
               />
-              {/* Edge & bottom dark fade so studio portrait integrates into #07080A */}
+              {/* Edge & bottom dark fade so studio portrait integrates seamlessly into #07080A */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#07080A] via-transparent to-[#07080A]/25"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#07080A] via-transparent to-[#07080A]/20"
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#07080A]/55 via-transparent to-[#07080A]/55"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#07080A]/50 via-transparent to-[#07080A]/50"
               />
             </div>
           ) : (
-            <div className="w-full aspect-[4/5] rounded-2xl bg-[#11141A] border border-white/[0.08] flex items-center justify-center text-[#9BA3AF] text-sm">
+            <div className="w-full aspect-[16/9] rounded-2xl bg-[#11141A] border border-white/[0.08] flex items-center justify-center text-[#9BA3AF] text-sm">
               Binaryfundedtrader Direct Live Accounts
             </div>
           )}

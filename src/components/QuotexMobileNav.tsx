@@ -98,7 +98,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
             <div className="relative">
               <MessageSquare className="w-5 h-5 mb-0.5" />
               {unreadChatCount > 0 && (
-                <span className="absolute -top-1 -right-2 bg-sky-400 text-black text-[8px] font-black px-1 rounded-full min-w-[13px] text-center leading-3">
+                <span className="absolute -top-1 -right-2 bg-[#22C55E] text-[#07080A] text-[8px] font-black px-1 rounded-full min-w-[13px] text-center leading-3">
                   {unreadChatCount > 9 ? '9+' : unreadChatCount}
                 </span>
               )}
@@ -161,7 +161,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
         >
           <div className="relative">
             <Trophy className="w-5 h-5 mb-0.5" />
-            <span className="absolute -top-1 -right-2.5 bg-sky-400 text-slate-950 text-[8px] font-black px-1 rounded-full min-w-[14px] text-center leading-3">
+            <span className="absolute -top-1 -right-2.5 bg-white/90 text-[#07080A] text-[8px] font-black px-1 rounded-full min-w-[14px] text-center leading-3">
               20
             </span>
           </div>
@@ -232,7 +232,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
                   alt="BFT Bull Logo"
                 />
                 <span className="text-sm font-bold text-white tracking-wide">Terminal Controls & Tools</span>
-                <span className="text-[10px] bg-sky-500/15 text-sky-300 border border-sky-400/25 px-2 py-0.5 rounded font-mono font-semibold">BFT OTC</span>
+                <span className="text-[10px] bg-white/[0.06] text-[#F5F7FA] border border-white/[0.1] px-2 py-0.5 rounded font-mono font-semibold">BFT OTC</span>
               </div>
               <button
                 type="button"
@@ -255,7 +255,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
                 }}
                 className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors"
               >
-                <Trophy className="w-4 h-4 text-sky-300 shrink-0" />
+                <Trophy className="w-4 h-4 text-[#F5F7FA] shrink-0" />
                 <div>
                   <div className="font-semibold text-white">Leaderboard</div>
                   <div className="text-[10px] text-[#9BA3AF]">Top payouts & rank</div>
@@ -274,7 +274,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
                 className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors relative group"
               >
                 <div className="relative">
-                  <Users className="w-4 h-4 text-sky-300 shrink-0" />
+                  <Users className="w-4 h-4 text-[#F5F7FA] shrink-0" />
                   <span className="absolute -top-1 -right-1 w-1.5 h-1.5 bg-[#22C55E] rounded-full" />
                 </div>
                 <div>
@@ -297,7 +297,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
                 }}
                 className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors"
               >
-                <BookOpen className="w-4 h-4 text-sky-300 shrink-0" />
+                <BookOpen className="w-4 h-4 text-[#F5F7FA] shrink-0" />
                 <div>
                   <div className="font-semibold text-white">Trading Rules</div>
                   <div className="text-[10px] text-[#9BA3AF]">Drawdowns & limits</div>
@@ -349,7 +349,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
             {/* Quick System Status & Institutional badge */}
             <div className="mt-3 p-3 rounded-xl bg-[#0B0D10] border border-white/[0.08] flex items-center justify-between text-[11px]">
               <div className="flex items-center gap-2 text-[#9BA3AF]">
-                <Shield className="w-3.5 h-3.5 text-sky-300" />
+                <Shield className="w-3.5 h-3.5 text-[#22C55E]" />
                 <span>BFT Ultra-Low Latency Engine</span>
               </div>
               <span className="text-[#22C55E] font-mono font-semibold flex items-center gap-1">

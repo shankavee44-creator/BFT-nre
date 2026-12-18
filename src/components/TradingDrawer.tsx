@@ -215,10 +215,10 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                       <div
                         key={t.id}
                         data-testid={`open-trade-card-${t.id}`}
-                        className={`p-2 rounded-xl border transition-colors ${
+                        className={`p-2 rounded-xl border transition-colors bg-[#11141A] ${
                           isInTheMoney
-                            ? 'bg-[#081a14] border-[#00e676]/50'
-                            : 'bg-[#1a0a0e] border-[#ff334b]/50'
+                            ? 'border-[#22C55E]/40'
+                            : 'border-[#F43F5E]/40'
                         }`}
                       >
                         <div className="flex items-center justify-between mb-1">
@@ -229,8 +229,8 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                           <span
                             className={`text-[9.5px] font-black px-1.5 py-0.5 rounded shrink-0 ${
                               isCall
-                                ? 'bg-emerald-500/20 text-[#00e676] border border-[#00e676]/30'
-                                : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                                ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/30'
+                                : 'bg-[#F43F5E]/15 text-[#F43F5E] border border-[#F43F5E]/30'
                             }`}
                           >
                             {isCall ? '▲ BUY' : '▼ SELL'} ${t.investment}
@@ -239,14 +239,14 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
 
                         <div className="grid grid-cols-2 gap-1 text-[10.5px] my-1 font-mono">
                           <div>
-                            <span className="text-slate-400 text-[9px] block">Strike</span>
+                            <span className="text-[#9BA3AF] text-[9px] block">Strike</span>
                             <span className="text-white tabular-nums">{t.strikePrice.toFixed(assetObj.pipDecimals)}</span>
                           </div>
                           <div className="text-right">
-                            <span className="text-slate-400 text-[9px] block">Current</span>
+                            <span className="text-[#9BA3AF] text-[9px] block">Current</span>
                             <span
                               className={`tabular-nums font-bold ${
-                                isInTheMoney ? 'text-[#00e676]' : 'text-rose-400'
+                                isInTheMoney ? 'text-[#22C55E]' : 'text-[#F43F5E]'
                               }`}
                             >
                               {livePrice.toFixed(assetObj.pipDecimals)}
@@ -254,10 +254,10 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                           </div>
                         </div>
 
-                        <div className="w-full h-1 bg-[#141720] rounded-full overflow-hidden my-1">
+                        <div className="w-full h-1 bg-[#171B23] rounded-full overflow-hidden my-1">
                           <div
                             className={`h-full transition-all duration-500 ${
-                              isInTheMoney ? 'bg-[#00e676]' : 'bg-[#ff334b]'
+                              isInTheMoney ? 'bg-[#22C55E]' : 'bg-[#F43F5E]'
                             }`}
                             style={{ width: `${percentRemaining}%` }}
                           />
@@ -287,7 +287,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                             )}
                             <span
                               className={`font-black tabular-nums ${
-                                isInTheMoney ? 'text-[#00e676]' : 'text-rose-400'
+                                isInTheMoney ? 'text-[#22C55E]' : 'text-[#F43F5E]'
                               }`}
                             >
                               {isInTheMoney
@@ -327,9 +327,9 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                     return Object.entries(groups).map(([dateLabel, items]) => (
                       <div key={dateLabel} className="space-y-1">
                         {/* Date Header Pill */}
-                        <div className="py-1 px-3 bg-[#0d101a] border-y border-[#1e2333] flex items-center justify-center gap-2 text-[9.5px] font-mono font-black text-slate-400 tracking-wider">
+                        <div className="py-1 px-3 bg-[#11141A] border-y border-white/[0.08] flex items-center justify-center gap-2 text-[9.5px] font-mono font-bold text-[#9BA3AF] tracking-wider">
                           <span className="uppercase">{dateLabel}</span>
-                          <span className="w-4 h-4 rounded-full bg-[#202638] text-white flex items-center justify-center text-[8.5px] font-bold">
+                          <span className="w-4 h-4 rounded-full bg-[#171B23] text-white flex items-center justify-center text-[8.5px] font-bold">
                             {items.length}
                           </span>
                         </div>
@@ -358,7 +358,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                                 key={t.id}
                                 data-testid={`history-trade-row-${t.id}`}
                                 onClick={() => onInspectClosedTrade?.(t)}
-                                className="p-2 bg-[#121622] hover:bg-[#161b2a] cursor-pointer transition-colors border-b border-[#1f2434] last:border-0 rounded-lg"
+                                className="p-2 bg-[#11141A] hover:bg-[#171B23] cursor-pointer transition-colors border border-white/[0.06] rounded-lg"
                               >
                                 {/* Top Line: Asset Flag + Asset Name + Expiration Duration */}
                                 <div className="flex items-center justify-between text-[11px] font-bold text-white mb-1">
@@ -373,24 +373,24 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                                       {t.asset}
                                     </span>
                                   </div>
-                                  <span className="font-mono text-[10px] text-slate-400 font-semibold shrink-0">
+                                  <span className="font-mono text-[10px] text-[#9BA3AF] font-semibold shrink-0">
                                     {t.durationSeconds ? `${t.durationSeconds}s` : '00:00:05'}
                                   </span>
                                 </div>
 
                                 {/* Bottom Line: Direction Icon + Invested Amount (Left) & Return Payout Amount (Right) */}
                                 <div className="flex items-center justify-between font-mono text-[11px]">
-                                  <div className="flex items-center gap-1.5 font-bold">
+                                  <div className="flex items-center gap-1 font-bold">
                                     <span
                                       className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${
                                         isCall
-                                          ? 'bg-[#00c853]/20 text-[#00c853] border border-[#00c853]/50'
-                                          : 'bg-[#ff334b]/20 text-[#ff334b] border border-[#ff334b]/50'
+                                          ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/40'
+                                          : 'bg-[#F43F5E]/15 text-[#F43F5E] border border-[#F43F5E]/40'
                                       }`}
                                     >
                                       {isCall ? '↑' : '↓'}
                                     </span>
-                                    <span className={isCall ? 'text-[#00c853]' : 'text-[#ff334b]'}>
+                                    <span className={isCall ? 'text-[#22C55E]' : 'text-[#F43F5E]'}>
                                       {t.investment} $
                                     </span>
                                   </div>
@@ -399,10 +399,10 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                                     <span
                                       className={`font-black text-xs tabular-nums ${
                                         isWin
-                                          ? 'text-[#00c853]'
+                                          ? 'text-[#22C55E]'
                                           : isTie
                                           ? 'text-[#9BA3AF]'
-                                          : 'text-[#ff334b]'
+                                          : 'text-[#F43F5E]'
                                       }`}
                                     >
                                       {formattedPayout}
@@ -447,8 +447,8 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                       dailyBufferPercent > 50
                         ? 'bg-[#22C55E]'
                         : dailyBufferPercent > 25
-                        ? 'bg-sky-400'
-                        : 'bg-rose-500'
+                        ? 'bg-white/70'
+                        : 'bg-[#F43F5E]'
                     }`}
                     style={{ width: `${dailyBufferPercent}%` }}
                   />

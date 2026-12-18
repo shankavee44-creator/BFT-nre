@@ -240,7 +240,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
             soundEngine.playUiClick();
             onNavigateTab('dashboard');
           }}
-          className="p-2 sm:p-2.5 rounded-xl bg-[#14151b] hover:bg-[#1c1d25] border border-white/10 text-slate-300 hover:text-white transition-all cursor-pointer relative"
+          className="p-2 sm:p-2.5 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-[#9BA3AF] hover:text-white transition-all cursor-pointer relative"
           title="Notifications & System Alerts"
           aria-label="Notifications"
         >
@@ -258,8 +258,8 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
         }}
         className={`flex items-center gap-2 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl transition-all cursor-pointer border select-none ${
           isOpen
-            ? 'bg-[#1b1c24] border-[#00e676]/60 shadow-lg shadow-[#00e676]/10'
-            : 'bg-[#121319] hover:bg-[#181921] border-white/15'
+            ? 'bg-[#171B23] border-[#22C55E]/50'
+            : 'bg-[#11141A] hover:bg-[#171B23] border-white/[0.12]'
         }`}
       >
         {/* Paper Plane Icon */}
@@ -327,12 +327,12 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
           />
           <div
             data-testid="account-switcher-dropdown"
-            className="fixed inset-x-3 top-[104px] sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-[460px] max-w-[460px] mx-auto sm:mx-0 max-h-[calc(100dvh-118px)] overflow-y-auto rounded-2xl bg-[#0c0d12] border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[70] animate-in fade-in zoom-in-95 duration-150 flex flex-col sm:flex-row"
+            className="fixed inset-x-3 top-[104px] sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-[460px] max-w-[460px] mx-auto sm:mx-0 max-h-[calc(100dvh-118px)] overflow-y-auto rounded-2xl bg-[#0B0D10] border border-white/[0.12] shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[70] animate-in fade-in zoom-in-95 duration-150 flex flex-col sm:flex-row"
           >
           {/* Left Column: Account Details, Live & Demo Cards */}
-          <div className="flex-1 p-4 border-b sm:border-b-0 sm:border-r border-white/10 space-y-4">
+          <div className="flex-1 p-4 border-b sm:border-b-0 sm:border-r border-white/[0.08] space-y-4">
             {/* Top Status Pill: Standard +0% profit & Eye privacy toggle */}
-            <div className="p-3 rounded-xl bg-[#14161f] border border-white/10 flex items-center justify-between">
+            <div className="p-3 rounded-xl bg-[#11141A] border border-white/[0.08] flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <div className="w-7 h-7 rounded-lg bg-[#00e676]/15 flex items-center justify-center text-[#00e676]">
                   <Send className="w-3.5 h-3.5 rotate-[-25deg]" />
@@ -397,22 +397,22 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                     soundEngine.playUiClick();
                     setCurrency((prev) => (prev === 'USD' ? 'USDT' : 'USD'));
                   }}
-                  className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-black text-[9px] uppercase tracking-wider cursor-pointer transition-colors"
+                  className="px-2 py-0.5 rounded bg-[#171B23] hover:bg-white/10 border border-white/[0.12] text-[#F5F7FA] font-bold text-[9px] uppercase tracking-wider cursor-pointer transition-colors"
                 >
                   CHANGE
                 </button>
               </div>
             </div>
 
-            <div className="border-t border-white/10 my-2" />
+            <div className="border-t border-white/[0.08] my-2" />
 
             {/* Option 1: Personal Live Account */}
             <div
               onClick={handleSwitchToLive}
               className={`p-3 rounded-xl border transition-all cursor-pointer select-none ${
                 isPersonalActive
-                  ? 'bg-[#151722] border-[#00e676]/50 shadow-md shadow-[#00e676]/10'
-                  : 'bg-white/5 hover:bg-white/10 border-white/10'
+                  ? 'bg-[#11141A] border-[#22C55E]/50'
+                  : 'bg-[#11141A]/60 hover:bg-[#171B23] border-white/[0.08]'
               }`}
             >
               <div className="flex items-start gap-3">
@@ -438,7 +438,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                       soundEngine.playUiClick();
                       setShowLimitNotice(!showLimitNotice);
                     }}
-                    className="text-[10px] text-blue-400 hover:text-blue-300 font-bold uppercase mt-1 cursor-pointer block"
+                    className="text-[10px] text-[#22C55E] hover:text-emerald-300 font-bold uppercase mt-1 cursor-pointer block"
                   >
                     SET LIMIT
                   </button>
@@ -446,7 +446,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
               </div>
 
               {showLimitNotice && (
-                <div className="mt-2.5 p-2 rounded-lg bg-blue-950/40 border border-blue-500/30 text-[10px] text-blue-200 font-mono">
+                <div className="mt-2.5 p-2 rounded-lg bg-[#0B0D10] border border-white/[0.1] text-[10px] text-[#9BA3AF] font-mono">
                   Daily risk guardrails active: 10% daily drawdown threshold enforced automatically by the institutional risk engine.
                 </div>
               )}
@@ -476,11 +476,11 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                       className={`p-2.5 rounded-xl border transition-all cursor-pointer select-none flex items-center gap-2.5 ${
                         isSelected
                           ? isRealFunded
-                            ? 'bg-[#151722] border-purple-500/70 shadow-md shadow-purple-500/15'
+                            ? 'bg-[#171B23] border-purple-500/60'
                             : isPassed
-                            ? 'bg-[#151722] border-emerald-500/60 shadow-md shadow-emerald-500/10'
-                            : 'bg-[#151722] border-red-500/60 shadow-md shadow-red-500/10'
-                          : 'bg-white/5 hover:bg-white/10 border-white/10'
+                            ? 'bg-[#171B23] border-emerald-500/60'
+                            : 'bg-[#171B23] border-red-500/60'
+                          : 'bg-[#11141A]/60 hover:bg-[#171B23] border-white/[0.08]'
                       }`}
                     >
                       <div
@@ -526,8 +526,8 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
               onClick={handleSwitchToDemo}
               className={`p-3 rounded-xl border transition-all cursor-pointer select-none ${
                 isDemoActive
-                  ? 'bg-[#151722] border-amber-500/50 shadow-md shadow-amber-500/10'
-                  : 'bg-white/5 hover:bg-white/10 border-white/10'
+                  ? 'bg-[#171B23] border-amber-500/50'
+                  : 'bg-[#11141A]/60 hover:bg-[#171B23] border-white/[0.08]'
               }`}
             >
               <div className="flex items-start gap-3">
@@ -645,8 +645,8 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
             </div>
           </div>
 
-          {/* Right Column: Menu Navigation Links matching Quotex Reference */}
-          <div className="w-full sm:w-48 p-3 bg-[#08090d] flex flex-col justify-between font-mono text-xs">
+          {/* Right Column: Menu Navigation Links */}
+          <div className="w-full sm:w-48 p-3 bg-[#11141A] flex flex-col justify-between font-mono text-xs">
             <div className="space-y-1">
               <button
                 type="button"
@@ -655,10 +655,10 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   setIsOpen(false);
                   if (onOpenDepositModal) onOpenDepositModal();
                 }}
-                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
+                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
               >
                 <span>Deposit</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400" />
+                <ArrowUpRight className="w-3.5 h-3.5 text-[#22C55E]" />
               </button>
 
               <button
@@ -672,10 +672,10 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                     onNavigateTab('withdrawals');
                   }
                 }}
-                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
+                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
               >
                 <span>Withdrawal</span>
-                <CreditCard className="w-3.5 h-3.5 text-sky-300" />
+                <CreditCard className="w-3.5 h-3.5 text-[#9BA3AF]" />
               </button>
 
               <button
@@ -685,7 +685,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   setIsOpen(false);
                   onNavigateTab('terminal');
                 }}
-                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
+                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
               >
                 <span>Trading Terminal</span>
                 <TrendingUp className="w-3.5 h-3.5 text-[#22C55E]" />
@@ -698,10 +698,10 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   setIsOpen(false);
                   onNavigateTab('dashboard');
                 }}
-                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
+                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
               >
                 <span>KYC Verification</span>
-                <span className="text-[9px] px-1.5 py-0.5 rounded font-black uppercase bg-sky-500/15 text-sky-300 border border-sky-400/25">
+                <span className="text-[9px] px-1.5 py-0.5 rounded font-black uppercase bg-white/[0.06] text-[#F5F7FA] border border-white/[0.12]">
                   {userProfile.kycStatus}
                 </span>
               </button>
@@ -713,10 +713,10 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   setIsOpen(false);
                   onNavigateTab('dashboard');
                 }}
-                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
+                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
               >
                 <span>Profile & Account</span>
-                <User className="w-3.5 h-3.5 text-sky-300" />
+                <User className="w-3.5 h-3.5 text-[#9BA3AF]" />
               </button>
 
               <a
@@ -728,10 +728,10 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   soundEngine.playUiClick();
                   setIsOpen(false);
                 }}
-                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
+                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
               >
                 <span>Support Desk</span>
-                <Send className="w-3.5 h-3.5 text-[#0066ff]" />
+                <Send className="w-3.5 h-3.5 text-[#22C55E]" />
               </a>
             </div>
 

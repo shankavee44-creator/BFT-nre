@@ -115,15 +115,15 @@ function createSeriesForType(
 ): ISeriesApi<any> {
   const minMove = Number(Math.pow(10, -Math.max(0, Math.min(8, pipDecimals))).toFixed(8));
   const seriesOptions = {
-    upColor: '#00E676',
-    downColor: '#FF1744',
-    wickUpColor: '#00E676',
-    wickDownColor: '#FF1744',
-    borderUpColor: '#00E676',
-    borderDownColor: '#FF1744',
+    upColor: '#22C55E',
+    downColor: '#F43F5E',
+    wickUpColor: '#22C55E',
+    wickDownColor: '#F43F5E',
+    borderUpColor: '#22C55E',
+    borderDownColor: '#F43F5E',
     priceLineVisible: true,
     lastValueVisible: true,
-    priceLineColor: '#00E676',
+    priceLineColor: '#22C55E',
     priceLineStyle: LineStyle.Dotted,
     priceFormat: {
       type: 'price' as const,
@@ -132,7 +132,7 @@ function createSeriesForType(
     },
   };
   if (type === 'line') {
-    return chart.addSeries(AreaSeries, { ...seriesOptions, lineColor: '#00E676' });
+    return chart.addSeries(AreaSeries, { ...seriesOptions, lineColor: '#22C55E' });
   } else if (type === 'bars') {
     return chart.addSeries(BarSeries, seriesOptions);
   } else {
@@ -356,11 +356,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       height: container.clientHeight || 500,
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
-        textColor: '#D9D9D9',
+        textColor: '#9BA3AF',
       },
       grid: {
-        vertLines: { visible: false, color: '#111111' },
-        horzLines: { visible: false, color: '#111111' },
+        vertLines: { visible: false, color: 'rgba(255, 255, 255, 0.03)' },
+        horzLines: { visible: true, color: 'rgba(255, 255, 255, 0.03)' },
       },
       kineticScroll: {
         touch: true,
@@ -394,14 +394,14 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         lockVisibleTimeRangeOnResize: false,
         timeVisible: true,
         secondsVisible: true,
-        borderColor: 'rgba(255, 255, 255, 0.15)',
+        borderColor: 'rgba(255, 255, 255, 0.08)',
       },
       rightPriceScale: {
         autoScale: true,
         mode: PriceScaleMode.Normal,
         alignLabels: true,
         visible: true,
-        borderColor: 'rgba(255, 255, 255, 0.15)',
+        borderColor: 'rgba(255, 255, 255, 0.08)',
         scaleMargins: { top: 0.1, bottom: 0.1 },
       },
     });
@@ -771,7 +771,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     for (const t of assetActiveTrades) {
       let line = currentLines.get(t.id);
       const isCall = t.direction === 'CALL';
-      const lineColor = isCall ? '#00E676' : '#FF1744';
+      const lineColor = isCall ? '#22C55E' : '#F43F5E';
       const investmentNum = Number(t.investment) || 0;
       const title = `${isCall ? 'CALL' : 'PUT'} $${investmentNum}`;
       const strikePriceNum = Number(t.strikePrice) || 0;
@@ -824,21 +824,49 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-full overflow-hidden select-none tradingview-chart-container tv-chart-container chart-container hw-accelerate gpu-accelerated"
+      className="relative w-full h-full overflow-hidden select-none tradingview-chart-container tv-chart-container chart-container hw-accelerate gpu-accelerated bg-[#0B0D10]"
       style={{
-        background: "url('/1793209787676.jpg.jpeg') center/cover no-repeat",
+        backgroundImage:
+          'radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.025) 0%, rgba(11, 13, 16, 0) 65%)',
         transform: 'translateZ(0)',
         willChange: 'transform',
         touchAction: 'pan-x pan-y pinch-zoom',
         WebkitOverflowScrolling: 'touch',
       }}
     >
+      {/* Subtle low-contrast dark monochrome mountain depth silhouette along lower chart edge */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 1440 320"
+        preserveAspectRatio="none"
+        className="pointer-events-none select-none absolute inset-x-0 bottom-0 w-full h-[38%] z-0 opacity-80"
+      >
+        <defs>
+          <linearGradient id="bft-chart-ridge-back" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#161B23" stopOpacity="0.45" />
+            <stop offset="100%" stopColor="#0B0D10" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="bft-chart-ridge-front" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#12161D" stopOpacity="0.7" />
+            <stop offset="100%" stopColor="#0B0D10" stopOpacity="0.95" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M0,256 L120,218 L250,240 L390,176 L530,216 L690,152 L850,204 L1010,164 L1170,214 L1310,180 L1440,210 L1440,320 L0,320 Z"
+          fill="url(#bft-chart-ridge-back)"
+        />
+        <path
+          d="M0,282 L160,246 L310,270 L460,218 L620,254 L780,202 L940,248 L1100,212 L1270,252 L1440,226 L1440,320 L0,320 Z"
+          fill="url(#bft-chart-ridge-front)"
+        />
+      </svg>
+
       {/* Loading state indicator when data is empty, switching symbol, or validating */}
       {!isDataValidAndReady && (
-        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#0B0D10]/85 backdrop-blur-sm pointer-events-none select-none">
-          <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#11141A]/95 border border-white/[0.12] shadow-2xl">
-            <div className="w-4 h-4 rounded-full border-2 border-sky-400 border-t-transparent animate-spin" />
-            <span className="text-xs font-mono font-medium text-slate-200 tracking-wide">
+        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#0B0D10]/90 pointer-events-none select-none">
+          <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#11141A] border border-white/[0.1] shadow-lg">
+            <div className="w-4 h-4 rounded-full border-2 border-[#22C55E] border-t-transparent animate-spin" />
+            <span className="text-xs font-mono font-medium text-[#F5F7FA] tracking-wide">
               Loading {asset.symbol} Chart Data...
             </span>
           </div>
@@ -850,22 +878,22 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         <div
           data-testid="chart-live-price-tag"
           data-price-y={currentPriceY}
-          className="absolute right-[60px] z-35 px-2 py-1 rounded bg-[#0B0D10] border border-sky-400/50 shadow-xl flex flex-col items-end font-mono text-[10px] select-none transition-all duration-75 pointer-events-none gpu-accelerated"
+          className="absolute right-[60px] z-35 px-2 py-1 rounded-md bg-[#11141A] border border-white/[0.14] shadow-md flex flex-col items-end font-mono text-[10px] select-none transition-all duration-75 pointer-events-none gpu-accelerated"
           style={{
             top: `${Math.max(20, Math.min(Math.max(20, containerSize.height - 20), currentPriceY))}px`,
             transform: 'translateY(-50%) translateZ(0)',
             willChange: 'transform',
           }}
         >
-          <span className="font-bold text-sky-300 tabular-nums">
+          <span className="font-bold text-[#F5F7FA] tabular-nums">
             {Number(
               isValidPriceForAsset(asset, Number(currentPrice))
                 ? currentPrice
                 : candles[candles.length - 1]?.close || asset.basePrice
             ).toFixed(asset.pipDecimals)}
           </span>
-          <span className="text-[#00E676] font-bold text-[9.5px] tabular-nums flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#00E676]" />
+          <span className="text-[#22C55E] font-bold text-[9.5px] tabular-nums flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]" />
             {candleCountdown}
           </span>
         </div>
@@ -915,8 +943,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
               data-entry-y={coords.y}
               className={`absolute z-30 w-2.5 h-2.5 rounded-full border-2 border-[#0b0e14] pointer-events-none ${
                 isCall
-                  ? 'bg-[#00E676] shadow-[0_0_10px_rgba(0,230,118,0.85)]'
-                  : 'bg-[#FF1744] shadow-[0_0_10px_rgba(255,23,68,0.85)]'
+                  ? 'bg-[#22C55E] shadow-sm'
+                  : 'bg-[#F43F5E] shadow-sm'
               }`}
               style={{
                 top: `${pos.entryDotY}px`,
@@ -950,12 +978,12 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           }}
         >
           <div
-            className={`px-3 py-1.5 rounded-xl flex items-center gap-1.5 font-mono text-xs font-black shadow-2xl border bg-zinc-950/95 animate-in fade-in zoom-in-90 slide-in-from-bottom-2 duration-300 ${
+            className={`px-3 py-1.5 rounded-xl flex items-center gap-1.5 font-mono text-xs font-black shadow-lg border bg-[#11141A]/95 animate-in fade-in zoom-in-90 slide-in-from-bottom-2 duration-300 ${
               tradeResultOverlay.isWin
-                ? 'border-emerald-500/80 text-emerald-400 shadow-[0_4px_20px_rgba(0,230,118,0.35)]'
+                ? 'border-[#22C55E]/60 text-[#22C55E]'
                 : tradeResultOverlay.isTie
-                ? 'border-amber-500/80 text-amber-400 shadow-[0_4px_20px_rgba(255,179,0,0.35)]'
-                : 'border-rose-500/80 text-rose-400 shadow-[0_4px_20px_rgba(255,23,68,0.35)]'
+                ? 'border-white/25 text-[#F5F7FA]'
+                : 'border-[#F43F5E]/60 text-[#F43F5E]'
             }`}
           >
             <span className="text-[11px]">
@@ -977,13 +1005,13 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         <button
           onClick={handleGoToLive}
           data-testid="go-to-live-button"
-          className="absolute bottom-12 right-16 z-40 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#11141A]/95 hover:bg-[#171B23] text-sky-300 hover:text-white border border-white/[0.15] hover:border-sky-400/50 shadow-xl backdrop-blur-md transition-all duration-200 cursor-pointer animate-in fade-in zoom-in-95 slide-in-from-bottom-3 group select-none"
+          className="absolute bottom-12 right-16 z-40 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#11141A] hover:bg-[#171B23] text-[#F5F7FA] hover:text-white border border-white/[0.14] hover:border-white/25 shadow-lg transition-all duration-200 cursor-pointer animate-in fade-in zoom-in-95 slide-in-from-bottom-3 group select-none"
           title="Snap back to real-time market candles"
         >
           <span className="inline-flex rounded-full h-2 w-2 bg-[#22C55E]" />
           <span className="text-[11px] font-bold tracking-wider font-mono uppercase">Go to Live</span>
           <svg
-            className="w-3.5 h-3.5 transform group-hover:translate-x-0.5 transition-transform text-sky-300"
+            className="w-3.5 h-3.5 transform group-hover:translate-x-0.5 transition-transform text-[#22C55E]"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"

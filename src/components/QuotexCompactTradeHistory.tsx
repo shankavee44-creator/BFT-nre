@@ -191,7 +191,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
           <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           <span
             data-testid="closed-trades-count-pill"
-            className="px-1.5 py-0.2 rounded-full text-[9px] bg-[#222938] text-slate-300 font-bold font-mono"
+            className="px-1.5 py-0.2 rounded-full text-[9px] bg-[#171B23] text-[#9BA3AF] font-bold font-mono"
           >
             {closedTrades.length}
           </span>
@@ -199,10 +199,10 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
       </div>
 
       {/* 2. Scrollable Trades Content */}
-      <div className="flex-1 overflow-y-auto min-h-[140px] divide-y divide-[#212738] no-scrollbar">
+      <div className="flex-1 overflow-y-auto min-h-[140px] divide-y divide-white/[0.06] no-scrollbar">
         {/* ACTIVE TRADES LIST */}
         {activeTab === 'trades' && (
-          <div className="divide-y divide-[#212738]">
+          <div className="divide-y divide-white/[0.06]">
             {activeTrades.length === 0 ? (
               <div
                 data-testid="empty-active-trades-msg"
@@ -239,7 +239,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                     key={t.id}
                     data-testid={`active-trade-row-${t.id}`}
                     onClick={(e) => toggleExpandTrade(t.id, e)}
-                    className="px-2.5 py-2 bg-transparent hover:bg-[#1e2536] cursor-pointer transition-colors"
+                    className="px-2.5 py-2 bg-transparent hover:bg-[#171B23] cursor-pointer transition-colors"
                   >
                     {/* Top Micro-Row: Chevron + Asset Flag(s) + Asset Name + Duration */}
                     <div className="flex items-center justify-between text-[11px] font-bold text-white mb-0.5">
@@ -275,7 +275,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                     {/* Bottom Micro-Row: Direction Arrow + Invested Amount (Left) & Countdown + Potential Payout (Right) */}
                     <div className="flex items-center justify-between font-mono text-[11px] pl-5">
                       <div className="flex items-center gap-1 font-bold">
-                        <span className={isCall ? 'text-[#00c853]' : 'text-[#ff334b]'}>
+                        <span className={isCall ? 'text-[#22C55E]' : 'text-[#F43F5E]'}>
                           {isCall ? '↑' : '↓'} {t.investment} $
                         </span>
                       </div>
@@ -283,7 +283,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                       <div className="flex items-center gap-2">
                         <span
                           className={`text-[9.5px] font-bold font-mono px-1 rounded ${
-                            isInTheMoney ? 'text-[#00c853]' : 'text-[#ff334b]'
+                            isInTheMoney ? 'text-[#22C55E]' : 'text-[#F43F5E]'
                           }`}
                         >
                           {secondsRemaining > 0 ? `${secondsRemaining}s` : 'EXP'}
@@ -291,7 +291,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                         <span
                           data-testid={`active-trade-payout-${t.id}`}
                           className={`font-black text-xs tabular-nums ${
-                            isInTheMoney ? 'text-[#00c853]' : 'text-[#ff334b]'
+                            isInTheMoney ? 'text-[#22C55E]' : 'text-[#F43F5E]'
                           }`}
                         >
                           {isInTheMoney ? `+$${potentialPayout.toFixed(2)}` : '0.00 $'}
@@ -303,7 +303,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                     {isExpanded && (
                       <div
                         data-testid={`active-trade-details-${t.id}`}
-                        className="mt-2 pt-2 border-t border-[#232838] bg-[#121622] rounded-lg p-2.5 text-[10px] font-mono space-y-1.5 text-slate-400"
+                        className="mt-2 pt-2 border-t border-white/[0.08] bg-[#11141A] rounded-lg p-2.5 text-[10px] font-mono space-y-1.5 text-[#9BA3AF]"
                       >
                         <div className="flex items-center justify-between">
                           <span>Strike (Entry):</span>
@@ -315,7 +315,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                           <span>Live Price:</span>
                           <span
                             className={`font-bold ${
-                              isInTheMoney ? 'text-[#00c853]' : 'text-[#ff334b]'
+                              isInTheMoney ? 'text-[#22C55E]' : 'text-[#F43F5E]'
                             }`}
                           >
                             {livePrice.toFixed(assetObj?.pipDecimals ?? 2)}
@@ -367,16 +367,16 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
             ) : (
               dateGroups.map(({ dateLabel, items }) => (
                 <div key={dateLabel} className="space-y-0">
-                  {/* Date Header Pill (Quotex Style e.g. "5 NOVEMBER 24") */}
-                  <div className="py-1.5 px-3 bg-[#131824] border-y border-[#202738] flex items-center justify-center gap-2 text-[9.5px] font-mono font-black text-slate-400 tracking-wider">
+                  {/* Date Header Pill (Clean Matte Style) */}
+                  <div className="py-1.5 px-3 bg-[#11141A] border-y border-white/[0.08] flex items-center justify-center gap-2 text-[9.5px] font-mono font-bold text-[#9BA3AF] tracking-wider">
                     <span className="uppercase">{dateLabel}</span>
-                    <span className="w-4 h-4 rounded-full bg-[#242b3d] text-white flex items-center justify-center text-[8.5px] font-bold">
+                    <span className="w-4 h-4 rounded-full bg-[#171B23] text-white flex items-center justify-center text-[8.5px] font-bold">
                       {items.length}
                     </span>
                   </div>
 
                   {/* Compact Trade Items */}
-                  <div className="divide-y divide-[#212738]">
+                  <div className="divide-y divide-white/[0.06]">
                     {items.map((t) => {
                       const isWin = t.status === 'won';
                       const isTie = t.status === 'tie';
@@ -411,7 +411,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                             onSelectTradeForChart?.(t);
                             toggleExpandTrade(t.id, e);
                           }}
-                          className="px-2.5 py-2 bg-transparent hover:bg-[#1e2536] cursor-pointer transition-colors"
+                          className="px-2.5 py-2 bg-transparent hover:bg-[#171B23] cursor-pointer transition-colors"
                         >
                           {/* Top Micro-Row: Chevron + Asset Flag(s) + Asset Name + Duration */}
                           <div className="flex items-center justify-between text-[11px] font-bold text-white mb-0.5">
@@ -447,7 +447,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                           {/* Bottom Micro-Row: Direction Arrow + Invested Amount (Left) & Payout / Outcome (Right) */}
                           <div className="flex items-center justify-between font-mono text-[11px] pl-5">
                             <div className="flex items-center gap-1 font-bold">
-                              <span className={isCall ? 'text-[#00c853]' : 'text-[#ff334b]'}>
+                              <span className={isCall ? 'text-[#22C55E]' : 'text-[#F43F5E]'}>
                                 {isCall ? '↑' : '↓'} {t.investment} $
                               </span>
                             </div>
@@ -457,10 +457,10 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                                 data-testid={`history-trade-payout-${t.id}`}
                                 className={`font-black text-xs tabular-nums ${
                                   isWin
-                                    ? 'text-[#00c853]'
+                                    ? 'text-[#22C55E]'
                                     : isTie
                                     ? 'text-[#9BA3AF]'
-                                    : 'text-[#ff334b]'
+                                    : 'text-[#F43F5E]'
                                 }`}
                               >
                                 {formattedPayout}
@@ -485,10 +485,10 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                                 <span
                                   className={`font-bold ${
                                     isWin
-                                      ? 'text-[#00c853]'
+                                      ? 'text-[#22C55E]'
                                       : isTie
                                       ? 'text-[#9BA3AF]'
-                                      : 'text-[#ff334b]'
+                                      : 'text-[#F43F5E]'
                                   }`}
                                 >
                                   {exitPrice.toFixed(assetObj?.pipDecimals ?? 2)}
@@ -503,10 +503,10 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                                 <span
                                   className={`px-1.5 py-0.2 rounded text-[8.5px] font-black uppercase tracking-wider ${
                                     isWin
-                                      ? 'bg-emerald-500/20 text-[#00c853] border border-emerald-500/40'
+                                      ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/35'
                                       : isTie
                                       ? 'bg-white/10 text-[#F5F7FA] border border-white/20'
-                                      : 'bg-rose-500/20 text-[#ff334b] border border-rose-500/40'
+                                      : 'bg-[#F43F5E]/15 text-[#F43F5E] border border-[#F43F5E]/35'
                                   }`}
                                 >
                                   {isWin ? 'WIN' : isTie ? 'TIE' : 'LOSS'}

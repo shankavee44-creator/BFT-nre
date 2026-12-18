@@ -132,24 +132,24 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
             soundEngine.playUiClick();
             onOpenAssetModal();
           }}
-          className="flex items-center gap-1 text-left py-0.5 px-2 rounded-md bg-[#161922] border border-white/10 active:bg-[#1e222d] text-white cursor-pointer min-w-0 shrink bft-touch-scale"
+          className="flex items-center gap-1 text-left py-0.5 px-2 rounded-md bg-[#11141A] border border-white/[0.08] active:bg-[#171B23] text-white cursor-pointer min-w-0 shrink bft-touch-scale"
         >
           <AssetFlagIcon symbol={selectedAsset.symbol} category={selectedAsset.category} flagEmoji={selectedAsset.flag} size="xs" />
           <span className="font-black text-[11px] tracking-tight truncate">{selectedAsset.symbol}</span>
-          <span className="text-[10px] font-black text-[#00e676] ml-0.5 shrink-0">
+          <span className="text-[10px] font-black text-[#22C55E] ml-0.5 shrink-0 tabular-nums">
             {selectedAsset.payout}%
           </span>
-          <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+          <ChevronDown className="w-3 h-3 text-[#9BA3AF] shrink-0" />
         </button>
 
         {/* Inline Compact Payout Display */}
         <div
           data-testid="mobile-payout-display"
-          className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#161922] border border-white/10 text-[9.5px] font-mono tabular-nums shrink-0"
+          className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#11141A] border border-white/[0.08] text-[9.5px] font-mono tabular-nums shrink-0"
         >
-          <span className="text-slate-400 font-bold hidden xs:inline">Payout</span>
+          <span className="text-[#9BA3AF] font-bold hidden xs:inline">Payout</span>
           <span className="font-black text-white text-[10.5px]">${totalPayout.toFixed(2)}</span>
-          <span className="text-[9px] font-black text-[#00e676]">
+          <span className="text-[9px] font-black text-[#22C55E]">
             (+${potentialProfit.toFixed(2)})
           </span>
         </div>
@@ -161,12 +161,12 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
             soundEngine.playUiClick();
             onTogglePendingTrade();
           }}
-          className="flex items-center gap-1 py-0.5 px-1.5 rounded-md bg-[#161922] border border-white/10 active:bg-[#1e222d] text-[9px] font-bold text-slate-300 cursor-pointer shrink-0 bft-touch-scale"
+          className="flex items-center gap-1 py-0.5 px-1.5 rounded-md bg-[#11141A] border border-white/[0.08] active:bg-[#171B23] text-[9px] font-bold text-[#9BA3AF] cursor-pointer shrink-0 bft-touch-scale"
         >
-          <span className="text-blue-400 font-bold text-[8.5px]">PENDING</span>
+          <span className="text-[#F5F7FA] font-bold text-[8.5px]">PENDING</span>
           <div
             className={`w-5 h-2.5 rounded-full p-0.5 transition-colors flex items-center ${
-              pendingOrderEnabled ? 'bg-blue-500 justify-end' : 'bg-[#2a2e39] justify-start'
+              pendingOrderEnabled ? 'bg-[#22C55E] justify-end' : 'bg-[#171B23] border border-white/10 justify-start'
             }`}
           >
             <span className="w-1.5 h-1.5 rounded-full bg-white" />
@@ -177,8 +177,8 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
       {/* 2. Ultra-Compact Sticky Duration & Amount Selectors */}
       <div className="grid grid-cols-2 gap-1.5">
         {/* Duration / Time Box */}
-        <div className="px-1.5 py-0.5 rounded-md bg-[#161922] border border-white/10 font-mono">
-          <div className="flex items-center justify-between text-[8.5px] text-slate-400 leading-tight mb-0.5">
+        <div className="px-1.5 py-0.5 rounded-md bg-[#11141A] border border-white/[0.08] font-mono">
+          <div className="flex items-center justify-between text-[8.5px] text-[#9BA3AF] leading-tight mb-0.5">
             <span>Duration</span>
             <div className="flex gap-0.5">
               {[5, 30, 60, 300].map((s) => {
@@ -197,7 +197,7 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
                         ? 'bg-[#22C55E] text-[#07080A] font-black'
                         : lockedForFunded
                         ? 'bg-[#07080A] text-[#9BA3AF] border border-rose-500/30'
-                        : 'bg-[#07080A] text-slate-300'
+                        : 'bg-[#07080A] text-[#9BA3AF]'
                     }`}
                   >
                     {lockedForFunded && <Lock className="w-2 h-2 text-rose-400" />}
@@ -207,14 +207,14 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
               })}
             </div>
           </div>
-          <div className="flex items-center justify-between bg-[#0a0a0a] border border-white/10 rounded px-1 py-0.5">
+          <div className="flex items-center justify-between bg-[#07080A] border border-white/[0.08] rounded px-1 py-0.5">
             <button
               type="button"
               onClick={() => {
                 soundEngine.playUiClick();
                 onChangeDuration(Math.max(5, duration - (duration <= 60 ? 5 : 60)));
               }}
-              className="w-4 h-4 rounded bg-[#1e222d] text-white font-black flex items-center justify-center text-[11px] cursor-pointer active:bg-slate-700"
+              className="w-4 h-4 rounded bg-[#171B23] text-white font-black flex items-center justify-center text-[11px] cursor-pointer active:bg-white/10"
             >
               -
             </button>
@@ -225,7 +225,7 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
                 soundEngine.playUiClick();
                 onOpenTimeSelector?.();
               }}
-              className="font-black text-white hover:text-[#3b82f6] text-[10.5px] tracking-wider tabular-nums cursor-pointer px-1 rounded"
+              className="font-black text-white hover:text-[#22C55E] text-[10.5px] tracking-wider tabular-nums cursor-pointer px-1 rounded"
               title="Open Custom Time & Timer Selector"
             >
               {formatSecondsToTimer(duration)}
@@ -236,7 +236,7 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
                 soundEngine.playUiClick();
                 onChangeDuration(Math.min(14400, duration + (duration < 60 ? 5 : 60)));
               }}
-              className="w-4 h-4 rounded bg-[#1e222d] text-white font-black flex items-center justify-center text-[11px] cursor-pointer active:bg-slate-700"
+              className="w-4 h-4 rounded bg-[#171B23] text-white font-black flex items-center justify-center text-[11px] cursor-pointer active:bg-white/10"
             >
               +
             </button>
@@ -244,8 +244,8 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
         </div>
 
         {/* Investment / Amount Box */}
-        <div className="px-1.5 py-0.5 rounded-md bg-[#161922] border border-white/10 font-mono">
-          <div className="flex items-center justify-between text-[8.5px] text-slate-400 leading-tight mb-0.5">
+        <div className="px-1.5 py-0.5 rounded-md bg-[#11141A] border border-white/[0.08] font-mono">
+          <div className="flex items-center justify-between text-[8.5px] text-[#9BA3AF] leading-tight mb-0.5">
             <span>Amount</span>
             <button
               type="button"
@@ -253,16 +253,16 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
                 soundEngine.playUiClick();
                 onToggleInvestmentMode();
               }}
-              className="text-blue-400 font-bold hover:underline cursor-pointer text-[8px]"
+              className="text-[#F5F7FA] hover:text-[#22C55E] font-bold cursor-pointer text-[8px]"
             >
               {investmentMode === 'usd' ? '$ → %' : '% → $'}
             </button>
           </div>
           <div
-            className={`flex items-center justify-between bg-[#0a0a0a] border rounded px-1 py-0.5 transition-colors ${
+            className={`flex items-center justify-between bg-[#07080A] border rounded px-1 py-0.5 transition-colors ${
               effectiveInvestment > MAX_SINGLE_TRADE_INVESTMENT_USD
                 ? 'border-rose-500/70'
-                : 'border-white/10'
+                : 'border-white/[0.08]'
             }`}
           >
             <button
@@ -271,7 +271,7 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
                 soundEngine.playUiClick();
                 onChangeInvestment(Math.max(1, investment - (investment <= 10 ? 1 : 10)));
               }}
-              className="w-4 h-4 rounded bg-[#1e222d] text-white font-black flex items-center justify-center text-[11px] cursor-pointer active:bg-slate-700"
+              className="w-4 h-4 rounded bg-[#171B23] text-white font-black flex items-center justify-center text-[11px] cursor-pointer active:bg-white/10"
             >
               -
             </button>
@@ -286,7 +286,7 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
                 onChange={(e) => onChangeInvestment(Math.max(1, Number(e.target.value)))}
                 className="w-11 bg-transparent text-center focus:outline-none font-black text-white"
               />
-              <span className="text-[10px] text-slate-300">{investmentMode === 'usd' ? '$' : '%'}</span>
+              <span className="text-[10px] text-[#9BA3AF]">{investmentMode === 'usd' ? '$' : '%'}</span>
             </div>
             <button
               type="button"
@@ -294,7 +294,7 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
                 soundEngine.playUiClick();
                 onChangeInvestment(investment + (investment < 10 ? 1 : 10));
               }}
-              className="w-4 h-4 rounded bg-[#1e222d] text-white font-black flex items-center justify-center text-[11px] cursor-pointer active:bg-slate-700"
+              className="w-4 h-4 rounded bg-[#171B23] text-white font-black flex items-center justify-center text-[11px] cursor-pointer active:bg-white/10"
             >
               +
             </button>
@@ -323,7 +323,7 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-1.5 font-sans">
-          {/* Green "Buy" Button */}
+          {/* Clean Matte Green "Buy" Button */}
           <button
             type="button"
             data-testid="quotex-mobile-buy-btn"
@@ -332,15 +332,15 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
               onTriggerTrade('CALL');
             }}
             style={{ willChange: 'transform' }}
-            className="h-9 rounded-lg bg-[#00c853] hover:bg-[#00e676] active:scale-[0.98] text-white font-black text-xs flex items-center justify-between px-3 cursor-pointer transition-transform shadow-sm"
+            className="h-9 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs flex items-center justify-between px-3 cursor-pointer transition-colors"
           >
             <span>Buy</span>
-            <span className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center">
-              <TrendingUp className="w-3 h-3 stroke-[3]" />
+            <span className="w-5 h-5 rounded-full bg-black/15 flex items-center justify-center">
+              <TrendingUp className="w-3 h-3 stroke-[2.5]" />
             </span>
           </button>
 
-          {/* Red "Sell" Button */}
+          {/* Clean Matte Coral-Red "Sell" Button */}
           <button
             type="button"
             data-testid="quotex-mobile-sell-btn"
@@ -349,11 +349,11 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
               onTriggerTrade('PUT');
             }}
             style={{ willChange: 'transform' }}
-            className="h-9 rounded-lg bg-[#ff334b] hover:bg-[#ff4d63] active:scale-[0.98] text-white font-black text-xs flex items-center justify-between px-3 cursor-pointer transition-transform shadow-sm"
+            className="h-9 rounded-lg bg-[#F43F5E] hover:bg-[#E11D48] text-white font-bold text-xs flex items-center justify-between px-3 cursor-pointer transition-colors"
           >
             <span>Sell</span>
-            <span className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center">
-              <TrendingDown className="w-3 h-3 stroke-[3]" />
+            <span className="w-5 h-5 rounded-full bg-black/15 flex items-center justify-center">
+              <TrendingDown className="w-3 h-3 stroke-[2.5]" />
             </span>
           </button>
         </div>

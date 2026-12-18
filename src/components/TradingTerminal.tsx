@@ -3988,7 +3988,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               <p className="text-[11px] text-[#9BA3AF] font-semibold uppercase tracking-widest">
                 Fetching 250+ Institutional OTC Feeds...
               </p>
-              <p className="text-[10px] text-sky-300 font-semibold tracking-tight">
+              <p className="text-[10px] text-[#22C55E] font-semibold tracking-tight">
                 Verifying Global Price Synchronization
               </p>
             </div>
@@ -4116,11 +4116,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     }}
                     className={`p-2 rounded-lg border text-left transition-colors ${
                       isDemoAccount(effectiveAccount)
-                        ? 'bg-sky-500/15 border-sky-400/60 text-white'
-                        : 'bg-[#171B23] border-white/[0.08] text-[#F5F7FA]'
+                        ? 'bg-[#171B23] border-white/30 text-white'
+                        : 'bg-[#171B23]/60 border-white/[0.08] text-[#F5F7FA]'
                     }`}
                   >
-                    <div className="text-[9px] font-bold uppercase text-sky-300">
+                    <div className="text-[9px] font-bold uppercase text-[#9BA3AF]">
                       Demo Mode
                     </div>
                     <div className="text-[11px] font-bold text-white mt-0.5">
@@ -4156,8 +4156,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                         }}
                         className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors mb-1 ${
                           acc.id === effectiveAccount?.id
-                            ? 'bg-[#252b3b] border border-white/25 text-white'
-                            : 'hover:bg-[#1b1f2b] text-slate-300'
+                            ? 'bg-[#171B23] border border-white/25 text-white'
+                            : 'hover:bg-[#171B23]/70 text-[#9BA3AF]'
                         }`}
                       >
                         <div>
@@ -4251,23 +4251,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               <Maximize2 className="w-3.5 h-3.5" />
             )}
           </button>
-
-          <button
-            type="button"
-            data-testid="mobile-deposit-btn"
-            onClick={() => {
-              soundEngine.playUiClick();
-              if (onOpenDepositModal) {
-                onOpenDepositModal();
-              } else if (onOpenChallengeModal) {
-                onOpenChallengeModal();
-              }
-            }}
-            className="px-2 py-1 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-[11px] font-sans flex items-center gap-0.5"
-          >
-            <Plus className="w-3.5 h-3.5 stroke-[3]" />
-            <span>Deposit</span>
-          </button>
         </div>
       </div>
 
@@ -4329,41 +4312,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             )}
           </button>
 
-          {/* Green "Deposit" Button */}
-          <button
-            type="button"
-            data-testid="terminal-deposit-btn"
-            onClick={() => {
-              soundEngine.playUiClick();
-              if (onOpenDepositModal) {
-                onOpenDepositModal();
-              } else if (onOpenChallengeModal) {
-                onOpenChallengeModal();
-              }
-            }}
-            className="px-3.5 py-1.5 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs transition-all cursor-pointer font-sans flex items-center gap-1.5"
-          >
-            <Plus className="w-3.5 h-3.5 stroke-[3]" />
-            <span>Deposit</span>
-          </button>
-
-          {/* Instant "Withdrawal" Button */}
-          <button
-            onClick={() => {
-              soundEngine.playUiClick();
-              onOpenWithdrawalModal();
-            }}
-            className="px-3 py-1.5 rounded-lg bg-[#11141A] hover:bg-[#171B23] text-[#F5F7FA] border border-white/[0.08] font-bold text-xs transition-all cursor-pointer font-sans flex items-center gap-1.5"
-          >
-            <span>Withdrawal</span>
-          </button>
-
           {/* Sound FX Toggle Button */}
           <button
             onClick={handleToggleSound}
             className={`p-2 rounded-lg border transition-all cursor-pointer ${
               soundEnabled
-                ? 'bg-[#11141A] border-sky-400/40 text-sky-300'
+                ? 'bg-[#11141A] border-white/15 text-[#F5F7FA]'
                 : 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF]'
             }`}
             title={soundEnabled ? 'Mute Sound Effects' : 'Enable Sound Effects'}
@@ -4459,50 +4413,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               }}
               className={`w-10 h-10 rounded-lg flex flex-col items-center justify-center transition-all cursor-pointer ${
                 isTradesDrawerOpen
-                  ? 'bg-[#171B23] text-sky-300 border border-white/15'
+                  ? 'bg-[#171B23] text-[#22C55E] border border-white/15'
                   : 'hover:bg-[#11141A] text-[#9BA3AF] hover:text-white'
               }`}
               title="Toggle Bottom Trades Drawer"
             >
               <Layers className="w-4 h-4" />
               <span className="text-[8px] font-bold uppercase tracking-tighter mt-0.5">Trades</span>
-            </button>
-
-            {/* Tournaments & Leaderboard */}
-            <button
-              type="button"
-              data-testid="desktop-leaderboard-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
-                setIsLeaderboardOpen(true);
-              }}
-              className="w-10 h-10 rounded-lg hover:bg-[#11141A] flex flex-col items-center justify-center text-[#9BA3AF] hover:text-white transition-all cursor-pointer"
-              title="Top 15 Leaderboard"
-            >
-              <Trophy className="w-4 h-4" />
-              <span className="text-[8px] font-bold uppercase tracking-tighter mt-0.5">Top 15</span>
-            </button>
-
-            {/* Copy Trading */}
-            <button
-              type="button"
-              data-testid="desktop-copy-trading-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
-                setIsSignalsDrawerOpen(false);
-                setIsDrawingDrawerOpen(false);
-                setIsLiveChatDrawerOpen(false);
-                setIsCopyTradingOpen((prev) => !prev);
-              }}
-              className={`w-10 h-10 rounded-lg flex flex-col items-center justify-center transition-all cursor-pointer relative ${
-                isCopyTradingOpen
-                  ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/40'
-                  : 'hover:bg-[#11141A] text-[#9BA3AF] hover:text-white'
-              }`}
-              title="Copy Trading System"
-            >
-              <Users className="w-4 h-4" />
-              <span className="text-[8px] font-bold uppercase tracking-tighter mt-0.5">Copy</span>
             </button>
 
             {/* Market / Assets Catalog */}
@@ -4516,19 +4433,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             >
               <Globe className="w-4 h-4" />
               <span className="text-[8px] font-bold uppercase tracking-tighter mt-0.5">Market</span>
-            </button>
-
-            {/* Prop Firm Rules & Guardrails */}
-            <button
-              onClick={() => {
-                soundEngine.playUiClick();
-                setIsRulesModalOpen(true);
-              }}
-              className="w-10 h-10 rounded-lg hover:bg-[#11141A] flex flex-col items-center justify-center text-[#9BA3AF] hover:text-white transition-all cursor-pointer"
-              title="Risk & Prop Firm Rules"
-            >
-              <ShieldCheck className="w-4 h-4" />
-              <span className="text-[8px] font-bold uppercase tracking-tighter mt-0.5">Rules</span>
             </button>
 
             {/* Live Chat Group Room */}
@@ -4546,7 +4450,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               }}
               className={`w-11 h-10 rounded-lg flex flex-col items-center justify-center transition-all cursor-pointer relative ${
                 isLiveChatDrawerOpen
-                  ? 'bg-sky-500/15 text-sky-300 border border-sky-400/40'
+                  ? 'bg-[#171B23] text-white border border-white/20'
                   : 'hover:bg-[#11141A] text-[#9BA3AF] hover:text-white'
               }`}
               title="Trader Live Chat"
@@ -4691,7 +4595,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 indicators.showRsi,
                 indicators.showMacd,
               ].filter(Boolean).length > 0 && (
-                <span className="absolute -top-1 -right-1 px-1 min-w-[14px] h-[14px] rounded-full bg-sky-300 text-slate-950 font-mono font-bold text-[8.5px] flex items-center justify-center">
+                <span className="absolute -top-1 -right-1 px-1 min-w-[14px] h-[14px] rounded-full bg-[#22C55E] text-[#07080A] font-mono font-bold text-[8.5px] flex items-center justify-center">
                   {
                     [
                       indicators.showSma,
@@ -4709,66 +4613,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
         {/* 3. CENTRAL SUPER-SMOOTH OTC ALGORITHMIC CHART ENGINE */}
         <div className="flex-1 flex flex-col relative overflow-hidden bg-[#07080A] min-h-0 pb-[136px] md:pb-0">
-          {/* 0. QUICK-ACCESS TOP 5 MOST VOLATILE ASSETS HORIZONTAL SCROLL STRIP */}
-          <div
-            data-testid="quick-access-volatile-strip"
-            className="flex items-center gap-1.5 overflow-x-auto px-1.5 py-1 md:px-3 md:py-1 bg-[#07080A] border-b border-white/[0.08] shrink-0 z-25 font-mono text-[10px] select-none no-scrollbar bft-snap-strip"
-          >
-            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.08] text-[#F5F7FA] font-bold uppercase tracking-wider text-[8.5px] md:text-[9px] shrink-0">
-              <Zap className="w-2.5 h-2.5 text-[#22C55E] shrink-0" />
-              <span>Top 5 Volatile</span>
-            </div>
-
-            {getTopVolatileAssets(DEFAULT_ASSETS, 5).map((volAsset) => {
-              const isCurrent =
-                normalizeTradeAssetKey(volAsset.symbol) ===
-                normalizeTradeAssetKey(selectedAsset.symbol);
-              const volPayout = getLivePayoutPercentage(volAsset, payoutSeed);
-              const volBadge = computeAssetActiveTradeBadge(
-                volAsset.symbol,
-                activeTrades,
-                isCurrent
-                  ? smoothPrice
-                  : (liveMarketFeed.getLatestPrice(volAsset.symbol) ??
-                    getAssetMarketState(volAsset.symbol)?.lastPrice ??
-                    volAsset.basePrice)
-              );
-              const cleanVolKey = volAsset.symbol.replace(/[^A-Za-z0-9]/g, '');
-
-              return (
-                <button
-                  key={`volatile-${volAsset.symbol}`}
-                  type="button"
-                  data-testid={`quick-volatile-asset-${cleanVolKey}`}
-                  onClick={() => {
-                    soundEngine.playUiClick();
-                    handleSelectTabAsset(volAsset);
-                  }}
-                  className={`bft-snap-card bft-touch-scale flex items-center gap-1.5 px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
-                    isCurrent
-                      ? 'bg-[#171B23] border-sky-400/60 text-white font-black'
-                      : 'bg-[#11141A]/90 hover:bg-[#171B23] border-white/[0.08] text-slate-300 hover:text-white'
-                  }`}
-                  title={`One-Tap Switch to ${volAsset.name} (${volAsset.symbol}) • Volatility: ±${volAsset.volatility}`}
-                >
-                  <AssetFlagIcon
-                    symbol={volAsset.symbol}
-                    category={volAsset.category}
-                    flagEmoji={volAsset.flag}
-                    size="xs"
-                  />
-                  <span className="font-bold text-[10px] whitespace-nowrap">{volAsset.symbol}</span>
-                  <span className="text-[9px] font-black text-[#00e676]">+{volPayout}%</span>
-                  {volBadge.hasActiveTrades && (
-                    <span className="relative flex h-1.5 w-1.5 shrink-0">
-                      <span className="active-trade-dot-pulse absolute inline-flex h-full w-full rounded-full bg-[#00e676]" />
-                      <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#00e676]" />
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
 
           {/* 1. TOP MULTI-ASSET SCROLLING TICKER BAR */}
           <div
@@ -4783,11 +4627,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 soundEngine.playUiClick();
                 setIsAssetModalOpen(true);
               }}
-              className="sticky left-0 z-10 flex items-center justify-center gap-1 h-8 md:h-9 px-2.5 md:px-3 rounded-lg bg-[#3b82f6] hover:bg-[#2563eb] text-white font-bold text-xs cursor-pointer shrink-0 transition-all shadow-md"
+              className="sticky left-0 z-10 flex items-center justify-center gap-1 h-8 md:h-9 px-2.5 md:px-3 rounded-lg bg-[#171B23] hover:bg-[#1E242E] border border-white/[0.12] text-[#F5F7FA] hover:text-white font-bold text-xs cursor-pointer shrink-0 transition-all"
               title="Open Asset Selector (+)"
             >
-              <Plus className="w-4 h-4 stroke-[3] text-white" />
-              <span className="hidden sm:inline text-[11px] font-sans font-black tracking-wide text-white">
+              <Plus className="w-4 h-4 stroke-[2.5] text-[#22C55E]" />
+              <span className="hidden sm:inline text-[11px] font-sans font-bold tracking-wide text-white">
                 + Asset
               </span>
             </button>
@@ -4820,16 +4664,16 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   onClick={() => handleSelectTabAsset(tabAsset)}
                   className={`relative flex items-center gap-1.5 md:gap-2 px-2.5 py-1 md:px-3 md:py-1.5 rounded-lg border transition-all cursor-pointer shrink-0 ${
                     isTabActive
-                      ? 'bg-[#1e2334] border-[#3b82f6]/80 text-white shadow-sm'
+                      ? 'bg-[#171B23] border-white/20 text-white'
                       : activeBadge.hasActiveTrades
                       ? activeBadge.isWinning
-                        ? 'bg-[#0c1a14] hover:bg-[#11241c] border-[#00e676]/60 text-white shadow-sm'
-                        : 'bg-[#1a0f13] hover:bg-[#241419] border-[#ff334b]/60 text-white shadow-sm'
-                      : 'bg-[#181c27] hover:bg-[#1e2334] border-[#262b3c] text-slate-300'
+                        ? 'bg-[#11141A] hover:bg-[#171B23] border-[#22C55E]/45 text-white'
+                        : 'bg-[#11141A] hover:bg-[#171B23] border-[#F43F5E]/45 text-white'
+                      : 'bg-[#11141A] hover:bg-[#171B23] border-white/[0.08] text-[#9BA3AF] hover:text-white'
                   }`}
                 >
                   {isTabActive && (
-                    <span className="absolute top-0 left-2 right-2 h-[2px] rounded-full bg-[#3b82f6]" />
+                    <span className="absolute top-0 left-2 right-2 h-[2px] rounded-full bg-[#22C55E]" />
                   )}
                   <div className="relative shrink-0">
                     <AssetFlagIcon
@@ -4840,11 +4684,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     />
                     {activeBadge.hasActiveTrades && (
                       <span
-                        className="absolute -top-0.5 -right-0.5 flex h-2 w-2 md:h-2.5 md:w-2.5"
+                        className="absolute -top-0.5 -right-0.5 flex h-2 w-2"
                         title={`${activeBadge.activeCount} Active Trade(s) on ${tabAsset.symbol}`}
                       >
-                        <span className="active-trade-dot-pulse absolute inline-flex h-full w-full rounded-full bg-[#00e676]" />
-                        <span className="relative inline-flex rounded-full h-2 w-2 md:h-2.5 md:w-2.5 bg-[#00e676] border border-[#0a0a0a]" />
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22C55E] border border-[#0B0D10]" />
                       </span>
                     )}
                   </div>
@@ -4855,33 +4698,32 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                         {tabAsset.symbol}
                       </span>
                     </div>
-                    <span className="text-[8.5px] md:text-[9.5px] text-slate-400 font-sans">
+                    <span className="text-[8.5px] md:text-[9.5px] text-[#9BA3AF] font-sans">
                       {isOtcAsset ? 'OTC Market' : tabAsset.category.toUpperCase()} •{' '}
-                      <span className="font-mono">{displayPrice.toFixed(tabAsset.pipDecimals)}</span>
+                      <span className="font-mono tabular-nums">{displayPrice.toFixed(tabAsset.pipDecimals)}</span>
                     </span>
                   </div>
 
                   {activeBadge.hasActiveTrades ? (
                     <div
                       data-testid={`asset-tab-active-trade-badge-${cleanTestKey}`}
-                      className={`active-trade-badge-pulse flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[9.5px] md:text-[10px] font-mono font-black shrink-0 ml-0.5 ${
+                      className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[9.5px] md:text-[10px] font-mono font-bold shrink-0 ml-0.5 tabular-nums ${
                         activeBadge.isWinning
-                          ? 'active-trade-badge-pulse-win bg-[#00e676]/15 border-[#00e676]/50 text-[#00e676]'
-                          : 'active-trade-badge-pulse-loss bg-[#ff334b]/15 border-[#ff334b]/50 text-[#ff334b]'
+                          ? 'bg-[#22C55E]/15 border-[#22C55E]/40 text-[#22C55E]'
+                          : 'bg-[#F43F5E]/15 border-[#F43F5E]/40 text-[#F43F5E]'
                       }`}
                       title={`${activeBadge.activeCount} running trade(s) • Live P/L: ${activeBadge.formattedPnL}`}
                     >
                       <span className="relative flex h-1.5 w-1.5 shrink-0">
-                        <span className="active-trade-dot-pulse absolute inline-flex h-full w-full rounded-full bg-[#00e676]" />
-                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#00e676]" />
+                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#22C55E]" />
                       </span>
-                      <span className="px-1 rounded bg-black/40 text-white text-[8.5px] md:text-[9px] font-black">
+                      <span className="px-1 rounded bg-black/40 text-white text-[8.5px] md:text-[9px] font-bold">
                         {activeBadge.activeCount}
                       </span>
                       <span>{activeBadge.formattedPnL}</span>
                     </div>
                   ) : (
-                    <span className="px-1.5 py-0.5 rounded bg-[#22C55E]/15 border border-[#22C55E]/35 text-[10px] md:text-[11px] font-bold text-[#22C55E] shrink-0 ml-0.5">
+                    <span className="px-1.5 py-0.5 rounded bg-[#22C55E]/15 border border-[#22C55E]/30 text-[10px] md:text-[11px] font-bold text-[#22C55E] shrink-0 ml-0.5 tabular-nums">
                       {livePayout}%
                     </span>
                   )}
@@ -4903,9 +4745,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
           {/* Active Price Alert Floating Toast Notification */}
           {activeAlertToast && (
-            <div className="absolute top-4 right-4 max-w-sm px-4 py-2.5 bg-[#11141A]/95 border border-sky-400/50 text-sky-300 font-bold text-xs font-mono rounded-xl shadow-2xl backdrop-blur-md flex items-center justify-between gap-3 z-40 animate-in slide-in-from-top-2">
+            <div className="absolute top-4 right-4 max-w-sm px-4 py-2.5 bg-[#11141A] border border-white/15 text-[#F5F7FA] font-bold text-xs font-mono rounded-xl shadow-lg flex items-center justify-between gap-3 z-40 animate-in slide-in-from-top-2">
               <div className="flex items-center gap-2">
-                <BellRing className="w-4 h-4 text-sky-300 shrink-0" />
+                <BellRing className="w-4 h-4 text-[#22C55E] shrink-0" />
                 <span>{activeAlertToast}</span>
               </div>
               <button
@@ -5449,7 +5291,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               title={`Chart Type: ${chartType}`}
             >
               {chartType === 'line' ? (
-                <LineChart className="w-3.5 h-3.5 text-sky-300" />
+                <LineChart className="w-3.5 h-3.5 text-[#F5F7FA]" />
               ) : (
                 <BarChart2 className="w-3.5 h-3.5 text-[#22C55E]" />
               )}
@@ -5534,7 +5376,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     <span data-testid="tv-chart-active-symbol">{selectedAsset.symbol}</span>
                     <span
                       data-testid="tv-chart-resolved-symbol"
-                      className="text-[8.5px] md:text-[9px] px-1 md:px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-300 border border-sky-400/25 font-bold"
+                      className="text-[8.5px] md:text-[9px] px-1 md:px-1.5 py-0.2 rounded bg-white/[0.06] text-[#F5F7FA] border border-white/[0.1] font-bold"
                     >
                       {tvResolved.tvSymbol}
                     </span>
@@ -5691,7 +5533,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             {tradeSuccess && (
               <div
                 data-testid="chart-trade-opened-toast"
-                className="absolute top-2.5 left-2.5 sm:top-3.5 sm:left-3.5 max-w-[calc(100%-70px)] sm:max-w-md z-30 flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg bg-[#00c26f] text-slate-950 font-sans text-[11px] sm:text-xs font-semibold shadow-xl border border-[#00e676]/40 backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-200"
+                className="absolute top-2.5 left-2.5 sm:top-3.5 sm:left-3.5 max-w-[calc(100%-70px)] sm:max-w-md z-30 flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg bg-[#22C55E] text-[#07080A] font-sans text-[11px] sm:text-xs font-semibold shadow-lg border border-white/20 animate-in fade-in slide-in-from-top-2 duration-200"
               >
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-slate-950" />
                 <span className="truncate">{tradeSuccess}</span>
@@ -5858,7 +5700,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                           setSelectedTradeMarker(partner);
                         }
                       }}
-                      className="px-2 py-0.5 rounded bg-[#171B23] hover:bg-white/10 text-[9px] font-bold text-sky-300 border border-sky-400/25 cursor-pointer"
+                      className="px-2 py-0.5 rounded bg-[#171B23] hover:bg-white/10 text-[9px] font-bold text-[#F5F7FA] border border-white/[0.12] cursor-pointer"
                     >
                       View {activeInspectedMarker.pointType === 'execution' ? 'Settlement' : 'Execution'} Dot
                     </button>
@@ -5866,7 +5708,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   <div
                     data-testid="tooltip-net-pnl"
                     className={`text-xs font-bold ${
-                      activeInspectedMarker.isWin ? 'text-[#00e676]' : 'text-[#ff334b]'
+                      activeInspectedMarker.isWin ? 'text-[#22C55E]' : 'text-[#F43F5E]'
                     }`}
                   >
                     {formatInlineTradeResultBadge(
@@ -5902,10 +5744,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             {isSoftBreached ? (
               <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/85 backdrop-blur-xl p-4 animate-in fade-in duration-200">
                 <div className="max-w-md w-full rounded-3xl bg-[#11141A] border border-white/15 p-8 text-center font-mono">
-                  <div className="w-16 h-16 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center mx-auto mb-4 text-sky-300">
+                  <div className="w-16 h-16 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center mx-auto mb-4 text-[#F5F7FA]">
                     <Clock className="w-8 h-8" />
                   </div>
-                  <span className="px-3 py-1 rounded bg-white/[0.06] text-sky-300 border border-white/10 text-[10px] font-bold uppercase tracking-wider">
+                  <span className="px-3 py-1 rounded bg-white/[0.06] text-[#F5F7FA] border border-white/10 text-[10px] font-bold uppercase tracking-wider">
                     Soft Breach: Daily Drawdown Paused
                   </span>
                   <h3 className="text-xl font-bold text-white font-display mt-3">
@@ -6024,9 +5866,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                               <button
                                 key={act.id}
                                 onClick={() => onSelectAccount?.(act.id)}
-                                className="px-3 py-1.5 rounded-xl bg-[#131722] hover:bg-[#252b3b] border border-[#00e676]/40 text-[#00e676] text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                                className="px-3 py-1.5 rounded-xl bg-[#0B0D10] hover:bg-[#171B23] border border-[#22C55E]/40 text-[#22C55E] text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
                               >
-                                <span className="w-2 h-2 rounded-full bg-[#00e676]" />
+                                <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
                                 <span>
                                   {isActChallenge
                                     ? 'Direct Live Funded'
@@ -6063,7 +5905,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   animate={{ y: 0 }}
                   exit={{ y: '100%' }}
                   transition={{ type: 'tween', duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-                  className="w-full max-h-[75vh] md:max-h-60 border-t border-white/15 bg-[#0e1016] rounded-t-2xl md:rounded-none shrink-0 overflow-hidden shadow-2xl will-change-transform"
+                  className="w-full max-h-[75vh] md:max-h-60 border-t border-white/[0.1] bg-[#0B0D10] rounded-t-2xl md:rounded-none shrink-0 overflow-hidden shadow-2xl will-change-transform"
                   onClick={(e) => e.stopPropagation()}
                 >
                   {/* Grab handle indicator for mobile sheet */}
@@ -6147,11 +5989,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         {/* 4. RIGHT-SIDE QUOTEX TRADE EXECUTION & ACTIVE POSITIONS / HISTORY PANEL */}
         <div
           data-testid="quotex-right-panel"
-          className="hidden md:flex w-72 sm:w-[276px] bg-[#0B0D10] border-l border-white/[0.08] flex-col justify-between p-2.5 shrink-0 z-10 overflow-y-auto"
+          className="hidden md:flex w-72 sm:w-[280px] bg-[#0B0D10] border-l border-white/[0.08] flex-col justify-between p-3 shrink-0 z-10 overflow-y-auto"
         >
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {/* Top Row: Selected Asset | Payout % + PENDING TRADE Toggle Switch */}
-            <div className="p-2 rounded-lg bg-[#11141A] border border-white/[0.08] space-y-1.5">
+            <div className="p-2.5 rounded-xl bg-[#11141A] border border-white/[0.08] space-y-1.5">
               <div className="flex items-center justify-between gap-1.5">
                 <button
                   type="button"
@@ -6166,7 +6008,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   <span className="font-bold text-white text-[11.5px] font-sans whitespace-nowrap">
                     {selectedAsset.symbol}
                   </span>
-                  <span className="text-[10.5px] font-mono font-bold text-[#22C55E] shrink-0">
+                  <span className="text-[10.5px] font-mono font-bold text-[#22C55E] shrink-0 tabular-nums">
                     {selectedAsset.payout}%
                   </span>
                   <ChevronDown className="w-3 h-3 text-[#9BA3AF] shrink-0" />
@@ -6186,12 +6028,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   className="flex items-center gap-1 shrink-0 cursor-pointer group"
                   title="Toggle Pending Trade Execution"
                 >
-                  <span className="text-[8.5px] font-bold uppercase tracking-wider text-sky-300 group-hover:text-sky-200 font-mono">
+                  <span className="text-[8.5px] font-bold uppercase tracking-wider text-[#9BA3AF] group-hover:text-white font-mono transition-colors">
                     PENDING TRADE
                   </span>
                   <div
                     className={`w-5.5 h-3 rounded-full p-0.5 transition-colors flex items-center ${
-                      pendingOrderEnabled ? 'bg-sky-500 justify-end' : 'bg-[#171B23] justify-start'
+                      pendingOrderEnabled ? 'bg-[#22C55E] justify-end' : 'bg-[#171B23] border border-white/[0.1] justify-start'
                     }`}
                   >
                     <div className="w-2 h-2 rounded-full bg-white" />
@@ -6206,15 +6048,15 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     type="text"
                     value={pendingTriggerPrice}
                     onChange={(e) => setPendingTriggerPrice(e.target.value)}
-                    className="w-24 px-1.5 py-0.5 rounded bg-[#0B0D10] border border-sky-400/40 text-white text-right font-bold text-[11px] focus:outline-none"
+                    className="w-24 px-1.5 py-0.5 rounded bg-[#0B0D10] border border-white/20 text-white text-right font-bold text-[11px] focus:outline-none focus:border-[#22C55E]"
                   />
                 </div>
               )}
             </div>
 
-            {/* TIME / EXPIRY CONTROL BOX (Quotex Style with Interactive Custom Time & Timer Popup) */}
-            <div className="relative p-2 rounded-lg bg-[#11141A] border border-white/[0.08] font-mono">
-              <div className="flex items-center justify-between mb-1 text-[10px]">
+            {/* TIME / EXPIRY CONTROL BOX (Clean Matte Surface with Interactive Custom Time & Timer Popup) */}
+            <div className="relative p-2.5 rounded-xl bg-[#11141A] border border-white/[0.08] font-mono">
+              <div className="flex items-center justify-between mb-1.5 text-[10px]">
                 <span className="text-[#9BA3AF] font-sans font-semibold">
                   {expiryMode === 'timer' ? 'Timer' : 'Time'}
                 </span>
@@ -6225,7 +6067,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     soundEngine.playUiClick();
                     setExpiryMode((prev) => (prev === 'timer' ? 'time' : 'timer'));
                   }}
-                  className="text-[8.5px] font-bold uppercase tracking-wider text-sky-300 hover:text-sky-200 cursor-pointer transition-colors"
+                  className="text-[8.5px] font-bold uppercase tracking-wider text-[#9BA3AF] hover:text-white cursor-pointer transition-colors"
                 >
                   SWITCH TIME
                 </button>
@@ -6321,9 +6163,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               )}
             </div>
 
-            {/* INVESTMENT CONTROL BOX (Quotex Style with Strict $5,000 Per-Trade Limit) */}
-            <div className="p-2 rounded-lg bg-[#11141A] border border-white/[0.08] font-mono">
-              <div className="flex items-center justify-between text-[10px] mb-1">
+            {/* INVESTMENT CONTROL BOX (Clean Matte Surface with Strict $5,000 Per-Trade Limit) */}
+            <div className="p-2.5 rounded-xl bg-[#11141A] border border-white/[0.08] font-mono">
+              <div className="flex items-center justify-between text-[10px] mb-1.5">
                 <span className="text-[#9BA3AF] font-sans font-semibold">Investment</span>
                 <div className="flex items-center gap-2">
                   <span className="text-[8.5px] text-[#9BA3AF] hidden xl:inline" data-testid="terminal-max-risk-label">
@@ -6349,7 +6191,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                         setInvestment(50);
                       }
                     }}
-                    className="text-[8.5px] font-bold uppercase tracking-wider text-sky-300 hover:text-sky-200 cursor-pointer transition-colors"
+                    className="text-[8.5px] font-bold uppercase tracking-wider text-[#9BA3AF] hover:text-white cursor-pointer transition-colors"
                   >
                     SWITCH ({investmentMode === 'usd' ? '$ → %' : '% → $'})
                   </button>
@@ -6468,26 +6310,26 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 </button>
               </div>
             ) : isSoftBreached ? (
-              <div className="p-2.5 rounded-lg bg-[#11141A] border border-white/[0.12] text-center space-y-1.5 font-mono">
-                <Clock className="w-4 h-4 text-sky-300 mx-auto" />
+              <div className="p-2.5 rounded-xl bg-[#11141A] border border-white/[0.12] text-center space-y-1.5 font-mono">
+                <Clock className="w-4 h-4 text-[#F5F7FA] mx-auto" />
                 <div className="font-bold text-white text-[10.5px] uppercase">Daily Pause</div>
                 <p className="text-[8.5px] text-[#9BA3AF]">
                   Daily loss limit reached. Paused until next reset.
                 </p>
               </div>
             ) : isHardBreached ? (
-              <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-500/45 text-center space-y-1.5 font-mono">
+              <div className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/45 text-center space-y-1.5 font-mono">
                 <AlertOctagon className="w-4 h-4 text-rose-400 mx-auto" />
                 <div className="font-bold text-white text-[10.5px] uppercase">Hard Breach</div>
                 <button
                   onClick={() => setIsBreachModalOpen(true)}
-                  className="w-full py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-bold text-[10.5px] cursor-pointer uppercase"
+                  className="w-full py-1.5 rounded-lg bg-[#F43F5E] hover:bg-[#E11D48] text-white font-bold text-[10.5px] cursor-pointer uppercase"
                 >
                   Review Audit Log
                 </button>
                 <button
                   onClick={() => onOpenChallengeModal?.()}
-                  className="w-full py-2 rounded-md bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-[10.5px] cursor-pointer uppercase"
+                  className="w-full py-2 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-[10.5px] cursor-pointer uppercase"
                 >
                   Buy New Account (10% Off)
                 </button>
@@ -6499,68 +6341,68 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 </div>
                 <button
                   disabled
-                  className="w-full py-2 rounded-md bg-[#0B0D10] text-slate-500 font-bold text-xs cursor-not-allowed border border-white/[0.08]"
+                  className="w-full py-2 rounded-lg bg-[#0B0D10] text-slate-500 font-bold text-xs cursor-not-allowed border border-white/[0.08]"
                 >
                   TRADING LOCKED
                 </button>
               </div>
             ) : (
               <div className="space-y-2 font-sans pt-0.5">
-                {/* Prominent Green "Buy" Button (Quotex Style) */}
+                {/* Clean Matte Green "Buy" Button */}
                 <button
                   type="button"
                   data-testid="quotex-buy-btn"
                   onClick={() => handleTriggerTrade('CALL')}
-                  className="w-full py-2.5 px-3.5 rounded-lg bg-[#00c853] hover:bg-[#00e676] active:scale-[0.99] text-white font-black text-sm flex items-center justify-between transition-all cursor-pointer shadow-md shadow-emerald-500/15"
+                  className="w-full py-2.5 px-3.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-sm flex items-center justify-between transition-colors cursor-pointer"
                   title="Execute Buy / Higher Order (Shortcut: [B])"
                 >
                   <span className="tracking-wide">Buy</span>
-                  <span className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center">
-                    <TrendingUp className="w-3.5 h-3.5 text-white stroke-[3]" />
+                  <span className="w-5 h-5 rounded-full bg-black/15 flex items-center justify-center">
+                    <TrendingUp className="w-3.5 h-3.5 text-white stroke-[2.5]" />
                   </span>
                 </button>
 
                 {/* Live Payout Indicator Display */}
                 <div
                   data-testid="quotex-payout-display"
-                  className="py-1.5 px-2.5 rounded-lg bg-[#11141A] border border-white/[0.08] flex items-center justify-between text-[11px] font-mono"
+                  className="py-1.5 px-3 rounded-xl bg-[#11141A] border border-white/[0.08] flex items-center justify-between text-[11px] font-mono tabular-nums"
                 >
                   <span className="text-[#9BA3AF] font-sans text-[11px]">
                     Your payout:
                   </span>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-white font-black text-xs">
+                    <span className="text-white font-bold text-xs">
                       {(
                         effectiveInvestment +
                         (effectiveInvestment * selectedAsset.payout) / 100
                       ).toFixed(2)}{' '}
                       $
                     </span>
-                    <span className="text-[10px] font-black text-[#00e676]">
+                    <span className="text-[10px] font-bold text-[#22C55E]">
                       (+{selectedAsset.payout}%)
                     </span>
                   </div>
                 </div>
 
-                {/* Prominent Red "Sell" Button (Quotex Style) */}
+                {/* Clean Matte Coral-Red "Sell" Button */}
                 <button
                   type="button"
                   data-testid="quotex-sell-btn"
                   onClick={() => handleTriggerTrade('PUT')}
-                  className="w-full py-2.5 px-3.5 rounded-lg bg-[#ff334b] hover:bg-[#ff4d63] active:scale-[0.99] text-white font-black text-sm flex items-center justify-between transition-all cursor-pointer shadow-md shadow-rose-500/15"
+                  className="w-full py-2.5 px-3.5 rounded-xl bg-[#F43F5E] hover:bg-[#E11D48] text-white font-bold text-sm flex items-center justify-between transition-colors cursor-pointer"
                   title="Execute Sell / Lower Order (Shortcut: [S])"
                 >
                   <span className="tracking-wide">Sell</span>
-                  <span className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center">
-                    <TrendingDown className="w-3.5 h-3.5 text-white stroke-[3]" />
+                  <span className="w-5 h-5 rounded-full bg-black/15 flex items-center justify-center">
+                    <TrendingDown className="w-3.5 h-3.5 text-white stroke-[2.5]" />
                   </span>
                 </button>
               </div>
             )}
           </div>
 
-          {/* BOTTOM SECTION OF RIGHT PANEL: ACTIVE TRADES & HISTORY TAB (Quotex Compact Layout) */}
-          <div className="mt-1.5 pt-1.5 border-t border-[#242b3b] flex-1 flex flex-col min-h-[140px] font-mono overflow-hidden">
+          {/* BOTTOM SECTION OF RIGHT PANEL: ACTIVE TRADES & HISTORY TAB */}
+          <div className="mt-2 pt-2 border-t border-white/[0.08] flex-1 flex flex-col min-h-[140px] font-mono overflow-hidden">
             <QuotexCompactTradeHistory
               trades={trades}
               currentPrice={currentPrice}
@@ -6672,7 +6514,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     metrics.dailyDrawdownPercent >= effectiveAccount.dailyLossLimitPercent
                       ? 'text-rose-400'
                       : metrics.dailyDrawdownPercent >= effectiveAccount.dailyLossLimitPercent * 0.8
-                      ? 'text-sky-300'
+                      ? 'text-[#F5F7FA]'
                       : 'text-[#22C55E]'
                   }`}
                 >
@@ -6703,7 +6545,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     metrics.overallLossPercent >= effectiveAccount.maxOverallLossPercent
                       ? 'text-rose-400'
                       : metrics.overallLossPercent >= effectiveAccount.maxOverallLossPercent * 0.8
-                      ? 'text-sky-300'
+                      ? 'text-[#F5F7FA]'
                       : 'text-[#F5F7FA]'
                   }`}
                 >
@@ -6725,7 +6567,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         <div className="flex items-center gap-3 shrink-0">
           {/* Global Shortcuts Pill */}
           <div className="hidden lg:flex items-center gap-1.5 text-[10px] text-[#9BA3AF] bg-[#11141A] px-2.5 py-0.5 rounded-lg border border-white/[0.08]">
-            <Keyboard className="w-3.5 h-3.5 text-sky-300" />
+            <Keyboard className="w-3.5 h-3.5 text-[#9BA3AF]" />
             <span>[B] Up • [S] Down • [1-5] Timeframe</span>
           </div>
 
@@ -6736,7 +6578,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 effectiveAccount?.status === 'active'
                   ? 'bg-[#22C55E]/10 text-[#22C55E] border border-[#22C55E]/30'
                   : isSoftBreached
-                  ? 'bg-sky-500/10 text-sky-300 border border-sky-400/30'
+                  ? 'bg-white/[0.08] text-[#F5F7FA] border border-white/15'
                   : 'bg-rose-950 text-rose-400 border border-rose-500/40'
               }`}
             >
@@ -6790,7 +6632,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             <h4 className="text-base font-bold text-white mb-2 font-display">Confirm Binary Option Order</h4>
             <p className="text-xs text-[#9BA3AF] mb-4">
               Place <strong className="text-white">{pendingTradeDirection}</strong> on <strong className="text-white">{selectedAsset.symbol}</strong> for{' '}
-              <strong className="text-sky-300">${investment}</strong> with {duration}s expiry?
+              <strong className="text-[#22C55E]">${investment}</strong> with {duration}s expiry?
             </p>
             <div className="flex gap-2">
               <button
