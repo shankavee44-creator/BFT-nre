@@ -156,11 +156,11 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-xl bg-[#0f0f13] border border-white/15 rounded-2xl shadow-2xl overflow-hidden font-sans text-white">
+      <div className="relative w-full max-w-xl max-h-[92dvh] overflow-y-auto bg-[#11141A] border border-white/[0.1] rounded-2xl shadow-2xl font-sans text-white">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-[#14141a]">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08] bg-[#171B23]">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-[#ff8800]/15 border border-[#ff8800]/30 text-[#ff8800]">
+            <div className="p-2 rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-300">
               <GitBranch className="w-5 h-5" />
             </div>
             <div>
@@ -190,14 +190,14 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
         {/* Modal Body */}
         <div className="p-6 space-y-5">
           {/* Repository Status Banner */}
-          <div className="p-4 rounded-xl bg-[#16161e] border border-white/10 space-y-3">
+          <div className="p-4 rounded-xl bg-[#171B23] border border-white/[0.08] space-y-3">
             <div className="flex items-center justify-between text-xs">
               <span className="text-slate-400 font-medium">Target Repository:</span>
               <a
                 href={repoUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="text-[#ff8800] hover:text-[#ffaa00] font-mono flex items-center gap-1 font-bold underline decoration-[#ff8800]/40"
+                className="text-sky-300 hover:text-sky-200 font-mono flex items-center gap-1 font-bold underline decoration-sky-400/40"
               >
                 {repoUrl.replace('https://github.com/', '')}
                 <ExternalLink className="w-3 h-3" />
@@ -207,7 +207,7 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
             <div className="flex items-center justify-between text-xs">
               <span className="text-slate-400 font-medium">Target Branch:</span>
               <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-slate-200 font-mono font-bold flex items-center gap-1.5">
-                <GitCommit className="w-3 h-3 text-[#ff8800]" />
+                <GitCommit className="w-3 h-3 text-sky-300" />
                 {branch}
               </span>
             </div>
@@ -224,7 +224,7 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-slate-300 uppercase tracking-wider font-mono flex items-center gap-1.5">
-                <FileCode2 className="w-4 h-4 text-[#ff8800]" />
+                <FileCode2 className="w-4 h-4 text-sky-300" />
                 Modified Files ({modifiedFiles.length})
               </label>
               <button
@@ -239,21 +239,21 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
             </div>
 
             {hasPendingChanges ? (
-              <div className="max-h-36 overflow-y-auto rounded-xl bg-[#0a0a0d] border border-white/10 p-2 space-y-1">
+              <div className="max-h-36 overflow-y-auto rounded-xl bg-[#0B0D10] border border-white/[0.08] p-2 space-y-1">
                 {modifiedFiles.map((file, idx) => (
                   <div
                     key={idx}
                     className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white/[0.03] text-xs font-mono"
                   >
                     <span className="text-slate-300 truncate max-w-[80%]">{file}</span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/30">
                       MODIFIED
                     </span>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="p-4 rounded-xl bg-[#0a0a0d] border border-emerald-500/30 text-center space-y-1">
+              <div className="p-4 rounded-xl bg-[#0B0D10] border border-emerald-500/30 text-center space-y-1">
                 <CheckCircle2 className="w-6 h-6 text-emerald-400 mx-auto" />
                 <p className="text-xs font-bold text-emerald-300 font-mono">
                   All local modifications are synchronized with remote repository.
@@ -276,19 +276,19 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
               onChange={(e) => setCommitMessage(e.target.value)}
               placeholder="Enter commit message..."
               disabled={isPushing}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#14141b] border border-white/15 text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-[#ff8800] transition-colors"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0D10] border border-white/[0.1] text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-sky-400 transition-colors"
             />
           </div>
 
           {/* Push Progress Step Indicator */}
           {isPushing && (
-            <div className="p-3.5 rounded-xl bg-[#1a150c] border border-[#ff8800]/40 space-y-2 animate-pulse">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#ffaa00] font-mono">
-                <Loader2 className="w-4 h-4 animate-spin text-[#ff8800]" />
+            <div className="p-3.5 rounded-xl bg-[#171B23] border border-sky-400/30 space-y-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-sky-300 font-mono">
+                <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
                 <span>{pushProgressStep || 'Synchronizing with GitHub repository...'}</span>
               </div>
               <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-                <div className="h-full bg-gradient-to-r from-[#ff8800] to-emerald-400 w-3/4 animate-pulse rounded-full" />
+                <div className="h-full bg-[#22C55E] w-3/4 rounded-full transition-all duration-300" />
               </div>
             </div>
           )}
@@ -322,7 +322,7 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-between px-6 py-4 border-t border-white/10 bg-[#14141a]">
+        <div className="flex items-center justify-between px-6 py-4 border-t border-white/[0.08] bg-[#171B23]">
           <button
             type="button"
             onClick={onClose}
@@ -342,12 +342,10 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
             data-testid="github-push-sync-btn"
             onClick={handlePush}
             disabled={isPushing}
-            className={`px-5 py-2.5 rounded-xl text-xs font-black font-mono transition-all duration-200 flex items-center gap-2 cursor-pointer shadow-lg ${
+            className={`px-5 py-2.5 rounded-xl text-xs font-black font-mono transition-colors duration-150 flex items-center gap-2 cursor-pointer ${
               isPushing
-                ? 'bg-[#ff8800]/50 text-slate-900 cursor-wait'
-                : hasPendingChanges
-                ? 'bg-gradient-to-r from-[#ff8800] via-[#ff9900] to-emerald-400 hover:from-[#ff9900] hover:to-emerald-300 text-slate-950 shadow-[#ff8800]/25 hover:scale-[1.02]'
-                : 'bg-[#ff8800] hover:bg-[#ffaa00] text-slate-950'
+                ? 'bg-[#22C55E]/50 text-slate-950 cursor-wait'
+                : 'bg-[#22C55E] hover:bg-[#16A34A] text-slate-950'
             }`}
           >
             {isPushing ? (

@@ -44,11 +44,11 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-150 font-sans">
-      <div className="w-full max-w-lg rounded-2xl bg-[#1e222d] border border-[#2a2e39] p-6 shadow-2xl text-xs font-mono">
+      <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-2xl bg-[#11141A] border border-white/[0.1] p-6 shadow-2xl text-xs font-mono">
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-[#2a2e39] mb-4">
+        <div className="flex items-center justify-between pb-3 border-b border-white/[0.08] mb-4">
           <div className="flex items-center gap-2">
-            <Sliders className="w-4 h-4 text-cyan-400" />
+            <Sliders className="w-4 h-4 text-sky-300" />
             <h4 className="text-sm font-black text-white">Technical Indicator Parameters</h4>
           </div>
           <button
@@ -56,14 +56,14 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
               soundEngine.playUiClick();
               onClose();
             }}
-            className="p-1.5 rounded-lg hover:bg-[#252b3b] text-slate-400 hover:text-white cursor-pointer"
+            className="p-1.5 rounded-lg hover:bg-[#171B23] text-slate-400 hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Indicator Category Tabs */}
-        <div className="flex gap-1.5 mb-4 bg-[#131722] p-1 rounded-xl border border-[#2a2e39]">
+        <div className="flex gap-1.5 mb-4 bg-[#171B23] p-1 rounded-xl border border-white/[0.08]">
           {[
             { id: 'ma', label: 'Moving Averages' },
             { id: 'bb', label: 'Bollinger Bands' },
@@ -79,7 +79,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
               }}
               className={`flex-1 py-1.5 rounded-lg font-bold text-[11px] transition-all cursor-pointer ${
                 activeTab === t.id
-                  ? 'bg-cyan-500 text-slate-950 font-black shadow-md'
+                  ? 'bg-[#22C55E] text-slate-950 font-black'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -93,7 +93,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
           {activeTab === 'ma' && (
             <div className="space-y-3.5">
               {/* SMA Section */}
-              <div className="p-3.5 rounded-xl bg-[#131722] border border-[#2a2e39] space-y-2.5">
+              <div className="p-3.5 rounded-xl bg-[#171B23] border border-white/[0.08] space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-white text-xs">Simple Moving Average (SMA)</span>
                   <label className="flex items-center gap-1.5 cursor-pointer">
@@ -115,7 +115,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                       max="200"
                       value={current.smaPeriod}
                       onChange={(e) => setCurrent({ ...current, smaPeriod: Number(e.target.value) })}
-                      className="w-full px-2.5 py-1.5 bg-[#1e222d] border border-[#2a2e39] rounded-lg text-white focus:border-cyan-400"
+                      className="w-full px-2.5 py-1.5 bg-[#0B0D10] border border-white/[0.08] rounded-lg text-white focus:border-sky-400"
                     />
                   </div>
                   <div>
@@ -123,7 +123,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                     <select
                       value={current.smaWidth}
                       onChange={(e) => setCurrent({ ...current, smaWidth: Number(e.target.value) })}
-                      className="w-full px-2.5 py-1.5 bg-[#1e222d] border border-[#2a2e39] rounded-lg text-white focus:border-cyan-400"
+                      className="w-full px-2.5 py-1.5 bg-[#0B0D10] border border-white/[0.08] rounded-lg text-white focus:border-sky-400"
                     >
                       <option value="1">1px (Thin)</option>
                       <option value="2">2px (Medium)</option>
@@ -150,7 +150,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
               </div>
 
               {/* EMA Section */}
-              <div className="p-3.5 rounded-xl bg-[#131722] border border-[#2a2e39] space-y-2.5">
+              <div className="p-3.5 rounded-xl bg-[#171B23] border border-white/[0.08] space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-white text-xs">Exponential Moving Average (EMA)</span>
                   <label className="flex items-center gap-1.5 cursor-pointer">
@@ -172,7 +172,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                       max="200"
                       value={current.emaPeriod}
                       onChange={(e) => setCurrent({ ...current, emaPeriod: Number(e.target.value) })}
-                      className="w-full px-2.5 py-1.5 bg-[#1e222d] border border-[#2a2e39] rounded-lg text-white focus:border-cyan-400"
+                      className="w-full px-2.5 py-1.5 bg-[#0B0D10] border border-white/[0.08] rounded-lg text-white focus:border-sky-400"
                     />
                   </div>
                   <div>
@@ -180,7 +180,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                     <select
                       value={current.emaWidth}
                       onChange={(e) => setCurrent({ ...current, emaWidth: Number(e.target.value) })}
-                      className="w-full px-2.5 py-1.5 bg-[#1e222d] border border-[#2a2e39] rounded-lg text-white focus:border-cyan-400"
+                      className="w-full px-2.5 py-1.5 bg-[#0B0D10] border border-white/[0.08] rounded-lg text-white focus:border-sky-400"
                     >
                       <option value="1">1px (Thin)</option>
                       <option value="2">2px (Medium)</option>
@@ -210,7 +210,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
 
           {/* TAB 2: BOLLINGER BANDS */}
           {activeTab === 'bb' && (
-            <div className="p-3.5 rounded-xl bg-[#131722] border border-[#2a2e39] space-y-3">
+            <div className="p-3.5 rounded-xl bg-[#171B23] border border-white/[0.08] space-y-3">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-white text-xs">Bollinger Bands</span>
                 <label className="flex items-center gap-1.5 cursor-pointer">
@@ -232,7 +232,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                     max="50"
                     value={current.bollingerPeriod}
                     onChange={(e) => setCurrent({ ...current, bollingerPeriod: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 bg-[#1e222d] border border-[#2a2e39] rounded-lg text-white focus:border-cyan-400"
+                    className="w-full px-2.5 py-1.5 bg-[#0B0D10] border border-white/[0.08] rounded-lg text-white focus:border-sky-400"
                   />
                 </div>
                 <div>
@@ -244,7 +244,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                     step="0.5"
                     value={current.bollingerStd}
                     onChange={(e) => setCurrent({ ...current, bollingerStd: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 bg-[#1e222d] border border-[#2a2e39] rounded-lg text-white focus:border-cyan-400"
+                    className="w-full px-2.5 py-1.5 bg-[#0B0D10] border border-white/[0.08] rounded-lg text-white focus:border-sky-400"
                   />
                 </div>
               </div>
@@ -269,7 +269,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
 
           {/* TAB 3: RSI */}
           {activeTab === 'rsi' && (
-            <div className="p-3.5 rounded-xl bg-[#131722] border border-[#2a2e39] space-y-3">
+            <div className="p-3.5 rounded-xl bg-[#171B23] border border-white/[0.08] space-y-3">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-white text-xs">Relative Strength Index (RSI)</span>
                 <label className="flex items-center gap-1.5 cursor-pointer">
@@ -290,7 +290,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                   max="50"
                   value={current.rsiPeriod}
                   onChange={(e) => setCurrent({ ...current, rsiPeriod: Number(e.target.value) })}
-                  className="w-full px-2.5 py-1.5 bg-[#1e222d] border border-[#2a2e39] rounded-lg text-white focus:border-cyan-400"
+                  className="w-full px-2.5 py-1.5 bg-[#0B0D10] border border-white/[0.08] rounded-lg text-white focus:border-sky-400"
                 />
               </div>
               <div>
@@ -314,7 +314,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
 
           {/* TAB 4: MACD */}
           {activeTab === 'macd' && (
-            <div className="p-3.5 rounded-xl bg-[#131722] border border-[#2a2e39] space-y-3">
+            <div className="p-3.5 rounded-xl bg-[#171B23] border border-white/[0.08] space-y-3">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-white text-xs">MACD (Moving Average Convergence Divergence)</span>
                 <label className="flex items-center gap-1.5 cursor-pointer">
@@ -336,7 +336,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                     max="50"
                     value={current.macdFast}
                     onChange={(e) => setCurrent({ ...current, macdFast: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 bg-[#1e222d] border border-[#2a2e39] rounded-lg text-white focus:border-cyan-400"
+                    className="w-full px-2.5 py-1.5 bg-[#0B0D10] border border-white/[0.08] rounded-lg text-white focus:border-sky-400"
                   />
                 </div>
                 <div>
@@ -347,7 +347,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                     max="100"
                     value={current.macdSlow}
                     onChange={(e) => setCurrent({ ...current, macdSlow: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 bg-[#1e222d] border border-[#2a2e39] rounded-lg text-white focus:border-cyan-400"
+                    className="w-full px-2.5 py-1.5 bg-[#0B0D10] border border-white/[0.08] rounded-lg text-white focus:border-sky-400"
                   />
                 </div>
                 <div>
@@ -358,7 +358,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                     max="30"
                     value={current.macdSignal}
                     onChange={(e) => setCurrent({ ...current, macdSignal: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 bg-[#1e222d] border border-[#2a2e39] rounded-lg text-white focus:border-cyan-400"
+                    className="w-full px-2.5 py-1.5 bg-[#0B0D10] border border-white/[0.08] rounded-lg text-white focus:border-sky-400"
                   />
                 </div>
               </div>
@@ -404,13 +404,13 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-2.5 rounded-xl bg-[#131722] hover:bg-[#252b3b] border border-[#2a2e39] text-slate-300 font-bold transition-all cursor-pointer"
+              className="flex-1 py-2.5 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-slate-300 font-bold transition-all cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 text-slate-950 font-black shadow-lg shadow-cyan-500/20 transition-all cursor-pointer"
+              className="flex-1 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-slate-950 font-black transition-all cursor-pointer"
             >
               Apply Indicators
             </button>

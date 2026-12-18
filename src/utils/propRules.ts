@@ -62,159 +62,151 @@ export function validatePromoCode(input?: string | null): PromoCodeValidationRes
 }
 
 export const WITHDRAWAL_FEE_PERCENT = 10; // 10% Withdrawal Fee deducted from requested payout
-export const DAILY_WITHDRAWAL_ADDON_PERCENT = 15; // +15% fee to unlock Daily Withdrawals
+export const DAILY_WITHDRAWAL_ADDON_PERCENT = 30; // +30% fee to unlock Daily Withdrawals
 export const STANDARD_WITHDRAWAL_FREQUENCY = 'WEEKLY' as const;
-export const WITHDRAWAL_CYCLE_DAYS = 7; // Weekly standard withdrawals
-export const MAX_RISK_PER_TRADE_PERCENT = 5; // 5% of current wallet balance max single trade size
-export const MAX_COMBINED_OPEN_RISK_PERCENT = 5; // 5% of current wallet balance max combined open trades risk
-export const MAX_OPEN_TRADES_PER_PAIR = 1; // Only one open trade allowed per currency pair at a time
-export const CHALLENGE_PROFIT_TARGET_PERCENT = 30; // 30% Challenge Profit Target
-export const CHALLENGE_MAX_OVERALL_LOSS_PERCENT = 10; // 10% Max Overall Account Loss -> Immediate HARD_BREACH
-export const MIN_PROFITABLE_DAYS = 5; // 5 profitable trading days (>= 1% profit/day)
-export const MIN_PROFITABLE_DAY_PERCENT = 1;
-export const REAL_FUNDED_PROFIT_SPLIT_PERCENT = 90; // 90% of earned net profits withdrawable on Real Funded accounts (Principal Locked)
+export const WITHDRAWAL_CYCLE_DAYS = 7; // Weekly standard withdrawals (every 7 days from activation)
+export const MAX_RISK_PER_TRADE_PERCENT = 2; // 2% of capital max single trade risk
+export const MAX_COMBINED_OPEN_RISK_PERCENT = 2; // 2% of capital max open position exposure
+export const MAX_OPEN_TRADES_PER_PAIR = 1; // Max 1 open trade per asset at a time (2nd concurrent breaches)
+export const CHALLENGE_PROFIT_TARGET_PERCENT = 0; // No profit target (Direct Live Funded)
+export const CHALLENGE_MAX_OVERALL_LOSS_PERCENT = 12; // 12% Max Loss Limit -> Immediate HARD_BREACH
+export const MIN_PROFITABLE_DAYS = 0; // No minimum trading days
+export const MIN_PROFITABLE_DAY_PERCENT = 0;
+export const REAL_FUNDED_PROFIT_SPLIT_PERCENT = 90; // 90% Reward Split on Direct Live Funded accounts (Principal Locked)
 
 export const PACKAGES: EvaluationPackage[] = [
   {
     id: 'funded-challenge-5000',
     tier: 'funded-challenge',
-    tierName: 'Funded Challenge',
+    tierName: 'Direct Live Funded',
     size: 5000,
-    price: 49,
-    profitTarget: 30,
-    profitDaysRequirement: 5,
-    minProfitableDayPercent: 1,
-    minTradingDaysText: '5 days (≥ 1% profit/day)',
+    price: 139,
+    profitTarget: 0,
+    profitDaysRequirement: 0,
+    minProfitableDayPercent: 0,
+    minTradingDaysText: 'None',
     maxDailyDrawdown: 0,
-    maxOverallLoss: 10,
-    maxRiskPerTradePercent: 5,
-    payoutSplit: 80,
+    maxOverallLoss: 12,
+    maxRiskPerTradePercent: 2,
+    payoutSplit: 90,
     upgradedPayoutSplit: 90,
     withdrawalFrequency: 'WEEKLY',
     leverage: '1:100',
     unlimitedTime: true,
-    refundOnFirstPayout: true,
+    refundOnFirstPayout: false,
     resetCourtesyDiscount: 10,
   },
   {
     id: 'funded-challenge-10000',
     tier: 'funded-challenge',
-    tierName: 'Funded Challenge',
+    tierName: 'Direct Live Funded',
     size: 10000,
-    price: 89,
-    profitTarget: 30,
-    profitDaysRequirement: 5,
-    minProfitableDayPercent: 1,
-    minTradingDaysText: '5 days (≥ 1% profit/day)',
+    price: 179,
+    profitTarget: 0,
+    profitDaysRequirement: 0,
+    minProfitableDayPercent: 0,
+    minTradingDaysText: 'None',
     maxDailyDrawdown: 0,
-    maxOverallLoss: 10,
-    maxRiskPerTradePercent: 5,
-    payoutSplit: 80,
+    maxOverallLoss: 12,
+    maxRiskPerTradePercent: 2,
+    payoutSplit: 90,
     upgradedPayoutSplit: 90,
     withdrawalFrequency: 'WEEKLY',
     leverage: '1:100',
     popular: true,
     unlimitedTime: true,
-    refundOnFirstPayout: true,
+    refundOnFirstPayout: false,
     resetCourtesyDiscount: 10,
   },
   {
     id: 'funded-challenge-25000',
     tier: 'funded-challenge',
-    tierName: 'Funded Challenge',
+    tierName: 'Direct Live Funded',
     size: 25000,
-    price: 199,
-    profitTarget: 30,
-    profitDaysRequirement: 5,
-    minProfitableDayPercent: 1,
-    minTradingDaysText: '5 days (≥ 1% profit/day)',
+    price: 399,
+    profitTarget: 0,
+    profitDaysRequirement: 0,
+    minProfitableDayPercent: 0,
+    minTradingDaysText: 'None',
     maxDailyDrawdown: 0,
-    maxOverallLoss: 10,
-    maxRiskPerTradePercent: 5,
-    payoutSplit: 80,
+    maxOverallLoss: 12,
+    maxRiskPerTradePercent: 2,
+    payoutSplit: 90,
     upgradedPayoutSplit: 90,
     withdrawalFrequency: 'WEEKLY',
     leverage: '1:100',
     unlimitedTime: true,
-    refundOnFirstPayout: true,
+    refundOnFirstPayout: false,
     resetCourtesyDiscount: 10,
   },
   {
     id: 'funded-challenge-50000',
     tier: 'funded-challenge',
-    tierName: 'Funded Challenge',
+    tierName: 'Direct Live Funded',
     size: 50000,
-    price: 329,
-    profitTarget: 30,
-    profitDaysRequirement: 5,
-    minProfitableDayPercent: 1,
-    minTradingDaysText: '5 days (≥ 1% profit/day)',
+    price: 1199,
+    profitTarget: 0,
+    profitDaysRequirement: 0,
+    minProfitableDayPercent: 0,
+    minTradingDaysText: 'None',
     maxDailyDrawdown: 0,
-    maxOverallLoss: 10,
-    maxRiskPerTradePercent: 5,
-    payoutSplit: 80,
+    maxOverallLoss: 12,
+    maxRiskPerTradePercent: 2,
+    payoutSplit: 90,
     upgradedPayoutSplit: 90,
     withdrawalFrequency: 'WEEKLY',
     leverage: '1:100',
     unlimitedTime: true,
-    refundOnFirstPayout: true,
+    refundOnFirstPayout: false,
     resetCourtesyDiscount: 10,
   },
   {
     id: 'funded-challenge-100000',
     tier: 'funded-challenge',
-    tierName: 'Funded Challenge',
+    tierName: 'Direct Live Funded',
     size: 100000,
-    price: 549,
-    profitTarget: 30,
-    profitDaysRequirement: 5,
-    minProfitableDayPercent: 1,
-    minTradingDaysText: '5 days (≥ 1% profit/day)',
+    price: 2599,
+    profitTarget: 0,
+    profitDaysRequirement: 0,
+    minProfitableDayPercent: 0,
+    minTradingDaysText: 'None',
     maxDailyDrawdown: 0,
-    maxOverallLoss: 10,
-    maxRiskPerTradePercent: 5,
-    payoutSplit: 80,
+    maxOverallLoss: 12,
+    maxRiskPerTradePercent: 2,
+    payoutSplit: 90,
     upgradedPayoutSplit: 90,
     withdrawalFrequency: 'WEEKLY',
     leverage: '1:100',
     unlimitedTime: true,
-    refundOnFirstPayout: true,
+    refundOnFirstPayout: false,
     resetCourtesyDiscount: 10,
   },
   {
     id: 'funded-challenge-200000',
     tier: 'funded-challenge',
-    tierName: 'Funded Challenge',
+    tierName: 'Direct Live Funded',
     size: 200000,
-    price: 1199,
-    profitTarget: 30,
-    profitDaysRequirement: 5,
-    minProfitableDayPercent: 1,
-    minTradingDaysText: '5 days (≥ 1% profit/day)',
+    price: 4499,
+    profitTarget: 0,
+    profitDaysRequirement: 0,
+    minProfitableDayPercent: 0,
+    minTradingDaysText: 'None',
     maxDailyDrawdown: 0,
-    maxOverallLoss: 10,
-    maxRiskPerTradePercent: 5,
-    payoutSplit: 80,
+    maxOverallLoss: 12,
+    maxRiskPerTradePercent: 2,
+    payoutSplit: 90,
     upgradedPayoutSplit: 90,
     withdrawalFrequency: 'WEEKLY',
     leverage: '1:100',
     unlimitedTime: true,
-    refundOnFirstPayout: true,
+    refundOnFirstPayout: false,
     resetCourtesyDiscount: 10,
   },
 ];
 
 export function getPackageSku(pkg: { tier: string; size: number }): string {
   const sizeK = pkg.size >= 1000 ? `${pkg.size / 1000}K` : `${pkg.size}`;
-  const prefix =
-    pkg.tier === 'funded-challenge'
-      ? 'FC'
-      : pkg.tier === 'one-step'
-      ? '1S'
-      : pkg.tier === 'two-step'
-      ? '2S'
-      : 'FC';
-  return `${prefix}-${sizeK}`;
+  return `FC-${sizeK}`;
 }
 
 export const MIN_WITHDRAWAL_PROFIT = 250; // Strict $250 Minimum Withdrawal Limit
@@ -231,13 +223,14 @@ export const POSITION_SPIKE_FACTOR = 5;
 export const GUARANTEED_WITHDRAWAL_SECONDS = 180; // 3 minutes
 
 /**
- * Evaluates the mandatory 7-day waiting period for the very first withdrawal on funded accounts.
- * Standard withdrawals run once per week (WEEKLY); opting for the Daily Withdrawal Add-On (+15%)
- * unlocks daily withdrawals after the initial 7-day waiting period.
+ * Evaluates the funded withdrawal schedule:
+ * - Standard schedule: Weekly — every 7 days starting from purchase/activation date.
+ * - Daily Withdrawal Add-On (+30%): Daily withdrawals unlocked immediately from activation.
  */
 export function checkFirstWithdrawalWaitingPeriod(
   account?: TradingAccount | null,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  lastFundedWithdrawalMs?: number | null
 ): {
   eligible: boolean;
   isFirstWithdrawal: boolean;
@@ -252,20 +245,33 @@ export function checkFirstWithdrawalWaitingPeriod(
       isFirstWithdrawal: true,
       daysElapsed: 0,
       daysRemaining: FIRST_WITHDRAWAL_WAITING_DAYS,
-      subsequentCycleLabel: 'Weekly (7-Day Standard Plan)',
+      subsequentCycleLabel: 'Weekly (Every 7 Days)',
       reason: 'No active trading account selected.',
     };
   }
 
   const subsequentCycleLabel = account.dailyWithdrawalsUnlocked
-    ? 'Daily Withdrawals (24h Add-on Unlocked)'
-    : 'Weekly Withdrawals (7-Day Standard Plan)';
+    ? 'Daily Withdrawals (+30% Add-on Unlocked)'
+    : 'Weekly (Every 7 Days from Activation)';
 
-  if (account.firstWithdrawalCompleted) {
+  if (account.dailyWithdrawalsUnlocked) {
+    if (lastFundedWithdrawalMs && Number.isFinite(lastFundedWithdrawalMs)) {
+      const hoursSinceLast = (nowMs - lastFundedWithdrawalMs) / 3600000;
+      if (hoursSinceLast < 24) {
+        return {
+          eligible: false,
+          isFirstWithdrawal: !account.firstWithdrawalCompleted,
+          daysElapsed: 0,
+          daysRemaining: 1,
+          subsequentCycleLabel,
+          reason: `Daily Withdrawal Add-On active: Next payout unlocks in ${Math.max(1, Math.ceil(24 - hoursSinceLast))} hour(s) (1 withdrawal every 24h).`,
+        };
+      }
+    }
     return {
       eligible: true,
-      isFirstWithdrawal: false,
-      daysElapsed: Math.max(FIRST_WITHDRAWAL_WAITING_DAYS, account.tradingDaysCompleted || FIRST_WITHDRAWAL_WAITING_DAYS),
+      isFirstWithdrawal: !account.firstWithdrawalCompleted,
+      daysElapsed: Math.max(FIRST_WITHDRAWAL_WAITING_DAYS, account.tradingDaysCompleted || 1),
       daysRemaining: 0,
       subsequentCycleLabel,
     };
@@ -275,6 +281,31 @@ export function checkFirstWithdrawalWaitingPeriod(
   if (Number.isNaN(createdMs)) {
     createdMs = nowMs;
   }
+
+  if (account.firstWithdrawalCompleted) {
+    if (lastFundedWithdrawalMs && Number.isFinite(lastFundedWithdrawalMs)) {
+      const daysSinceLast = Math.max(0, Math.floor((nowMs - lastFundedWithdrawalMs) / 86400000));
+      const daysRemaining = Math.max(0, WITHDRAWAL_CYCLE_DAYS - daysSinceLast);
+      if (daysSinceLast < WITHDRAWAL_CYCLE_DAYS) {
+        return {
+          eligible: false,
+          isFirstWithdrawal: false,
+          daysElapsed: daysSinceLast,
+          daysRemaining,
+          subsequentCycleLabel,
+          reason: `Weekly Withdrawal Schedule: Standard payouts are processed every ${WITHDRAWAL_CYCLE_DAYS} days (${daysSinceLast}/${WITHDRAWAL_CYCLE_DAYS} days since last payout, ${daysRemaining} day(s) remaining).`,
+        };
+      }
+    }
+    return {
+      eligible: true,
+      isFirstWithdrawal: false,
+      daysElapsed: Math.max(FIRST_WITHDRAWAL_WAITING_DAYS, account.tradingDaysCompleted || FIRST_WITHDRAWAL_WAITING_DAYS),
+      daysRemaining: 0,
+      subsequentCycleLabel,
+    };
+  }
+
   const calendarDays = Math.max(0, Math.floor((nowMs - createdMs) / 86400000));
   const daysElapsed = Math.max(calendarDays, account.tradingDaysCompleted || 0);
   const daysRemaining = Math.max(0, FIRST_WITHDRAWAL_WAITING_DAYS - daysElapsed);
@@ -286,7 +317,7 @@ export function checkFirstWithdrawalWaitingPeriod(
       daysElapsed,
       daysRemaining,
       subsequentCycleLabel,
-      reason: `First Withdrawal 7-Day Lock: A mandatory 7-day waiting period applies to the very first withdrawal on funded accounts (${daysElapsed}/${FIRST_WITHDRAWAL_WAITING_DAYS} days completed, ${daysRemaining} day(s) remaining). After your first withdrawal, your ${subsequentCycleLabel} schedule applies.`,
+      reason: `Weekly Withdrawal Schedule (Every 7 Days): Withdrawals unlock every 7 days starting from purchase/activation (${daysElapsed}/${FIRST_WITHDRAWAL_WAITING_DAYS} days completed, ${daysRemaining} day(s) remaining).`,
     };
   }
 
@@ -532,7 +563,7 @@ export function calculateRealFundedWithdrawalAllowance(
       fundedPrincipal,
       currentBalance,
       earnedNetProfit,
-      profitSplitPercent: isPersonal ? 100 : 80,
+      profitSplitPercent: isPersonal ? 100 : REAL_FUNDED_PROFIT_SPLIT_PERCENT,
       maxWithdrawableProfit: isPersonal ? currentBalance : 0,
     };
   }
@@ -556,8 +587,8 @@ export function calculateRealFundedWithdrawalAllowance(
 
 /**
  * Calculates final package price with optional promo code discount,
- * optional +15% Daily Withdrawals Add-on, and 10% Reset Courtesy discount.
- * When promoCode is 'NONE' or null, exact base prices ($49, $89, $199, $329, $549, $1,199) are preserved.
+ * optional +30% Daily Withdrawals Add-on, and 10% Reset Courtesy discount.
+ * When promoCode is 'NONE' or null, exact base prices ($139, $179, $399, $1,199, $2,599, $4,499) are preserved.
  */
 export function calculateDiscountedPrice(
   basePrice: number,
@@ -624,8 +655,8 @@ export function calculateDiscountedPrice(
 }
 
 /**
- * Calculates profit split (80% first 3 months -> 90% after 3 months + scaling plan)
- * and explicitly deducts the 10% Withdrawal Fee from the requested payout amount.
+ * Calculates profit split (90% Direct Live Funded / 100% Personal Live)
+ * and explicitly deducts the Withdrawal Fee from the requested payout amount.
  */
 export function calculateWithdrawalBreakdown(
   requestedPayoutAmount: number,
@@ -646,14 +677,10 @@ export function calculateWithdrawalBreakdown(
   affiliateWithdrawalBonus8Percent: number;
   affiliateWithdrawalBonus: number;
 } {
-  const scalingPlanActive = isPersonalLive || isRealFunded ? true : monthsCompleted >= 3;
+  const scalingPlanActive = true;
   const profitSplitPercent = isPersonalLive
     ? 100
-    : isRealFunded
-    ? REAL_FUNDED_PROFIT_SPLIT_PERCENT
-    : scalingPlanActive
-    ? 90
-    : 80;
+    : REAL_FUNDED_PROFIT_SPLIT_PERCENT;
   const traderShareBeforeFee = Number(((requestedPayoutAmount * profitSplitPercent) / 100).toFixed(2));
   const withdrawalFeePercent = isPersonalLive ? 3 : 10; // 3% for Personal Live, 10% for Funded
   const withdrawalFeeAmount = Number(((requestedPayoutAmount * withdrawalFeePercent) / 100).toFixed(2));
@@ -764,6 +791,7 @@ export function evaluateFundedTradeRiskRules(params: {
   );
   const riskPercent = Number(account?.maxRiskPerTradePercent || MAX_RISK_PER_TRADE_PERCENT);
   const maxAllowedRiskUsd = Number(((currentWalletBalance * riskPercent) / 100).toFixed(2));
+  const maxCombinedOpenUsd = Number(((currentWalletBalance * MAX_COMBINED_OPEN_RISK_PERCENT) / 100).toFixed(2));
   const projectedCombinedRisk = Number((totalOpenRisk + Number(stake || 0)).toFixed(2));
 
   if (!account || isPersonalLiveAccount(account) || isDemoAccount(account)) {
@@ -777,7 +805,9 @@ export function evaluateFundedTradeRiskRules(params: {
     };
   }
 
-  // 1. Hedging Check (Opposing direction on same currency pair) -> Immediate HARD_BREACH
+  const normalizedIncomingAsset = String(assetSymbol || '').trim().toLowerCase();
+
+  // 1. Hedging Check (Opposing direction on same asset) -> Immediate HARD_BREACH
   const hedgingCheck = isHedgingViolation(direction, assetSymbol, openActiveTrades);
   if (hedgingCheck.detected) {
     return {
@@ -792,14 +822,16 @@ export function evaluateFundedTradeRiskRules(params: {
     };
   }
 
-  // 2. Max 1 Open Trade Per Currency Pair Check -> Immediate HARD_BREACH
-  const existingSamePair = openActiveTrades.find((t) => t.asset === assetSymbol);
+  // 2. Max 1 Open Trade Per Asset Check -> Immediate Permanent HARD_BREACH
+  const existingSamePair = openActiveTrades.find(
+    (t) => String(t.asset || '').trim().toLowerCase() === normalizedIncomingAsset
+  );
   if (existingSamePair) {
     return {
       violated: true,
       triggerHardBreach: true,
       code: 'DUPLICATE_PAIR_TRADE',
-      reason: `HARD BREACH — Single Position Per Pair Violated: You already have an active open trade on ${assetSymbol}. Only one open trade per currency pair is allowed at a time.`,
+      reason: `HARD BREACH — Same-Asset Trade Limit Violated: You already have an active open trade on ${assetSymbol}. Maximum 1 open trade per asset at a time is allowed — opening a 2nd concurrent trade permanently breaches the account.`,
       currentWalletBalance,
       totalOpenRisk,
       projectedCombinedRisk,
@@ -807,14 +839,14 @@ export function evaluateFundedTradeRiskRules(params: {
     };
   }
 
-  // 3. Max Single-Trade Risk (5% of Current Wallet Balance) -> Immediate HARD_BREACH
+  // 3. Max Single-Trade Risk (2% of Capital) -> Immediate HARD_BREACH
   const singleTradeCheck = checkMaxRiskPerTradeViolation(stake, currentWalletBalance, riskPercent);
   if (singleTradeCheck.violated) {
     return {
       violated: true,
       triggerHardBreach: true,
       code: 'SINGLE_TRADE_RISK_EXCEEDED',
-      reason: `HARD BREACH — Max Risk Per Trade Violated: Stake of $${Number(stake).toFixed(2)} (${singleTradeCheck.riskPercent}%) exceeds the strict ${riskPercent}% single-trade limit ($${maxAllowedRiskUsd.toFixed(2)} of $${currentWalletBalance.toFixed(2)} wallet balance).`,
+      reason: `HARD BREACH — Max Risk Violated: Stake of $${Number(stake).toFixed(2)} (${singleTradeCheck.riskPercent}%) exceeds the strict ${riskPercent}% max risk limit ($${maxAllowedRiskUsd.toFixed(2)} of $${currentWalletBalance.toFixed(2)} capital).`,
       currentWalletBalance,
       totalOpenRisk,
       projectedCombinedRisk,
@@ -822,8 +854,8 @@ export function evaluateFundedTradeRiskRules(params: {
     };
   }
 
-  // 4. Max Combined Open Risk Across All Active Trades (5% of Current Wallet Balance) -> Immediate HARD_BREACH
-  if (projectedCombinedRisk > maxAllowedRiskUsd + 1e-6) {
+  // 4. Max Open Position Risk Across All Active Trades (2% of Capital) -> Immediate HARD_BREACH
+  if (projectedCombinedRisk > maxCombinedOpenUsd + 1e-6) {
     const combinedPct =
       currentWalletBalance > 0
         ? Number(((projectedCombinedRisk / currentWalletBalance) * 100).toFixed(2))
@@ -832,11 +864,11 @@ export function evaluateFundedTradeRiskRules(params: {
       violated: true,
       triggerHardBreach: true,
       code: 'COMBINED_OPEN_RISK_EXCEEDED',
-      reason: `HARD BREACH — Max Combined Open Risk Violated: Total open exposure of $${projectedCombinedRisk.toFixed(2)} (${combinedPct}% across open trades) exceeds the strict ${MAX_COMBINED_OPEN_RISK_PERCENT}% aggregate limit ($${maxAllowedRiskUsd.toFixed(2)}).`,
+      reason: `HARD BREACH — Max Open Position Violated: Total open exposure of $${projectedCombinedRisk.toFixed(2)} (${combinedPct}% across open trades) exceeds the strict ${MAX_COMBINED_OPEN_RISK_PERCENT}% max open position limit ($${maxCombinedOpenUsd.toFixed(2)}).`,
       currentWalletBalance,
       totalOpenRisk,
       projectedCombinedRisk,
-      maxAllowedRiskUsd,
+      maxAllowedRiskUsd: maxCombinedOpenUsd,
     };
   }
 
@@ -930,19 +962,10 @@ export function getDynamicAccountLimits(
   let minProfitableDayPercent = MIN_PROFITABLE_DAY_PERCENT;
   let initialPhase: 'phase_1' | 'phase_2' | 'funded' | 'personal_live' | 'demo' = 'phase_1';
 
-  if (accountType === 'funded_challenge' || accountType === 'one_step' || accountType === 'two_step') {
-    defaultDaily = 0; // Unified model: 10% Max Overall Account Loss, no separate daily-only cap
+  if (accountType === 'funded_challenge' || accountType === 'one_step' || accountType === 'two_step' || accountType === 'instant') {
+    defaultDaily = 0; // Direct Live Funded: 12% Max Loss Limit, no separate daily-only cap
     defaultMax = CHALLENGE_MAX_OVERALL_LOSS_PERCENT;
-    defaultTarget = currentPhase === 'funded' ? 0 : CHALLENGE_PROFIT_TARGET_PERCENT;
-    step2Target = 0;
-    maxRiskPerTradePercent = MAX_RISK_PER_TRADE_PERCENT;
-    minProfitableDays = currentPhase === 'funded' ? 0 : MIN_PROFITABLE_DAYS;
-    minProfitableDayPercent = currentPhase === 'funded' ? 0 : MIN_PROFITABLE_DAY_PERCENT;
-    initialPhase = 'phase_1';
-  } else if (accountType === 'instant') {
-    defaultDaily = 0;
-    defaultMax = CHALLENGE_MAX_OVERALL_LOSS_PERCENT;
-    defaultTarget = 0;
+    defaultTarget = 0; // No profit target
     step2Target = 0;
     maxRiskPerTradePercent = MAX_RISK_PER_TRADE_PERCENT;
     minProfitableDays = 0;
@@ -1091,6 +1114,8 @@ export function sanitizeAccountForAntiBreach(account: TradingAccount): TradingAc
     accountType: dynamicLimits.accountType,
     account_tier: badgeMeta.account_tier,
     badge_color: badgeMeta.badge_color,
+    isRealFunded: badgeMeta.account_tier === 'REAL_FUNDED' ? true : account.isRealFunded,
+    is_real_funded: badgeMeta.account_tier === 'REAL_FUNDED' ? true : account.is_real_funded,
     principal_locked: badgeMeta.account_tier === 'REAL_FUNDED' ? true : account.principal_locked,
     profit_split_percent:
       badgeMeta.account_tier === 'REAL_FUNDED'
@@ -1240,12 +1265,16 @@ export function getChallengeProfitTarget(
  * - Challenge accounts CANNOT withdraw funds during the challenge phase.
  * - Minimum withdrawal threshold: strictly $250 in account profits.
  * - Mandatory 7-day waiting period for the very first withdrawal on funded accounts.
- * - Standard withdrawals: Weekly (WEEKLY). Daily Withdrawals Add-On (+15%) unlocks daily payouts.
+ * - Standard withdrawals: Weekly (every 7 days starting from activation). Daily Withdrawals Add-On (+30%) unlocks daily payouts.
  */
 export function validateWithdrawalRequest(
   account: TradingAccount,
   requestedAmount: number,
-  options?: { enforceFirstWithdrawalLock?: boolean; nowMs?: number }
+  options?: {
+    enforceFirstWithdrawalLock?: boolean;
+    nowMs?: number;
+    lastFundedWithdrawalMs?: number | null;
+  }
 ): RuleValidationResult {
   if (isDemoAccount(account)) {
     return {
@@ -1291,14 +1320,18 @@ export function validateWithdrawalRequest(
     return {
       valid: false,
       reason: isPassedChallengeAccount(account)
-        ? 'This Challenge account has PASSED and is archived. Switch to your newly provisioned Purple REAL FUNDED account to trade and withdraw up to 90% of earned net profits.'
-        : 'Withdrawals are locked during the Challenge Phase. Reach the 30% profit target across at least 5 qualifying trading days (≥1% profit/day) to auto-graduate to your Real Funded Account.',
+        ? 'This account is archived. Switch to your active Real Funded account to trade and withdraw up to 90% of earned net profits.'
+        : 'Withdrawals are available on active Live Funded accounts once net profits reach $250.',
       code: 'CHALLENGE_PHASE_LOCKED',
     };
   }
 
   if (options?.enforceFirstWithdrawalLock) {
-    const firstLock = checkFirstWithdrawalWaitingPeriod(account, options.nowMs);
+    const firstLock = checkFirstWithdrawalWaitingPeriod(
+      account,
+      options.nowMs,
+      options.lastFundedWithdrawalMs
+    );
     if (!firstLock.eligible) {
       return {
         valid: false,
@@ -2572,7 +2605,7 @@ export function executeSelfCapitalChallengePurchase(
     Math.max(0, Number.isFinite(Number(params.selfCapitalBalance)) ? Number(params.selfCapitalBalance) : 0).toFixed(2)
   );
   const packageSize = Number(pkg.size || 5000);
-  const cleanTitle = (pkg.name || 'Funded Challenge').replace(/\s*\(\$[\d,]+\)/i, '').trim();
+  const cleanTitle = (pkg.name || 'Direct Live Funded').replace(/\s*\(\$[\d,]+\)/i, '').trim();
   const packageName = `${cleanTitle} ($${packageSize.toLocaleString('en-US')})`;
 
   if (safeBalance + 1e-6 < requiredAmount) {
@@ -2586,7 +2619,7 @@ export function executeSelfCapitalChallengePurchase(
       packageName,
       packageSize,
       error: 'Insufficient Account Balance',
-      message: `Insufficient Account Balance: You need $${requiredAmount.toFixed(2)} in your Self Capital balance to activate the $${packageSize.toLocaleString('en-US')} Funded Challenge, but your available Self Capital balance is $${safeBalance.toFixed(2)}. Please deposit at least $${shortfallAmount.toFixed(2)} into your Self Capital account first.`,
+      message: `Insufficient Account Balance: You need $${requiredAmount.toFixed(2)} in your Self Capital balance to activate the $${packageSize.toLocaleString('en-US')} Direct Live Funded account, but your available Self Capital balance is $${safeBalance.toFixed(2)}. Please deposit at least $${shortfallAmount.toFixed(2)} into your Self Capital account first.`,
     };
   }
 
@@ -2595,14 +2628,14 @@ export function executeSelfCapitalChallengePurchase(
   const accountId = params.customAccountId ? String(params.customAccountId).trim() : creds.loginId;
   const nowDate = (params.nowIso || new Date().toISOString()).split('T')[0];
 
-  const rawChallengeAccount: TradingAccount = {
+  const rawFundedAccount: TradingAccount = {
     id: accountId,
     loginId: accountId,
     passwordHash: creds.password,
     tier: 'funded-challenge',
     accountType: 'funded_challenge',
-    account_tier: 'CHALLENGE',
-    badge_color: 'red',
+    account_tier: 'REAL_FUNDED',
+    badge_color: 'purple',
     tierName: cleanTitle,
     size: packageSize as TradingAccount['size'],
     initialBalance: packageSize,
@@ -2611,14 +2644,15 @@ export function executeSelfCapitalChallengePurchase(
     equity: packageSize,
     dailyLossLimitPercent: 0,
     maxOverallLossPercent: CHALLENGE_MAX_OVERALL_LOSS_PERCENT,
-    profitTargetPercent: CHALLENGE_PROFIT_TARGET_PERCENT,
+    profitTargetPercent: 0,
     maxRiskPerTradePercent: MAX_RISK_PER_TRADE_PERCENT,
-    minTradingDaysRequired: MIN_PROFITABLE_DAYS,
+    minTradingDaysRequired: 0,
     dailyWithdrawalsUnlocked: Boolean(params.unlockDailyWithdrawals),
     withdrawalFrequency: params.unlockDailyWithdrawals ? 'DAILY' : STANDARD_WITHDRAWAL_FREQUENCY,
-    isRealFunded: false,
-    is_real_funded: false,
-    principal_locked: false,
+    isRealFunded: true,
+    is_real_funded: true,
+    principal_locked: true,
+    profit_split_percent: REAL_FUNDED_PROFIT_SPLIT_PERCENT,
     certificate_unlocked: false,
     monthsCompleted: 0,
     scalingActive: false,
@@ -2626,8 +2660,8 @@ export function executeSelfCapitalChallengePurchase(
     breachType: 'none',
     createdDate: nowDate,
     lastActiveDate: nowDate,
-    phase: 'phase_1',
-    challengePhase: 'phase_1',
+    phase: 'funded',
+    challengePhase: 'funded',
     tradingDaysCompleted: 0,
     tradesCount: 0,
     winRate: 0,
@@ -2636,9 +2670,13 @@ export function executeSelfCapitalChallengePurchase(
   };
 
   const activatedAccount: TradingAccount = {
-    ...sanitizeAccountForAntiBreach(rawChallengeAccount),
-    account_tier: 'CHALLENGE',
-    badge_color: 'red',
+    ...sanitizeAccountForAntiBreach(rawFundedAccount),
+    account_tier: 'REAL_FUNDED',
+    badge_color: 'purple',
+    isRealFunded: true,
+    is_real_funded: true,
+    principal_locked: true,
+    profit_split_percent: REAL_FUNDED_PROFIT_SPLIT_PERCENT,
   };
 
   return {
@@ -2650,7 +2688,7 @@ export function executeSelfCapitalChallengePurchase(
     account: activatedAccount,
     packageName,
     packageSize,
-    message: `$${requiredAmount.toFixed(2)} deducted from your Self Capital balance. Your $${packageSize.toLocaleString('en-US')} Challenge account is now active!`,
+    message: `$${requiredAmount.toFixed(2)} deducted from your Self Capital balance. Your $${packageSize.toLocaleString('en-US')} Direct Live Funded account is now active!`,
   };
 }
 

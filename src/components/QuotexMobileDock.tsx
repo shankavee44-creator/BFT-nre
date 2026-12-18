@@ -91,7 +91,7 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
   return (
     <div
       data-testid="quotex-mobile-dock"
-      className="md:hidden fixed bottom-[48px] left-0 right-0 z-40 bg-[#0e1015] border-t border-white/15 px-2 py-1 shrink-0 font-mono select-none w-full max-w-[100vw] overflow-x-hidden mobile-trading-controls shadow-[0_-8px_24px_rgba(0,0,0,0.9)] space-y-1"
+      className="md:hidden fixed bottom-[48px] left-0 right-0 z-40 bg-[#0B0D10] border-t border-white/[0.08] px-2 py-1 shrink-0 font-mono select-none w-full max-w-[100vw] overflow-x-clip mobile-trading-controls shadow-[0_-8px_24px_rgba(0,0,0,0.9)] space-y-1"
     >
       {/* Mobile Rule / Trade Notification Banner */}
       {(tradeError || tradeSuccess) && (
@@ -194,10 +194,10 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
                     }}
                     className={`px-1 rounded text-[8px] font-bold cursor-pointer flex items-center gap-0.5 ${
                       duration === s
-                        ? 'bg-[#ff8800] text-slate-950 font-black'
+                        ? 'bg-[#22C55E] text-[#07080A] font-black'
                         : lockedForFunded
-                        ? 'bg-[#0a0a0a] text-slate-500 border border-rose-500/30'
-                        : 'bg-[#0a0a0a] text-slate-300'
+                        ? 'bg-[#07080A] text-[#9BA3AF] border border-rose-500/30'
+                        : 'bg-[#07080A] text-slate-300'
                     }`}
                   >
                     {lockedForFunded && <Lock className="w-2 h-2 text-rose-400" />}
@@ -304,9 +304,9 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
 
       {/* 3. Prominent Instant-Touch Buy & Sell Action Buttons */}
       {isSoftBreached ? (
-        <div className="p-1 rounded-md bg-amber-950/60 border border-amber-500/60 text-center font-mono text-[9.5px] text-amber-200">
+        <div className="p-1 rounded-md bg-rose-950/60 border border-rose-500/40 text-center font-mono text-[9.5px] text-rose-200">
           <div className="font-black uppercase flex items-center justify-center gap-1 text-white">
-            <Clock className="w-3 h-3 text-amber-400" />
+            <Clock className="w-3 h-3 text-rose-400" />
             <span>Daily Pause (Soft Breach)</span>
           </div>
         </div>
@@ -318,7 +318,7 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
           </div>
         </div>
       ) : riskBarricaded ? (
-        <div className="p-1 rounded-md bg-amber-950/60 border border-amber-500 text-center text-[9.5px] text-amber-300 font-bold">
+        <div className="p-1 rounded-md bg-rose-950/60 border border-rose-500/50 text-center text-[9.5px] text-rose-200 font-bold">
           Risk Barricade Active: Orders blocked at 80% loss threshold.
         </div>
       ) : (
@@ -375,16 +375,15 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
             }}
             className={`px-1.5 py-0.5 rounded font-bold flex items-center gap-1 cursor-pointer transition-colors ${
               isTradesDrawerOpen && activeTradesTab === 'trades'
-                ? 'bg-[#ff8800] text-slate-950 font-black'
+                ? 'bg-[#22C55E] text-[#07080A] font-black'
                 : activeTradesCount > 0
-                ? 'active-trade-badge-pulse active-trade-badge-pulse-win bg-[#0c1a14] text-[#00e676] border border-[#00e676]/50'
-                : 'bg-[#161922] text-slate-200 hover:text-white border border-white/10'
+                ? 'bg-[#11141A] text-[#22C55E] border border-[#22C55E]/40'
+                : 'bg-[#11141A] text-slate-200 hover:text-white border border-white/[0.08]'
             }`}
           >
             {activeTradesCount > 0 ? (
               <span className="relative flex h-1.5 w-1.5 shrink-0">
-                <span className="active-trade-dot-pulse absolute inline-flex h-full w-full rounded-full bg-[#00e676]" />
-                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#00e676]" />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#22C55E]" />
               </span>
             ) : (
               <Layers className="w-2.5 h-2.5 shrink-0" />
@@ -405,8 +404,8 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
             }}
             className={`px-1.5 py-0.5 rounded font-bold flex items-center gap-1 cursor-pointer transition-colors ${
               isTradesDrawerOpen && activeTradesTab === 'history'
-                ? 'bg-[#ff8800] text-slate-950 font-black'
-                : 'bg-[#161922] text-slate-200 hover:text-white border border-white/10'
+                ? 'bg-[#22C55E] text-[#07080A] font-black'
+                : 'bg-[#11141A] text-slate-200 hover:text-white border border-white/[0.08]'
             }`}
           >
             <History className="w-2.5 h-2.5 shrink-0" />
@@ -421,11 +420,11 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
               soundEngine.playUiClick();
               onToggleTradesDrawer();
             }}
-            className="p-0.5 rounded bg-[#161922] border border-white/10 text-slate-400 hover:text-white cursor-pointer"
+            className="p-0.5 rounded bg-[#11141A] border border-white/[0.08] text-[#9BA3AF] hover:text-white cursor-pointer"
           >
             <ChevronUp
               className={`w-3 h-3 transition-transform duration-200 ${
-                isTradesDrawerOpen ? 'rotate-180 text-[#ff8800]' : ''
+                isTradesDrawerOpen ? 'rotate-180 text-[#22C55E]' : ''
               }`}
             />
           </button>

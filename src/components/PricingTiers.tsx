@@ -11,7 +11,6 @@ import {
   CalendarClock,
   ShieldAlert,
   Layers,
-  Award,
   Tag,
   X,
   CheckCircle2,
@@ -77,10 +76,9 @@ const UkFlagCircle: React.FC = () => (
   </svg>
 );
 
-
 const DiscountPercentBadge: React.FC = () => (
   <span
-    className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#ff7b00] text-[#0b0d13] text-[10px] font-black shrink-0"
+    className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#22C55E] text-[#05120A] text-[10px] font-black shrink-0"
     aria-hidden="true"
   >
     %
@@ -154,54 +152,44 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
     <section
       id="pricing"
       data-testid="ftmo-pricing-section"
-      className="pt-8 pb-20 md:pt-12 md:pb-28 relative bg-[#07090e] border-b border-white/[0.08] overflow-hidden select-none font-sans"
+      className="pt-14 pb-20 md:pt-20 md:pb-28 relative bg-[#07080A] border-b border-white/[0.08] overflow-x-clip select-none font-sans"
     >
-      {/* Top Spotlight Beam & Conical Cyan-Blue Glow */}
-      <div className="relative max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 z-10">
-        <div className="relative flex flex-col items-center text-center pt-6 pb-8">
-          {/* Horizontal Cyan Light Bar */}
-          <div
-            aria-hidden="true"
-            className="w-[240px] sm:w-[330px] h-[2px] bg-gradient-to-r from-cyan-400/10 via-[#00e5ff] to-cyan-400/10 relative z-20"
-          />
+      <div className="relative max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 z-10 min-w-0">
+        <div className="relative flex flex-col items-center text-center pb-10">
+          <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[#22C55E] mb-3">
+            Direct Live Funded Accounts
+          </div>
 
-          {/* Main Section Heading */}
           <h2
             data-testid="pricing-main-heading"
-            className="relative z-10 text-3xl sm:text-5xl font-extrabold text-white tracking-[-0.02em] leading-[1.12] mt-7 text-balance font-sans"
+            className="font-display text-3xl sm:text-5xl font-bold text-white tracking-[-0.025em] leading-[1.12] text-balance"
           >
-            BFT Unified Funded Challenge
+            Choose Your Live Capital Allocation
           </h2>
-          <p className="relative z-10 text-slate-200 text-sm sm:text-base mt-3 font-medium leading-[1.65] max-w-3xl">
-            One transparent path from <strong className="text-white font-bold">$5,000 up to $200,000</strong>. Reach the{' '}
-            <strong className="text-[#00e5ff] font-bold">30% profit target</strong> across{' '}
-            <strong className="text-white font-bold">5 qualifying trading days (≥1% profit/day)</strong> within a{' '}
-            <strong className="text-rose-400 font-bold">10% max overall loss limit</strong> to automatically graduate to your Real Funded Account.
+          <p className="text-[#9BA3AF] text-sm sm:text-base mt-3 font-normal leading-relaxed max-w-2xl">
+            Start directly as a <strong className="text-[#F5F7FA] font-semibold">Live Funded account from $5,000 up to $200,000</strong> with no challenge, no profit target, a 12% max loss limit, 2% max risk &amp; open position, and a 90% reward split.
           </p>
 
-          {/* Unified Funded Challenge Criteria Strip */}
+          {/* Clean Criteria Line */}
           <div
             data-testid="unified-challenge-badge"
-            className="relative z-10 mt-6 inline-flex flex-wrap items-center justify-center gap-2 sm:gap-3 px-4 py-2.5 rounded-2xl bg-[#111827] border border-[#38BDF8]/35 shadow-2xl text-xs font-bold"
+            className="mt-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-slate-300 font-medium"
           >
-            <span className="inline-flex items-center gap-1.5 text-[#00e5ff]">
-              <Award className="w-4 h-4 shrink-0" />
-              <span>Single Funded Challenge</span>
-            </span>
-            <span aria-hidden="true" className="hidden sm:inline-block h-4 w-px bg-white/15" />
-            <span className="text-white">30% Profit Target</span>
-            <span aria-hidden="true" className="hidden sm:inline-block h-4 w-px bg-white/15" />
-            <span className="text-rose-300">10% Max Overall Loss</span>
-            <span aria-hidden="true" className="hidden sm:inline-block h-4 w-px bg-white/15" />
-            <span className="text-emerald-300">5 Min Days (≥1%/day)</span>
-            <span aria-hidden="true" className="hidden sm:inline-block h-4 w-px bg-white/15" />
-            <span className="text-[#ffaa00]">Auto-Pass → Real Funded</span>
+            <span className="text-[#22C55E] font-semibold">Direct Live Funded</span>
+            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span>No Profit Target</span>
+            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span>12% Max Loss Limit</span>
+            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span>No Min Trading Days</span>
+            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span className="text-white font-semibold">90% Reward Split</span>
           </div>
         </div>
 
-        {/* Filter & Controls Toolbar: Currency Pills + Daily Add-on (Left) & Show Numbers (Right) */}
+        {/* Filter & Controls Toolbar */}
         <div className="border-y border-white/[0.08] py-3.5 mb-8 flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-4 relative z-20">
-          {/* Left: USD, EUR, GBP, More + Original BFT Promo Code & Daily Withdrawals Toggles */}
+          {/* Left: USD, EUR, GBP, More + Daily Add-on */}
           <div className="flex flex-wrap items-center gap-2 relative">
             {primaryCurrencies.map((curr) => {
               const isActive = selectedCurrency === curr.code;
@@ -214,10 +202,10 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                     setSelectedCurrency(curr.code);
                     setIsMoreCurrenciesOpen(false);
                   }}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     isActive
-                      ? 'bg-[#161f33] border border-[#0066ff]/60 text-white shadow-sm'
-                      : 'bg-[#111827] border border-white/[0.08] text-[#9ca3af] hover:text-white hover:border-white/25'
+                      ? 'bg-[#171B23] border border-white/20 text-white'
+                      : 'bg-[#11141A] border border-white/[0.08] text-[#9BA3AF] hover:text-white hover:border-white/20'
                   }`}
                 >
                   {curr.code === 'USD' && <UsFlagCircle />}
@@ -235,15 +223,13 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                 data-testid="currency-pill-more"
                 aria-expanded={isMoreCurrenciesOpen}
                 onClick={() => setIsMoreCurrenciesOpen((prev) => !prev)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   !primaryCurrencies.some((c) => c.code === selectedCurrency) || isMoreCurrenciesOpen
-                    ? 'bg-[#161f33] border border-[#0066ff]/60 text-white'
-                    : 'bg-[#111827] border border-white/[0.08] text-[#9ca3af] hover:text-white hover:border-white/25'
+                    ? 'bg-[#171B23] border border-white/20 text-white'
+                    : 'bg-[#11141A] border border-white/[0.08] text-[#9BA3AF] hover:text-white hover:border-white/20'
                 }`}
               >
-                <span className="inline-flex items-center justify-center w-4 h-4 rounded bg-white/10 text-[10px]">
-                  <Plus className="w-3 h-3" />
-                </span>
+                <Plus className="w-3.5 h-3.5" />
                 <span>
                   {!primaryCurrencies.some((c) => c.code === selectedCurrency)
                     ? selectedCurrency
@@ -254,9 +240,9 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
               {isMoreCurrenciesOpen && (
                 <div
                   data-testid="more-currencies-popover"
-                  className="absolute left-0 top-11 z-30 w-60 rounded-2xl bg-[#111827] border border-white/15 shadow-2xl p-3 space-y-2.5"
+                  className="absolute right-0 sm:left-0 sm:right-auto top-11 z-30 w-56 sm:w-60 rounded-xl bg-[#11141A] border border-white/[0.12] shadow-2xl p-3 space-y-2.5"
                 >
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#9ca3af]">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9BA3AF]">
                     Additional Currencies
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -269,10 +255,10 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                           setSelectedCurrency(c.code);
                           setIsMoreCurrenciesOpen(false);
                         }}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold text-left cursor-pointer ${
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left cursor-pointer ${
                           selectedCurrency === c.code
-                            ? 'bg-[#0066ff] text-white'
-                            : 'bg-white/5 text-[#9ca3af] hover:bg-white/10 hover:text-white'
+                            ? 'bg-[#22C55E] text-[#05120A] font-bold'
+                            : 'bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
                         }`}
                       >
                         {c.label}
@@ -283,29 +269,29 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
               )}
             </div>
 
-            <span aria-hidden="true" className="hidden sm:inline-block h-4 w-px bg-white/15 mx-1" />
+            <span aria-hidden="true" className="hidden sm:inline-block h-4 w-px bg-white/10 mx-1" />
 
-            {/* Daily Withdrawals (+15%) Add-On Toggle */}
+            {/* Daily Withdrawals (+30%) Add-On Toggle */}
             <label
               data-testid="daily-withdrawals-addon-label"
-              className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 dailyWithdrawalsAddOn
-                  ? 'bg-[#ff7b00]/15 border-[#ff7b00]/50 text-[#ffaa00]'
-                  : 'bg-[#111827] border-white/[0.08] text-[#9ca3af] hover:text-white'
+                  ? 'bg-[#22C55E]/15 border-[#22C55E]/45 text-[#22C55E]'
+                  : 'bg-[#11141A] border-white/[0.08] text-slate-300 hover:text-white'
               }`}
             >
               <input
                 type="checkbox"
                 checked={dailyWithdrawalsAddOn}
                 onChange={(e) => setDailyWithdrawalsAddOn(e.target.checked)}
-                className="w-3.5 h-3.5 rounded accent-[#ff7b00] cursor-pointer"
+                className="w-3.5 h-3.5 rounded accent-[#22C55E] cursor-pointer"
               />
-              <CalendarClock className="w-3.5 h-3.5 text-[#ffaa00] shrink-0" />
-              <span>Daily Withdrawals (+15%)</span>
+              <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+              <span>Daily Withdrawals (+30%)</span>
             </label>
 
-            <span className="px-3 py-1.5 rounded-xl bg-[#111827] border border-white/[0.08] text-[11px] font-semibold text-slate-300 whitespace-nowrap">
-              Standard: Weekly Payouts • 7-Day 1st Wait
+            <span className="px-3 py-1.5 text-[11px] font-medium text-[#9BA3AF] whitespace-nowrap">
+              Standard: Weekly (Every 7 Days)
             </span>
           </div>
 
@@ -317,7 +303,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
               className="flex flex-wrap items-center gap-2"
             >
               <div className="relative flex items-center">
-                <Tag className="w-3.5 h-3.5 text-[#ff8800] absolute left-2.5 pointer-events-none" />
+                <Tag className="w-3.5 h-3.5 text-[#9BA3AF] absolute left-2.5 pointer-events-none" />
                 <input
                   type="text"
                   data-testid="promo-code-input"
@@ -332,7 +318,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                   }}
                   placeholder="Bonus code"
                   aria-label="Bonus code"
-                  className="w-32 sm:w-36 pl-7 pr-7 py-1.5 rounded-xl bg-[#111827] border border-white/[0.12] text-xs font-bold text-white placeholder:text-slate-500 uppercase focus:outline-none focus:border-[#ff8800]"
+                  className="w-32 sm:w-36 pl-8 pr-7 py-1.5 rounded-lg bg-[#11141A] border border-white/[0.12] text-xs font-semibold text-white placeholder:text-slate-500 uppercase focus:outline-none focus:border-[#22C55E]"
                 />
                 {(promoCodeInput || activePromoValidation.valid) && (
                   <button
@@ -340,7 +326,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                     data-testid="remove-promo-code-btn"
                     onClick={handleClearPromoCode}
                     title="Remove bonus code"
-                    className="absolute right-2 text-slate-400 hover:text-white cursor-pointer"
+                    className="absolute right-2 text-[#9BA3AF] hover:text-white cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -349,7 +335,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
               <button
                 type="submit"
                 data-testid="apply-promo-code-btn"
-                className="px-3 py-1.5 rounded-xl bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+                className="px-3.5 py-1.5 rounded-lg bg-[#171B23] hover:bg-white/15 border border-white/[0.12] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
               >
                 Apply
               </button>
@@ -357,7 +343,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
               {activePromoValidation.valid && (
                 <span
                   data-testid="promo-code-status"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 text-[11px] font-bold whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/35 text-[#22C55E] text-[11px] font-semibold whitespace-nowrap"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                   <span>{activePromoValidation.code} ({activePromoValidation.discountPercent}% OFF)</span>
@@ -367,7 +353,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
               {!activePromoValidation.valid && promoFeedbackError && (
                 <span
                   data-testid="promo-code-status"
-                  className="text-rose-400 text-[11px] font-bold whitespace-nowrap"
+                  className="text-rose-400 text-[11px] font-semibold whitespace-nowrap"
                 >
                   {promoFeedbackError}
                 </span>
@@ -384,19 +370,19 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
             >
               <span
                 className={`w-10 h-5 rounded-full p-0.5 transition-colors flex items-center ${
-                  showNumbers ? 'bg-[#0066ff] justify-end' : 'bg-[#2a2f3d] justify-start'
+                  showNumbers ? 'bg-[#22C55E] justify-end' : 'bg-[#232833] justify-start'
                 }`}
               >
                 <span className="w-4 h-4 rounded-full bg-white shadow-sm transition-transform" />
               </span>
-              <span className="text-xs sm:text-[13px] font-bold text-white group-hover:text-slate-200">
+              <span className="text-xs sm:text-[13px] font-semibold text-white group-hover:text-slate-200">
                 Show Numbers
               </span>
             </button>
           </div>
         </div>
 
-        {/* Main 6-Column Unified Funded Challenge Grid ($200k, $100k, $50k, $25k, $10k Best Value, $5k) */}
+        {/* Main 6-Column Pricing Grid */}
         <div
           data-testid="ftmo-pricing-cards-grid"
           className="bft-packages-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[175px_repeat(6,minmax(0,1fr))] gap-4 xl:gap-2.5 items-stretch"
@@ -404,87 +390,83 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
           {/* Left Labels Column (Desktop XL) */}
           <div className="hidden xl:flex flex-col justify-between pr-1">
             <div>
-              {/* Top Header Spacer matching Account Card Header */}
               <div className="h-[108px]" />
-
-              {/* 8 Aligned Metric Labels */}
               <div className="py-3 space-y-0">
-                <div className="h-[46px] flex items-center gap-2 text-[#e5e7eb] text-[12.5px] font-bold">
-                  <Target className="w-4 h-4 text-[#00e5ff] shrink-0" />
-                  <span className="border-b border-dotted border-slate-500 pb-0.5">
+                <div className="h-[46px] flex items-center gap-2 text-slate-300 text-[12.5px] font-semibold">
+                  <Target className="w-4 h-4 text-[#22C55E] shrink-0" />
+                  <span className="border-b border-dotted border-slate-600 pb-0.5">
                     Profit Target
                   </span>
                 </div>
 
-                <div className="h-[38px] flex items-center gap-2 text-[#e5e7eb] text-[12.5px] font-bold">
+                <div className="h-[38px] flex items-center gap-2 text-slate-300 text-[12.5px] font-semibold">
                   <TrendingDown className="w-4 h-4 text-rose-400 shrink-0" />
-                  <span className="border-b border-dotted border-slate-500 pb-0.5">
+                  <span className="border-b border-dotted border-slate-600 pb-0.5">
                     Max Loss Limit
                   </span>
                 </div>
 
-                <div className="h-[38px] flex items-center gap-2 text-[#e5e7eb] text-[12.5px] font-bold">
-                  <ShieldAlert className="w-4 h-4 text-[#ffaa00] shrink-0" />
-                  <span className="border-b border-dotted border-slate-500 pb-0.5">
-                    Max Risk / Trade
+                <div className="h-[38px] flex items-center gap-2 text-slate-300 text-[12.5px] font-semibold">
+                  <ShieldAlert className="w-4 h-4 text-[#9BA3AF] shrink-0" />
+                  <span className="border-b border-dotted border-slate-600 pb-0.5">
+                    Max Risk
                   </span>
                 </div>
 
-                <div className="h-[38px] flex items-center gap-2 text-[#e5e7eb] text-[12.5px] font-bold">
-                  <Layers className="w-4 h-4 text-[#ffaa00] shrink-0" />
-                  <span className="border-b border-dotted border-slate-500 pb-0.5">
-                    Max Open Risk
+                <div className="h-[38px] flex items-center gap-2 text-slate-300 text-[12.5px] font-semibold">
+                  <Layers className="w-4 h-4 text-[#9BA3AF] shrink-0" />
+                  <span className="border-b border-dotted border-slate-600 pb-0.5">
+                    Max Open Position
                   </span>
                 </div>
 
-                <div className="h-[38px] flex items-center gap-2 text-[#e5e7eb] text-[12.5px] font-bold">
-                  <Timer className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span className="border-b border-dotted border-slate-500 pb-0.5">
+                <div className="h-[38px] flex items-center gap-2 text-slate-300 text-[12.5px] font-semibold">
+                  <Timer className="w-4 h-4 text-[#22C55E] shrink-0" />
+                  <span className="border-b border-dotted border-slate-600 pb-0.5">
                     Min Trading Days
                   </span>
                 </div>
 
-                <div className="h-[38px] flex items-center gap-2 text-[#e5e7eb] text-[12.5px] font-bold">
-                  <ShieldCheck className="w-4 h-4 text-slate-400 shrink-0" />
-                  <span className="border-b border-dotted border-slate-500 pb-0.5">
-                    Trades / Pair
+                <div className="h-[38px] flex items-center gap-2 text-slate-300 text-[12.5px] font-semibold">
+                  <ShieldCheck className="w-4 h-4 text-[#9BA3AF] shrink-0" />
+                  <span className="border-b border-dotted border-slate-600 pb-0.5">
+                    Trades / Asset
                   </span>
                 </div>
 
-                <div className="h-[38px] flex items-center gap-2 text-[#e5e7eb] text-[12.5px] font-bold">
-                  <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
-                  <span className="border-b border-dotted border-slate-500 pb-0.5">
+                <div className="h-[38px] flex items-center gap-2 text-slate-300 text-[12.5px] font-semibold">
+                  <Calendar className="w-4 h-4 text-[#9BA3AF] shrink-0" />
+                  <span className="border-b border-dotted border-slate-600 pb-0.5">
                     Withdrawals
                   </span>
                 </div>
 
-                <div className="h-[38px] flex items-center gap-2 text-[#e5e7eb] text-[12.5px] font-bold">
-                  <Banknote className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span className="border-b border-dotted border-slate-500 pb-0.5">
-                    Rewards Split
+                <div className="h-[38px] flex items-center gap-2 text-slate-300 text-[12.5px] font-semibold">
+                  <Banknote className="w-4 h-4 text-[#22C55E] shrink-0" />
+                  <span className="border-b border-dotted border-slate-600 pb-0.5">
+                    Reward Split
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Bottom Fee Label + Avg Reward Spacer */}
             <div>
               <div className="h-[126px] flex flex-col justify-center pr-2">
-                <span className="text-xs text-[#9ca3af] font-medium leading-relaxed">
-                  One-time challenge fee
+                <span className="text-xs text-[#9BA3AF] font-medium leading-relaxed">
+                  One-time fee
                   <br />
                   {dailyWithdrawalsAddOn
-                    ? '(+15% Daily Payouts Add-on)'
+                    ? '(+30% Daily Payouts Add-on)'
                     : activePromoInfo
                     ? `(${activePromoInfo.code}: ${activePromoInfo.label})`
-                    : '(Auto-unlocks Real Funded)'}
+                    : '(Direct Live Funded)'}
                 </span>
               </div>
               <div className="h-[74px] mt-3" />
             </div>
           </div>
 
-          {/* 6 Unified Funded Challenge Pricing Cards ($200k | $100k | $50k | $25k | $10k Best Value | $5k) */}
+          {/* 6 Unified Pricing Cards */}
           {cards.map((spec) => {
             const formattedAccountSize = formatFtmoCurrencyAmount(
               spec.size * currencyCfg.accountMultiplier,
@@ -539,38 +521,32 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                 data-best-value={spec.isBestValue ? 'true' : 'false'}
                 className="bft-package-card flex flex-col justify-between"
               >
-                {/* Upper Main Dark Card */}
+                {/* Upper Main Matte Dark Card */}
                 <div
-                  className={`bft-package-card-surface relative rounded-2xl flex-1 flex flex-col justify-between ${
+                  className={`bft-package-card-surface relative rounded-2xl flex-1 flex flex-col justify-between transition-colors ${
                     spec.isBestValue
-                      ? 'bg-[#111827] border border-[#ff7b00]/65 shadow-[0_0_35px_rgba(255,123,0,0.12)]'
-                      : 'bg-[#111827] border border-white/[0.08]'
+                      ? 'bg-[#11141A] border border-[#22C55E]/55'
+                      : 'bg-[#11141A] border border-white/[0.08] hover:border-white/20'
                   }`}
                 >
                   {spec.isBestValue && (
-                    <>
-                      <div
-                        data-testid="best-value-badge"
-                        className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-20 px-3.5 py-0.5 rounded-full bg-gradient-to-r from-[#ff6a00] to-[#ff8800] text-white text-[11px] font-extrabold tracking-wide shadow-[0_2px_12px_rgba(255,115,0,0.45)] whitespace-nowrap"
-                      >
-                        Best Value
-                      </div>
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 top-0 h-32 rounded-t-2xl bg-[radial-gradient(ellipse_at_top,rgba(205,98,18,0.42)_0%,rgba(17,24,39,0)_72%)]"
-                      />
-                    </>
+                    <div
+                      data-testid="best-value-badge"
+                      className="absolute -top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-0.5 rounded-full bg-[#22C55E] text-[#05120A] text-[10.5px] font-bold tracking-wide whitespace-nowrap"
+                    >
+                      Popular
+                    </div>
                   )}
 
                   <div>
                     {/* Account Size Header */}
                     <div className="relative z-10 h-[108px] flex flex-col items-center justify-center px-3 text-center">
-                      <span className="text-[11px] text-[#38BDF8] font-bold uppercase tracking-wider mb-1">
-                        Funded Challenge
+                      <span className="text-[11px] text-[#9BA3AF] font-medium uppercase tracking-wider mb-1">
+                        Direct Live
                       </span>
                       <div
                         data-testid={`card-account-size-${spec.size}`}
-                        className="text-xl sm:text-2xl font-extrabold text-white tracking-tight tabular-nums"
+                        className="font-display text-xl sm:text-2xl font-bold text-white tracking-tight tabular-nums"
                       >
                         {formattedAccountSize}
                       </div>
@@ -579,135 +555,127 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
 
                     {/* 8 Metric Rows */}
                     <div className="relative z-10 px-4 py-3 space-y-0">
-                      {/* 1. Profit Target (30%) */}
                       <div
                         data-testid={`card-profit-target-${spec.size}`}
                         className="h-[46px] flex items-center justify-between xl:justify-start"
                       >
-                        <span className="xl:hidden text-xs text-slate-400 font-medium">
+                        <span className="xl:hidden text-xs text-[#9BA3AF] font-medium">
                           Profit Target
                         </span>
-                        <span className="text-xs font-extrabold text-[#00e5ff] tabular-nums">
-                          {profitTargetText}
+                        <span className="text-xs font-semibold text-[#22C55E] tabular-nums">
+                          {spec.phase1TargetPercent > 0 ? profitTargetText : 'None'}
                         </span>
                       </div>
 
-                      {/* 2. Max Overall Loss Limit (10% -> Hard Breach) */}
                       <div
                         data-testid={`card-max-loss-${spec.size}`}
                         className="h-[38px] flex items-center justify-between xl:justify-start"
                       >
-                        <span className="xl:hidden text-xs text-slate-400 font-medium">
+                        <span className="xl:hidden text-xs text-[#9BA3AF] font-medium">
                           Max Loss Limit
                         </span>
-                        <span className="text-xs font-bold text-rose-300 tabular-nums">
+                        <span className="text-xs font-semibold text-rose-300 tabular-nums">
                           {maxLossText}
                         </span>
                       </div>
 
-                      {/* 3. Max Risk Per Trade (5% of Current Balance) */}
                       <div
                         data-testid={`card-max-risk-${spec.size}`}
                         className="h-[38px] flex items-center justify-between xl:justify-start"
                       >
-                        <span className="xl:hidden text-xs text-slate-400 font-medium">
-                          Max Risk / Trade
+                        <span className="xl:hidden text-xs text-[#9BA3AF] font-medium">
+                          Max Risk
                         </span>
-                        <span className="text-xs font-semibold text-[#ffaa00] tabular-nums">
+                        <span className="text-xs font-medium text-slate-200 tabular-nums">
                           {maxRiskText}
                         </span>
                       </div>
 
-                      {/* 4. Max Combined Open Risk (5% Total) */}
                       <div
                         data-testid={`card-combined-risk-${spec.size}`}
                         className="h-[38px] flex items-center justify-between xl:justify-start"
                       >
-                        <span className="xl:hidden text-xs text-slate-400 font-medium">
-                          Max Open Risk
+                        <span className="xl:hidden text-xs text-[#9BA3AF] font-medium">
+                          Max Open Position
                         </span>
-                        <span className="text-xs font-semibold text-[#ffaa00] tabular-nums">
-                          5% Combined
+                        <span className="text-xs font-medium text-slate-200 tabular-nums">
+                          {maxRiskText}
                         </span>
                       </div>
 
-                      {/* 5. Min Trading Days (5 Days >= 1%/day) */}
                       <div
                         data-testid={`card-min-days-${spec.size}`}
                         className="h-[38px] flex items-center justify-between xl:justify-start"
                       >
-                        <span className="xl:hidden text-xs text-slate-400 font-medium">
+                        <span className="xl:hidden text-xs text-[#9BA3AF] font-medium">
                           Min Trading Days
                         </span>
-                        <span className="text-xs font-semibold text-emerald-300">
-                          5 days (≥1%/day)
+                        <span className="text-xs font-semibold text-[#22C55E]">
+                          {spec.minTradingDaysLabel}
                         </span>
                       </div>
 
-                      {/* 6. Max Open Trades / Currency Pair */}
                       <div className="h-[38px] flex items-center justify-between xl:justify-start">
-                        <span className="xl:hidden text-xs text-slate-400 font-medium">
-                          Trades / Pair
+                        <span className="xl:hidden text-xs text-[#9BA3AF] font-medium">
+                          Trades / Asset
                         </span>
-                        <span className="text-xs font-semibold text-[#e5e7eb]">
-                          Max 1 / Pair
+                        <span className="text-xs font-medium text-slate-200">
+                          Max 1 / Asset
                         </span>
                       </div>
 
-                      {/* 7. Withdrawals (Weekly / +15% Daily) */}
                       <div className="h-[38px] flex items-center justify-between xl:justify-start">
-                        <span className="xl:hidden text-xs text-slate-400 font-medium">
+                        <span className="xl:hidden text-xs text-[#9BA3AF] font-medium">
                           Withdrawals
                         </span>
-                        <span className="text-xs font-semibold text-[#e5e7eb]">
-                          {dailyWithdrawalsAddOn ? 'Daily (+15%)' : 'Weekly (7d Wait)'}
+                        <span className="text-xs font-medium text-slate-200">
+                          {dailyWithdrawalsAddOn ? 'Daily (+30%)' : 'Weekly (Every 7d)'}
                         </span>
                       </div>
 
-                      {/* 8. Rewards Split (80% -> 90%) */}
                       <div className="h-[38px] flex items-center justify-between xl:justify-start">
-                        <span className="xl:hidden text-xs text-slate-400 font-medium">
-                          Rewards Split
+                        <span className="xl:hidden text-xs text-[#9BA3AF] font-medium">
+                          Reward Split
                         </span>
-                        <span className="text-xs font-bold text-[#22e57a]">
+                        <span className="text-xs font-bold text-[#22C55E]">
                           {spec.rewardsLabel}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Card Footer: Exact Package Price + Bright Blue "Start now" CTA Button */}
+                  {/* Card Footer: Price + Clean Green CTA */}
                   <div className="relative z-10 px-4 pb-5 pt-1 h-[126px] flex flex-col justify-end">
                     <div className="w-full border-t border-white/[0.08] mb-3.5" />
 
-                    {/* Price Row */}
                     <div
                       data-testid={`card-fee-${spec.size}`}
                       className="flex items-center justify-center gap-1.5 mb-3 h-7"
                     >
                       {hasPromoDiscount && <DiscountPercentBadge />}
                       <span
-                        className={`text-lg sm:text-xl font-extrabold leading-none pb-0.5 tabular-nums ${
-                          spec.isBestValue
-                            ? 'text-[#ff7b00] border-b-2 border-dashed border-[#ff7b00]'
-                            : 'text-white'
+                        className={`text-lg sm:text-xl font-bold leading-none pb-0.5 tabular-nums ${
+                          spec.isBestValue ? 'text-[#22C55E]' : 'text-white'
                         }`}
                       >
                         {finalFeeFormatted}
                       </span>
                       {hasPromoDiscount && (
-                        <span className="text-[11px] font-semibold text-[#9ca3af] line-through tabular-nums">
+                        <span className="text-[11px] font-medium text-[#9BA3AF] line-through tabular-nums">
                           {originalFeeFormatted}
                         </span>
                       )}
                     </div>
 
-                    {/* Bright Blue "Start now" CTA Button */}
                     <button
                       type="button"
                       data-testid={`start-now-btn-${spec.size}`}
                       onClick={() => handleStartNow(spec)}
-                      className="w-full py-2.5 px-3 rounded-xl bg-[#0066ff] hover:bg-[#1a75ff] active:scale-[0.99] text-white font-bold text-xs sm:text-[13px] transition-all shadow-[0_4px_14px_rgba(0,102,255,0.35)] cursor-pointer whitespace-nowrap"
+                      className={`w-full py-2.5 px-3 rounded-xl active:scale-[0.99] font-bold text-xs sm:text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
+                        spec.isBestValue
+                          ? 'bg-[#22C55E] hover:bg-[#16A34A] text-[#05120A]'
+                          : 'bg-[#171B23] hover:bg-[#22C55E] text-white hover:text-[#05120A] border border-white/[0.12] hover:border-[#22C55E]'
+                      }`}
                     >
                       Start now
                     </button>
@@ -717,14 +685,14 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                 {/* Detached Bottom Footer Card: Avg. Reward */}
                 <div
                   data-testid={`avg-reward-card-${spec.size}`}
-                  className="bft-package-subcard mt-3 h-[74px] rounded-2xl bg-[#111827] border border-white/[0.08] px-3 py-2.5 flex flex-col items-center justify-center text-center"
+                  className="bft-package-subcard mt-3 h-[74px] rounded-xl bg-[#11141A] border border-white/[0.08] px-3 py-2.5 flex flex-col items-center justify-center text-center"
                 >
-                  <span className="px-2.5 py-0.5 rounded-md bg-[#161f33] text-white text-xs font-extrabold tabular-nums mb-1">
+                  <span className="text-white text-xs font-bold tabular-nums mb-1">
                     {avgRewardFormatted}
                   </span>
-                  <div className="flex items-center justify-center gap-1 text-[11px] font-semibold text-[#9ca3af]">
+                  <div className="flex items-center justify-center gap-1 text-[11px] font-medium text-[#9BA3AF]">
                     <span>Avg. Reward</span>
-                    <Info className="w-3 h-3 text-[#9ca3af] shrink-0" />
+                    <Info className="w-3 h-3 text-[#9BA3AF] shrink-0" />
                   </div>
                 </div>
               </div>
@@ -732,23 +700,23 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
           })}
         </div>
 
-        {/* Strict Risk & Auto-Graduation Summary Bar */}
-        <div className="mt-10 p-4 sm:p-5 rounded-2xl bg-[#111827] border border-white/[0.08] flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+        {/* Summary Rule Bar */}
+        <div className="mt-10 p-5 rounded-2xl bg-[#11141A] border border-white/[0.08] flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
           <div className="flex items-start sm:items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#0066ff]/15 border border-[#0066ff]/30 flex items-center justify-center text-[#0066ff] shrink-0">
+            <div className="w-9 h-9 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] shrink-0">
               <ShieldCheck className="w-4 h-4" />
             </div>
             <div>
-              <div className="text-xs sm:text-sm font-bold text-white">
-                Strict Funded Risk Rules (Immediate Hard Breach on Violation)
+              <div className="text-xs sm:text-sm font-semibold text-white">
+                Direct Live Funded Risk Rules (Immediate Hard Breach on Violation)
               </div>
-              <div className="text-[11px] sm:text-xs text-[#9ca3af] leading-relaxed mt-0.5">
-                Max <strong className="text-white">5% risk per single trade</strong> &amp;{' '}
-                <strong className="text-white">5% max combined open risk</strong> of current wallet balance •{' '}
-                <strong className="text-white">Max 1 open trade per currency pair</strong> •{' '}
-                <strong className="text-rose-300">No Martingale &amp; No Hedging</strong> •{' '}
-                <strong className="text-rose-300">10% Max Overall Loss</strong> •{' '}
-                <strong className="text-emerald-300">Weekly withdrawals (7-day 1st wait, +15% for Daily)</strong>.
+              <div className="text-[11px] sm:text-xs text-[#9BA3AF] leading-relaxed mt-0.5">
+                <strong className="text-white">No Profit Target</strong> ·{' '}
+                <strong className="text-white">No Min Trading Days</strong> ·{' '}
+                Max <strong className="text-white">2% Risk &amp; 2% Max Open Position</strong> of capital ·{' '}
+                <strong className="text-white">Max 1 open trade per asset</strong> (2nd concurrent trade breaches account) ·{' '}
+                <strong className="text-rose-300">12% Max Loss Limit</strong> ·{' '}
+                <strong className="text-[#22C55E]">90% Reward Split · Weekly withdrawals every 7 days (+30% for Daily)</strong>.
               </div>
             </div>
           </div>
@@ -757,9 +725,9 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
             <button
               type="button"
               onClick={onOpenRules}
-              className="px-3.5 py-2 rounded-xl bg-[#0066ff] hover:bg-[#1a75ff] text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shadow-[0_2px_10px_rgba(0,102,255,0.3)]"
+              className="px-4 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/15 border border-white/[0.12] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
-              Review Prop Firm Rulebook
+              Review Trading Rules
             </button>
           </div>
         </div>

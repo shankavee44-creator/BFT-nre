@@ -43,7 +43,7 @@ import { PaymentIcon } from './icons/PaymentLogos';
 import { NowPaymentsCheckout } from './NowPaymentsCheckout';
 import { DepositHistoryTable } from './DepositHistoryTable';
 
-export type DepositCategoryType = 'popular' | 'banks' | 'crypto';
+export type DepositCategoryType = 'popular' | 'crypto';
 
 export interface DepositMethodItem {
   id: string;
@@ -59,20 +59,12 @@ export interface DepositMethodItem {
   walletAddress?: string;
   isNowPaymentsGateway?: boolean;
   nowpaymentsCurrency?: NowPaymentsCurrencyCode;
-  bankDetails?: {
-    bankName: string;
-    accountName: string;
-    accountNumber: string;
-    branch?: string;
-  };
   isRegionalDisabled?: boolean;
   disabledNotice?: string;
 }
 
 /**
- * Deposit options featuring:
- * 1. Individual NOWPayments Crypto Options (USDT TRC-20, BSC, Polygon, ERC-20, BTC, TRX)
- * 2. Manual Bank Transfer (Commercial Bank - Acc: 8174001908 - A.D.H.W Kumari)
+ * Crypto-only deposit options via NOWPayments (USDT TRC-20, BEP-20, Polygon, ERC-20, BTC, TRX).
  */
 export const DEPOSIT_METHODS: DepositMethodItem[] = [
   {
@@ -231,6 +223,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
   const [txHashInput, setTxHashInput] = useState<string>('');
+  const [activeDepositRowId, setActiveDepositRowId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submissionSuccess, setSubmissionSuccess] = useState<string | null>(null);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
@@ -302,6 +295,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
       setSelectedNowPaymentsCurrency(method.nowpaymentsCurrency);
     }
     setNowPaymentsPayment(null);
+    setActiveDepositRowId(null);
     setStep('amount');
     setSubmissionSuccess(null);
     setSubmissionError(null);
@@ -315,6 +309,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
       setStep('methods');
       setActiveMethod(null);
       setNowPaymentsPayment(null);
+      setActiveDepositRowId(null);
     }
   };
 
@@ -346,6 +341,46 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
         });
 
         if (res && res.ok && res.payment) {
+          const selectedMeta = NOWPAYMENTS_CURRENCIES.find(
+            (c) => c.code === selectedNowPaymentsCurrency
+          );
+          const networkDisplay =
+            selectedMeta?.network || activeMethod.networkLabel || activeMethod.name || 'USDT (TRC-20)';
+          const paymentMethodCode = selectedNowPaymentsCurrency || activeMethod.id || 'crypto';
+          const bonusAmountGranted = bonusApplied ? numericAmount : 0;
+          const resolvedPackageName = bonusApplied
+            ? `Self-Funded Deposit via ${networkDisplay} ($${numericAmount.toFixed(2)} + $${bonusAmountGranted.toFixed(2)} BFT100 Bonus)`
+            : `Self-Funded Deposit via ${networkDisplay} ($${numericAmount.toFixed(2)})`;
+          const resolvedSku = bonusApplied
+            ? `DEPOSIT_${paymentMethodCode.toUpperCase()}_BFT100`
+            : `DEPOSIT_${paymentMethodCode.toUpperCase()}`;
+
+          // Immediately persist the pending crypto deposit row to public.deposits
+          const supaDepositRes = await submitCryptoDepositToSupabaseTable({
+            userId: userProfile?.id,
+            userEmail: userProfile?.email,
+            userName: userProfile?.fullName,
+            amount: numericAmount,
+            packageName: resolvedPackageName,
+            sku: resolvedSku,
+            accountType,
+            accountId: activeAccount?.id || 'BFT-PERS-LIVE',
+            walletAddress: res.payment.pay_address || activeMethod.walletAddress || '',
+            network: networkDisplay,
+            paymentMethod: paymentMethodCode,
+            txHash: `NOWPAYMENTS:${res.payment.payment_id}`,
+            bonusCode: bonusApplied ? BFT100_BONUS_CODE : null,
+            status: 'pending',
+          });
+
+          if (!supaDepositRes.ok && supaDepositRes.error) {
+            setSubmissionError(supaDepositRes.error);
+          } else if (supaDepositRes.row?.supabase_id || supaDepositRes.row?.id) {
+            setActiveDepositRowId(
+              String(supaDepositRes.row.supabase_id || supaDepositRes.row.id)
+            );
+          }
+
           setNowPaymentsPayment(res.payment);
           setRemainingSeconds(3600);
           setStep('payment');
@@ -395,42 +430,35 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
     e.preventDefault();
     if (!activeMethod) return;
 
-    const isBankTransfer =
-      activeMethod.id === 'commercial_bank' || Boolean(activeMethod.bankDetails);
-
-    if (isBankTransfer && !receiptFile && !receiptPreviewUrl) {
-      setSubmissionError(
-        'Please upload a payment receipt image or screenshot to complete your Bank Transfer submission.'
-      );
-      return;
-    }
-
     setIsSubmitting(true);
     setSubmissionError(null);
 
     try {
+      const selectedMeta = NOWPAYMENTS_CURRENCIES.find(
+        (c) => c.code === selectedNowPaymentsCurrency
+      );
       const targetAddress =
-        activeMethod.walletAddress ||
-        (activeMethod.bankDetails
-          ? `${activeMethod.bankDetails.bankName} - ${activeMethod.bankDetails.accountNumber} (${activeMethod.bankDetails.accountName})`
-          : '');
+        nowPaymentsPayment?.pay_address || activeMethod.walletAddress || '';
 
-      const networkDisplay = isBankTransfer ? 'Bank Transfer' : activeMethod.name;
-      const paymentMethodCode = isBankTransfer ? 'bank_transfer' : 'crypto';
+      const networkDisplay =
+        selectedMeta?.network || activeMethod.networkLabel || activeMethod.name || 'USDT (TRC-20)';
+      const paymentMethodCode = selectedNowPaymentsCurrency || activeMethod.id || 'crypto';
 
       const bonusAmountGranted = bonusApplied ? numericAmount : 0;
       const resolvedPackageName = bonusApplied
         ? `Self-Funded Deposit via ${networkDisplay} ($${numericAmount.toFixed(2)} + $${bonusAmountGranted.toFixed(2)} BFT100 Bonus)`
         : `Self-Funded Deposit via ${networkDisplay} ($${numericAmount.toFixed(2)})`;
       const resolvedSku = bonusApplied
-        ? `DEPOSIT_${activeMethod.id.toUpperCase()}_BFT100`
-        : `DEPOSIT_${activeMethod.id.toUpperCase()}`;
+        ? `DEPOSIT_${paymentMethodCode.toUpperCase()}_BFT100`
+        : `DEPOSIT_${paymentMethodCode.toUpperCase()}`;
       const resolvedTxHash =
         txHashInput.trim() ||
-        (receiptFile ? `SLIP:${receiptFile.name}` : undefined);
+        (receiptFile ? `SLIP:${receiptFile.name}` : undefined) ||
+        (nowPaymentsPayment?.payment_id ? `NOWPAYMENTS:${nowPaymentsPayment.payment_id}` : undefined);
 
-      // 1. Upload screenshot to Supabase Storage (`deposit_receipts`) and insert into `deposits` & `crypto_deposits`
+      // 1. Insert or update row in Supabase `public.deposits` (and `crypto_deposits`)
       const supaDepositRes = await submitCryptoDepositToSupabaseTable({
+        existingDepositId: activeDepositRowId,
         userId: userProfile?.id,
         userEmail: userProfile?.email,
         userName: userProfile?.fullName,
@@ -448,6 +476,17 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
         bonusCode: bonusApplied ? BFT100_BONUS_CODE : null,
         status: 'pending',
       });
+
+      if (!supaDepositRes.ok) {
+        setSubmissionError(
+          supaDepositRes.error || 'Failed to save deposit to public.deposits. Please check your session and RLS policies.'
+        );
+        return;
+      }
+
+      if (supaDepositRes.row?.supabase_id || supaDepositRes.row?.id) {
+        setActiveDepositRowId(String(supaDepositRes.row.supabase_id || supaDepositRes.row.id));
+      }
 
       const finalScreenshotUrl =
         supaDepositRes.receiptUrl ||
@@ -490,23 +529,20 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
 
       setSubmissionSuccess(
         bonusApplied
-          ? `Transaction Pending — Status: Pending ($${numericAmount.toFixed(2)} USD + $${bonusAmountGranted.toFixed(2)} ${BFT100_BONUS_CODE} Bonus)`
-          : `Transaction Pending — Status: Pending ($${numericAmount.toFixed(2)} USD via ${networkDisplay})`
+          ? `Crypto Deposit Submitted — Status: Pending ($${numericAmount.toFixed(2)} USD + $${bonusAmountGranted.toFixed(2)} ${BFT100_BONUS_CODE} Bonus via ${networkDisplay})`
+          : `Crypto Deposit Submitted — Status: Pending ($${numericAmount.toFixed(2)} USD via ${networkDisplay})`
       );
     } catch (err: any) {
-      setSubmissionError(err?.message || 'Failed to submit deposit receipt. Please try again.');
+      setSubmissionError(err?.message || 'Failed to submit crypto deposit. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const effectiveWalletAddress = activeMethod?.walletAddress || '';
+  const effectiveWalletAddress =
+    nowPaymentsPayment?.pay_address || activeMethod?.walletAddress || '';
 
-  const qrValue = effectiveWalletAddress
-    ? effectiveWalletAddress
-    : activeMethod?.bankDetails
-    ? `Bank: ${activeMethod.bankDetails.bankName} | Acc: ${activeMethod.bankDetails.accountNumber} | Name: ${activeMethod.bankDetails.accountName} | Amount: $${numericAmount.toFixed(2)}`
-    : 'BFT-DEPOSIT';
+  const qrValue = effectiveWalletAddress || 'BFT-CRYPTO-DEPOSIT';
 
   return (
     <div
@@ -516,24 +552,24 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
       <div
         data-testid="direct-deposit-modal"
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-[850px] rounded-xl bg-[#212634] border border-[#32394e] shadow-2xl flex flex-col text-white overflow-hidden font-sans"
-        style={{ minHeight: '540px', maxHeight: '90vh' }}
+        className="relative w-full max-w-[850px] rounded-2xl bg-[#0B0D10] border border-white/[0.08] shadow-2xl flex flex-col text-[#F5F7FA] overflow-hidden font-sans max-h-[92dvh]"
+        style={{ minHeight: '500px' }}
       >
         {/* Top Modal Header Bar */}
-        <div className="px-6 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-dashed border-[#363d52] shrink-0">
+        <div className="px-5 sm:px-6 py-4 bg-[#11141A] flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] shrink-0">
           <div className="flex items-center gap-3">
             {step !== 'methods' && activeModalTab === 'deposit' && (
               <button
                 type="button"
                 data-testid="deposit-back-btn"
                 onClick={handleBackNavigation}
-                className="w-7 h-7 rounded-full bg-[#2c3345] hover:bg-[#374057] text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                className="w-7 h-7 rounded-full bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.08] text-[#9BA3AF] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                 title="Back"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
             )}
-            <h2 className="text-lg sm:text-[19px] font-bold text-white tracking-tight">
+            <h2 className="text-lg sm:text-[19px] font-bold font-display text-white tracking-tight">
               {activeModalTab === 'history'
                 ? 'Deposit & Payment History'
                 : step === 'payment' && activeMethod
@@ -546,15 +582,15 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
 
           <div className="flex items-center gap-3">
             {/* Header Tabs: Deposit Funds vs Payment History */}
-            <div className="flex items-center bg-[#171d2b] p-1 rounded-lg border border-[#2e3a52]">
+            <div className="flex items-center bg-[#07080A] p-1 rounded-lg border border-white/[0.08]">
               <button
                 type="button"
                 data-testid="deposit-tab-btn"
                 onClick={() => setActiveModalTab('deposit')}
                 className={`px-3 py-1 rounded text-xs font-bold transition-all cursor-pointer ${
                   activeModalTab === 'deposit'
-                    ? 'bg-[#0d84ff] text-white shadow-sm'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-[#22C55E] text-[#07080A] shadow-sm'
+                    : 'text-[#9BA3AF] hover:text-white'
                 }`}
               >
                 Deposit Funds
@@ -565,8 +601,8 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                 onClick={() => setActiveModalTab('history')}
                 className={`px-3 py-1 rounded text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                   activeModalTab === 'history'
-                    ? 'bg-[#0d84ff] text-white shadow-sm'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-[#22C55E] text-[#07080A] shadow-sm'
+                    : 'text-[#9BA3AF] hover:text-white'
                 }`}
               >
                 <Clock className="w-3.5 h-3.5" />
@@ -578,7 +614,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
               type="button"
               data-testid="close-deposit-modal-btn"
               onClick={onClose}
-              className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-white/5 transition-colors cursor-pointer"
+              className="text-[#9BA3AF] hover:text-white p-1.5 rounded-lg hover:bg-white/[0.06] transition-colors cursor-pointer"
               aria-label="Close deposit modal"
             >
               <X className="w-5 h-5" />
@@ -610,7 +646,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
         {activeModalTab === 'deposit' && step === 'methods' && (
           <div className="flex flex-col md:flex-row flex-1 overflow-hidden">
             {/* Left Sidebar Categories */}
-            <div className="w-full md:w-[255px] bg-[#212634] p-4 sm:p-5 space-y-2.5 shrink-0 border-b md:border-b-0 md:border-r border-[#2e3548] overflow-x-auto md:overflow-y-auto flex md:block gap-2">
+            <div className="w-full md:w-[255px] bg-[#11141A] p-4 sm:p-5 space-y-2.5 shrink-0 border-b md:border-b-0 md:border-r border-white/[0.08] overflow-x-auto md:overflow-y-auto flex md:block gap-2">
               {CATEGORIES.map((cat) => {
                 const catMethods = DEPOSIT_METHODS.filter((m) => m.categories.includes(cat.id));
                 if (catMethods.length === 0) return null;
@@ -625,12 +661,12 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                     onClick={() => handleCategoryClick(cat.id)}
                     className={`w-full min-w-[165px] md:min-w-0 p-3.5 rounded-[10px] text-left transition-all cursor-pointer border ${
                       isSelected
-                        ? 'bg-[#12b76a] border-[#26d07c] text-white shadow-lg shadow-[#12b76a]/15'
-                        : 'bg-[#262c3c] hover:bg-[#2c3346] border-[#384056] text-white'
+                        ? 'bg-[#22C55E] border-[#22C55E] text-[#07080A]'
+                        : 'bg-[#171B23] hover:bg-white/[0.06] border-white/[0.08] text-[#F5F7FA]'
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
-                      <IconComponent className="w-4 h-4 shrink-0 text-white" />
+                      <IconComponent className={`w-4 h-4 shrink-0 ${isSelected ? 'text-[#07080A]' : 'text-[#22C55E]'}`} />
                       <span className="font-extrabold text-[13px] tracking-wide uppercase">
                         {cat.name}
                       </span>
@@ -638,7 +674,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
 
                     <div
                       className={`text-xs mt-0.5 pl-6.5 ${
-                        isSelected ? 'text-white/90 font-medium' : 'text-slate-400'
+                        isSelected ? 'text-[#07080A]/80 font-semibold' : 'text-[#9BA3AF]'
                       }`}
                     >
                       {catMethods.length} {catMethods.length === 1 ? 'method' : 'methods'}
@@ -664,7 +700,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
             {/* Right Categorized Methods Two-Column Grid */}
             <div
               ref={rightScrollContainerRef}
-              className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-6 bg-[#212634]"
+              className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-6 bg-[#0B0D10]"
             >
               {CATEGORIES.map((cat) => {
                 const methods = DEPOSIT_METHODS.filter((m) => m.categories.includes(cat.id));
@@ -742,9 +778,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                       {activeMethod.name}
                     </div>
                     <div className="text-[11px] text-slate-500 truncate">
-                      {activeMethod.isNowPaymentsGateway
-                        ? 'USDT TRC-20 & Multi-Chain'
-                        : activeMethod.bankDetails?.bankName || ''}
+                      USDT TRC-20 & Multi-Chain Crypto
                     </div>
                   </div>
                 </div>
@@ -791,22 +825,22 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
               {/* Right Amount & Payment Method Form */}
               <form onSubmit={handleProceedToPay} className="flex-1 w-full space-y-5">
                 {/* Minimum Amount Warning Notice */}
-                <div className="bg-[#3a312c] border border-[#524338] rounded-[6px] px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-white">
-                  <span className="w-4 h-4 rounded-full bg-[#ff8a00] text-[#212634] font-black text-[11px] flex items-center justify-center shrink-0">
+                <div className="bg-[#11141A] border border-white/[0.08] rounded-[6px] px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-[#F5F7FA]">
+                  <span className="w-4 h-4 rounded-full bg-[#22C55E] text-[#07080A] font-black text-[11px] flex items-center justify-center shrink-0">
                     !
                   </span>
                   <div>
                     <span className="font-bold">
                       Minimum amount – {activeMethod.rawMinDeposit} $.
                     </span>{' '}
-                    <span className="text-slate-200">Smaller payments won&apos;t be credited.</span>
+                    <span className="text-[#9BA3AF]">Smaller payments won&apos;t be credited.</span>
                   </div>
                 </div>
 
                 {/* NOWPayments Currency & Network Selector */}
                 {activeMethod.isNowPaymentsGateway && (
                   <div data-testid="nowpayments-currency-selector" className="space-y-2">
-                    <label className="block text-xs font-bold text-slate-300">
+                    <label className="block text-xs font-bold text-[#F5F7FA]">
                       Select Crypto Network & Currency (NOWPayments Automatic Gateway)
                     </label>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -820,16 +854,16 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                             onClick={() => setSelectedNowPaymentsCurrency(cur.code)}
                             className={`px-3 py-2.5 rounded-[6px] border text-left transition-all cursor-pointer flex items-center gap-2.5 ${
                               isSelected
-                                ? 'bg-[#00e5ff]/15 border-[#00e5ff] text-white shadow-sm'
-                                : 'bg-[#262c3c] hover:bg-[#2d3447] border-[#384056] text-slate-300'
+                                ? 'bg-[#22C55E]/15 border-[#22C55E] text-white shadow-sm'
+                                : 'bg-[#11141A] hover:bg-[#171B23] border-white/[0.08] text-[#9BA3AF]'
                             }`}
                           >
-                            <div className="w-6 h-6 rounded-full bg-white/10 flex items-center justify-center font-bold text-xs text-[#00e5ff]">
+                            <div className="w-6 h-6 rounded-full bg-white/[0.08] flex items-center justify-center font-bold text-xs text-[#22C55E]">
                               {cur.icon}
                             </div>
                             <div className="min-w-0">
-                              <div className="text-xs font-bold truncate">{cur.name}</div>
-                              <div className="text-[10px] text-slate-400 truncate">{cur.network}</div>
+                              <div className="text-xs font-bold text-[#F5F7FA] truncate">{cur.name}</div>
+                              <div className="text-[10px] text-[#9BA3AF] truncate">{cur.network}</div>
                             </div>
                           </button>
                         );
@@ -841,10 +875,10 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                 {/* Deposit Amount Input with Floating Label */}
                 <div>
                   <div className="relative mt-2">
-                    <label className="absolute -top-2.5 left-3 px-1.5 bg-[#212634] text-[11px] text-slate-400">
+                    <label className="absolute -top-2.5 left-3 px-1.5 bg-[#0B0D10] text-[11px] text-[#9BA3AF]">
                       Deposit amount
                     </label>
-                    <div className="flex items-center border border-[#454e68] focus-within:border-[#0d84ff] rounded-[6px] px-3.5 py-3 bg-[#212634]">
+                    <div className="flex items-center border border-white/[0.12] focus-within:border-[#22C55E] rounded-[6px] px-3.5 py-3 bg-[#11141A]">
                       <input
                         type="number"
                         step="any"
@@ -856,7 +890,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                         className="w-full bg-transparent text-white text-[15px] font-medium outline-none"
                         placeholder="100"
                       />
-                      <span className="text-slate-400 text-sm font-medium ml-2">$</span>
+                      <span className="text-[#9BA3AF] text-sm font-medium ml-2">$</span>
                     </div>
                   </div>
 
@@ -870,8 +904,8 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                         onClick={() => setAmountInput(String(amt))}
                         className={`py-2 px-3 rounded-[5px] font-bold text-xs transition-colors cursor-pointer ${
                           Number(amountInput) === amt
-                            ? 'bg-[#0d84ff] text-white'
-                            : 'bg-[#2b3142] hover:bg-[#353d52] text-white'
+                            ? 'bg-[#22C55E] text-[#07080A]'
+                            : 'bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.08] text-white'
                         }`}
                       >
                         {amt} $
@@ -881,7 +915,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                 </div>
 
                 {/* Bonus Code Section */}
-                <div className="border border-[#343b4f] bg-[#1d222f] rounded-[8px] px-3.5 py-2.5">
+                <div className="border border-white/[0.08] bg-[#11141A] rounded-[8px] px-3.5 py-2.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
                       <Ticket className="w-4 h-4 text-rose-400 shrink-0" />
@@ -997,16 +1031,16 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                             <span>100% First Deposit Bonus ({BFT100_BONUS_CODE}):</span>
                             <span>+${numericAmount.toFixed(2)} USD</span>
                           </div>
-                          <div className="flex items-center justify-between text-slate-300">
+                          <div className="flex items-center justify-between text-[#F5F7FA]">
                             <span>Required Turnover (100x Bonus):</span>
-                            <span className="font-mono font-bold text-amber-300">
+                            <span className="font-mono font-bold text-[#22C55E]">
                               ${(numericAmount * 100).toLocaleString('en-US', {
                                 minimumFractionDigits: 2,
                                 maximumFractionDigits: 2,
                               })}
                             </span>
                           </div>
-                          <p className="text-[10px] text-slate-400 leading-relaxed pt-0.5">
+                          <p className="text-[10px] text-[#9BA3AF] leading-relaxed pt-0.5">
                             Real balance is deducted first on trading losses. Bonus funds unlock for withdrawal after completing 100x bonus turnover, or are forfeited if you withdraw early.
                           </p>
                         </div>
@@ -1018,15 +1052,15 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                 {/* You Will Receive Summary Row */}
                 <div className="space-y-1.5 pt-1">
                   {bonusApplied && (
-                    <div className="flex items-baseline justify-between text-xs text-emerald-400">
+                    <div className="flex items-baseline justify-between text-xs text-[#22C55E]">
                       <span>100% Bonus ({BFT100_BONUS_CODE})</span>
-                      <div className="flex-1 border-b border-dotted border-emerald-500/30 mx-2" />
+                      <div className="flex-1 border-b border-dotted border-[#22C55E]/30 mx-2" />
                       <span className="font-bold font-mono">+${numericAmount.toFixed(2)}</span>
                     </div>
                   )}
                   <div className="flex items-baseline justify-between">
-                    <span className="text-xs text-slate-400">You will receive</span>
-                    <div className="flex-1 border-b border-dotted border-slate-600 mx-2" />
+                    <span className="text-xs text-[#9BA3AF]">You will receive</span>
+                    <div className="flex-1 border-b border-dotted border-white/15 mx-2" />
                     <span
                       data-testid="deposit-total-receive-amount"
                       className="text-[15px] font-bold text-white"
@@ -1047,7 +1081,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                   type="submit"
                   data-testid="proceed-to-pay-btn"
                   disabled={isGeneratingInvoice}
-                  className="w-full py-3.5 rounded-[6px] bg-[#0d84ff] hover:bg-[#0070e6] disabled:opacity-60 text-white font-bold text-sm shadow-lg shadow-[#0d84ff]/20 transition-all cursor-pointer flex items-center justify-center gap-2"
+                  className="w-full py-3.5 rounded-[6px] bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-60 text-[#07080A] font-bold text-sm transition-all cursor-pointer flex items-center justify-center gap-2"
                 >
                   {isGeneratingInvoice ? (
                     <>
@@ -1070,7 +1104,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
         {/* ================================================================= */}
         {activeModalTab === 'deposit' && step === 'payment' && activeMethod && (
           activeMethod.isNowPaymentsGateway && nowPaymentsPayment ? (
-            <div className="flex-1 p-5 sm:p-7 overflow-y-auto">
+            <div className="flex-1 p-5 sm:p-7 overflow-y-auto space-y-4">
               <NowPaymentsCheckout
                 payment={nowPaymentsPayment}
                 numericAmount={numericAmount}
@@ -1087,41 +1121,128 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                 }}
                 onBack={() => setStep('amount')}
               />
+
+              {/* Confirm & Submit Crypto Deposit Form (saves/updates row in public.deposits) */}
+              <form
+                onSubmit={handleConfirmDepositSubmission}
+                data-testid="crypto-deposit-submit-form"
+                className="bg-[#11141A] rounded-lg p-4 border border-white/[0.08] space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-white flex items-center gap-2">
+                    <Upload className="w-3.5 h-3.5 text-[#22C55E]" />
+                    <span>Confirm Crypto Transfer &amp; Save to Deposit History</span>
+                  </label>
+                  <span className="text-[11px] text-[#9BA3AF]">
+                    Synced with <code className="text-[#22C55E]">public.deposits</code>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    data-testid="deposit-txhash-input"
+                    value={txHashInput}
+                    onChange={(e) => setTxHashInput(e.target.value)}
+                    placeholder="Blockchain Transaction Hash / TXID (Optional)"
+                    className="px-3 py-2 rounded-[5px] bg-[#07080A] border border-white/[0.08] focus:border-[#22C55E] text-xs text-white outline-none"
+                  />
+
+                  <label
+                    data-testid="upload-payment-proof-label"
+                    className="flex items-center justify-center gap-2 px-3 py-2 rounded-[5px] bg-[#07080A] hover:bg-[#171B23] border border-dashed border-white/[0.12] text-xs text-[#F5F7FA] cursor-pointer transition-colors"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
+                    <span className="truncate">
+                      {receiptFile ? receiptFile.name : 'Attach TX screenshot (Optional)...'}
+                    </span>
+                    <input
+                      type="file"
+                      data-testid="upload-payment-proof-input"
+                      accept="image/*,.pdf"
+                      onChange={handleReceiptFileChange}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {submissionSuccess && (
+                  <div
+                    data-testid="deposit-submission-success"
+                    className="p-3 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span className="font-bold text-white">{submissionSuccess}</span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="view-deposit-history-after-submit-btn"
+                      onClick={() => setActiveModalTab('history')}
+                      className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold text-[11px] shrink-0 cursor-pointer"
+                    >
+                      View History →
+                    </button>
+                  </div>
+                )}
+
+                {submissionError && (
+                  <div
+                    data-testid="deposit-submission-error"
+                    className="p-3 rounded-md bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-2"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span>{submissionError}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <span className="text-[11px] text-[#9BA3AF]">
+                    Click to submit or update your crypto deposit record in Deposit History.
+                  </span>
+                  <button
+                    type="submit"
+                    data-testid="submit-deposit-proof-btn"
+                    disabled={isSubmitting}
+                    className="px-5 py-2 rounded-[5px] bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 text-[#07080A] font-bold text-xs transition-colors cursor-pointer shrink-0"
+                  >
+                    {isSubmitting ? 'Submitting...' : 'Submit Crypto Deposit'}
+                  </button>
+                </div>
+              </form>
             </div>
           ) : (
             <div className="flex-1 p-5 sm:p-7 overflow-y-auto">
             <div className="flex flex-col md:flex-row items-start gap-5">
               {/* Left Warning & Info Notices Column */}
               <div className="w-full md:w-[270px] space-y-3 shrink-0">
-                <div className="bg-[#3a312c] border border-[#524338] rounded-[6px] p-3.5 flex items-start gap-2.5 text-xs text-slate-100 leading-relaxed">
-                  <AlertTriangle className="w-4 h-4 text-[#ff8a00] shrink-0 mt-0.5" />
+                <div className="bg-[#11141A] border border-white/[0.08] rounded-[6px] p-3.5 flex items-start gap-2.5 text-xs text-[#F5F7FA] leading-relaxed">
+                  <AlertTriangle className="w-4 h-4 text-[#9BA3AF] shrink-0 mt-0.5" />
                   <span>
                     {activeMethod.warningText ||
                       `Only ${activeMethod.name}. Do not send smart contracts or other coins — they will be lost.`}
                   </span>
                 </div>
 
-                <div className="bg-[#3a312c] border border-[#524338] rounded-[6px] p-3.5 flex items-start gap-2.5 text-xs text-slate-100 leading-relaxed">
-                  <AlertTriangle className="w-4 h-4 text-[#ff8a00] shrink-0 mt-0.5" />
+                <div className="bg-[#11141A] border border-white/[0.08] rounded-[6px] p-3.5 flex items-start gap-2.5 text-xs text-[#F5F7FA] leading-relaxed">
+                  <AlertTriangle className="w-4 h-4 text-[#9BA3AF] shrink-0 mt-0.5" />
                   <span>
-                    {activeMethod.bankDetails
-                      ? 'Please transfer the exact amount to the Commercial Bank account shown and attach your payment receipt below.'
-                      : 'Please transfer the exact deposit amount to the specified wallet or account details.'}
+                    Please transfer the exact deposit amount to the specified crypto wallet address.
                   </span>
                 </div>
 
-                <div className="bg-[#212b3d] border border-[#2d3c56] rounded-[6px] p-3.5 flex items-start gap-2.5 text-xs text-slate-100 leading-relaxed">
-                  <BadgeDollarSign className="w-4 h-4 text-[#0d84ff] shrink-0 mt-0.5" />
+                <div className="bg-[#11141A] border border-white/[0.08] rounded-[6px] p-3.5 flex items-start gap-2.5 text-xs text-[#F5F7FA] leading-relaxed">
+                  <BadgeDollarSign className="w-4 h-4 text-[#22C55E] shrink-0 mt-0.5" />
                   <span>
-                    Make sure your payment covers any applicable transfer or bank fees.
+                    Make sure your payment covers any applicable blockchain network fees.
                   </span>
                 </div>
               </div>
 
-              {/* Right Main QR Code, Address/Bank Details, Copy Buttons, Countdown & Upload */}
+              {/* Right Main QR Code, Wallet Address, Copy Buttons, Countdown & Upload */}
               <div className="flex-1 w-full space-y-3.5">
-                {/* Main QR & Address / Bank Transfer Box */}
-                <div className="bg-[#282d3c] rounded-[6px] p-5 border border-[#343b4f]">
+                {/* Main QR & Wallet Address Box */}
+                <div className="bg-[#11141A] rounded-[6px] p-5 border border-white/[0.08]">
                   <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
                     {/* White QR Code Container */}
                     <div
@@ -1135,7 +1256,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                     <div className="flex-1 min-w-0 w-full space-y-3">
                       <p className="text-xs sm:text-[13px] text-slate-300 leading-relaxed">
                         To complete the payment transfer{' '}
-                        <span className="font-bold text-white">{numericAmount} USD</span> to bank account:
+                        <span className="font-bold text-white">{numericAmount} USD</span> to crypto wallet address:
                       </p>
 
                       {/* Dynamic Wallet Address View */}
@@ -1145,54 +1266,6 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                           className="text-sm sm:text-[15px] font-mono font-bold text-emerald-400 bg-[#1e222f] border border-[#363e54] rounded-md px-3 py-2.5 break-all leading-snug select-all"
                         >
                           {effectiveWalletAddress}
-                        </div>
-                      )}
-
-                      {/* Sri Lanka Commercial Bank Transfer Details View */}
-                      {activeMethod.bankDetails && (
-                        <div
-                          data-testid="deposit-bank-details"
-                          className="bg-[#1e222f] border border-[#363e54] rounded-md p-3 space-y-2 text-xs"
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="text-slate-400">Bank Name:</span>
-                            <span className="font-bold text-white">
-                              {activeMethod.bankDetails.bankName}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-slate-400">Account Number:</span>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-bold text-sm text-[#10b969]">
-                                {activeMethod.bankDetails.accountNumber}
-                              </span>
-                              <button
-                                type="button"
-                                data-testid="inline-copy-bank-account-btn"
-                                onClick={() =>
-                                  triggerCopy(
-                                    activeMethod.bankDetails!.accountNumber,
-                                    'bank_acc_inline',
-                                    'Account number copied!'
-                                  )
-                                }
-                                className="p-1 rounded bg-[#2b3142] hover:bg-[#384056] text-white cursor-pointer"
-                                title="Copy Account Number"
-                              >
-                                {copiedField === 'bank_acc_inline' ? (
-                                  <Check className="w-3.5 h-3.5 text-[#10b969]" />
-                                ) : (
-                                  <Copy className="w-3.5 h-3.5" />
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-slate-400">Account Name:</span>
-                            <span className="font-bold text-white">
-                              {activeMethod.bankDetails.accountName}
-                            </span>
-                          </div>
                         </div>
                       )}
                     </div>
@@ -1225,14 +1298,10 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                       type="button"
                       data-testid="copy-deposit-address-btn"
                       onClick={() => {
-                        const targetToCopy =
-                          effectiveWalletAddress ||
-                          activeMethod.bankDetails?.accountNumber ||
-                          '';
                         triggerCopy(
-                          targetToCopy,
+                          effectiveWalletAddress,
                           'address',
-                          activeMethod.bankDetails ? 'Account number copied!' : 'Address copied!'
+                          'Address copied!'
                         );
                       }}
                       className="px-5 py-2.5 rounded-[5px] bg-[#0d84ff] hover:bg-[#0070e6] text-white font-bold text-xs sm:text-[13px] flex items-center justify-center gap-2 transition-colors cursor-pointer"
@@ -1245,9 +1314,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                       ) : (
                         <>
                           <Copy className="w-4 h-4" />
-                          <span>
-                            {activeMethod.bankDetails ? 'Copy Account No.' : 'Copy Address'}
-                          </span>
+                          <span>Copy Address</span>
                         </>
                       )}
                     </button>
@@ -1257,10 +1324,10 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                 {/* Countdown Timer & Waiting Status Bar */}
                 <div
                   data-testid="deposit-timer-bar"
-                  className="bg-[#282d3c] rounded-[6px] px-5 py-3.5 border border-[#343b4f] flex flex-wrap items-center justify-between gap-4 text-xs sm:text-[13px]"
+                  className="bg-[#11141A] rounded-[6px] px-5 py-3.5 border border-white/[0.08] flex flex-wrap items-center justify-between gap-4 text-xs sm:text-[13px]"
                 >
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <Clock className="w-4 h-4 text-[#0d84ff] shrink-0" />
+                  <div className="flex items-center gap-2 text-[#9BA3AF]">
+                    <Clock className="w-4 h-4 text-[#22C55E] shrink-0" />
                     <span>
                       Invoice expires in:{' '}
                       <strong
@@ -1272,7 +1339,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 text-[#0d84ff] font-medium">
+                  <div className="flex items-center gap-2 text-[#22C55E] font-medium">
                     <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                     <span>Waiting for Payment...</span>
                   </div>
@@ -1281,26 +1348,24 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                 {/* Upload Payment Screenshot / Slip & Manual Proof Submission Form */}
                 <form
                   onSubmit={handleConfirmDepositSubmission}
-                  className="bg-[#282d3c] rounded-[6px] p-4 border border-[#343b4f] space-y-3"
+                  className="bg-[#11141A] rounded-[6px] p-4 border border-white/[0.08] space-y-3"
                 >
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-white flex items-center gap-2">
-                      <Upload className="w-3.5 h-3.5 text-[#0d84ff]" />
+                      <Upload className="w-3.5 h-3.5 text-[#22C55E]" />
                       <span>Upload Payment Screenshot / Slip</span>
                     </label>
-                    <span className="text-[11px] text-slate-400">
-                      {activeMethod.bankDetails
-                        ? 'Required for Commercial Bank Transfer'
-                        : 'Optional manual crypto proof'}
+                    <span className="text-[11px] text-[#9BA3AF]">
+                      Optional manual crypto proof
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <label
                       data-testid="upload-payment-proof-label"
-                      className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-[5px] bg-[#1e222f] hover:bg-[#232838] border border-dashed border-[#454e68] text-xs text-slate-200 cursor-pointer transition-colors"
+                      className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-[5px] bg-[#07080A] hover:bg-[#171B23] border border-dashed border-white/[0.12] text-xs text-[#F5F7FA] cursor-pointer transition-colors"
                     >
-                      <Upload className="w-3.5 h-3.5 text-[#0d84ff] shrink-0" />
+                      <Upload className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
                       <span className="truncate">
                         {receiptFile ? receiptFile.name : 'Choose screenshot / slip...'}
                       </span>
@@ -1318,19 +1383,15 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                       data-testid="deposit-txhash-input"
                       value={txHashInput}
                       onChange={(e) => setTxHashInput(e.target.value)}
-                      placeholder={
-                        activeMethod.bankDetails
-                          ? 'Bank Reference / Slip No. (Optional)'
-                          : 'Blockchain Transaction Hash / TXID (Optional)'
-                      }
-                      className="px-3 py-2 rounded-[5px] bg-[#1e222f] border border-[#363e54] focus:border-[#0d84ff] text-xs text-white outline-none"
+                      placeholder="Blockchain Transaction Hash / TXID (Optional)"
+                      className="px-3 py-2 rounded-[5px] bg-[#07080A] border border-white/[0.08] focus:border-[#22C55E] text-xs text-white outline-none"
                     />
                   </div>
 
                   {receiptPreviewUrl && (
                     <div
                       data-testid="deposit-receipt-preview-box"
-                      className="flex items-center justify-between gap-3 p-2.5 rounded-[5px] bg-[#1e222f] border border-[#363e54]"
+                      className="flex items-center justify-between gap-3 p-2.5 rounded-[5px] bg-[#07080A] border border-white/[0.08]"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <img
@@ -1342,7 +1403,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                           <div className="text-xs font-bold text-white truncate">
                             {receiptFile?.name || 'Payment Receipt Attached'}
                           </div>
-                          <div className="text-[10px] text-emerald-400">
+                          <div className="text-[10px] text-[#22C55E]">
                             Ready for upload to deposit_receipts
                           </div>
                         </div>
@@ -1353,7 +1414,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                           setReceiptFile(null);
                           setReceiptPreviewUrl(null);
                         }}
-                        className="text-[11px] text-slate-400 hover:text-rose-400 px-2 py-1 rounded cursor-pointer"
+                        className="text-[11px] text-[#9BA3AF] hover:text-rose-400 px-2 py-1 rounded cursor-pointer"
                       >
                         Remove
                       </button>
@@ -1363,15 +1424,15 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                   {submissionSuccess && (
                     <div
                       data-testid="deposit-submission-success"
-                      className="p-3.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-xs text-amber-200 flex items-center justify-between gap-3"
+                      className="p-3.5 rounded-md bg-sky-500/15 border border-sky-500/35 text-xs text-sky-200 flex items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-2">
-                        <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+                        <Clock className="w-4 h-4 text-sky-400 shrink-0" />
                         <span className="font-bold text-white">{submissionSuccess}</span>
                       </div>
                       <span
                         data-testid="deposit-trader-pending-badge"
-                        className="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-mono text-[10px] font-black uppercase shrink-0"
+                        className="px-2.5 py-1 rounded bg-sky-500/20 border border-sky-500/40 text-sky-300 font-mono text-[10px] font-black uppercase shrink-0"
                       >
                         Pending
                       </span>
@@ -1389,7 +1450,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                       type="submit"
                       data-testid="submit-deposit-proof-btn"
                       disabled={isSubmitting}
-                      className="px-5 py-2 rounded-[5px] bg-[#12b76a] hover:bg-[#10a35e] disabled:opacity-50 text-white font-bold text-xs transition-colors cursor-pointer"
+                      className="px-5 py-2 rounded-[5px] bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 text-[#07080A] font-bold text-xs transition-colors cursor-pointer"
                     >
                       {isSubmitting ? 'Submitting...' : 'Submit Payment Receipt'}
                     </button>

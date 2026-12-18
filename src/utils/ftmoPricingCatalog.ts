@@ -106,7 +106,7 @@ export interface BftPricingCardSpec {
 }
 
 /**
- * Unified BFT Funded Challenge account sizes ($200,000 down to $5,000).
+ * Unified BFT Direct Live Funded account sizes ($200,000 down to $5,000).
  */
 export const BFT_ORIGINAL_ACCOUNT_SIZES = [200000, 100000, 50000, 25000, 10000, 5000] as const;
 
@@ -115,7 +115,7 @@ export function getCurrencyConfig(code: PricingCurrencyCode): CurrencyConfig {
 }
 
 /**
- * Builds the unified Funded Challenge card specifications directly from PACKAGES & calculateDiscountedPrice.
+ * Builds the unified Direct Live Funded card specifications directly from PACKAGES & calculateDiscountedPrice.
  */
 export function getUnifiedChallengeCards(
   activePromoCode: PromoCodeType = 'NONE',
@@ -127,26 +127,26 @@ export function getUnifiedChallengeCards(
   return orderedPackages.map((pkg) => {
     const pricing = calculateDiscountedPrice(pkg.price, activePromoCode, dailyWithdrawalsAddOn);
 
-    const phase1TargetPercent = pkg.profitTarget ?? 30;
+    const phase1TargetPercent = pkg.profitTarget ?? 0;
     const phase2TargetPercent = null;
     const maxDailyLossPercent = pkg.maxDailyDrawdown ?? 0;
-    const maxLossPercent = pkg.maxOverallLoss ?? 10;
-    const maxRiskPerTradePercent = pkg.maxRiskPerTradePercent ?? 5;
-    const maxCombinedRiskPercent = 5;
+    const maxLossPercent = pkg.maxOverallLoss ?? 12;
+    const maxRiskPerTradePercent = pkg.maxRiskPerTradePercent ?? 2;
+    const maxCombinedRiskPercent = 2;
     const maxOpenTradesPerPair = 1;
 
-    const minTradingDaysLabel = pkg.minTradingDaysText || '5 days (≥1%/day)';
+    const minTradingDaysLabel = pkg.minTradingDaysText || 'None';
     const tradingPeriodLabel = pkg.unlimitedTime !== false ? 'Unlimited' : '30 Days';
     const withdrawalCycleLabel = dailyWithdrawalsAddOn
-      ? 'Daily (+15% Active)'
-      : 'Weekly (7-Day 1st Wait)';
+      ? 'Daily (+30% Add-on)'
+      : 'Weekly (Every 7 Days)';
 
     const refundLabel = pkg.refundOnFirstPayout ? 'Yes' : 'No';
     const refundBadge = pkg.refundOnFirstPayout ? '100%' : null;
 
-    const splitStart = pkg.payoutSplit ?? 80;
+    const splitStart = pkg.payoutSplit ?? 90;
     const splitUpgraded = pkg.upgradedPayoutSplit ?? 90;
-    const rewardsLabel = `${splitStart}% → ${splitUpgraded}%`;
+    const rewardsLabel = splitStart === splitUpgraded ? `${splitStart}%` : `${splitStart}% → ${splitUpgraded}%`;
 
     const avgRewardUsd = Math.round(pkg.size * 0.145);
 

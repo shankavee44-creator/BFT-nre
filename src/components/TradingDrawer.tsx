@@ -100,7 +100,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
       ? Math.max(0, Math.min(100, (remainingDailyBuffer / dailyLossLimitDollars) * 100))
       : 100;
 
-  // Profit target metrics (for challenges: 30% 1-Step, 25% 2-Step Phase 1, 15% 2-Step Phase 2, NONE for Instant/Self-Funded)
+  // Profit target metrics (30% Single Challenge Profit Target, NONE for Real Funded/Self-Funded)
   const challengeTarget = getChallengeProfitTarget(account);
   const currentNetProfit = Math.max(0, account.currentBalance - account.initialBalance);
   const targetProfitDollars = challengeTarget.isChallenge ? challengeTarget.targetAmount : 0;
@@ -117,10 +117,10 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
   return (
     <div
       data-testid="trading-drawer-panel"
-      className="w-full bg-[#0e1016] border-t border-white/15 overflow-hidden select-none font-mono"
+      className="w-full bg-[#0B0D10] border-t border-white/[0.08] overflow-hidden select-none font-mono"
     >
       {/* Drawer Control Header */}
-      <div className="px-3 py-2 bg-[#0a0a0a] border-b border-white/10 flex items-center justify-between gap-2">
+      <div className="px-3 py-2 bg-[#11141A] border-b border-white/[0.08] flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           {[
             {
@@ -152,8 +152,8 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                 onClick={() => handleSelectTab(tab.id)}
                 className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   isActive
-                    ? 'bg-[#ff8800] text-slate-950 font-black'
-                    : 'text-slate-400 hover:text-white bg-[#141720] border border-white/10'
+                    ? 'bg-[#22C55E] text-[#07080A] font-black'
+                    : 'text-[#9BA3AF] hover:text-white bg-[#171B23] border border-white/[0.08]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -168,7 +168,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
             type="button"
             data-testid="drawer-collapse-btn"
             onClick={() => setIsCollapsed(!isCollapsed)}
-            className="p-1.5 rounded-lg bg-[#141720] hover:bg-[#1c202c] border border-white/10 text-slate-400 hover:text-white flex items-center gap-1 text-xs cursor-pointer"
+            className="p-1.5 rounded-lg bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.08] text-[#9BA3AF] hover:text-white flex items-center gap-1 text-xs cursor-pointer"
             title={isCollapsed ? 'Expand Panel' : 'Collapse Panel'}
           >
             <span className="text-[10px] hidden sm:inline">
@@ -183,7 +183,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
               data-testid="drawer-close-btn"
               onClick={onClose}
               aria-label="Close trades drawer"
-              className="p-1.5 rounded-lg bg-[#141720] hover:bg-[#1c202c] border border-white/10 text-slate-400 hover:text-white cursor-pointer"
+              className="p-1.5 rounded-lg bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.08] text-[#9BA3AF] hover:text-white cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -193,7 +193,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
 
       {/* Drawer Content */}
       {!isCollapsed && (
-        <div className="p-2 sm:p-3 max-h-[60vh] md:max-h-56 overflow-y-auto bg-[#0e1016]">
+        <div className="p-2 sm:p-3 max-h-[60vh] md:max-h-56 overflow-y-auto bg-[#0B0D10]">
           {/* TAB 1: OPEN TRADES */}
           {activeTab === 'open' && (
             <div data-testid="drawer-open-trades-content">
@@ -265,7 +265,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
 
                         <div className="flex items-center justify-between text-[10.5px] pt-0.5 font-mono">
                           <span className="text-slate-300 flex items-center gap-1 font-bold tabular-nums">
-                            <Clock className="w-3 h-3 text-[#ff8800]" /> {secondsLeft}s
+                            <Clock className="w-3 h-3 text-[#9BA3AF]" /> {secondsLeft}s
                           </span>
                           <div className="flex items-center gap-1">
                             <span
@@ -401,7 +401,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                                         isWin
                                           ? 'text-[#00c853]'
                                           : isTie
-                                          ? 'text-amber-400'
+                                          ? 'text-[#9BA3AF]'
                                           : 'text-[#ff334b]'
                                       }`}
                                     >
@@ -429,31 +429,31 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
           {/* TAB 3: RISK ANALYTICS METER */}
           {activeTab === 'risk' && (
             <div data-testid="drawer-risk-content" className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="p-3 rounded-xl bg-[#141720] border border-white/10">
+              <div className="p-3 rounded-xl bg-[#11141A] border border-white/[0.08]">
                 <div className="flex items-center justify-between text-xs font-bold text-white mb-1.5">
-                  <span className="flex items-center gap-1.5 text-slate-300">
-                    <ShieldAlert className="w-3.5 h-3.5 text-[#ff8800]" />
+                  <span className="flex items-center gap-1.5 text-[#F5F7FA]">
+                    <ShieldAlert className="w-3.5 h-3.5 text-[#22C55E]" />
                     Daily Loss Buffer
                   </span>
-                  <span className="text-[#00e676] tabular-nums">
+                  <span className="text-[#22C55E] tabular-nums">
                     {isUnrestrictedSelfOrDemo || !account.dailyLossLimitPercent
                       ? 'NONE'
                       : `$${remainingDailyBuffer.toFixed(2)}`}
                   </span>
                 </div>
-                <div className="w-full h-2 bg-[#0a0a0a] rounded-full overflow-hidden border border-white/10 my-1.5">
+                <div className="w-full h-2 bg-[#07080A] rounded-full overflow-hidden border border-white/[0.08] my-1.5">
                   <div
                     className={`h-full rounded-full transition-all duration-300 ${
                       dailyBufferPercent > 50
-                        ? 'bg-[#00e676]'
+                        ? 'bg-[#22C55E]'
                         : dailyBufferPercent > 25
-                        ? 'bg-[#ff8800]'
+                        ? 'bg-sky-400'
                         : 'bg-rose-500'
                     }`}
                     style={{ width: `${dailyBufferPercent}%` }}
                   />
                 </div>
-                <div className="flex justify-between text-[10px] text-slate-400 mt-1 tabular-nums">
+                <div className="flex justify-between text-[10px] text-[#9BA3AF] mt-1 tabular-nums">
                   <span>
                     Limit:{' '}
                     {isUnrestrictedSelfOrDemo || !account.dailyLossLimitPercent
@@ -469,23 +469,23 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-[#141720] border border-white/10">
+              <div className="p-3 rounded-xl bg-[#11141A] border border-white/[0.08]">
                 <div className="flex items-center justify-between text-xs font-bold text-white mb-1.5">
-                  <span className="flex items-center gap-1.5 text-slate-300">
-                    <Target className="w-3.5 h-3.5 text-[#ff8800]" />
+                  <span className="flex items-center gap-1.5 text-[#F5F7FA]">
+                    <Target className="w-3.5 h-3.5 text-[#22C55E]" />
                     Profit Target
                   </span>
-                  <span className="text-[#ff8800] tabular-nums">
+                  <span className="text-[#22C55E] tabular-nums">
                     {challengeTarget.isChallenge ? `${challengeTarget.targetPercent}%` : 'NONE'}
                   </span>
                 </div>
-                <div className="w-full h-2 bg-[#0a0a0a] rounded-full overflow-hidden border border-white/10 my-1.5">
+                <div className="w-full h-2 bg-[#07080A] rounded-full overflow-hidden border border-white/[0.08] my-1.5">
                   <div
-                    className="h-full rounded-full bg-[#ff8800] transition-all duration-300"
+                    className="h-full rounded-full bg-[#22C55E] transition-all duration-300"
                     style={{ width: `${targetPercent}%` }}
                   />
                 </div>
-                <div className="flex justify-between text-[10px] text-slate-400 mt-1 tabular-nums">
+                <div className="flex justify-between text-[10px] text-[#9BA3AF] mt-1 tabular-nums">
                   <span>Profit: ${currentNetProfit.toFixed(2)}</span>
                   <span>
                     Target: {targetProfitDollars > 0 ? `$${targetProfitDollars.toFixed(0)}` : 'NONE'}
@@ -493,24 +493,24 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-[#141720] border border-white/10">
+              <div className="p-3 rounded-xl bg-[#11141A] border border-white/[0.08]">
                 <div className="flex items-center justify-between text-xs font-bold text-white mb-1.5">
-                  <span className="flex items-center gap-1.5 text-slate-300">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#00e676]" />
+                  <span className="flex items-center gap-1.5 text-[#F5F7FA]">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#22C55E]" />
                     Execution Status
                   </span>
-                  <span className="text-[#00e676]">Compliant</span>
+                  <span className="text-[#22C55E]">Compliant</span>
                 </div>
-                <div className="space-y-1 text-[10px] text-slate-300 mt-1.5 tabular-nums">
+                <div className="space-y-1 text-[10px] text-[#F5F7FA] mt-1.5 tabular-nums">
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Max Risk / Trade:</span>
-                    <span className="text-[#00e676] font-bold">
-                      {isUnrestrictedSelfOrDemo ? 'NONE' : `${account.maxRiskPerTradePercent || 5}%`}
+                    <span className="text-[#9BA3AF]">Max Risk / Trade:</span>
+                    <span className="text-[#22C55E] font-bold">
+                      {isUnrestrictedSelfOrDemo ? 'NONE' : `${account.maxRiskPerTradePercent || 2}%`}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Max Overall Loss:</span>
-                    <span className="text-[#00e676] font-bold">
+                    <span className="text-[#9BA3AF]">Max Overall Loss:</span>
+                    <span className="text-[#22C55E] font-bold">
                       {!isUnrestrictedSelfOrDemo && account.maxOverallLossPercent > 0
                         ? `${account.maxOverallLossPercent}%`
                         : 'NONE'}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Clock,
   RefreshCw,
@@ -7,13 +7,16 @@ import {
   XCircle,
   Copy,
   Check,
-  ExternalLink,
   Loader2,
   FileText,
 } from 'lucide-react';
 import { apiGetDepositHistory } from '../utils/apiClient';
 import { supabase } from '../utils/supabase';
-import { loadLocalCryptoDepositsMirror } from '../utils/depositBonus';
+import {
+  fetchUserDepositsFromSupabase,
+  applyUserDepositRealtimeEvent,
+  normalizeUserDepositRecord,
+} from '../utils/depositBonus';
 
 interface DepositHistoryTableProps {
   userId?: string;
@@ -21,88 +24,144 @@ interface DepositHistoryTableProps {
   onRefreshRequested?: () => void;
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
   userId,
   accountId,
 }) => {
   const [historyItems, setHistoryItems] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [resolvedUserId, setResolvedUserId] = useState<string | null>(() =>
+    userId && UUID_REGEX.test(userId) ? userId : null
+  );
 
-  const fetchHistory = async () => {
+  const fetchHistory = useCallback(async () => {
     setIsLoading(true);
+    setErrorMessage(null);
     try {
-      // 1. Fetch from backend API
-      const res = await apiGetDepositHistory({ userId, accountId });
-      let records: any[] = [];
-      if (res && res.ok) {
-        records = res.cryptoDeposits || res.deposits || res.transactions || [];
+      // 1. Primary fetch from Supabase `public.deposits` filtered by current user_id ordered by created_at DESC
+      const supaRes = await fetchUserDepositsFromSupabase({
+        userId,
+        includeLocalMirror: true,
+        supabaseClient: supabase,
+      });
+
+      if (supaRes.userId) {
+        setResolvedUserId(supaRes.userId);
+      }
+
+      if (!supaRes.ok && supaRes.error) {
+        setErrorMessage(supaRes.error);
       }
 
       const combinedMap = new Map<string, any>();
-      for (const r of records) {
-        if (r?.id) combinedMap.set(String(r.id), r);
+      for (const d of supaRes.deposits) {
+        if (d?.id) {
+          combinedMap.set(String(d.id), d);
+        }
       }
 
-      // 2. Fetch from Supabase (`crypto_deposits` and `deposits`) if userId is a valid UUID
-      const isUuid =
-        userId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId);
-      if (supabase && isUuid) {
-        for (const table of ['crypto_deposits', 'deposits']) {
-          try {
-            const { data, error } = await (supabase.from(table) as any)
-              .select('*')
-              .eq('user_id', userId)
-              .order('created_at', { ascending: false })
-              .limit(30);
-
-            if (!error && Array.isArray(data)) {
-              for (const s of data) {
-                combinedMap.set(String(s.id), {
-                  ...combinedMap.get(String(s.id)),
-                  ...s,
-                });
+      // 2. Also merge backend API deposit records if any exist for this user
+      try {
+        const res = await apiGetDepositHistory({
+          userId: supaRes.userId || userId,
+          accountId,
+        });
+        if (res && res.ok) {
+          const apiRecords = res.deposits || res.cryptoDeposits || res.transactions || [];
+          for (const r of apiRecords) {
+            if (r?.id) {
+              const norm = normalizeUserDepositRecord(r);
+              if (!combinedMap.has(String(norm.id))) {
+                combinedMap.set(String(norm.id), norm);
               }
             }
-          } catch {}
+          }
         }
+      } catch {
+        // non-blocking backend fallback
       }
 
-      // 3. Also include local mirror rows for this user so newly submitted Bank Transfer deposits appear immediately
-      const mirrorRows = loadLocalCryptoDepositsMirror();
-      for (const m of mirrorRows) {
-        if (!userId || String(m.user_id) === String(userId)) {
-          const existing = combinedMap.get(String(m.id));
-          combinedMap.set(String(m.id), {
-            ...m,
-            ...existing,
-            status: existing?.status || m.status,
-            receipt_url: existing?.receipt_url || m.receipt_url || m.screenshot_url,
-            payment_method: existing?.payment_method || m.payment_method,
-          });
-        }
-      }
-
-      records = Array.from(combinedMap.values());
-
-      // Sort by newest created_at
-      records.sort((a, b) => {
+      const records = Array.from(combinedMap.values()).sort((a, b) => {
         const timeA = new Date(a.created_at || a.createdAt || 0).getTime();
         const timeB = new Date(b.created_at || b.createdAt || 0).getTime();
         return timeB - timeA;
       });
 
       setHistoryItems(records);
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Error loading deposit history:', err);
+      setErrorMessage(err?.message || 'Failed to load deposit history from public.deposits.');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [userId, accountId]);
 
   useEffect(() => {
     fetchHistory();
-  }, [userId, accountId]);
+  }, [fetchHistory]);
+
+  // Listen to immediate local deposit submissions and Supabase Realtime (`postgres_changes`) on `public.deposits`
+  useEffect(() => {
+    const activeUid =
+      resolvedUserId || (userId && UUID_REGEX.test(userId) ? userId : null);
+
+    const handleLocalDepositEvent = (evt: Event) => {
+      const customEvt = evt as CustomEvent;
+      if (customEvt?.detail) {
+        setHistoryItems((prev) =>
+          applyUserDepositRealtimeEvent(
+            prev,
+            { eventType: 'INSERT', new: customEvt.detail },
+            activeUid
+          )
+        );
+      } else {
+        fetchHistory();
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('bft-deposits-updated', handleLocalDepositEvent);
+    }
+
+    let channel: any = null;
+    if (supabase && activeUid) {
+      try {
+        channel = supabase
+          .channel(`public:deposits:user_${activeUid}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'deposits',
+              filter: `user_id=eq.${activeUid}`,
+            },
+            (payload: any) => {
+              setHistoryItems((prev) =>
+                applyUserDepositRealtimeEvent(prev, payload, activeUid)
+              );
+            }
+          )
+          .subscribe();
+      } catch (subErr) {
+        console.warn('[DepositHistoryTable] Realtime subscription error:', subErr);
+      }
+    }
+
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('bft-deposits-updated', handleLocalDepositEvent);
+      }
+      if (channel && supabase) {
+        supabase.removeChannel(channel).catch(() => {});
+      }
+    };
+  }, [resolvedUserId, userId, fetchHistory]);
 
   const handleCopy = (text: string, id: string) => {
     navigator.clipboard.writeText(text).catch(() => {});
@@ -162,14 +221,14 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
 
   return (
     <div className="space-y-4" data-testid="deposit-history-view">
-      <div className="flex items-center justify-between pb-2 border-b border-[#2d374d]">
+      <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
         <div>
           <h3 className="text-sm font-bold text-white flex items-center gap-2">
-            <FileText className="w-4 h-4 text-[#00e5ff]" />
-            <span>Deposit & Payment History</span>
+            <FileText className="w-4 h-4 text-sky-300" />
+            <span>Crypto Deposit History</span>
           </h3>
           <p className="text-xs text-slate-400">
-            Real-time record of all generated deposit invoices, crypto transactions, and status updates.
+            Real-time record of your crypto deposits synced directly from Supabase (<code className="text-sky-300">public.deposits</code>).
           </p>
         </div>
 
@@ -178,48 +237,66 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
           data-testid="refresh-deposit-history-btn"
           disabled={isLoading}
           onClick={fetchHistory}
-          className="px-3 py-1.5 rounded bg-[#2a364f] hover:bg-[#344463] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+          className="px-3 py-1.5 rounded bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
         </button>
       </div>
 
+      {errorMessage && (
+        <div
+          data-testid="deposit-history-error"
+          className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/35 text-xs text-rose-300 flex items-center gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-2">
-          <Loader2 className="w-6 h-6 animate-spin text-[#00e5ff]" />
-          <span className="text-xs">Loading transaction records...</span>
+          <Loader2 className="w-6 h-6 animate-spin text-sky-300" />
+          <span className="text-xs">Loading crypto deposit history...</span>
         </div>
       ) : historyItems.length === 0 ? (
-        <div className="py-12 text-center text-slate-400 bg-[#19202f] rounded-lg border border-[#263248]">
+        <div className="py-12 text-center text-slate-400 bg-[#11141A] rounded-lg border border-white/[0.08]">
           <Clock className="w-8 h-8 mx-auto text-slate-500 mb-2" />
-          <p className="text-sm font-semibold text-slate-300">No deposit transactions yet</p>
+          <p className="text-sm font-semibold text-slate-300">No crypto deposit transactions yet</p>
           <p className="text-xs text-slate-500 mt-1">
-            Generated invoices and confirmed crypto deposits will be displayed here in real time.
+            Submitted crypto deposits will appear here in real time.
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-[#2d374d] bg-[#1a2130]">
+        <div className="overflow-x-auto rounded-lg border border-white/[0.08] bg-[#11141A]">
           <table className="w-full text-left text-xs text-slate-300">
-            <thead className="bg-[#141a26] text-slate-400 font-semibold border-b border-[#2d374d]">
+            <thead className="bg-[#0B0D10] text-slate-400 font-semibold border-b border-white/[0.08]">
               <tr>
                 <th className="py-3 px-3.5">Date / Time</th>
                 <th className="py-3 px-3.5">Reference ID</th>
-                <th className="py-3 px-3.5">Gateway / Method</th>
+                <th className="py-3 px-3.5">Method / Network</th>
                 <th className="py-3 px-3.5">Amount</th>
-                <th className="py-3 px-3.5">Destination Address</th>
+                <th className="py-3 px-3.5">Wallet Address / TX</th>
                 <th className="py-3 px-3.5">Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#263147]">
+            <tbody className="divide-y divide-white/[0.06]">
               {historyItems.map((item, idx) => {
                 const orderRef = item.id || item.order_id || `DEP-${idx}`;
                 const amountVal = Number(item.amount || item.package_amount || 0);
-                const gatewayLabel = item.package_name || item.network || (item.tx_hash?.includes('NOWPAYMENTS') ? 'NOWPayments Gateway' : 'Commercial Bank');
-                const walletAddr = item.wallet_address || item.address || '—';
+                const networkLabel =
+                  item.network ||
+                  item.package_name ||
+                  item.payment_method ||
+                  'USDT (TRC-20)';
+                const walletAddr = item.wallet_address || item.address || item.tx_hash || '—';
 
                 return (
-                  <tr key={`${orderRef}-${idx}`} className="hover:bg-[#20293c] transition-colors">
+                  <tr
+                    key={`${orderRef}-${idx}`}
+                    data-testid={`deposit-history-row-${orderRef}`}
+                    className="hover:bg-[#171B23] transition-colors"
+                  >
                     <td className="py-3 px-3.5 whitespace-nowrap text-slate-400">
                       {formatDate(item.created_at || item.createdAt)}
                     </td>
@@ -242,13 +319,13 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                         </button>
                       </div>
                     </td>
-                    <td className="py-3 px-3.5 font-medium text-white max-w-[160px] truncate" title={gatewayLabel}>
-                      {gatewayLabel}
+                    <td className="py-3 px-3.5 font-medium text-white max-w-[180px] truncate" title={networkLabel}>
+                      {networkLabel}
                     </td>
                     <td className="py-3 px-3.5 font-bold font-mono text-emerald-400 whitespace-nowrap">
                       ${amountVal.toFixed(2)} USD
                     </td>
-                    <td className="py-3 px-3.5 font-mono text-[11px] text-slate-400 max-w-[140px] truncate">
+                    <td className="py-3 px-3.5 font-mono text-[11px] text-slate-400 max-w-[160px] truncate">
                       {walletAddr !== '—' ? (
                         <div className="flex items-center gap-1">
                           <span className="truncate" title={walletAddr}>
@@ -284,3 +361,4 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
     </div>
   );
 };
+

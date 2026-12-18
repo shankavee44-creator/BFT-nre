@@ -226,7 +226,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
       const rate = typeof c.rate === 'number' && c.rate > 0 ? c.rate : defaultRate;
       const pkgPrice = Number(c.package_amount ?? c.base_amount ?? c.package_price ?? 0);
       const commAmt = Number(c.amount ?? c.commission_amount ?? (pkgPrice * rate));
-      const rawPkgName = String(c.description || c.package_name || 'Challenge Commission');
+      const rawPkgName = String(c.description || c.package_name || 'Funded Account Commission');
       const cleanPkgName = isWithdrawal
         ? rawPkgName
         : formatPurchasedPackageLabel(rawPkgName, undefined, pkgPrice) !== 'No Purchase'
@@ -240,7 +240,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
         referredUserName: c.referred_user_name || `Trader ${sourceId.slice(0, 6)}`,
         referredUserEmail: c.referred_user_email || `trader@bft.io`,
         level,
-        packageTier: 'one-step',
+        packageTier: 'funded-challenge',
         packageName: cleanPkgName,
         packagePrice: pkgPrice,
         commissionRate: rate,
@@ -672,15 +672,15 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
       className="space-y-6 sm:space-y-8 font-sans w-full max-w-full overflow-y-visible touch-pan-y"
     >
       {/* 1. HERO BANNER WITH DUAL COMMISSION STRUCTURE STATUS */}
-      <div className="relative rounded-3xl bg-[#0b0f19] border border-[#ff8800]/40 p-6 sm:p-8 overflow-hidden">
+      <div className="relative rounded-3xl bg-[#11141A] border border-white/[0.1] p-6 sm:p-8 overflow-hidden">
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2.5 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#ff8800]/15 border border-[#ff8800]/40 text-[#ff8800] text-xs font-mono font-bold">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/15 border border-sky-500/35 text-sky-300 text-xs font-mono font-bold">
                 {stats.isVipUnlocked ? (
                   <>
-                    <Crown className="w-3.5 h-3.5 text-amber-400" />
-                    <span className="text-amber-300">FUNDED VIP TIER (15% / 8% / 5% + 10% WD)</span>
+                    <Crown className="w-3.5 h-3.5 text-sky-300" />
+                    <span className="text-sky-200">FUNDED VIP TIER (15% / 8% / 5% + 10% WD)</span>
                   </>
                 ) : (
                   <>
@@ -689,29 +689,29 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                   </>
                 )}
               </div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0ecb81]/15 border border-[#0ecb81]/40 text-[#0ecb81] text-xs font-mono font-bold">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/35 text-[#22C55E] text-xs font-mono font-bold">
                 <TrendingUp className="w-3.5 h-3.5" />
                 <span>
                   SELF-FUNDED TURNOVER: {turnoverStats.currentRatePercent}% (5% 1–200 • 7% 201+)
                 </span>
               </div>
             </div>
-            <h2 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
+            <h2 className="font-display text-2xl sm:text-4xl font-bold text-[#F5F7FA] tracking-tight">
               &ldquo;Let&apos;s trade, profit, and earn more together&rdquo;
             </h2>
-            <p className="text-sm text-slate-200 leading-relaxed">
-              Earn from our <strong className="text-white">Dual Affiliate Commission Structure</strong>: multi-level commissions on <strong className="text-[#ffaa00]">Funded Challenge Purchases</strong> (Basic 10%/5%/2% + 8% WD; VIP 15%/8%/5% + 10% WD + $10,000 Milestone after 1,000 active funded traders) AND <strong className="text-[#0ecb81]">Self-Funded Trading Turnover</strong> (<strong className="text-[#0ecb81]">5%</strong> for your first 200 referred traders, increasing to <strong className="text-amber-400">7%</strong> from your 201st trader onwards).
+            <p className="text-sm text-[#9BA3AF] leading-relaxed">
+              Earn from our <strong className="text-white">Dual Affiliate Commission Structure</strong>: multi-level commissions on <strong className="text-white">Direct Live Funded Purchases</strong> (Basic 10%/5%/2% + 8% WD; VIP 15%/8%/5% + 10% WD + $10,000 Milestone after 1,000 active funded traders) AND <strong className="text-[#22C55E]">Self-Funded Trading Turnover</strong> (<strong className="text-[#22C55E]">5%</strong> for your first 200 referred traders, increasing to <strong className="text-sky-300">7%</strong> from your 201st trader onwards).
             </p>
           </div>
 
           <div className="flex flex-col sm:flex-row lg:flex-col gap-3 shrink-0">
-            <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-[#111726] border border-[#ff8800]/40">
-              <div className={`w-11 h-11 rounded-xl flex items-center justify-center text-slate-950 shrink-0 ${stats.isVipUnlocked ? 'bg-gradient-to-br from-amber-400 to-yellow-500' : 'bg-[#ff8800]'}`}>
+            <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-[#171B23] border border-white/[0.08]">
+              <div className={`w-11 h-11 rounded-xl flex items-center justify-center text-[#07080A] shrink-0 ${stats.isVipUnlocked ? 'bg-sky-400' : 'bg-[#22C55E]'}`}>
                 {stats.isVipUnlocked ? <Crown className="w-5 h-5 stroke-[2.5]" /> : <Award className="w-5 h-5 stroke-[2.5]" />}
               </div>
               <div>
-                <div className="text-[10px] uppercase font-bold text-slate-300 font-mono">
-                  Funded Challenge Tier ({stats.isVipUnlocked ? 'VIP' : 'Basic'})
+                <div className="text-[10px] uppercase font-bold text-[#9BA3AF] font-mono">
+                  Direct Live Funded Tier ({stats.isVipUnlocked ? 'VIP' : 'Basic'})
                 </div>
                 <div className="text-sm font-black text-white">
                   {stats.isVipUnlocked ? '15% L1 • 8% L2 • 5% L3 + 10% WD' : '10% L1 • 5% L2 • 2% L3 + 8% WD'}
@@ -719,15 +719,15 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-[#111726] border border-[#0ecb81]/40">
-              <div className="w-11 h-11 rounded-xl bg-[#0ecb81] flex items-center justify-center text-slate-950 shrink-0">
+            <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-[#171B23] border border-[#22C55E]/30">
+              <div className="w-11 h-11 rounded-xl bg-[#22C55E] flex items-center justify-center text-[#07080A] shrink-0">
                 <Percent className="w-5 h-5 stroke-[2.5]" />
               </div>
               <div>
-                <div className="text-[10px] uppercase font-bold text-slate-300 font-mono">
+                <div className="text-[10px] uppercase font-bold text-[#9BA3AF] font-mono">
                   Self-Funded Turnover Tier
                 </div>
-                <div className="text-sm font-black text-[#0ecb81]">
+                <div className="text-sm font-black text-[#22C55E]">
                   5% (First 200) → 7% (201st+ Trader)
                 </div>
               </div>
@@ -736,21 +736,21 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
         </div>
 
         {/* Referral Link Bar (Routes directly to Sign-Up Modal with pre-filled code) */}
-        <div className="mt-6 pt-6 border-t border-white/10 flex flex-col md:flex-row items-stretch md:items-center gap-3">
-          <div className="flex-1 flex items-center bg-[#09090c] border border-white/15 rounded-2xl px-4 py-2.5">
-            <span className="text-xs font-mono text-slate-400 mr-2 shrink-0">Direct Sign-Up Link:</span>
+        <div className="mt-6 pt-6 border-t border-white/[0.08] flex flex-col md:flex-row items-stretch md:items-center gap-3">
+          <div className="flex-1 flex items-center bg-[#07080A] border border-white/[0.1] rounded-2xl px-4 py-2.5">
+            <span className="text-xs font-mono text-[#9BA3AF] mr-2 shrink-0">Direct Sign-Up Link:</span>
             <input
               type="text"
               readOnly
               value={referralLink}
-              className="w-full bg-transparent text-sm font-mono text-[#ffaa00] font-bold focus:outline-none select-all"
+              className="w-full bg-transparent text-sm font-mono text-[#22C55E] font-bold focus:outline-none select-all"
             />
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={handleCopyLink}
-              className="flex-1 md:flex-initial px-5 py-3 rounded-2xl bg-[#ff8800] hover:bg-[#ffaa00] text-slate-950 font-black text-xs font-mono uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              className="flex-1 md:flex-initial px-5 py-3 rounded-2xl bg-[#22C55E] hover:bg-[#16A34A] text-[#07080A] font-black text-xs font-mono uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               {copiedLink ? <Check className="w-4 h-4 stroke-[3]" /> : <Copy className="w-4 h-4 stroke-[2.5]" />}
               <span>{copiedLink ? 'Copied Link!' : 'Copy Direct Link'}</span>
@@ -758,16 +758,16 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
 
             <button
               onClick={handleCopyCode}
-              className="px-4 py-3 rounded-2xl bg-[#141418] hover:bg-white/10 text-slate-200 border border-white/15 text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-3 rounded-2xl bg-[#171B23] hover:bg-white/10 text-slate-200 border border-white/[0.1] text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer"
             >
-              <span className="text-slate-400">Code:</span>
-              <span className="text-[#ffaa00]">{referralCode}</span>
-              {copiedCode && <Check className="w-3.5 h-3.5 text-emerald-400 ml-1" />}
+              <span className="text-[#9BA3AF]">Code:</span>
+              <span className="text-[#F5F7FA]">{referralCode}</span>
+              {copiedCode && <Check className="w-3.5 h-3.5 text-[#22C55E] ml-1" />}
             </button>
 
             <button
               onClick={() => setShowQrModal(true)}
-              className="p-3 rounded-2xl bg-[#141418] hover:bg-white/10 text-slate-300 border border-white/15 cursor-pointer"
+              className="p-3 rounded-2xl bg-[#171B23] hover:bg-white/10 text-slate-300 border border-white/[0.1] cursor-pointer"
               title="Show Referral QR Code"
             >
               <QrCode className="w-4 h-4" />
@@ -778,10 +778,10 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
               target="_blank"
               rel="noopener noreferrer"
               data-testid="affiliate-support-desk-link"
-              className="px-4 py-3 rounded-2xl bg-[#0066ff] hover:bg-[#1a75ff] text-white text-xs font-mono font-black flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="px-4 py-3 rounded-2xl bg-[#171B23] hover:bg-white/10 border border-white/[0.12] text-[#F5F7FA] text-xs font-mono font-black flex items-center gap-1.5 cursor-pointer transition-colors"
               title="Contact Official Support Desk (@bft_admin)"
             >
-              <Send className="w-3.5 h-3.5 shrink-0" />
+              <Send className="w-3.5 h-3.5 shrink-0 text-sky-300" />
               <span>Support Desk</span>
             </a>
           </div>
@@ -791,42 +791,42 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
       {/* 2. PROMINENT VIP TIER PROGRESS BAR & $10,000 MILESTONE CARD */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Progress Bar Component */}
-        <div className="lg:col-span-7 rounded-3xl bg-gradient-to-br from-[#121217] via-[#16141c] to-[#121217] border border-amber-500/30 p-6 sm:p-7 shadow-2xl relative overflow-hidden">
+        <div className="lg:col-span-7 rounded-3xl bg-[#11141A] border border-white/[0.1] p-6 sm:p-7 relative overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+              <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-500/35 flex items-center justify-center text-sky-300">
                 <Crown className="w-5 h-5" />
               </div>
               <div>
                 <h3 className="text-base font-black text-white flex items-center gap-2">
                   <span>VIP Tier Qualification Progress</span>
                   {stats.isVipUnlocked && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-400 text-slate-950 font-black">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#22C55E] text-[#07080A] font-black">
                       UNLOCKED
                     </span>
                   )}
                 </h3>
-                <p className="text-xs text-slate-400 font-mono">
+                <p className="text-xs text-[#9BA3AF] font-mono">
                   Requirement: 1,000 Active Funded Referrals
                 </p>
               </div>
             </div>
 
             <div className="text-right">
-              <span className="text-2xl font-black text-amber-400 font-mono">
+              <span className="text-2xl font-black text-sky-300 font-mono">
                 {stats.activeFundedCount}
               </span>
-              <span className="text-xs text-slate-400 font-mono"> / {stats.vipThreshold.toLocaleString()}</span>
-              <div className="text-[11px] font-bold text-slate-400">
+              <span className="text-xs text-[#9BA3AF] font-mono"> / {stats.vipThreshold.toLocaleString()}</span>
+              <div className="text-[11px] font-bold text-[#9BA3AF]">
                 {stats.vipProgressPercent}% Completed
               </div>
             </div>
           </div>
 
           {/* Progress Bar Track */}
-          <div className="w-full bg-[#09090c] rounded-full h-4 p-0.5 border border-white/15 mb-3 overflow-hidden">
+          <div className="w-full bg-[#07080A] rounded-full h-4 p-0.5 border border-white/[0.1] mb-3 overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-amber-500 via-yellow-400 to-[#ff8800] transition-all duration-700 shadow-[0_0_12px_rgba(245,158,11,0.5)]"
+              className="h-full rounded-full bg-[#22C55E] transition-all duration-700"
               style={{ width: `${Math.max(2, Math.min(100, stats.vipProgressPercent))}%` }}
             />
           </div>
@@ -834,22 +834,22 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
           <div className="flex items-center justify-between text-xs font-mono text-slate-300 mb-4">
             <span>
               {stats.isVipUnlocked ? (
-                <strong className="text-emerald-400 font-bold">✓ VIP Status Achieved! All new referrals earn VIP rates.</strong>
+                <strong className="text-[#22C55E] font-bold">✓ VIP Status Achieved! All new referrals earn VIP rates.</strong>
               ) : (
                 <>
-                  <strong className="text-amber-400">{stats.remainingToVip.toLocaleString()}</strong> active funded referrals remaining
+                  <strong className="text-white">{stats.remainingToVip.toLocaleString()}</strong> active funded referrals remaining
                 </>
               )}
             </span>
-            <span className="text-slate-400">Target: 1,000 Active Funded</span>
+            <span className="text-[#9BA3AF]">Target: 1,000 Active Funded</span>
           </div>
 
           {/* Definition Notice Box */}
-          <div className="p-3.5 rounded-2xl bg-[#09090d] border border-white/10 flex items-start gap-2.5 text-xs leading-relaxed text-slate-300">
-            <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <div className="p-3.5 rounded-2xl bg-[#07080A] border border-white/[0.08] flex items-start gap-2.5 text-xs leading-relaxed text-[#9BA3AF]">
+            <Info className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
             <div>
-              <strong className="text-white">Active Trader Definition:</strong> An active trader counts strictly when a referred trader actually purchases an <strong className="text-amber-300">Instant Funded</strong> or <strong className="text-amber-300">Evaluation Challenge</strong> account. Free/demo signups ($0) do not count.
-              <div className="mt-1 text-[11px] text-slate-400">
+              <strong className="text-white">Active Trader Definition:</strong> An active trader counts strictly when a referred trader actually purchases a <strong className="text-white">Direct Live Funded</strong> account. Free/demo signups ($0) do not count.
+              <div className="mt-1 text-[11px] text-[#9BA3AF]">
                 <strong className="text-slate-300">Historical Rate Isolation:</strong> Referrals who registered during Basic tier remain at Basic rates. Only new referrals joined after achieving VIP status earn VIP rates.
               </div>
             </div>
@@ -857,39 +857,37 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
         </div>
 
         {/* $10,000 Milestone Cash Reward Card */}
-        <div className="lg:col-span-5 rounded-3xl bg-gradient-to-br from-[#18130c] via-[#20180d] to-[#14110b] border-2 border-amber-500/50 p-6 sm:p-7 shadow-2xl flex flex-col justify-between relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-36 h-36 bg-amber-500/10 rounded-full blur-2xl pointer-events-none" />
-
+        <div className="lg:col-span-5 rounded-3xl bg-[#11141A] border border-white/[0.1] p-6 sm:p-7 flex flex-col justify-between relative overflow-hidden">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/40 text-[11px] font-mono font-black mb-3">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/35 text-[11px] font-mono font-black mb-3">
               <Trophy className="w-3.5 h-3.5" />
               <span>1,000 ACTIVE TRADERS MILESTONE</span>
             </div>
-            <h3 className="text-2xl font-black text-white tracking-tight flex items-center gap-2">
+            <h3 className="font-display text-2xl font-bold text-[#F5F7FA] tracking-tight flex items-center gap-2">
               <span>$10,000 Cash Reward</span>
             </h3>
-            <p className="text-xs text-slate-300 mt-2 leading-relaxed">
-              Complete the 1,000 active funded trader milestone and receive an instant, unencumbered <strong>$10,000 USD Cash Reward</strong> deposited straight into your available affiliate balance.
+            <p className="text-xs text-[#9BA3AF] mt-2 leading-relaxed">
+              Complete the 1,000 active funded trader milestone and receive an instant, unencumbered <strong className="text-white">$10,000 USD Cash Reward</strong> deposited straight into your available affiliate balance.
             </p>
           </div>
 
-          <div className="mt-5 pt-4 border-t border-amber-500/20">
+          <div className="mt-5 pt-4 border-t border-white/[0.08]">
             {stats.milestoneClaimed ? (
-              <div className="p-3 rounded-2xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-xs font-mono font-bold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <div className="p-3 rounded-2xl bg-[#22C55E]/10 border border-[#22C55E]/35 text-[#22C55E] text-xs font-mono font-bold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#22C55E] shrink-0" />
                 <span>$10,000 Milestone Reward Claimed & Deposited</span>
               </div>
             ) : stats.isVipUnlocked ? (
               <div className="space-y-2">
                 <button
                   onClick={handleClaimMilestone}
-                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-[#ff8800] text-slate-950 font-black text-xs font-mono uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:brightness-110 transition-all"
+                  className="w-full py-3.5 rounded-2xl bg-[#22C55E] hover:bg-[#16A34A] text-[#07080A] font-black text-xs font-mono uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <Gift className="w-4 h-4 stroke-[2.5]" />
                   <span>Claim $10,000 Cash Reward Now</span>
                 </button>
                 {milestoneClaimSuccess && (
-                  <p className="text-xs text-emerald-400 font-mono text-center font-bold">{milestoneClaimSuccess}</p>
+                  <p className="text-xs text-[#22C55E] font-mono text-center font-bold">{milestoneClaimSuccess}</p>
                 )}
                 {milestoneClaimError && (
                   <p className="text-xs text-rose-400 font-mono text-center">{milestoneClaimError}</p>
@@ -897,8 +895,8 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
               </div>
             ) : (
               <div className="flex items-center justify-between text-xs font-mono">
-                <span className="text-slate-400">Milestone Status:</span>
-                <span className="text-amber-400 font-bold">{stats.remainingToVip.toLocaleString()} Referrals Remaining</span>
+                <span className="text-[#9BA3AF]">Milestone Status:</span>
+                <span className="text-sky-300 font-bold">{stats.remainingToVip.toLocaleString()} Referrals Remaining</span>
               </div>
             )}
           </div>
@@ -909,21 +907,21 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
       <div
         data-testid="affiliate-tier-comparison-card"
         style={{ touchAction: 'pan-y' }}
-        className="rounded-3xl bg-[#111115] border border-white/10 p-4 sm:p-7 shadow-xl overflow-y-visible touch-pan-y"
+        className="rounded-3xl bg-[#11141A] border border-white/[0.08] p-4 sm:p-7 overflow-y-visible touch-pan-y"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-6">
           <div>
             <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
-              <Layers className="w-5 h-5 text-[#ffaa00] shrink-0" />
+              <Layers className="w-5 h-5 text-[#22C55E] shrink-0" />
               <span>Affiliate Tier Comparison: Basic vs. VIP Tiers</span>
             </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-[#9BA3AF] mt-0.5">
               Contrast tier benefits side-by-side to understand commission growth and historical isolation.
             </p>
           </div>
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0a0a0d] border border-white/15 text-xs font-mono text-slate-300 self-start sm:self-auto">
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#07080A] border border-white/[0.1] text-xs font-mono text-slate-300 self-start sm:self-auto">
             <span>Your Active Tier:</span>
-            <span className={`font-black uppercase px-2 py-0.5 rounded ${stats.isVipUnlocked ? 'bg-amber-400 text-slate-950' : 'bg-slate-700 text-white'}`}>
+            <span className={`font-black uppercase px-2 py-0.5 rounded ${stats.isVipUnlocked ? 'bg-[#22C55E] text-[#07080A]' : 'bg-[#171B23] text-white'}`}>
               {stats.affiliateTier}
             </span>
           </div>
@@ -937,20 +935,20 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
         >
           {[
             {
-              stream: 'Direct Referral Challenge Purchase (L1)',
-              dotColor: 'bg-emerald-400',
+              stream: 'Direct Referral Funded Purchase (L1)',
+              dotColor: 'bg-[#22C55E]',
               basic: '10%',
               vip: '15%',
               impact: '+50% Higher Payout',
-              impactColor: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30',
+              impactColor: 'text-[#22C55E] bg-[#22C55E]/10 border-[#22C55E]/30',
             },
             {
               stream: 'Sub-Referral Purchase (L2)',
-              dotColor: 'bg-cyan-400',
+              dotColor: 'bg-sky-300',
               basic: '5%',
               vip: '8%',
               impact: '+60% Higher Payout',
-              impactColor: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30',
+              impactColor: 'text-[#22C55E] bg-[#22C55E]/10 border-[#22C55E]/30',
             },
             {
               stream: 'Extended Network Purchase (L3)',
@@ -958,23 +956,23 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
               basic: '2%',
               vip: '5%',
               impact: '+150% Higher Payout',
-              impactColor: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30',
+              impactColor: 'text-[#22C55E] bg-[#22C55E]/10 border-[#22C55E]/30',
             },
             {
               stream: 'Direct Referral Profit Withdrawal Royalty',
-              dotColor: 'bg-[#ff8800]',
+              dotColor: 'bg-sky-400',
               basic: '8%',
               vip: '10%',
               impact: '+25% Recurring Royalty',
-              impactColor: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30',
+              impactColor: 'text-[#22C55E] bg-[#22C55E]/10 border-[#22C55E]/30',
             },
             {
               stream: 'Milestone Cash Reward',
-              dotColor: 'bg-amber-400',
+              dotColor: 'bg-[#22C55E]',
               basic: '—',
               vip: '$10,000 USD',
               impact: 'One-Time Instant Bonus',
-              impactColor: 'text-amber-300 bg-amber-500/15 border-amber-500/35',
+              impactColor: 'text-sky-300 bg-sky-500/15 border-sky-500/35',
             },
             {
               stream: 'Historical Rate Isolation',
@@ -987,7 +985,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
           ].map((item) => (
             <div
               key={item.stream}
-              className="p-3 rounded-2xl bg-[#0b0c10] border border-white/10 space-y-2 touch-pan-y"
+              className="p-3 rounded-2xl bg-[#07080A] border border-white/[0.08] space-y-2 touch-pan-y"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -1002,17 +1000,17 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
               </div>
 
               <div className="grid grid-cols-2 gap-2 font-mono text-xs">
-                <div className="p-2 rounded-xl bg-[#12141c] border border-white/5">
-                  <div className="text-[9.5px] uppercase text-slate-400 font-semibold">
+                <div className="p-2 rounded-xl bg-[#171B23] border border-white/5">
+                  <div className="text-[9.5px] uppercase text-[#9BA3AF] font-semibold">
                     Basic (&lt;1,000 Active)
                   </div>
                   <div className="text-xs font-bold text-slate-200 mt-0.5">{item.basic}</div>
                 </div>
-                <div className="p-2 rounded-xl bg-amber-500/[0.08] border border-amber-500/30">
-                  <div className="text-[9.5px] uppercase text-amber-300/90 font-semibold">
+                <div className="p-2 rounded-xl bg-sky-500/[0.08] border border-sky-500/25">
+                  <div className="text-[9.5px] uppercase text-sky-300/90 font-semibold">
                     VIP (1,000+ Active)
                   </div>
-                  <div className="text-xs font-black text-amber-400 mt-0.5">{item.vip}</div>
+                  <div className="text-xs font-black text-sky-300 mt-0.5">{item.vip}</div>
                 </div>
               </div>
             </div>
@@ -1027,31 +1025,31 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
         >
           <table className="w-full text-left font-mono text-xs">
             <thead>
-              <tr className="border-b border-white/15 text-[11px] uppercase text-slate-400 bg-white/5">
+              <tr className="border-b border-white/[0.1] text-[11px] uppercase text-[#9BA3AF] bg-[#07080A]">
                 <th className="py-3 px-4 rounded-l-xl">Commission Stream</th>
                 <th className="py-3 px-4">Basic Tier (&lt;1,000 Active)</th>
-                <th className="py-3 px-4 text-amber-300">VIP Tier (1,000+ Active)</th>
+                <th className="py-3 px-4 text-sky-300">VIP Tier (1,000+ Active)</th>
                 <th className="py-3 px-4 rounded-r-xl text-right">VIP Upgrade Impact</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5 font-sans">
               <tr className="hover:bg-white/5">
                 <td className="py-3.5 px-4 font-bold text-white flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span>Direct Referral Challenge Purchase (L1)</span>
+                  <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
+                  <span>Direct Referral Funded Purchase (L1)</span>
                 </td>
                 <td className="py-3.5 px-4 font-mono font-bold text-slate-300">10%</td>
-                <td className="py-3.5 px-4 font-mono font-black text-amber-400">15%</td>
-                <td className="py-3.5 px-4 font-mono text-right text-emerald-400 font-bold">+50% Higher Payout</td>
+                <td className="py-3.5 px-4 font-mono font-black text-sky-300">15%</td>
+                <td className="py-3.5 px-4 font-mono text-right text-[#22C55E] font-bold">+50% Higher Payout</td>
               </tr>
               <tr className="hover:bg-white/5">
                 <td className="py-3.5 px-4 font-bold text-white flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-cyan-400" />
+                  <span className="w-2 h-2 rounded-full bg-sky-300" />
                   <span>Sub-Referral Purchase (L2)</span>
                 </td>
                 <td className="py-3.5 px-4 font-mono font-bold text-slate-300">5%</td>
-                <td className="py-3.5 px-4 font-mono font-black text-amber-400">8%</td>
-                <td className="py-3.5 px-4 font-mono text-right text-emerald-400 font-bold">+60% Higher Payout</td>
+                <td className="py-3.5 px-4 font-mono font-black text-sky-300">8%</td>
+                <td className="py-3.5 px-4 font-mono text-right text-[#22C55E] font-bold">+60% Higher Payout</td>
               </tr>
               <tr className="hover:bg-white/5">
                 <td className="py-3.5 px-4 font-bold text-white flex items-center gap-2">
@@ -1059,35 +1057,35 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                   <span>Extended Network Purchase (L3)</span>
                 </td>
                 <td className="py-3.5 px-4 font-mono font-bold text-slate-300">2%</td>
-                <td className="py-3.5 px-4 font-mono font-black text-amber-400">5%</td>
-                <td className="py-3.5 px-4 font-mono text-right text-emerald-400 font-bold">+150% Higher Payout</td>
+                <td className="py-3.5 px-4 font-mono font-black text-sky-300">5%</td>
+                <td className="py-3.5 px-4 font-mono text-right text-[#22C55E] font-bold">+150% Higher Payout</td>
               </tr>
               <tr className="hover:bg-white/5">
                 <td className="py-3.5 px-4 font-bold text-white flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[#ff8800]" />
+                  <span className="w-2 h-2 rounded-full bg-sky-400" />
                   <span>Direct Referral Profit Withdrawal Royalty</span>
                 </td>
                 <td className="py-3.5 px-4 font-mono font-bold text-slate-300">8%</td>
-                <td className="py-3.5 px-4 font-mono font-black text-amber-400">10%</td>
-                <td className="py-3.5 px-4 font-mono text-right text-emerald-400 font-bold">+25% Recurring Royalty</td>
+                <td className="py-3.5 px-4 font-mono font-black text-sky-300">10%</td>
+                <td className="py-3.5 px-4 font-mono text-right text-[#22C55E] font-bold">+25% Recurring Royalty</td>
               </tr>
               <tr className="hover:bg-white/5">
                 <td className="py-3.5 px-4 font-bold text-white flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                  <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
                   <span>Milestone Cash Reward</span>
                 </td>
                 <td className="py-3.5 px-4 font-mono text-slate-500">—</td>
-                <td className="py-3.5 px-4 font-mono font-black text-amber-300">$10,000 USD</td>
-                <td className="py-3.5 px-4 font-mono text-right text-amber-400 font-bold">One-Time Instant Bonus</td>
+                <td className="py-3.5 px-4 font-mono font-black text-sky-300">$10,000 USD</td>
+                <td className="py-3.5 px-4 font-mono text-right text-sky-300 font-bold">One-Time Instant Bonus</td>
               </tr>
-              <tr className="hover:bg-white/5 bg-[#0ecb81]/[0.04]">
+              <tr className="hover:bg-white/5 bg-[#22C55E]/[0.04]">
                 <td className="py-3.5 px-4 font-bold text-white flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[#0ecb81]" />
+                  <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
                   <span>Self-Funded Trading Turnover Commission (New)</span>
                 </td>
-                <td className="py-3.5 px-4 font-mono font-bold text-[#0ecb81]">5% (First 200 Traders)</td>
-                <td className="py-3.5 px-4 font-mono font-black text-amber-400">7% (201st+ Trader Onwards)</td>
-                <td className="py-3.5 px-4 font-mono text-right text-[#0ecb81] font-bold">+40% Turnover Boost</td>
+                <td className="py-3.5 px-4 font-mono font-bold text-[#22C55E]">5% (First 200 Traders)</td>
+                <td className="py-3.5 px-4 font-mono font-black text-sky-300">7% (201st+ Trader Onwards)</td>
+                <td className="py-3.5 px-4 font-mono text-right text-[#22C55E] font-bold">+40% Turnover Boost</td>
               </tr>
               <tr className="hover:bg-white/5">
                 <td className="py-3.5 px-4 font-bold text-white flex items-center gap-2">
@@ -1095,7 +1093,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                   <span>Historical Rate Isolation</span>
                 </td>
                 <td className="py-3.5 px-4 text-xs text-slate-300">Default for all registrations</td>
-                <td className="py-3.5 px-4 text-xs text-amber-200">Applies to all new signups after VIP</td>
+                <td className="py-3.5 px-4 text-xs text-sky-200">Applies to all new signups after VIP</td>
                 <td className="py-3.5 px-4 font-mono text-right text-slate-300 text-xs">Protects rate stability</td>
               </tr>
             </tbody>
@@ -1118,7 +1116,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
               Earn Up to 7% From Referred Traders&apos; Total Trading Turnover
             </h3>
             <p className="text-xs text-slate-300 mt-1 max-w-3xl leading-relaxed">
-              In addition to Funded Challenge commissions, you earn automatic turnover commissions from every Self-Funded Live trader you refer.{' '}
+              In addition to Direct Live Funded commissions, you earn automatic turnover commissions from every Self-Funded Live trader you refer.{' '}
               <strong className="text-white">Only referrals with an Active Self-Capital Deposit</strong> count toward the 200-trader threshold to unlock the 7% tier—registered-only accounts ($0) do not count.
             </p>
           </div>
@@ -1162,74 +1160,74 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
             <div className="text-3xl font-black text-[#0ecb81] font-mono shrink-0">5%</div>
           </div>
 
-          <div className="p-4 sm:p-5 rounded-2xl bg-[#111726] border border-amber-500/40 flex items-start justify-between gap-4">
+          <div className="p-4 sm:p-5 rounded-2xl bg-[#171B23] border border-sky-500/30 flex items-start justify-between gap-4">
             <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 text-[10px] font-mono font-bold uppercase">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-sky-500/15 text-sky-300 text-[10px] font-mono font-bold uppercase">
                 Pro Turnover Tier • Trader #201 Onwards
               </div>
               <h4 className="text-base font-black text-white">After 200 Completed Traders (201st+)</h4>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Once you complete 200 referred traders, your commission rate increases to <strong className="text-amber-400">7% of trading turnover</strong> from the 201st trader onwards.
+              <p className="text-xs text-[#9BA3AF] leading-relaxed">
+                Once you complete 200 referred traders, your commission rate increases to <strong className="text-sky-300">7% of trading turnover</strong> from the 201st trader onwards.
               </p>
             </div>
-            <div className="text-3xl font-black text-amber-400 font-mono shrink-0">7%</div>
+            <div className="text-3xl font-black text-sky-300 font-mono shrink-0">7%</div>
           </div>
         </div>
       </div>
 
       {/* 4. PRIMARY METRICS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl bg-[#111115] border border-[#ff8800]/40">
-          <div className="flex items-center justify-between text-slate-400 text-xs font-mono mb-2">
+        <div className="p-5 rounded-2xl bg-[#11141A] border border-[#22C55E]/35">
+          <div className="flex items-center justify-between text-[#9BA3AF] text-xs font-mono mb-2">
             <span>Available Balance</span>
-            <Wallet className="w-4 h-4 text-[#ffaa00]" />
+            <Wallet className="w-4 h-4 text-[#22C55E]" />
           </div>
-          <div className="text-3xl font-black text-[#ffaa00] font-mono">
+          <div className="text-3xl font-black text-[#22C55E] font-mono">
             ${stats.availableBalance.toFixed(2)}
           </div>
-          <div className="text-[11px] text-slate-400 mt-2">Ready for instant TRC-20 withdrawal</div>
+          <div className="text-[11px] text-[#9BA3AF] mt-2">Ready for instant TRC-20 withdrawal</div>
         </div>
 
-        <div className="p-5 rounded-2xl bg-[#111115] border border-white/10">
-          <div className="flex items-center justify-between text-slate-400 text-xs font-mono mb-2">
+        <div className="p-5 rounded-2xl bg-[#11141A] border border-white/[0.08]">
+          <div className="flex items-center justify-between text-[#9BA3AF] text-xs font-mono mb-2">
             <span>Lifetime Earned</span>
-            <DollarSign className="w-4 h-4 text-emerald-400" />
+            <DollarSign className="w-4 h-4 text-[#22C55E]" />
           </div>
           <div className="text-3xl font-black text-white font-mono">
             ${stats.lifetimeEarnings.toFixed(2)}
           </div>
-          <div className="text-[11px] text-slate-400 mt-2">Package Commissions + Withdrawal Royalties</div>
+          <div className="text-[11px] text-[#9BA3AF] mt-2">Package Commissions + Withdrawal Royalties</div>
         </div>
 
         <div
           data-testid="affiliate-withdrawal-royalties"
-          className="p-5 rounded-2xl bg-[#111115] border border-white/10"
+          className="p-5 rounded-2xl bg-[#11141A] border border-white/[0.08]"
         >
-          <div className="flex items-center justify-between text-slate-400 text-xs font-mono mb-2">
+          <div className="flex items-center justify-between text-[#9BA3AF] text-xs font-mono mb-2">
             <span>Direct Payout Bonus</span>
-            <Percent className="w-4 h-4 text-emerald-400" />
+            <Percent className="w-4 h-4 text-[#22C55E]" />
           </div>
-          <div className="text-3xl font-black text-emerald-400 font-mono">
+          <div className="text-3xl font-black text-[#22C55E] font-mono">
             ${(stats.withdrawalEarnings ?? 0).toFixed(2)}
           </div>
-          <div className="text-[11px] text-slate-400 mt-2">
+          <div className="text-[11px] text-[#9BA3AF] mt-2">
             {stats.isVipUnlocked ? '10%' : '8%'} earned on direct referrals' profit payouts
           </div>
         </div>
 
         <div
           data-testid="active-funded-referrals-metric-card"
-          className="p-5 rounded-2xl bg-[#111115] border border-white/10"
+          className="p-5 rounded-2xl bg-[#11141A] border border-white/[0.08]"
         >
-          <div className="flex items-center justify-between text-slate-400 text-xs font-mono mb-2">
+          <div className="flex items-center justify-between text-[#9BA3AF] text-xs font-mono mb-2">
             <span>Active Funded Referrals</span>
-            <Users className="w-4 h-4 text-[#ffaa00]" />
+            <Users className="w-4 h-4 text-sky-300" />
           </div>
           <div className="text-3xl font-black text-white font-mono">
             {stats.activeFundedCount} Traders
           </div>
-          <div className="text-[11px] text-slate-400 mt-2">
-            Active Challenge buyers only ({Math.max(referredNetworkCount, turnoverStats.totalRegisteredReferrals)} registered total)
+          <div className="text-[11px] text-[#9BA3AF] mt-2">
+            Active Funded buyers only ({Math.max(referredNetworkCount, turnoverStats.totalRegisteredReferrals)} registered total)
           </div>
         </div>
       </div>
@@ -1238,66 +1236,66 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div
           data-testid="affiliate-l1-card"
-          className="p-5 rounded-2xl bg-[#111115] border border-emerald-500/40 font-mono"
+          className="p-5 rounded-2xl bg-[#11141A] border border-[#22C55E]/35 font-mono"
         >
-          <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-black text-xs">
+          <span className="px-2 py-0.5 rounded bg-[#22C55E]/15 text-[#22C55E] font-black text-xs">
             LEVEL 1 • {stats.isVipUnlocked ? '15% VIP' : '10%'}
           </span>
           <h4 className="text-sm font-black text-white mt-3 font-sans">
             Direct Referrals ({stats.isVipUnlocked ? '15%' : '10%'})
           </h4>
-          <p className="text-xs text-slate-400 mt-1 mb-3 font-sans">
-            {stats.isVipUnlocked ? '15%' : '10%'} instant commission on every direct referral challenge purchase.
+          <p className="text-xs text-[#9BA3AF] mt-1 mb-3 font-sans">
+            {stats.isVipUnlocked ? '15%' : '10%'} instant commission on every direct referral funded plan purchase.
           </p>
-          <div className="text-lg font-black text-emerald-400">${stats.level1Earnings.toFixed(2)}</div>
+          <div className="text-lg font-black text-[#22C55E]">${stats.level1Earnings.toFixed(2)}</div>
         </div>
 
         <div
           data-testid="affiliate-l2-card"
-          className="p-5 rounded-2xl bg-[#111115] border border-cyan-500/40 font-mono"
+          className="p-5 rounded-2xl bg-[#11141A] border border-sky-500/35 font-mono"
         >
-          <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-400 font-black text-xs">
+          <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 font-black text-xs">
             LEVEL 2 • {stats.isVipUnlocked ? '8% VIP' : '5%'}
           </span>
           <h4 className="text-sm font-black text-white mt-3 font-sans">
             Sub-Referrals ({stats.isVipUnlocked ? '8%' : '5%'})
           </h4>
-          <p className="text-xs text-slate-400 mt-1 mb-3 font-sans">
-            {stats.isVipUnlocked ? '8%' : '5%'} commission on challenge packages purchased by Level 2 sub-referrals.
+          <p className="text-xs text-[#9BA3AF] mt-1 mb-3 font-sans">
+            {stats.isVipUnlocked ? '8%' : '5%'} commission on funded plans purchased by Level 2 sub-referrals.
           </p>
-          <div className="text-lg font-black text-cyan-400">${stats.level2Earnings.toFixed(2)}</div>
+          <div className="text-lg font-black text-sky-300">${stats.level2Earnings.toFixed(2)}</div>
         </div>
 
         <div
           data-testid="affiliate-l3-card"
-          className="p-5 rounded-2xl bg-[#111115] border border-purple-500/40 font-mono"
+          className="p-5 rounded-2xl bg-[#11141A] border border-purple-500/35 font-mono"
         >
-          <span className="px-2 py-0.5 rounded bg-purple-500/20 text-purple-400 font-black text-xs">
+          <span className="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-black text-xs">
             LEVEL 3 • {stats.isVipUnlocked ? '5% VIP' : '2%'}
           </span>
           <h4 className="text-sm font-black text-white mt-3 font-sans">
             Level 3 Network ({stats.isVipUnlocked ? '5%' : '2%'})
           </h4>
-          <p className="text-xs text-slate-400 mt-1 mb-3 font-sans">
-            {stats.isVipUnlocked ? '5%' : '2%'} commission on challenge packages purchased by Level 3 traders.
+          <p className="text-xs text-[#9BA3AF] mt-1 mb-3 font-sans">
+            {stats.isVipUnlocked ? '5%' : '2%'} commission on funded plans purchased by Level 3 traders.
           </p>
-          <div className="text-lg font-black text-purple-400">${stats.level3Earnings.toFixed(2)}</div>
+          <div className="text-lg font-black text-purple-300">${stats.level3Earnings.toFixed(2)}</div>
         </div>
 
         <div
           data-testid="affiliate-payout-bonus-card"
-          className="p-5 rounded-2xl bg-[#16120c] border-2 border-[#ff8800] font-mono"
+          className="p-5 rounded-2xl bg-[#11141A] border border-white/[0.15] font-mono"
         >
-          <span className="px-2 py-0.5 rounded bg-[#ff8800] text-slate-950 font-black text-xs">
+          <span className="px-2 py-0.5 rounded bg-[#22C55E] text-[#07080A] font-black text-xs">
             PAYOUT BONUS • {stats.isVipUnlocked ? '10% VIP' : '8%'}
           </span>
           <h4 className="text-sm font-black text-white mt-3 font-sans">
             Direct Payout Bonus ({stats.isVipUnlocked ? '10%' : '8%'})
           </h4>
-          <p className="text-xs text-slate-300 mt-1 mb-3 font-sans">
+          <p className="text-xs text-[#9BA3AF] mt-1 mb-3 font-sans">
             Extra {stats.isVipUnlocked ? '10%' : '8%'} commission on direct referrals' withdrawal amounts in real-time!
           </p>
-          <div className="text-lg font-black text-[#ffaa00]">
+          <div className="text-lg font-black text-[#F5F7FA]">
             Recurring {stats.isVipUnlocked ? '10%' : '8%'} Bonus
           </div>
         </div>
@@ -1305,9 +1303,9 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
 
       {/* 6. PAYOUT FORM & AUDIT TABLE */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        <div className="lg:col-span-5 rounded-3xl bg-[#111115] border border-white/10 p-6 shadow-xl">
+        <div className="lg:col-span-5 rounded-3xl bg-[#11141A] border border-white/[0.08] p-6">
           <h3 className="text-base font-black text-white flex items-center gap-2 mb-1.5">
-            <Wallet className="w-5 h-5 text-[#ffaa00]" />
+            <Wallet className="w-5 h-5 text-[#22C55E]" />
             <span>Withdraw Affiliate Earnings</span>
           </h3>
           <p className="text-xs text-slate-400 mb-4">
@@ -1315,12 +1313,12 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
           </p>
 
           {/* Strict Withdrawal Eligibility Checklist */}
-          <div className="mb-4 p-3.5 rounded-2xl bg-[#09090d] border border-white/10 space-y-2.5 text-xs font-mono">
+          <div className="mb-4 p-3.5 rounded-2xl bg-[#07080A] border border-white/[0.08] space-y-2.5 text-xs font-mono">
             <div className="flex items-center justify-between">
-              <span className="text-slate-400">Minimum Withdrawal:</span>
+              <span className="text-[#9BA3AF]">Minimum Withdrawal:</span>
               <span
                 className={`font-black ${
-                  stats.availableBalance >= AFFILIATE_MIN_WITHDRAWAL ? 'text-emerald-400' : 'text-amber-400'
+                  stats.availableBalance >= AFFILIATE_MIN_WITHDRAWAL ? 'text-[#22C55E]' : 'text-sky-300'
                 }`}
               >
                 ${AFFILIATE_MIN_WITHDRAWAL}.00 min
@@ -1328,11 +1326,11 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
             </div>
 
             <div className="flex items-center justify-between">
-              <span className="text-slate-400">Active Referrals (Funded + Self):</span>
+              <span className="text-[#9BA3AF]">Active Referrals (Funded + Self):</span>
               <span
                 data-testid="affiliate-active-traders-count"
                 className={`font-black ${
-                  withdrawalEligibility.isMinTradersMet ? 'text-emerald-400' : 'text-rose-400'
+                  withdrawalEligibility.isMinTradersMet ? 'text-[#22C55E]' : 'text-rose-400'
                 }`}
               >
                 {combinedActiveTradersCount} / {AFFILIATE_MIN_ACTIVE_TRADERS} Active
@@ -1340,10 +1338,10 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
             </div>
 
             <div className="flex items-center justify-between">
-              <span className="text-slate-400">Payout Schedule:</span>
+              <span className="text-[#9BA3AF]">Payout Schedule:</span>
               <span
                 className={`font-black flex items-center gap-1 ${
-                  withdrawalEligibility.isFriday ? 'text-emerald-400' : 'text-amber-400'
+                  withdrawalEligibility.isFriday ? 'text-[#22C55E]' : 'text-sky-300'
                 }`}
               >
                 <Calendar className="w-3.5 h-3.5" />
@@ -1368,9 +1366,9 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
           {!withdrawalEligibility.isFriday && (
             <div
               data-testid="affiliate-friday-notice"
-              className="mb-4 p-3 rounded-xl bg-amber-950/50 border border-amber-500/40 text-amber-200 text-xs flex items-center gap-2 font-mono font-bold"
+              className="mb-4 p-3 rounded-xl bg-[#171B23] border border-sky-500/35 text-sky-200 text-xs flex items-center gap-2 font-mono font-bold"
             >
-              <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+              <Clock className="w-4 h-4 text-sky-300 shrink-0" />
               <span>{FRIDAY_ONLY_WITHDRAWAL_NOTICE}</span>
             </div>
           )}
@@ -1398,8 +1396,8 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                 }}
                 className={`py-2.5 px-3 rounded-xl border text-xs font-mono font-bold flex items-center justify-center gap-2 cursor-pointer ${
                   payoutMethod === 'USDT (TRC-20)'
-                    ? 'bg-[#ff8800]/20 border-[#ff8800] text-[#ffaa00]'
-                    : 'bg-[#09090c] border-white/10 text-slate-400'
+                    ? 'bg-[#22C55E]/15 border-[#22C55E] text-[#22C55E]'
+                    : 'bg-[#07080A] border-white/[0.1] text-[#9BA3AF]'
                 }`}
               >
                 <Send className="w-3.5 h-3.5" />
@@ -1412,8 +1410,8 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                 }}
                 className={`py-2.5 px-3 rounded-xl border text-xs font-mono font-bold flex items-center justify-center gap-2 cursor-pointer ${
                   payoutMethod === 'Bank Transfer'
-                    ? 'bg-[#ff8800]/20 border-[#ff8800] text-[#ffaa00]'
-                    : 'bg-[#09090c] border-white/10 text-slate-400'
+                    ? 'bg-[#22C55E]/15 border-[#22C55E] text-[#22C55E]'
+                    : 'bg-[#07080A] border-white/[0.1] text-[#9BA3AF]'
                 }`}
               >
                 <Building2 className="w-3.5 h-3.5" />
@@ -1432,7 +1430,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                 max={Math.max(AFFILIATE_MIN_WITHDRAWAL, stats.availableBalance)}
                 value={payoutAmount}
                 onChange={(e) => setPayoutAmount(Number(e.target.value))}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#09090c] border border-white/15 text-white font-mono text-sm focus:outline-none focus:border-[#ff8800]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#07080A] border border-white/[0.12] text-white font-mono text-sm focus:outline-none focus:border-[#22C55E]"
               />
             </div>
 
@@ -1450,7 +1448,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                     ? 'TRC-20 USDT wallet address'
                     : 'Bank Name / Account Number / IBAN'
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#09090c] border border-white/15 text-white font-mono text-xs focus:outline-none focus:border-[#ff8800]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#07080A] border border-white/[0.12] text-white font-mono text-xs focus:outline-none focus:border-[#22C55E]"
               />
             </div>
 
@@ -1458,7 +1456,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
               type="submit"
               data-testid="request-affiliate-withdrawal-btn"
               disabled={!withdrawalEligibility.canSubmit || isSubmittingPayout}
-              className="w-full py-3.5 rounded-2xl bg-[#ff8800] hover:bg-[#ffaa00] disabled:opacity-45 disabled:cursor-not-allowed text-slate-950 font-black text-xs font-mono uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              className="w-full py-3.5 rounded-2xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-45 disabled:cursor-not-allowed text-[#07080A] font-black text-xs font-mono uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <ArrowUpRight className="w-4 h-4 stroke-[3]" />
               <span>
@@ -1471,13 +1469,13 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
         </div>
 
         {/* Right: Commission Ledger */}
-        <div className="lg:col-span-7 rounded-3xl bg-[#111115] border border-white/10 p-6">
+        <div className="lg:col-span-7 rounded-3xl bg-[#11141A] border border-white/[0.08] p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <h3 className="text-base font-black text-white flex items-center gap-2">
-              <FileText className="w-5 h-5 text-[#ffaa00]" />
+              <FileText className="w-5 h-5 text-[#22C55E]" />
               <span>3-Tier & Payout Bonus Ledger</span>
             </h3>
-            <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-[#09090c] border border-white/10 text-[11px] font-mono">
+            <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-[#07080A] border border-white/[0.08] text-[11px] font-mono">
               {[
                 { id: 'all', label: 'All' },
                 { id: '1', label: 'L1' },
@@ -1491,8 +1489,8 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                   onClick={() => setFilterLevel(t.id as any)}
                   className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
                     filterLevel === t.id
-                      ? 'bg-[#ff8800] text-slate-950 font-black'
-                      : 'text-slate-400 hover:text-white'
+                      ? 'bg-[#22C55E] text-[#07080A] font-black'
+                      : 'text-[#9BA3AF] hover:text-white'
                   }`}
                 >
                   {t.label}
@@ -1504,19 +1502,19 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
           {filteredReferrals.length === 0 ? (
             <div
               data-testid="commission-ledger-empty-state"
-              className="text-center py-10 px-4 rounded-2xl bg-[#0a0a0e] border border-white/5 font-mono"
+              className="text-center py-10 px-4 rounded-2xl bg-[#07080A] border border-white/[0.06] font-mono"
             >
-              <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-[#ff8800]/10 border border-[#ff8800]/20 flex items-center justify-center">
-                <FileText className="w-6 h-6 text-[#ff8800]" />
+              <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-[#22C55E]/10 border border-[#22C55E]/25 flex items-center justify-center">
+                <FileText className="w-6 h-6 text-[#22C55E]" />
               </div>
               <h4 className="text-sm font-black text-white mb-1">No Referral Commissions Yet</h4>
-              <p className="text-xs text-slate-400 max-w-sm mx-auto mb-4 leading-relaxed font-sans">
+              <p className="text-xs text-[#9BA3AF] max-w-sm mx-auto mb-4 leading-relaxed font-sans">
                 {filterLevel === 'all'
-                  ? 'Commissions will appear here in real-time as your referred traders purchase challenge packages or withdraw profits.'
+                  ? 'Commissions will appear here in real-time as your referred traders purchase funded plans or withdraw profits.'
                   : `No commissions found matching the "${filterLevel}" filter.`}
               </p>
               {filterLevel === 'all' && (
-                <div className="max-w-sm mx-auto p-1.5 rounded-xl bg-[#111115] border border-white/10 flex items-center gap-2">
+                <div className="max-w-sm mx-auto p-1.5 rounded-xl bg-[#11141A] border border-white/[0.1] flex items-center gap-2">
                   <div className="flex-1 px-2.5 py-1 text-left text-[11px] text-slate-300 font-mono truncate select-all">
                     {referralLink}
                   </div>
@@ -1524,8 +1522,8 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                     onClick={handleCopyLink}
                     className={`px-3 py-1.5 rounded-lg font-black text-[11px] font-mono uppercase tracking-wider flex items-center gap-1 transition-all cursor-pointer ${
                       copiedLink
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-[#ff8800] hover:bg-[#ffaa00] text-slate-950'
+                        ? 'bg-emerald-500 text-[#07080A]'
+                        : 'bg-[#22C55E] hover:bg-[#16A34A] text-[#07080A]'
                     }`}
                   >
                     {copiedLink ? <Check className="w-3 h-3 stroke-[3]" /> : <Copy className="w-3 h-3" />}
@@ -1541,7 +1539,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
             >
               <table className="w-full text-left font-mono text-xs">
                 <thead>
-                  <tr className="border-b border-white/10 text-[10px] uppercase text-slate-400">
+                  <tr className="border-b border-white/10 text-[10px] uppercase text-[#9BA3AF]">
                     <th className="py-3 pl-2">Trader</th>
                     <th className="py-3">Tier</th>
                     <th className="py-3">Type</th>
@@ -1563,11 +1561,11 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black uppercase ${
                               isVipEntry
-                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                                : 'bg-slate-800 text-slate-300 border border-white/10'
+                                ? 'bg-sky-500/15 text-sky-300 border border-sky-500/35'
+                                : 'bg-[#171B23] text-slate-300 border border-white/10'
                             }`}
                           >
-                            {isVipEntry && <Crown className="w-2.5 h-2.5 text-amber-400" />}
+                            {isVipEntry && <Crown className="w-2.5 h-2.5 text-sky-300" />}
                             <span>{isVipEntry ? 'VIP' : 'BASIC'}</span>
                           </span>
                         </td>
@@ -1575,8 +1573,8 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-black ${
                               ref.commissionType === 'withdrawal'
-                                ? 'bg-[#ff8800]/20 text-[#ffaa00] border border-[#ff8800]/40'
-                                : 'bg-emerald-500/20 text-emerald-400'
+                                ? 'bg-sky-500/15 text-sky-300 border border-sky-500/35'
+                                : 'bg-[#22C55E]/15 text-[#22C55E]'
                             }`}
                           >
                             {ref.commissionType === 'withdrawal'
@@ -1622,18 +1620,18 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
         {/* Left: Social Media & Marketing Channel Submission (One-Time Lock) */}
         <div
           data-testid="affiliate-social-submission-section"
-          className="lg:col-span-6 rounded-3xl bg-[#0b0f19] border border-white/10 p-6 sm:p-7 shadow-xl flex flex-col justify-between"
+          className="lg:col-span-6 rounded-3xl bg-[#11141A] border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between"
         >
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[11px] font-mono font-bold">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[11px] font-mono font-bold">
                 <Share2 className="w-3.5 h-3.5" />
                 <span>PROMOTIONAL CHANNELS VERIFICATION</span>
               </div>
               {isSocialProfileLocked && (
                 <span
                   data-testid="affiliate-social-locked-badge"
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-mono font-black"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/35 text-[#22C55E] text-xs font-mono font-black"
                 >
                   <Lock className="w-3.5 h-3.5" />
                   <span>Verified &amp; Locked</span>
@@ -1644,7 +1642,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
             <h3 className="text-lg font-black text-white mb-1.5">
               Submit Where You Market BFT
             </h3>
-            <p className="text-xs text-slate-300 leading-relaxed mb-4">
+            <p className="text-xs text-[#9BA3AF] leading-relaxed mb-4">
               {isSocialProfileLocked
                 ? 'Your affiliate marketing channels are permanently Verified & Locked for compliance review by our Admin Desk.'
                 : 'Submit your primary social media platform and Group, Page, or Channel links. Once submitted, this record is permanently locked for admin review.'}
@@ -1667,11 +1665,11 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
             {isSocialProfileLocked ? (
               <div
                 data-testid="affiliate-social-locked-summary"
-                className="p-4 rounded-2xl bg-[#111726] border border-emerald-500/30 space-y-3"
+                className="p-4 rounded-2xl bg-[#171B23] border border-[#22C55E]/30 space-y-3"
               >
                 <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="text-slate-400">Primary Platform:</span>
-                  <span className="px-2.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-black">
+                  <span className="text-[#9BA3AF]">Primary Platform:</span>
+                  <span className="px-2.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-black">
                     {socialSubmission?.platformType ||
                       userProfile.social_platform_type ||
                       userProfile.affiliate_social_platform ||
@@ -1681,7 +1679,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                 </div>
 
                 <div>
-                  <div className="text-[11px] font-mono text-slate-400 mb-2">
+                  <div className="text-[11px] font-mono text-[#9BA3AF] mb-2">
                     Submitted Group / Page / Channel Links:
                   </div>
                   <div className="space-y-2">
@@ -1697,19 +1695,19 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                         href={link.startsWith('http') ? link : `https://${link.replace(/^@/, '')}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#090d16] border border-white/10 text-xs font-mono text-[#ffaa00] hover:border-[#ff8800]/50 transition-colors break-all"
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#07080A] border border-white/[0.1] text-xs font-mono text-sky-300 hover:border-sky-400/50 transition-colors break-all"
                       >
                         <span className="flex items-center gap-2 min-w-0">
-                          <Link2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <Link2 className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
                           <span className="truncate">{link}</span>
                         </span>
-                        <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <ExternalLink className="w-3.5 h-3.5 text-[#9BA3AF] shrink-0" />
                       </a>
                     ))}
                   </div>
                 </div>
 
-                <div className="text-[11px] font-mono text-slate-400 pt-2 border-t border-white/10 flex items-center justify-between">
+                <div className="text-[11px] font-mono text-[#9BA3AF] pt-2 border-t border-white/10 flex items-center justify-between">
                   <span>Status: Permanently Locked</span>
                   <span>
                     {socialSubmission?.submittedAt
@@ -1728,7 +1726,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                     data-testid="affiliate-social-platform-select"
                     value={socialPlatform}
                     onChange={(e) => setSocialPlatform(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#090d16] border border-white/15 text-white font-mono text-xs focus:outline-none focus:border-cyan-400"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#07080A] border border-white/[0.12] text-white font-mono text-xs focus:outline-none focus:border-[#22C55E]"
                   >
                     {AFFILIATE_SOCIAL_PLATFORMS.map((plat) => (
                       <option key={plat} value={plat}>
@@ -1747,7 +1745,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                       type="button"
                       data-testid="add-social-link-btn"
                       onClick={() => setSocialLinkInputs((prev) => [...prev, ''])}
-                      className="text-[11px] font-mono font-bold text-cyan-300 hover:text-cyan-200 flex items-center gap-1 cursor-pointer"
+                      className="text-[11px] font-mono font-bold text-[#22C55E] hover:text-[#16A34A] flex items-center gap-1 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Add Link</span>
@@ -1767,7 +1765,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                             setSocialLinkInputs(next);
                           }}
                           placeholder="https://t.me/yourchannel or https://youtube.com/@yourhandle"
-                          className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#090d16] border border-white/15 text-white font-mono text-xs focus:outline-none focus:border-cyan-400"
+                          className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#07080A] border border-white/[0.12] text-white font-mono text-xs focus:outline-none focus:border-[#22C55E]"
                         />
                         {socialLinkInputs.length > 1 && (
                           <button
@@ -1786,8 +1784,8 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                   </div>
                 </div>
 
-                <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-2">
-                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                <div className="p-3 rounded-xl bg-[#171B23] border border-sky-500/30 text-[11px] text-slate-300 flex items-start gap-2">
+                  <Lock className="w-3.5 h-3.5 text-sky-300 shrink-0 mt-0.5" />
                   <span>
                     <strong>One-Time Submission:</strong> Once saved, these links become <strong>Verified &amp; Locked</strong> and cannot be modified later.
                   </span>
@@ -1797,7 +1795,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                   type="submit"
                   data-testid="submit-affiliate-social-btn"
                   disabled={isSubmittingSocial}
-                  className="w-full py-3 rounded-2xl bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 text-slate-950 font-black text-xs font-mono uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  className="w-full py-3 rounded-2xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 text-[#07080A] font-black text-xs font-mono uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <Lock className="w-3.5 h-3.5 stroke-[2.5]" />
                   <span>
@@ -1812,11 +1810,11 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
         {/* Right: BFT Country Manager Promotional Banner & Status */}
         <div
           data-testid="country-manager-banner"
-          className="lg:col-span-6 rounded-3xl bg-gradient-to-br from-[#14111b] via-[#17121e] to-[#0b0f19] border-2 border-amber-500/40 p-6 sm:p-7 shadow-2xl flex flex-col justify-between relative overflow-hidden"
+          className="lg:col-span-6 rounded-3xl bg-[#11141A] border border-white/[0.12] p-6 sm:p-7 flex flex-col justify-between relative overflow-hidden"
         >
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-mono font-black">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-sky-500/15 border border-sky-500/35 text-sky-300 text-[11px] font-mono font-black">
                 <Megaphone className="w-3.5 h-3.5" />
                 <span>REGIONAL LEADERSHIP PROGRAM</span>
               </div>
@@ -1825,24 +1823,24 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
               </span>
             </div>
 
-            <h3 className="text-xl sm:text-2xl font-black text-white leading-tight mb-2">
+            <h3 className="font-display text-xl sm:text-2xl font-bold text-[#F5F7FA] leading-tight mb-2">
               Become a BFT Country Manager &amp; Earn $1,000+ Monthly Basic Salary!
             </h3>
-            <p className="text-xs text-slate-300 leading-relaxed mb-4">
-              Lead BFT&apos;s regional community growth in your country. High-tier affiliates with a strong trading audience (<strong className="text-amber-300">{COUNTRY_MANAGER_REFERRALS_GUIDELINE}+ total referrals guideline</strong>) qualify for an official <strong className="text-emerald-400">$1,000+ monthly basic salary</strong> plus regional marketing budgets and VIP commissions.
+            <p className="text-xs text-[#9BA3AF] leading-relaxed mb-4">
+              Lead BFT&apos;s regional community growth in your country. High-tier affiliates with a strong trading audience (<strong className="text-white">{COUNTRY_MANAGER_REFERRALS_GUIDELINE}+ total referrals guideline</strong>) qualify for an official <strong className="text-[#22C55E]">$1,000+ monthly basic salary</strong> plus regional marketing budgets and VIP commissions.
             </p>
 
             {/* Referral Guideline Progress */}
-            <div className="p-3.5 rounded-2xl bg-[#090d16] border border-white/10 mb-4">
+            <div className="p-3.5 rounded-2xl bg-[#07080A] border border-white/[0.08] mb-4">
               <div className="flex items-center justify-between text-xs font-mono mb-2">
-                <span className="text-slate-400">Your Referral Community Scale:</span>
-                <span className="text-amber-300 font-black">
+                <span className="text-[#9BA3AF]">Your Referral Community Scale:</span>
+                <span className="text-[#22C55E] font-black">
                   {totalReferralsForCm} / {COUNTRY_MANAGER_REFERRALS_GUIDELINE} Referrals
                 </span>
               </div>
               <div className="w-full h-2.5 rounded-full bg-white/5 overflow-hidden border border-white/10">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-[#ff8800]"
+                  className="h-full rounded-full bg-[#22C55E]"
                   style={{
                     width: `${Math.min(
                       100,
@@ -1859,22 +1857,22 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                 data-testid="country-manager-applications-status"
                 className="space-y-2 mb-4"
               >
-                <div className="text-[11px] font-mono uppercase text-slate-400 font-bold">
+                <div className="text-[11px] font-mono uppercase text-[#9BA3AF] font-bold">
                   Your Submitted Applications:
                 </div>
                 {countryManagerApps.slice(0, 3).map((app) => (
                   <div
                     key={app.id}
-                    className="p-3 rounded-xl bg-[#111726] border border-white/10 flex items-center justify-between gap-3 text-xs"
+                    className="p-3 rounded-xl bg-[#171B23] border border-white/10 flex items-center justify-between gap-3 text-xs"
                   >
                     <div className="min-w-0">
                       <div className="font-bold text-white flex items-center gap-1.5">
-                        <Globe className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <Globe className="w-3.5 h-3.5 text-sky-300 shrink-0" />
                         <span className="truncate">
                           {app.targetCountry} • {app.telegramHandle}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-400 font-mono truncate">
+                      <div className="text-[11px] text-[#9BA3AF] font-mono truncate">
                         Audience: {app.estimatedAudienceSize} • Submitted{' '}
                         {new Date(app.createdAt).toLocaleDateString()}
                       </div>
@@ -1887,10 +1885,10 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                     <span
                       className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-black uppercase shrink-0 ${
                         app.status === 'approved'
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/35'
                           : app.status === 'rejected'
                           ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                          : 'bg-sky-500/15 text-sky-300 border border-sky-500/35'
                       }`}
                     >
                       {app.status}
@@ -1911,7 +1909,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
               if (!cmFullName && userProfile.fullName) setCmFullName(userProfile.fullName);
               setShowCmModal(true);
             }}
-            className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-[#ff8800] hover:brightness-110 text-slate-950 font-black text-xs font-mono uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer transition-all shadow-lg"
+            className="w-full py-3.5 rounded-2xl bg-[#22C55E] hover:bg-[#16A34A] text-[#07080A] font-black text-xs font-mono uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer transition-colors"
           >
             <Crown className="w-4 h-4 stroke-[2.5]" />
             <span>Apply for Country Manager</span>
@@ -1942,17 +1940,17 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
               initial={{ scale: 0.94, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.94, opacity: 0 }}
-              className="max-w-lg w-full max-h-[90vh] overflow-y-auto rounded-3xl bg-[#0b0f19] border border-amber-500/40 p-6 sm:p-7 shadow-2xl relative"
+              className="max-w-lg w-full max-h-[90vh] overflow-y-auto rounded-3xl bg-[#11141A] border border-white/[0.12] p-6 sm:p-7 shadow-2xl relative"
             >
               <button
                 type="button"
                 onClick={() => setShowCmModal(false)}
-                className="absolute top-4 right-4 p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                className="absolute top-4 right-4 p-2 rounded-xl bg-white/5 hover:bg-white/10 text-[#9BA3AF] hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
 
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-mono font-black mb-3">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-sky-500/15 border border-sky-500/35 text-sky-300 text-[11px] font-mono font-black mb-3">
                 <Crown className="w-3.5 h-3.5" />
                 <span>BFT COUNTRY MANAGER APPLICATION</span>
               </div>
@@ -1960,8 +1958,8 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
               <h3 className="text-xl font-black text-white mb-1">
                 Apply for BFT Country Manager
               </h3>
-              <p className="text-xs text-slate-300 mb-5 leading-relaxed">
-                Recommended guideline: <strong>{COUNTRY_MANAGER_REFERRALS_GUIDELINE}+ total referrals</strong> or an established regional trading community. Approved managers receive a <strong>$1,000+ monthly basic salary</strong>.
+              <p className="text-xs text-[#9BA3AF] mb-5 leading-relaxed">
+                Recommended guideline: <strong className="text-white">{COUNTRY_MANAGER_REFERRALS_GUIDELINE}+ total referrals</strong> or an established regional trading community. Approved managers receive a <strong className="text-[#22C55E]">$1,000+ monthly basic salary</strong>.
               </p>
 
               {cmSuccess && (
@@ -1990,7 +1988,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                       value={cmFullName}
                       onChange={(e) => setCmFullName(e.target.value)}
                       placeholder="Your full legal name"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#090d16] border border-white/15 text-white font-mono text-xs focus:outline-none focus:border-amber-400"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#07080A] border border-white/[0.12] text-white font-mono text-xs focus:outline-none focus:border-[#22C55E]"
                       required
                     />
                   </div>
@@ -2004,7 +2002,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                       value={cmTargetCountry}
                       onChange={(e) => setCmTargetCountry(e.target.value)}
                       placeholder="e.g. India, Brazil, Nigeria"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#090d16] border border-white/15 text-white font-mono text-xs focus:outline-none focus:border-amber-400"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#07080A] border border-white/[0.12] text-white font-mono text-xs focus:outline-none focus:border-[#22C55E]"
                       required
                     />
                   </div>
@@ -2021,7 +2019,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                       value={cmTelegramHandle}
                       onChange={(e) => setCmTelegramHandle(e.target.value)}
                       placeholder="@yourusername"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#090d16] border border-white/15 text-white font-mono text-xs focus:outline-none focus:border-amber-400"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#07080A] border border-white/[0.12] text-white font-mono text-xs focus:outline-none focus:border-[#22C55E]"
                       required
                     />
                   </div>
@@ -2035,7 +2033,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                       value={cmAudienceSize}
                       onChange={(e) => setCmAudienceSize(e.target.value)}
                       placeholder="e.g. 25,000+ traders"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#090d16] border border-white/15 text-white font-mono text-xs focus:outline-none focus:border-amber-400"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#07080A] border border-white/[0.12] text-white font-mono text-xs focus:outline-none focus:border-[#22C55E]"
                       required
                     />
                   </div>
@@ -2051,7 +2049,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                     value={cmMarketingStrategy}
                     onChange={(e) => setCmMarketingStrategy(e.target.value)}
                     placeholder="Describe how you plan to grow BFT funded and self-capital traders in your target country..."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#090d16] border border-white/15 text-white font-sans text-xs focus:outline-none focus:border-amber-400"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#07080A] border border-white/[0.12] text-white font-sans text-xs focus:outline-none focus:border-[#22C55E]"
                     required
                   />
                 </div>
@@ -2066,7 +2064,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                     value={cmSocialLinksText}
                     onChange={(e) => setCmSocialLinksText(e.target.value)}
                     placeholder="https://youtube.com/@yourchannel, https://t.me/yourcommunity"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#090d16] border border-white/15 text-white font-mono text-xs focus:outline-none focus:border-amber-400"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#07080A] border border-white/[0.12] text-white font-mono text-xs focus:outline-none focus:border-[#22C55E]"
                     required
                   />
                 </div>
@@ -2083,7 +2081,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                     type="submit"
                     data-testid="submit-country-manager-btn"
                     disabled={isSubmittingCm}
-                    className="flex-1 py-3 rounded-xl bg-gradient-to-r from-amber-400 to-[#ff8800] hover:brightness-110 disabled:opacity-50 text-slate-950 font-black text-xs font-mono uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer"
+                    className="flex-1 py-3 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 text-[#07080A] font-black text-xs font-mono uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Send className="w-3.5 h-3.5 stroke-[2.5]" />
                     <span>
@@ -2105,11 +2103,11 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.9, opacity: 0 }}
-              className="max-w-sm w-full rounded-3xl bg-[#111115] border border-[#ff8800]/40 p-6 text-center font-mono shadow-2xl"
+              className="max-w-sm w-full rounded-3xl bg-[#11141A] border border-white/[0.12] p-6 text-center font-mono shadow-2xl"
             >
               <h4 className="text-base font-black text-white font-sans mb-1">Direct Registration QR Code</h4>
-              <p className="text-xs text-slate-400 mb-4 font-sans">
-                Scanning opens the BFT Sign-Up form with <strong className="text-[#ffaa00]">{referralCode}</strong> pre-filled.
+              <p className="text-xs text-[#9BA3AF] mb-4 font-sans">
+                Scanning opens the BFT Sign-Up form with <strong className="text-[#22C55E]">{referralCode}</strong> pre-filled.
               </p>
 
               <div className="bg-white p-4 rounded-2xl inline-block mx-auto mb-4 shadow-xl">
@@ -2124,7 +2122,7 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                   <rect x="9" y="73" width="18" height="18" fill="#fff" />
                   <rect x="13" y="77" width="10" height="10" fill="#000" />
                   <rect x="36" y="36" width="28" height="28" fill="#000" />
-                  <rect x="42" y="42" width="16" height="16" fill="#ff8800" />
+                  <rect x="42" y="42" width="16" height="16" fill="#22C55E" />
                   <rect x="38" y="10" width="20" height="8" fill="#000" />
                   <rect x="10" y="42" width="18" height="8" fill="#000" />
                   <rect x="72" y="42" width="18" height="8" fill="#000" />
@@ -2132,14 +2130,14 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
                 </svg>
               </div>
 
-              <div className="text-xs text-[#ffaa00] mb-4 font-mono select-all break-all bg-[#09090c] p-2.5 rounded-xl border border-white/10">
+              <div className="text-xs text-[#22C55E] mb-4 font-mono select-all break-all bg-[#07080A] p-2.5 rounded-xl border border-white/10">
                 {referralLink}
               </div>
 
               <div className="flex gap-2">
                 <button
                   onClick={handleCopyLink}
-                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#ff8800] to-[#ffaa00] text-slate-950 font-black text-xs cursor-pointer"
+                  className="flex-1 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#07080A] font-black text-xs cursor-pointer"
                 >
                   {copiedLink ? 'Copied!' : 'Copy Link'}
                 </button>

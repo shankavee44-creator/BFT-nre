@@ -348,9 +348,9 @@ export const PassedChallengeCertificateModal: React.FC<PassedChallengeCertificat
       }}
       className="fixed inset-0 z-[130] flex items-center justify-center p-2.5 sm:p-5 bg-black/90 backdrop-blur-md overflow-y-auto"
     >
-      <div className="relative w-full max-w-5xl rounded-3xl bg-[#07090E] border border-purple-500/40 shadow-[0_0_70px_rgba(168,85,247,0.2)] overflow-hidden my-auto max-h-[95vh] flex flex-col">
+      <div className="relative w-full max-w-5xl rounded-3xl bg-[#0B0D10] border border-white/[0.12] shadow-2xl overflow-hidden my-auto max-h-[95vh] flex flex-col">
         {/* Top Modal Header */}
-        <div className="px-4 py-3.5 sm:px-6 bg-[#0B111A] border-b border-white/10 flex items-center justify-between gap-4">
+        <div className="px-4 py-3.5 sm:px-6 bg-[#11141A] border-b border-white/[0.08] flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-purple-500/15 border border-purple-500/40 flex items-center justify-center shrink-0">
               <Award className="w-5 h-5 text-purple-300" />
@@ -383,14 +383,14 @@ export const PassedChallengeCertificateModal: React.FC<PassedChallengeCertificat
             data-testid="close-passed-certificate-modal"
             onClick={onClose}
             aria-label="Close Certificate Modal"
-            className="p-2 rounded-xl bg-[#06090F] border border-white/15 text-slate-300 hover:text-white hover:border-white/40 transition-colors cursor-pointer shrink-0"
+            className="p-2 rounded-xl bg-[#171B23] border border-white/[0.1] text-slate-300 hover:text-white hover:border-white/30 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Official Permanent BFT Certificate Template Canvas */}
-        <div className="p-3 sm:p-6 overflow-y-auto flex-1 bg-[#050608]">
+        <div className="p-3 sm:p-6 overflow-y-auto flex-1 bg-[#07080A]">
           <div
             data-testid="official-bft-certificate-frame"
             className="relative w-full mx-auto bg-gradient-to-br from-[#18191d] via-[#121316] to-[#0d0e11] p-3 sm:p-5 shadow-[0_24px_70px_rgba(0,0,0,0.85)] overflow-hidden"
@@ -530,7 +530,7 @@ export const PassedChallengeCertificateModal: React.FC<PassedChallengeCertificat
         </div>
 
         {/* Footer Action Bar */}
-        <div className="px-4 py-3.5 sm:px-6 bg-[#0B111A] border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 py-3.5 sm:px-6 bg-[#11141A] border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-mono text-slate-300">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>
@@ -560,7 +560,7 @@ export const PassedChallengeCertificateModal: React.FC<PassedChallengeCertificat
                   onOpenRealFundedAccount(record.realFundedAccountId!);
                   onClose();
                 }}
-                className="px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-mono text-xs font-black flex items-center gap-2 cursor-pointer shadow-[0_0_24px_rgba(168,85,247,0.35)] transition-colors"
+                className="px-4 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-slate-950 font-mono text-xs font-black flex items-center gap-2 cursor-pointer transition-colors"
               >
                 <Sparkles className="w-4 h-4" />
                 <span>Open REAL FUNDED ({record.realFundedAccountId})</span>

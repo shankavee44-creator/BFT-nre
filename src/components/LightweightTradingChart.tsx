@@ -835,10 +835,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     >
       {/* Loading state indicator when data is empty, switching symbol, or validating */}
       {!isDataValidAndReady && (
-        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#0b0e14]/80 backdrop-blur-sm pointer-events-none select-none">
-          <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#111827]/90 border border-cyan-500/40 shadow-2xl">
-            <div className="w-4 h-4 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin" />
-            <span className="text-xs font-mono font-medium text-cyan-200 tracking-wide">
+        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#0B0D10]/85 backdrop-blur-sm pointer-events-none select-none">
+          <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#11141A]/95 border border-white/[0.12] shadow-2xl">
+            <div className="w-4 h-4 rounded-full border-2 border-sky-400 border-t-transparent animate-spin" />
+            <span className="text-xs font-mono font-medium text-slate-200 tracking-wide">
               Loading {asset.symbol} Chart Data...
             </span>
           </div>
@@ -850,14 +850,14 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         <div
           data-testid="chart-live-price-tag"
           data-price-y={currentPriceY}
-          className="absolute right-[60px] z-35 px-2 py-1 rounded bg-[#0b0e14] border border-cyan-500/70 shadow-2xl flex flex-col items-end font-mono text-[10px] select-none transition-all duration-75 pointer-events-none gpu-accelerated"
+          className="absolute right-[60px] z-35 px-2 py-1 rounded bg-[#0B0D10] border border-sky-400/50 shadow-xl flex flex-col items-end font-mono text-[10px] select-none transition-all duration-75 pointer-events-none gpu-accelerated"
           style={{
             top: `${Math.max(20, Math.min(Math.max(20, containerSize.height - 20), currentPriceY))}px`,
             transform: 'translateY(-50%) translateZ(0)',
             willChange: 'transform',
           }}
         >
-          <span className="font-bold text-cyan-300 tabular-nums">
+          <span className="font-bold text-sky-300 tabular-nums">
             {Number(
               isValidPriceForAsset(asset, Number(currentPrice))
                 ? currentPrice
@@ -865,7 +865,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
             ).toFixed(asset.pipDecimals)}
           </span>
           <span className="text-[#00E676] font-bold text-[9.5px] tabular-nums flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#00E676] animate-ping" />
+            <span className="w-1.5 h-1.5 rounded-full bg-[#00E676]" />
             {candleCountdown}
           </span>
         </div>
@@ -977,16 +977,13 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         <button
           onClick={handleGoToLive}
           data-testid="go-to-live-button"
-          className="absolute bottom-12 right-16 z-40 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0b0e14]/90 hover:bg-[#151c28] text-cyan-400 hover:text-cyan-300 border border-cyan-500/50 hover:border-cyan-400 shadow-[0_4px_25px_rgba(0,229,255,0.25)] backdrop-blur-md transition-all duration-200 cursor-pointer animate-in fade-in zoom-in-95 slide-in-from-bottom-3 group select-none"
+          className="absolute bottom-12 right-16 z-40 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#11141A]/95 hover:bg-[#171B23] text-sky-300 hover:text-white border border-white/[0.15] hover:border-sky-400/50 shadow-xl backdrop-blur-md transition-all duration-200 cursor-pointer animate-in fade-in zoom-in-95 slide-in-from-bottom-3 group select-none"
           title="Snap back to real-time market candles"
         >
-          <span className="relative flex h-2.5 w-2.5">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-cyan-500"></span>
-          </span>
+          <span className="inline-flex rounded-full h-2 w-2 bg-[#22C55E]" />
           <span className="text-[11px] font-bold tracking-wider font-mono uppercase">Go to Live</span>
           <svg
-            className="w-3.5 h-3.5 transform group-hover:translate-x-0.5 transition-transform text-cyan-400"
+            className="w-3.5 h-3.5 transform group-hover:translate-x-0.5 transition-transform text-sky-300"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"

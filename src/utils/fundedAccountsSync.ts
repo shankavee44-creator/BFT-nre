@@ -19,6 +19,10 @@ export interface FundedAccountRow {
   paid_amount: number;
   current_balance: number;
   status: string;
+  profit_target_pct?: number;
+  max_loss_pct?: number;
+  min_trading_days?: number;
+  profit_split_pct?: number;
   created_at?: string;
   updated_at?: string;
 }
@@ -29,6 +33,10 @@ export interface FundedAccountInsertPayload {
   paid_amount: number;
   current_balance: number;
   status: string;
+  profit_target_pct: number;
+  max_loss_pct: number;
+  min_trading_days: number;
+  profit_split_pct: number;
 }
 
 export interface AtomicFundedPurchaseAdapter {
@@ -59,6 +67,10 @@ export function buildFundedAccountInsertPayload(params: {
   accountSize: number;
   paidAmount: number;
   status?: string;
+  profitTargetPct?: number;
+  maxLossPct?: number;
+  minTradingDays?: number;
+  profitSplitPct?: number;
 }): FundedAccountInsertPayload {
   const size = round2(Math.max(0, Number(params.accountSize) || 0));
   const paid = round2(Math.max(0, Number(params.paidAmount) || 0));
@@ -67,12 +79,22 @@ export function buildFundedAccountInsertPayload(params: {
     account_size: size,
     paid_amount: paid,
     current_balance: size,
-    status: params.status && params.status.trim() ? params.status.trim() : 'Challenge',
+    status: params.status && params.status.trim() ? params.status.trim() : 'Real Funded',
+    profit_target_pct: Number.isFinite(Number(params.profitTargetPct))
+      ? Number(params.profitTargetPct)
+      : 0,
+    max_loss_pct: Number.isFinite(Number(params.maxLossPct)) ? Number(params.maxLossPct) : 12,
+    min_trading_days: Number.isFinite(Number(params.minTradingDays))
+      ? Number(params.minTradingDays)
+      : 0,
+    profit_split_pct: Number.isFinite(Number(params.profitSplitPct))
+      ? Number(params.profitSplitPct)
+      : 90,
   };
 }
 
 /**
- * Pure helper: maps a `public.funded_accounts.status` value into TradingAccount status/phase/badge metadata.
+ * Pure helper: maps a `public.funded_accounts.status` value into Direct Live Funded TradingAccount status/phase/badge metadata.
  */
 export function mapFundedAccountStatusToTradingState(rawStatus?: string | null): {
   status: TradingAccount['status'];
@@ -84,44 +106,18 @@ export function mapFundedAccountStatusToTradingState(rawStatus?: string | null):
   tierName: string;
   canonicalDbStatus: string;
 } {
-  const clean = String(rawStatus || 'Challenge').trim();
+  const clean = String(rawStatus || 'Real Funded').trim();
   const lower = clean.toLowerCase();
-
-  if (lower.includes('real') || lower === 'funded' || lower === 'live_funded') {
-    return {
-      status: 'active',
-      phase: 'funded',
-      breachType: 'none',
-      accountTier: 'REAL_FUNDED',
-      badgeColor: 'purple',
-      isRealFunded: true,
-      tierName: 'Real Funded Account',
-      canonicalDbStatus: 'Real Funded',
-    };
-  }
-
-  if (lower.includes('pass')) {
-    return {
-      status: 'passed',
-      phase: 'phase_1',
-      breachType: 'none',
-      accountTier: 'CHALLENGE',
-      badgeColor: 'red',
-      isRealFunded: false,
-      tierName: 'Funded Challenge',
-      canonicalDbStatus: 'Passed',
-    };
-  }
 
   if (lower.includes('soft')) {
     return {
       status: 'soft_breached',
-      phase: 'phase_1',
+      phase: 'funded',
       breachType: 'soft',
-      accountTier: 'CHALLENGE',
-      badgeColor: 'red',
-      isRealFunded: false,
-      tierName: 'Funded Challenge',
+      accountTier: 'REAL_FUNDED',
+      badgeColor: 'purple',
+      isRealFunded: true,
+      tierName: 'Direct Live Funded',
       canonicalDbStatus: 'Soft Breached',
     };
   }
@@ -129,25 +125,38 @@ export function mapFundedAccountStatusToTradingState(rawStatus?: string | null):
   if (lower.includes('breach') || lower.includes('hard') || lower.includes('fail')) {
     return {
       status: 'hard_breached',
-      phase: 'phase_1',
+      phase: 'funded',
       breachType: 'hard',
-      accountTier: 'CHALLENGE',
-      badgeColor: 'red',
-      isRealFunded: false,
-      tierName: 'Funded Challenge',
+      accountTier: 'REAL_FUNDED',
+      badgeColor: 'purple',
+      isRealFunded: true,
+      tierName: 'Direct Live Funded',
       canonicalDbStatus: 'Breached',
+    };
+  }
+
+  if (lower.includes('pass')) {
+    return {
+      status: 'passed',
+      phase: 'funded',
+      breachType: 'none',
+      accountTier: 'REAL_FUNDED',
+      badgeColor: 'purple',
+      isRealFunded: true,
+      tierName: 'Direct Live Funded',
+      canonicalDbStatus: 'Passed',
     };
   }
 
   return {
     status: 'active',
-    phase: 'phase_1',
+    phase: 'funded',
     breachType: 'none',
-    accountTier: 'CHALLENGE',
-    badgeColor: 'red',
-    isRealFunded: false,
-    tierName: 'Funded Challenge',
-    canonicalDbStatus: 'Challenge',
+    accountTier: 'REAL_FUNDED',
+    badgeColor: 'purple',
+    isRealFunded: true,
+    tierName: 'Direct Live Funded',
+    canonicalDbStatus: 'Real Funded',
   };
 }
 
@@ -158,36 +167,27 @@ export function mapTradingAccountToFundedStatus(account: Partial<TradingAccount>
   const st = String(account.status || '').toLowerCase();
   if (st.includes('soft')) return 'Soft Breached';
   if (st.includes('hard') || st.includes('breach') || st === 'failed') return 'Breached';
-  if (
-    account.isRealFunded ||
-    account.is_real_funded ||
-    account.account_tier === 'REAL_FUNDED' ||
-    (account.phase === 'funded' && st === 'active')
-  ) {
-    return 'Real Funded';
-  }
   if (st === 'passed' || st === 'passed_phase_1') {
     return 'Passed';
   }
-  return 'Challenge';
+  return 'Real Funded';
 }
 
 /**
  * Pure helper: converts a `public.funded_accounts` row into a full `TradingAccount`
- * compatible with Dashboard, Account Switcher, and Trading Terminal while preserving
- * Single Challenge rules and strict `"Challenge"` badge display.
+ * compatible with Dashboard, Account Switcher, and Trading Terminal under Direct Live Funded rules.
  */
 export function mapFundedAccountRowToTradingAccount(
   row: Record<string, any>,
   ownerEmail?: string
 ): TradingAccount {
-  const rowId = String(row.id || `BFT-CH-${Date.now()}`).trim();
+  const rowId = String(row.id || `BFT-LIVE-${Date.now()}`).trim();
   const accountSize = round2(
     Number(row.account_size ?? row.initial_balance ?? row.starting_balance ?? row.size ?? 5000) || 5000
   );
   const paidAmount = round2(Number(row.paid_amount ?? 0) || 0);
   const state = mapFundedAccountStatusToTradingState(row.status);
-  const limits = getDynamicAccountLimits('funded_challenge', state.phase);
+  const limits = getDynamicAccountLimits('funded_challenge', 'funded');
 
   const rawBal = row.current_balance;
   const parsedBal =
@@ -198,7 +198,24 @@ export function mapFundedAccountRowToTradingAccount(
       ? round2(parsedBal)
       : accountSize;
 
-  const shortCode = rowId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase() || 'CH0001';
+  const profitTargetPct =
+    row.profit_target_pct !== undefined && row.profit_target_pct !== null && Number.isFinite(Number(row.profit_target_pct))
+      ? Number(row.profit_target_pct)
+      : 0;
+  const maxLossPct =
+    row.max_loss_pct !== undefined && row.max_loss_pct !== null && Number.isFinite(Number(row.max_loss_pct)) && Number(row.max_loss_pct) > 0
+      ? Number(row.max_loss_pct)
+      : limits.maxOverallLossPercent || 12;
+  const minTradingDays =
+    row.min_trading_days !== undefined && row.min_trading_days !== null && Number.isFinite(Number(row.min_trading_days))
+      ? Number(row.min_trading_days)
+      : 0;
+  const profitSplitPct =
+    row.profit_split_pct !== undefined && row.profit_split_pct !== null && Number.isFinite(Number(row.profit_split_pct)) && Number(row.profit_split_pct) > 0
+      ? Number(row.profit_split_pct)
+      : REAL_FUNDED_PROFIT_SPLIT_PERCENT;
+
+  const shortCode = rowId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase() || 'LV0001';
   const today = new Date().toISOString().split('T')[0];
   const createdDate =
     typeof row.created_at === 'string' && row.created_at ? row.created_at.split('T')[0] : today;
@@ -211,7 +228,7 @@ export function mapFundedAccountRowToTradingAccount(
     fundedAccountId: rowId,
     ownerId: row.user_id ? String(row.user_id) : undefined,
     ownerEmail,
-    loginId: `BFT-CH-${shortCode}`,
+    loginId: `BFT-LIVE-${shortCode}`,
     passwordHash: `bft_live_${shortCode.toLowerCase()}`,
     tier: 'funded-challenge',
     accountType: 'funded_challenge',
@@ -226,9 +243,10 @@ export function mapFundedAccountRowToTradingAccount(
     startingDayEquity: currentBalance,
     equity: currentBalance,
     dailyLossLimitPercent: limits.dailyLossLimitPercent,
-    maxOverallLossPercent: limits.maxOverallLossPercent,
-    profitTargetPercent: state.isRealFunded ? 0 : limits.profitTargetPercent,
+    maxOverallLossPercent: maxLossPct,
+    profitTargetPercent: state.isRealFunded ? 0 : profitTargetPct,
     maxRiskPerTradePercent: limits.maxRiskPerTradePercent,
+    minTradingDaysRequired: minTradingDays,
     status: state.status,
     breachType: state.breachType,
     phase: state.phase,
@@ -237,7 +255,7 @@ export function mapFundedAccountRowToTradingAccount(
     is_real_funded: state.isRealFunded,
     principalLocked: state.isRealFunded,
     principal_locked: state.isRealFunded,
-    profit_split_percent: state.isRealFunded ? REAL_FUNDED_PROFIT_SPLIT_PERCENT : 80,
+    profit_split_percent: profitSplitPct,
     certificate_unlocked: state.status === 'passed' || state.isRealFunded,
     tradingDaysCompleted: 0,
     tradesCount: 0,
@@ -287,7 +305,7 @@ export async function executeAtomicFundedAccountPurchaseWithAdapter(
       ok: false,
       stage: 'auth',
       error:
-        'Unable to verify your Supabase account session. Please sign out and sign back in before purchasing a funded challenge.',
+        'Unable to verify your Supabase account session. Please sign out and sign back in before purchasing a funded account.',
       rolledBack: false,
     };
   }
@@ -319,12 +337,12 @@ export async function executeAtomicFundedAccountPurchaseWithAdapter(
     };
   }
 
-  // Step 2: Insert new row into public.funded_accounts
+  // Step 2: Insert new row into public.funded_accounts directly as a Live Funded account
   const insertPayload = buildFundedAccountInsertPayload({
     userId: cleanUserId,
     accountSize,
     paidAmount,
-    status: 'Challenge',
+    status: 'Real Funded',
   });
 
   const insertRes = await adapter.insertFundedAccount(insertPayload);
@@ -342,7 +360,7 @@ export async function executeAtomicFundedAccountPurchaseWithAdapter(
     return {
       ok: false,
       stage: 'funded_account_insert',
-      error: `Failed to save funded challenge to Supabase (${baseReason}). ${syncNote}`,
+      error: `Failed to save funded account to Supabase (${baseReason}). ${syncNote}`,
       rolledBack: rollbackRes.ok,
     };
   }
@@ -445,7 +463,7 @@ export async function purchaseFundedAccountInSupabase(params: {
       ok: false,
       stage: 'auth',
       error:
-        'Please sign in with your account to purchase a funded challenge. Your Self Capital balance was not changed.',
+        'Please sign in with your account to purchase a funded account. Your Self Capital balance was not changed.',
       rolledBack: false,
     };
   }

@@ -1451,7 +1451,7 @@ export async function recordPlatformRevenueFromCopyTrade(params: {
  */
 export function mapCopyExecutedTradeRowToBinaryTrade(
   row: CopyExecutedTradeRow,
-  accountTier: 'instant' | 'personal' | 'one-step' | 'two-step' | 'demo' = 'instant'
+  accountTier: import('../types').ChallengeTier = 'funded-challenge'
 ): import('../types').BinaryTrade {
   const createdMs = row.created_at ? new Date(row.created_at).getTime() : Date.now();
   const startTime = Number.isFinite(createdMs) ? createdMs : Date.now();
@@ -1942,7 +1942,7 @@ export async function triggerCheckCopyTradeLimits(params: {
   assetSymbol?: string | null;
   currentPrice?: number | null;
   accountStartingBalance?: number | null;
-  accountTier?: 'instant' | 'personal' | 'one-step' | 'two-step' | 'demo';
+  accountTier?: import('../types').ChallengeTier;
   forceRpc?: boolean;
   supabaseClient?: typeof supabase;
 }): Promise<{
@@ -2381,14 +2381,10 @@ export async function executeMirroredMasterTradesCycle(params: {
   const resolvedAuthId = await resolveAuthUserId(params.userId, params.userEmail);
   const copierUserId = resolvedAuthId || ensureTradeUuid(String(params.userId || 'usr_bft_001'));
 
-  const accountTier: 'instant' | 'personal' | 'one-step' | 'two-step' | 'demo' =
+  const accountTier: import('../types').ChallengeTier =
     params.activeAccount?.tier === 'personal'
       ? 'personal'
-      : params.activeAccount?.tier === 'one-step'
-      ? 'one-step'
-      : params.activeAccount?.tier === 'two-step'
-      ? 'two-step'
-      : 'instant';
+      : 'funded-challenge';
 
   const getOrInitBotState = (providerId: string): MasterTraderBotState => {
     return getMasterTraderBotState(providerId, now);

@@ -90,18 +90,15 @@ export const AccountBreachModal: React.FC<AccountBreachModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-200">
       <div
-        className={`w-full max-w-xl rounded-3xl bg-[#080d1a] border-2 p-6 sm:p-8 shadow-2xl relative overflow-hidden font-mono ${
+        className={`w-full max-w-xl rounded-3xl bg-[#11141A] border p-6 sm:p-8 shadow-2xl relative overflow-hidden font-mono ${
           isSoft
-            ? 'border-amber-500/80 shadow-[0_0_60px_rgba(245,158,11,0.3)]'
-            : 'border-rose-500/80 shadow-[0_0_60px_rgba(244,63,94,0.35)]'
+            ? 'border-amber-500/60'
+            : 'border-rose-500/60'
         }`}
       >
-        {/* Ambient Top Glow Bar */}
         <div
-          className={`absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r ${
-            isSoft
-              ? 'from-amber-600 via-amber-400 to-yellow-300'
-              : 'from-rose-600 via-rose-500 to-amber-500'
+          className={`absolute top-0 left-0 right-0 h-1 ${
+            isSoft ? 'bg-amber-400' : 'bg-rose-500'
           }`}
         />
 
@@ -109,7 +106,7 @@ export const AccountBreachModal: React.FC<AccountBreachModalProps> = ({
         {(otherActiveAccounts.length > 0 || isSoft) && (
           <button
             onClick={onClose}
-            className="absolute top-4 right-4 p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            className="absolute top-4 right-4 p-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-slate-400 hover:text-white transition-colors cursor-pointer"
             title="Dismiss Modal"
           >
             <X className="w-4 h-4" />
@@ -119,16 +116,16 @@ export const AccountBreachModal: React.FC<AccountBreachModalProps> = ({
         {/* Breach Alert Header */}
         <div className="flex items-start gap-4 mb-6">
           <div
-            className={`w-14 h-14 rounded-2xl border flex items-center justify-center shrink-0 shadow-xl ${
+            className={`w-14 h-14 rounded-2xl border flex items-center justify-center shrink-0 ${
               isSoft
-                ? 'bg-amber-500/20 border-amber-500/50 text-amber-400 shadow-amber-950/60'
-                : 'bg-rose-500/20 border-rose-500/50 text-rose-400 shadow-rose-950/60'
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                : 'bg-rose-500/15 border-rose-500/40 text-rose-400'
             }`}
           >
             {isSoft ? (
-              <Clock className="w-7 h-7 text-amber-400 animate-pulse" />
+              <Clock className="w-7 h-7 text-amber-300" />
             ) : (
-              <Lock className="w-7 h-7 text-rose-400 animate-pulse" />
+              <Lock className="w-7 h-7 text-rose-400" />
             )}
           </div>
           <div>
@@ -181,13 +178,13 @@ export const AccountBreachModal: React.FC<AccountBreachModalProps> = ({
             </div>
             <p className="text-[11px] text-slate-300 leading-relaxed font-sans">
               Under institutional guidelines, overall loss violations result in account termination. You qualify for a{' '}
-              <strong className="text-amber-400">10% Reset Courtesy Discount</strong> when purchasing a new challenge account.
+              <strong className="text-sky-300">10% Reset Courtesy Discount</strong> when purchasing a new account.
             </p>
           </div>
         )}
 
         {/* Live Metrics at Breach Snapshot */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 rounded-2xl bg-[#060a14] border border-slate-800 mb-5 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 rounded-2xl bg-[#0B0D10] border border-white/[0.08] mb-5 text-xs">
           <div>
             <span className="text-[10px] text-slate-400 block uppercase font-medium">Daily Drawdown</span>
             <span className={`text-sm font-black ${isSoft ? 'text-amber-400' : 'text-rose-400'}`}>
@@ -300,7 +297,7 @@ export const AccountBreachModal: React.FC<AccountBreachModalProps> = ({
               onClose();
               onOpenChallengeModal?.();
             }}
-            className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-amber-400 via-amber-500 to-amber-600 hover:brightness-110 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 glow-gold transition-all cursor-pointer font-sans uppercase tracking-wide"
+            className="w-full py-3.5 px-6 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-slate-950 font-black text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer font-sans uppercase tracking-wide"
           >
             <ShoppingBag className="w-5 h-5 fill-slate-950" />
             <span>Buy New Account (10% Reset Courtesy Applied)</span>

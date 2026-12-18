@@ -642,7 +642,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       'success',
       (res as any)?.message ||
         (isChallengeDep
-          ? 'Deposit approved! Funded Challenge account activated for trader.'
+          ? 'Deposit approved! Direct Live Funded account activated for trader.'
           : 'Deposit approved! User balance credited in Supabase profiles.')
     );
     fetchAllAdminData();
@@ -1007,16 +1007,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // =========================================================================
   if (authChecking) {
     return (
-      <div className="fixed inset-0 z-50 bg-[#070709] flex items-center justify-center p-4">
+      <div className="fixed inset-0 z-50 bg-[#07080A] flex items-center justify-center p-4">
         <div className="text-center font-mono space-y-3">
           <div className="flex justify-center mb-2">
             <BftLogo
-              imgClassName="h-14 w-auto animate-pulse"
+              imgClassName="h-14 w-auto"
               testId="admin-loading-bft-logo"
               alt="BFT Bull Logo"
             />
           </div>
-          <RefreshCw className="w-6 h-6 text-[#ff8800] animate-spin mx-auto" />
+          <RefreshCw className="w-6 h-6 text-[#22C55E] animate-spin mx-auto" />
           <p className="text-sm text-slate-300 font-bold">Verifying Administrative RBAC Permissions...</p>
         </div>
       </div>
@@ -1025,8 +1025,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   if (!isAdminAuthorized) {
     return (
-      <div className="fixed inset-0 z-50 bg-[#070709]/95 backdrop-blur-xl flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-[#0d0d12] border border-rose-500/40 rounded-2xl p-6 sm:p-8 font-mono shadow-2xl relative">
+      <div className="fixed inset-0 z-50 bg-[#07080A]/95 backdrop-blur-xl flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-[#11141A] border border-rose-500/40 rounded-2xl p-6 sm:p-8 font-mono shadow-2xl relative">
           <button
             onClick={onClose}
             className="absolute top-4 right-4 text-slate-400 hover:text-white p-1 rounded-lg bg-white/5 hover:bg-white/10"
@@ -1049,7 +1049,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             Role-Based Access Control (RBAC) is enforced. Only verified Superadmin accounts or authorized security keys may access this operational console.
           </p>
 
-          <div className="flex rounded-xl bg-[#14141c] p-1 border border-white/10 mb-5">
+          <div className="flex rounded-xl bg-[#171B23] p-1 border border-white/[0.08] mb-5">
             <button
               type="button"
               onClick={() => {
@@ -1058,7 +1058,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               }}
               className={`flex-1 py-2 rounded-lg text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
                 authMode === 'key'
-                  ? 'bg-[#ff8800] text-slate-950'
+                  ? 'bg-[#22C55E] text-slate-950'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -1072,7 +1072,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               }}
               className={`flex-1 py-2 rounded-lg text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
                 authMode === 'credentials'
-                  ? 'bg-[#ff8800] text-slate-950'
+                  ? 'bg-[#22C55E] text-slate-950'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -1087,14 +1087,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   Admin Master Security Key
                 </label>
                 <div className="relative">
-                  <Key className="w-4 h-4 text-[#ff8800] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Key className="w-4 h-4 text-[#22C55E] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="password"
                     value={adminKeyInput}
                     onChange={(e) => setAdminKeyInput(e.target.value)}
                     placeholder="Enter admin security passkey"
                     data-testid="admin-security-key-input"
-                    className="w-full bg-[#14141c] border border-white/15 focus:border-[#ff8800] text-white pl-9 pr-4 py-2.5 rounded-xl text-xs outline-none"
+                    className="w-full bg-[#171B23] border border-white/15 focus:border-[#22C55E] text-white pl-9 pr-4 py-2.5 rounded-xl text-xs outline-none"
                     autoFocus
                   />
                 </div>
@@ -1110,7 +1110,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={adminEmailInput}
                     onChange={(e) => setAdminEmailInput(e.target.value)}
                     placeholder="admin@bft.io"
-                    className="w-full bg-[#14141c] border border-white/15 focus:border-[#ff8800] text-white px-3.5 py-2.5 rounded-xl text-xs outline-none"
+                    className="w-full bg-[#171B23] border border-white/15 focus:border-[#22C55E] text-white px-3.5 py-2.5 rounded-xl text-xs outline-none"
                   />
                 </div>
                 <div>
@@ -1122,7 +1122,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={adminPasswordInput}
                     onChange={(e) => setAdminPasswordInput(e.target.value)}
                     placeholder="••••••••••••"
-                    className="w-full bg-[#14141c] border border-white/15 focus:border-[#ff8800] text-white px-3.5 py-2.5 rounded-xl text-xs outline-none"
+                    className="w-full bg-[#171B23] border border-white/15 focus:border-[#22C55E] text-white px-3.5 py-2.5 rounded-xl text-xs outline-none"
                   />
                 </div>
               </div>
@@ -1144,7 +1144,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   : !adminEmailInput.trim() || !adminPasswordInput)
               }
               data-testid="admin-unlock-submit-btn"
-              className="w-full py-2.5 rounded-xl bg-[#ff8800] hover:bg-[#ffaa00] disabled:opacity-50 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              className="w-full py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               {isActionLoading ? (
                 <RefreshCw className="w-4 h-4 animate-spin" />
@@ -1155,12 +1155,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
           </form>
 
-          <div className="mt-6 pt-4 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
+          <div className="mt-6 pt-4 border-t border-white/[0.08] flex items-center justify-between text-[11px] text-slate-400">
             <span>Current: {currentUser?.email || 'Guest'}</span>
             <button
               type="button"
               onClick={onClose}
-              className="text-[#ff8800] hover:underline cursor-pointer"
+              className="text-[#22C55E] hover:underline cursor-pointer"
             >
               Return to Platform
             </button>
@@ -1174,9 +1174,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // MAIN AUTHORIZED ADMIN DASHBOARD
   // =========================================================================
   return (
-    <div className="fixed inset-0 z-50 bg-[#070709] text-slate-100 flex flex-col font-mono overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-[#07080A] text-slate-100 flex flex-col font-mono overflow-hidden">
       {/* Top Admin App Header */}
-      <header className="h-16 border-b border-white/10 bg-[#0a0a0f] px-4 sm:px-6 flex items-center justify-between shrink-0">
+      <header className="h-16 border-b border-white/[0.08] bg-[#0B0D10] px-4 sm:px-6 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3">
           <BftLogo
             imgClassName="h-9 sm:h-10 w-auto"
@@ -1203,14 +1203,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <button
             onClick={fetchAllAdminData}
             title="Refresh All Records"
-            className="p-2 rounded-xl bg-[#14141d] hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white transition-colors cursor-pointer"
+            className="p-2 rounded-xl bg-[#171B23] hover:bg-white/10 border border-white/[0.08] text-slate-300 hover:text-white transition-colors cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" />
           </button>
 
           <button
             onClick={() => setIsDistributeModalOpen(true)}
-            className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#ff8800]/20 hover:bg-[#ff8800]/30 border border-[#ff8800]/50 text-[#ffaa00] text-xs font-bold transition-colors cursor-pointer"
+            className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#22C55E]/20 hover:bg-[#22C55E]/30 border border-[#22C55E]/50 text-sky-300 text-xs font-bold transition-colors cursor-pointer"
           >
             <Network className="w-3.5 h-3.5" />
             <span>Distribute 3-Tier Comm.</span>
@@ -1224,9 +1224,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 soundEngine.playUiClick();
                 onOpenGitHubSync();
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#14141d] hover:bg-[#1e1d2c] border border-[#ff8800]/50 text-[#ffaa00] text-xs font-mono font-bold transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#171B23] hover:bg-[#1e1d2c] border border-[#22C55E]/50 text-sky-300 text-xs font-mono font-bold transition-colors cursor-pointer"
             >
-              <GitBranch className="w-3.5 h-3.5 text-[#ff8800]" />
+              <GitBranch className="w-3.5 h-3.5 text-[#22C55E]" />
               <span>GitHub Push</span>
             </button>
           )}
@@ -1265,7 +1265,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
       {/* Navigation Sub-Header */}
-      <div className="border-b border-white/10 bg-[#0d0d14] px-4 sm:px-6 flex items-center gap-1 overflow-x-auto shrink-0 py-2">
+      <div className="border-b border-white/[0.08] bg-[#11141A] px-4 sm:px-6 flex items-center gap-1 overflow-x-auto shrink-0 py-2">
         {[
           { id: 'overview', label: 'Overview & KPIs', icon: Activity },
           {
@@ -1311,14 +1311,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               }}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                 isActive
-                  ? 'bg-[#ff8800] text-slate-950 font-black shadow-lg shadow-[#ff8800]/20'
+                  ? 'bg-[#22C55E] text-slate-950 font-black'
                   : 'text-slate-400 hover:text-white hover:bg-white/5'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
               <span>{tab.label}</span>
               {tab.highlight && !isActive && (
-                <span className="w-2 h-2 rounded-full bg-[#ff8800] animate-pulse" />
+                <span className="w-2 h-2 rounded-full bg-sky-400" />
               )}
             </button>
           );
@@ -1326,7 +1326,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-[#070709]">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-[#07080A]">
         {/* ================================================================= */}
         {/* TAB 1: OVERVIEW & SYSTEM KPIS */}
         {/* ================================================================= */}
@@ -1334,10 +1334,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="space-y-6 max-w-7xl mx-auto">
             {/* KPI Cards Grid */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div className="p-4 sm:p-5 rounded-2xl bg-[#0d0d14] border border-white/10">
+              <div className="p-4 sm:p-5 rounded-2xl bg-[#11141A] border border-white/[0.08]">
                 <div className="flex items-center justify-between text-slate-400 text-xs mb-2">
                   <span>Total Registered Traders</span>
-                  <Users className="w-4 h-4 text-[#ff8800]" />
+                  <Users className="w-4 h-4 text-[#22C55E]" />
                 </div>
                 <div className="text-2xl sm:text-3xl font-black text-white">
                   {metrics?.totalUsers ?? usersList.length}
@@ -1347,7 +1347,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              <div className="p-4 sm:p-5 rounded-2xl bg-[#0d0d14] border border-white/10">
+              <div className="p-4 sm:p-5 rounded-2xl bg-[#11141A] border border-white/[0.08]">
                 <div className="flex items-center justify-between text-slate-400 text-xs mb-2">
                   <span>Total Capital Deposited</span>
                   <DollarSign className="w-4 h-4 text-emerald-400" />
@@ -1360,12 +1360,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              <div className="p-4 sm:p-5 rounded-2xl bg-[#0d0d14] border border-white/10">
+              <div className="p-4 sm:p-5 rounded-2xl bg-[#11141A] border border-white/[0.08]">
                 <div className="flex items-center justify-between text-slate-400 text-xs mb-2">
                   <span>Active Trader Balances</span>
-                  <Wallet className="w-4 h-4 text-[#ffaa00]" />
+                  <Wallet className="w-4 h-4 text-sky-300" />
                 </div>
-                <div className="text-2xl sm:text-3xl font-black text-[#ffaa00]">
+                <div className="text-2xl sm:text-3xl font-black text-sky-300">
                   ${Number(metrics?.totalAccountBalances ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
                 <div className="text-[11px] text-slate-400 mt-1">
@@ -1373,7 +1373,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              <div className="p-4 sm:p-5 rounded-2xl bg-[#0d0d14] border border-white/10">
+              <div className="p-4 sm:p-5 rounded-2xl bg-[#11141A] border border-white/[0.08]">
                 <div className="flex items-center justify-between text-slate-400 text-xs mb-2">
                   <span>3-Tier Commissions Paid</span>
                   <Network className="w-4 h-4 text-purple-400" />
@@ -1394,16 +1394,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setDepositFilter('pending');
                   setActiveTab('deposits');
                 }}
-                className="p-4 rounded-2xl bg-[#121118] border border-[#ff8800]/40 hover:border-[#ff8800] transition-colors cursor-pointer flex items-center justify-between"
+                className="p-4 rounded-2xl bg-[#11141A] border border-[#22C55E]/40 hover:border-[#22C55E] transition-colors cursor-pointer flex items-center justify-between"
               >
                 <div>
                   <div className="text-xs text-slate-400 font-bold uppercase">Pending Deposits</div>
-                  <div className="text-2xl font-black text-[#ffaa00] mt-1">
+                  <div className="text-2xl font-black text-sky-300 mt-1">
                     {metrics?.pendingDepositsCount ?? depositsList.filter((d) => d.status === 'pending').length}
                   </div>
                   <div className="text-[11px] text-slate-400">Requires proof / on-chain verification</div>
                 </div>
-                <ChevronRight className="w-5 h-5 text-[#ff8800]" />
+                <ChevronRight className="w-5 h-5 text-[#22C55E]" />
               </div>
 
               <div
@@ -1411,14 +1411,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setWithdrawalFilter('pending');
                   setActiveTab('withdrawals');
                 }}
-                className="p-4 rounded-2xl bg-[#121118] border border-rose-500/40 hover:border-rose-500 transition-colors cursor-pointer flex items-center justify-between"
+                className="p-4 rounded-2xl bg-[#11141A] border border-rose-500/40 hover:border-rose-500 transition-colors cursor-pointer flex items-center justify-between"
               >
                 <div>
                   <div className="text-xs text-slate-400 font-bold uppercase">Pending Withdrawals</div>
                   <div className="text-2xl font-black text-rose-400 mt-1">
                     {metrics?.pendingWithdrawalsCount ?? withdrawalsList.filter((w) => w.status === 'pending').length}
                   </div>
-                  <div className="text-[11px] text-slate-400">Enforces 80% split & TRC-20 release</div>
+                  <div className="text-[11px] text-slate-400">Enforces 90% split & TRC-20 release</div>
                 </div>
                 <ChevronRight className="w-5 h-5 text-rose-400" />
               </div>
@@ -1428,7 +1428,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setKycFilter('pending');
                   setActiveTab('kyc');
                 }}
-                className="p-4 rounded-2xl bg-[#121118] border border-amber-500/40 hover:border-amber-500 transition-colors cursor-pointer flex items-center justify-between"
+                className="p-4 rounded-2xl bg-[#11141A] border border-amber-500/40 hover:border-amber-500 transition-colors cursor-pointer flex items-center justify-between"
               >
                 <div>
                   <div className="text-xs text-slate-400 font-bold uppercase">Pending KYC Reviews</div>
@@ -1442,17 +1442,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
 
             {/* Recent Audit Actions Preview */}
-            <div className="rounded-2xl bg-[#0d0d14] border border-white/10 p-5">
+            <div className="rounded-2xl bg-[#11141A] border border-white/[0.08] p-5">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-[#ff8800]" />
+                  <Layers className="w-4 h-4 text-[#22C55E]" />
                   <h3 className="text-xs font-black uppercase text-white tracking-wider">
                     Recent Administrative Actions (Audit Trail)
                   </h3>
                 </div>
                 <button
                   onClick={() => setActiveTab('audit')}
-                  className="text-xs text-[#ff8800] hover:underline"
+                  className="text-xs text-[#22C55E] hover:underline"
                 >
                   View Full Audit Log ({auditLogs.length})
                 </button>
@@ -1462,7 +1462,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {auditLogs.slice(0, 6).map((log) => (
                   <div
                     key={log.id}
-                    className="p-3 rounded-xl bg-[#12121c] border border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    className="p-3 rounded-xl bg-[#171B23] border border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                   >
                     <div className="flex items-center gap-2">
                       <span className="px-2 py-0.5 rounded font-black text-[10px] bg-white/10 text-slate-300">
@@ -1491,7 +1491,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {activeTab === 'users' && (
           <div className="space-y-4 max-w-7xl mx-auto">
             {/* Search Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0d0d14] p-4 rounded-2xl border border-white/10">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#11141A] p-4 rounded-2xl border border-white/[0.08]">
               <div className="relative flex-1 max-w-md">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -1499,7 +1499,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search by name, email, user ID, or account ID..."
-                  className="w-full bg-[#14141f] border border-white/15 focus:border-[#ff8800] text-white pl-9 pr-4 py-2 rounded-xl text-xs outline-none"
+                  className="w-full bg-[#171B23] border border-white/15 focus:border-[#22C55E] text-white pl-9 pr-4 py-2 rounded-xl text-xs outline-none"
                 />
               </div>
 
@@ -1514,7 +1514,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {filteredUsers.map((user) => (
                 <div
                   key={user.id}
-                  className="bg-[#0d0d14] border border-white/10 rounded-2xl p-4 sm:p-5 hover:border-white/20 transition-all"
+                  className="bg-[#11141A] border border-white/[0.08] rounded-2xl p-4 sm:p-5 hover:border-white/20 transition-all"
                 >
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                     {/* User Identity */}
@@ -1522,7 +1522,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <img
                         src={user.avatar_url || 'https://api.dicebear.com/7.x/bottts/svg?seed=user'}
                         alt={user.full_name || user.email}
-                        className="w-12 h-12 rounded-xl bg-[#14141c] border border-white/10 object-cover shrink-0"
+                        className="w-12 h-12 rounded-xl bg-[#171B23] border border-white/[0.08] object-cover shrink-0"
                       />
                       <div>
                         <div className="flex items-center gap-2">
@@ -1545,7 +1545,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               user.kyc_status === 'verified'
                                 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
                                 : user.kyc_status === 'pending'
-                                ? 'bg-[#ff8800]/20 text-[#ff8800] border border-[#ff8800]/40'
+                                ? 'bg-[#22C55E]/20 text-[#22C55E] border border-[#22C55E]/40'
                                 : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
                             }`}
                           >
@@ -1587,7 +1587,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {(user.accounts || []).map((acc: any) => (
                         <div
                           key={acc.id}
-                          className="p-3 rounded-xl bg-[#14141e] border border-white/5 flex items-center justify-between gap-3 text-xs"
+                          className="p-3 rounded-xl bg-[#171B23] border border-white/5 flex items-center justify-between gap-3 text-xs"
                         >
                           <div>
                             <div className="flex items-center gap-1.5">
@@ -1617,7 +1617,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               setNewBalanceInput(String(acc.current_balance ?? 0));
                               setBalanceReasonInput('');
                             }}
-                            className="px-2.5 py-1.5 rounded-lg bg-[#ff8800]/15 hover:bg-[#ff8800] text-[#ffaa00] hover:text-slate-950 border border-[#ff8800]/40 transition-colors text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-lg bg-[#22C55E]/15 hover:bg-[#22C55E] text-emerald-300 hover:text-slate-950 border border-[#22C55E]/40 transition-colors text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                           >
                             <Edit3 className="w-3 h-3" />
                             <span>Edit Balance</span>
@@ -1643,7 +1643,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {activeTab === 'deposits' && (
           <div className="space-y-4 max-w-7xl mx-auto">
             {/* Filter Buttons */}
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0d0d14] p-3 rounded-2xl border border-white/10">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#11141A] p-3 rounded-2xl border border-white/[0.08]">
               <div className="flex items-center gap-1.5">
                 {(['pending', 'approved', 'declined', 'all'] as const).map((filter) => (
                   <button
@@ -1651,7 +1651,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onClick={() => setDepositFilter(filter)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold uppercase transition-colors cursor-pointer ${
                       depositFilter === filter
-                        ? 'bg-[#ff8800] text-slate-950 font-black'
+                        ? 'bg-[#22C55E] text-slate-950 font-black'
                         : 'text-slate-400 hover:text-white hover:bg-white/5'
                     }`}
                   >
@@ -1682,7 +1682,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div
                     key={dep.id}
                     data-testid={`admin-deposit-row-${dep.id}`}
-                    className="bg-[#0d0d14] border border-white/10 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                    className="bg-[#11141A] border border-white/[0.08] rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
                   >
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1692,7 +1692,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             dep.status === 'approved'
                               ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
                               : dep.status === 'pending'
-                              ? 'bg-[#ff8800]/20 text-[#ff8800] border border-[#ff8800]/40'
+                              ? 'bg-[#22C55E]/20 text-[#22C55E] border border-[#22C55E]/40'
                               : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
                           }`}
                         >
@@ -1716,7 +1716,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
                           }`}
                         >
-                          {isChallengeOrder ? 'Funded Challenge' : 'Self-Capital Deposit'}
+                          {isChallengeOrder ? 'Direct Live Funded' : 'Self-Capital Deposit'}
                         </span>
                       </div>
 
@@ -1736,7 +1736,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <span className="text-slate-600">•</span>
                         <span>
                           Package / Target:{' '}
-                          <strong className="text-[#ffaa00]">
+                          <strong className="text-sky-300">
                             {dep.package_name || dep.account_id || 'Self-Capital'}
                           </strong>
                         </span>
@@ -1871,7 +1871,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               })}
 
               {filteredDeposits.length === 0 && (
-                <div className="text-center py-12 rounded-2xl bg-[#0d0d14] border border-white/5 text-slate-500 text-xs">
+                <div className="text-center py-12 rounded-2xl bg-[#11141A] border border-white/5 text-slate-500 text-xs">
                   No {depositFilter !== 'all' ? depositFilter : ''} deposit records found.
                 </div>
               )}
@@ -1885,7 +1885,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {activeTab === 'withdrawals' && (
           <div className="space-y-4 max-w-7xl mx-auto">
             {/* Filter Buttons */}
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0d0d14] p-3 rounded-2xl border border-white/10">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#11141A] p-3 rounded-2xl border border-white/[0.08]">
               <div className="flex items-center gap-1.5">
                 {(['pending', 'completed', 'declined', 'all'] as const).map((filter) => (
                   <button
@@ -1893,7 +1893,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onClick={() => setWithdrawalFilter(filter)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold uppercase transition-colors cursor-pointer ${
                       withdrawalFilter === filter
-                        ? 'bg-[#ff8800] text-slate-950 font-black'
+                        ? 'bg-[#22C55E] text-slate-950 font-black'
                         : 'text-slate-400 hover:text-white hover:bg-white/5'
                     }`}
                   >
@@ -1946,7 +1946,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 return (
                   <div
                     key={w.id}
-                    className="bg-[#0d0d14] border border-white/10 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    className="bg-[#11141A] border border-white/[0.08] rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                   >
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1956,7 +1956,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             w.status === 'completed' || w.status === 'success' || w.status === 'approved' || w.status === 'paid'
                               ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
                               : w.status === 'pending' || w.status === 'processing'
-                              ? 'bg-[#ff8800]/20 text-[#ff8800] border border-[#ff8800]/40'
+                              ? 'bg-[#22C55E]/20 text-[#22C55E] border border-[#22C55E]/40'
                               : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
                           }`}
                         >
@@ -1979,7 +1979,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                         <span>Trader: <strong className="text-white">{w.user_email || w.user_name || w.user_id}</strong></span>
                         <span className="text-slate-600">•</span>
-                        <span>Account Type: <strong className="text-[#ffaa00] uppercase">{w.account_type || (isPersonal ? 'self' : 'funded')}</strong></span>
+                        <span>Account Type: <strong className="text-sky-300 uppercase">{w.account_type || (isPersonal ? 'self' : 'funded')}</strong></span>
                         <span className="text-slate-600">•</span>
                         <span>Requested: {new Date(w.requested_at).toLocaleString()}</span>
                         {w.countdown_ends_at && (
@@ -1990,14 +1990,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         )}
                       </div>
 
-                      <div className="text-[11px] text-slate-300 mt-2 font-mono bg-[#14141e] p-2 rounded-lg border border-white/5 inline-block">
+                      <div className="text-[11px] text-slate-300 mt-2 font-mono bg-[#171B23] p-2 rounded-lg border border-white/5 inline-block">
                         {isBank ? (
                           <span>
-                            Bank: <strong className="text-white">{w.bank_name || w.bank_details?.bankName}</strong> • Holder: <strong className="text-white">{w.account_holder_name || w.bank_details?.accountHolder}</strong> • Acc: <strong className="text-[#ffaa00]">{w.bank_account_number || w.bank_details?.accountNumber}</strong> • Branch/SWIFT: <strong className="text-cyan-300">{w.branch_name || w.bank_details?.branchName || w.bank_details?.swiftCode}</strong>
+                            Bank: <strong className="text-white">{w.bank_name || w.bank_details?.bankName}</strong> • Holder: <strong className="text-white">{w.account_holder_name || w.bank_details?.accountHolder}</strong> • Acc: <strong className="text-sky-300">{w.bank_account_number || w.bank_details?.accountNumber}</strong> • Branch/SWIFT: <strong className="text-cyan-300">{w.branch_name || w.bank_details?.branchName || w.bank_details?.swiftCode}</strong>
                           </span>
                         ) : (
                           <span>
-                            Crypto Wallet ({w.network_type || w.network || 'TRC-20'}): <strong className="text-[#ffaa00]">{w.wallet_address || 'TYsD...'}</strong>
+                            Crypto Wallet ({w.network_type || w.network || 'TRC-20'}): <strong className="text-sky-300">{w.wallet_address || 'TYsD...'}</strong>
                           </span>
                         )}
                       </div>
@@ -2064,7 +2064,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             })}
 
               {filteredWithdrawals.length === 0 && (
-                <div className="text-center py-12 rounded-2xl bg-[#0d0d14] border border-white/5 text-slate-500 text-xs">
+                <div className="text-center py-12 rounded-2xl bg-[#11141A] border border-white/5 text-slate-500 text-xs">
                   No {withdrawalFilter !== 'all' ? withdrawalFilter : ''} withdrawal requests found.
                 </div>
               )}
@@ -2078,7 +2078,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {activeTab === 'kyc' && (
           <div className="space-y-4 max-w-7xl mx-auto">
             {/* Filter Buttons */}
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0d0d14] p-3 rounded-2xl border border-white/10">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#11141A] p-3 rounded-2xl border border-white/[0.08]">
               <div className="flex items-center gap-1.5">
                 {(['pending', 'verified', 'rejected', 'all'] as const).map((filter) => (
                   <button
@@ -2086,7 +2086,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onClick={() => setKycFilter(filter)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold uppercase transition-colors cursor-pointer ${
                       kycFilter === filter
-                        ? 'bg-[#ff8800] text-slate-950 font-black'
+                        ? 'bg-[#22C55E] text-slate-950 font-black'
                         : 'text-slate-400 hover:text-white hover:bg-white/5'
                     }`}
                   >
@@ -2107,7 +2107,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 return (
                   <div
                     key={sub.id}
-                    className="bg-[#0d0d14] border border-white/10 rounded-2xl p-5 flex flex-col justify-between gap-4"
+                    className="bg-[#11141A] border border-white/[0.08] rounded-2xl p-5 flex flex-col justify-between gap-4"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
@@ -2120,7 +2120,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               status === 'verified'
                                 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
                                 : status === 'pending'
-                                ? 'bg-[#ff8800]/20 text-[#ff8800] border border-[#ff8800]/40'
+                                ? 'bg-[#22C55E]/20 text-[#22C55E] border border-[#22C55E]/40'
                                 : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
                             }`}
                           >
@@ -2134,7 +2134,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                       <div className="text-xs text-slate-400 mt-2 space-y-1">
                         <div>Email: <strong className="text-white">{sub.email}</strong></div>
-                        <div>Doc ID Number: <strong className="text-[#ffaa00]">{sub.kyc_document_number || 'N/A'}</strong></div>
+                        <div>Doc ID Number: <strong className="text-sky-300">{sub.kyc_document_number || 'N/A'}</strong></div>
                         <div>Extracted Name: <strong className="text-white">{sub.kyc_extracted_name || sub.full_name}</strong></div>
                         <div>Date of Birth: <strong className="text-white">{sub.date_of_birth || 'Not specified'}</strong></div>
                         <div>Country: <strong className="text-white">{sub.country || 'Global'}</strong></div>
@@ -2152,9 +2152,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               user: sub,
                             })
                           }
-                          className="flex-1 p-2 rounded-xl bg-[#14141e] border border-white/10 hover:border-[#ff8800] transition-colors cursor-pointer text-center group"
+                          className="flex-1 p-2 rounded-xl bg-[#171B23] border border-white/[0.08] hover:border-[#22C55E] transition-colors cursor-pointer text-center group"
                         >
-                          <Eye className="w-4 h-4 text-[#ff8800] mx-auto mb-1 group-hover:scale-110 transition-transform" />
+                          <Eye className="w-4 h-4 text-[#22C55E] mx-auto mb-1 group-hover:scale-110 transition-transform" />
                           <span className="text-[11px] text-slate-300 font-bold block">
                             Inspect ID Front & Back
                           </span>
@@ -2201,7 +2201,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               })}
 
               {filteredKyc.length === 0 && (
-                <div className="col-span-2 text-center py-12 rounded-2xl bg-[#0d0d14] border border-white/5 text-slate-500 text-xs">
+                <div className="col-span-2 text-center py-12 rounded-2xl bg-[#11141A] border border-white/5 text-slate-500 text-xs">
                   No {kycFilter !== 'all' ? kycFilter : ''} KYC records found.
                 </div>
               )}
@@ -2215,7 +2215,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {activeTab === 'referrals' && (
           <div className="space-y-6 max-w-7xl mx-auto">
             {/* Rates Header Banner */}
-            <div className="p-5 rounded-2xl bg-gradient-to-r from-[#12111d] to-[#1a1224] border border-purple-500/30 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="p-5 rounded-2xl bg-[#11141A] border border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-4">
               <div>
                 <h3 className="text-sm font-black uppercase text-white tracking-wider flex items-center gap-2">
                   <Network className="w-4 h-4 text-purple-400" />
@@ -2237,9 +2237,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {/* Tree & Commissions Layout */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Left Column: Network Hierarchies */}
-              <div className="rounded-2xl bg-[#0d0d14] border border-white/10 p-5">
+              <div className="rounded-2xl bg-[#11141A] border border-white/[0.08] p-5">
                 <h4 className="text-xs font-black uppercase text-white tracking-wider mb-4 flex items-center gap-2">
-                  <Users className="w-4 h-4 text-[#ff8800]" />
+                  <Users className="w-4 h-4 text-[#22C55E]" />
                   Active Referral Sponsors & Downlines ({referralTree.length})
                 </h4>
 
@@ -2247,12 +2247,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {referralTree.map((node) => (
                     <div
                       key={node.id}
-                      className="p-3.5 rounded-xl bg-[#12121c] border border-white/5 space-y-2 text-xs"
+                      className="p-3.5 rounded-xl bg-[#171B23] border border-white/5 space-y-2 text-xs"
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-white text-sm">{node.name}</span>
-                          <span className="text-[10px] px-2 py-0.5 rounded font-black bg-[#ff8800]/15 text-[#ffaa00] border border-[#ff8800]/30 font-mono">
+                          <span className="text-[10px] px-2 py-0.5 rounded font-black bg-[#22C55E]/15 text-sky-300 border border-[#22C55E]/30 font-mono">
                             {node.referral_code}
                           </span>
                         </div>
@@ -2306,7 +2306,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               {/* Right Column: Recent Distributed Commissions Ledger */}
-              <div className="rounded-2xl bg-[#0d0d14] border border-white/10 p-5">
+              <div className="rounded-2xl bg-[#11141A] border border-white/[0.08] p-5">
                 <h4 className="text-xs font-black uppercase text-white tracking-wider mb-4 flex items-center gap-2">
                   <TrendingUp className="w-4 h-4 text-emerald-400" />
                   Live Distributed Commissions Ledger ({commissionsList.length})
@@ -2316,7 +2316,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {commissionsList.map((c) => (
                     <div
                       key={c.id}
-                      className="p-3 rounded-xl bg-[#12121c] border border-white/5 flex items-center justify-between gap-3 text-xs"
+                      className="p-3 rounded-xl bg-[#171B23] border border-white/5 flex items-center justify-between gap-3 text-xs"
                     >
                       <div>
                         <div className="flex items-center gap-2">
@@ -2362,7 +2362,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {/* Section 1: Country Manager Applications */}
             <div
               data-testid="admin-country-manager-section"
-              className="rounded-2xl bg-[#0d0d14] border border-amber-500/30 p-5"
+              className="rounded-2xl bg-[#11141A] border border-amber-500/30 p-5"
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
                 <div>
@@ -2375,7 +2375,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1 bg-[#14141f] p-1 rounded-xl border border-white/10 text-[11px]">
+                <div className="flex items-center gap-1 bg-[#171B23] p-1 rounded-xl border border-white/[0.08] text-[11px]">
                   {(['pending', 'approved', 'rejected', 'all'] as const).map((statusOpt) => (
                     <button
                       key={statusOpt}
@@ -2383,7 +2383,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onClick={() => setCmFilter(statusOpt)}
                       className={`px-3 py-1 rounded-lg font-bold uppercase cursor-pointer ${
                         cmFilter === statusOpt
-                          ? 'bg-[#ff8800] text-slate-950 font-black'
+                          ? 'bg-[#22C55E] text-slate-950 font-black'
                           : 'text-slate-400 hover:text-white'
                       }`}
                     >
@@ -2398,7 +2398,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div
                     key={app.id}
                     data-testid={`admin-cm-card-${app.id}`}
-                    className="p-4 rounded-xl bg-[#12121c] border border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs"
+                    className="p-4 rounded-xl bg-[#171B23] border border-white/[0.08] flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs"
                   >
                     <div className="space-y-2 flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
@@ -2430,7 +2430,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <span>Applied: {new Date(app.createdAt).toLocaleString()}</span>
                       </div>
 
-                      <div className="p-3 rounded-lg bg-[#0a0a10] border border-white/5 text-slate-300 leading-relaxed">
+                      <div className="p-3 rounded-lg bg-[#0B0D10] border border-white/5 text-slate-300 leading-relaxed">
                         <strong className="text-slate-400 uppercase text-[10px] block mb-1">
                           Marketing Strategy:
                         </strong>
@@ -2445,7 +2445,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               href={lnk.startsWith('http') ? lnk : `https://${lnk.replace(/^@/, '')}`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-[#ffaa00]"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/[0.08] text-[11px] text-sky-300"
                             >
                               <Link2 className="w-3 h-3" />
                               <span className="max-w-[260px] truncate">{lnk}</span>
@@ -2496,7 +2496,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 ))}
 
                 {filteredCountryManagerApps.length === 0 && (
-                  <div className="text-center py-10 rounded-xl bg-[#12121c] border border-white/5 text-slate-500 text-xs">
+                  <div className="text-center py-10 rounded-xl bg-[#171B23] border border-white/5 text-slate-500 text-xs">
                     No {cmFilter !== 'all' ? cmFilter : ''} Country Manager applications found.
                   </div>
                 )}
@@ -2506,7 +2506,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {/* Section 2: Verified & Locked Affiliate Social Media Links */}
             <div
               data-testid="admin-affiliate-social-section"
-              className="rounded-2xl bg-[#0d0d14] border border-cyan-500/30 p-5"
+              className="rounded-2xl bg-[#11141A] border border-cyan-500/30 p-5"
             >
               <div className="flex items-center justify-between mb-4">
                 <div>
@@ -2525,7 +2525,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div
                     key={`${sub.userId || idx}`}
                     data-testid={`admin-social-submission-${sub.userId || idx}`}
-                    className="p-4 rounded-xl bg-[#12121c] border border-white/10 space-y-2.5 text-xs"
+                    className="p-4 rounded-xl bg-[#171B23] border border-white/[0.08] space-y-2.5 text-xs"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -2556,7 +2556,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           href={link.startsWith('http') ? link : `https://${link.replace(/^@/, '')}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#09090f] border border-white/10 text-[11px] text-[#ffaa00] hover:border-cyan-400/50"
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0B0D10] border border-white/[0.08] text-[11px] text-sky-300 hover:border-cyan-400/50"
                         >
                           <span className="truncate">{link}</span>
                           <ExternalLink className="w-3 h-3 text-slate-400 shrink-0" />
@@ -2571,7 +2571,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 ))}
 
                 {socialSubmissionsList.length === 0 && (
-                  <div className="col-span-2 text-center py-8 rounded-xl bg-[#12121c] border border-white/5 text-slate-500 text-xs">
+                  <div className="col-span-2 text-center py-8 rounded-xl bg-[#171B23] border border-white/5 text-slate-500 text-xs">
                     No locked affiliate social link submissions recorded yet.
                   </div>
                 )}
@@ -2585,10 +2585,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* ================================================================= */}
         {activeTab === 'audit' && (
           <div className="space-y-4 max-w-7xl mx-auto">
-            <div className="bg-[#0d0d14] border border-white/10 rounded-2xl p-5">
+            <div className="bg-[#11141A] border border-white/[0.08] rounded-2xl p-5">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-[#ff8800]" />
+                  <Layers className="w-4 h-4 text-[#22C55E]" />
                   <h3 className="text-xs font-black uppercase text-white tracking-wider">
                     Administrative Immutable Audit Trail
                   </h3>
@@ -2600,7 +2600,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-white/10 text-slate-400 font-bold uppercase text-[10px]">
+                  <thead className="border-b border-white/[0.08] text-slate-400 font-bold uppercase text-[10px]">
                     <tr>
                       <th className="pb-3">Timestamp</th>
                       <th className="pb-3">Action</th>
@@ -2616,7 +2616,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           {new Date(log.created_at).toLocaleString()}
                         </td>
                         <td className="py-3 whitespace-nowrap">
-                          <span className="px-2 py-0.5 rounded font-black text-[10px] bg-white/10 text-[#ffaa00]">
+                          <span className="px-2 py-0.5 rounded font-black text-[10px] bg-white/10 text-sky-300">
                             {log.action}
                           </span>
                         </td>
@@ -2648,8 +2648,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* MODAL 1: DIRECT BALANCE MODIFICATION */}
       {/* ================================================================= */}
       {selectedUserForBalance && (
-        <div className="fixed inset-0 z-50 bg-[#070709]/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-[#0d0d14] border border-[#ff8800]/50 rounded-2xl p-6 shadow-2xl relative">
+        <div className="fixed inset-0 z-50 bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-[#11141A] border border-[#22C55E]/50 rounded-2xl p-6 shadow-2xl relative">
             <button
               onClick={() => setSelectedUserForBalance(null)}
               className="absolute top-4 right-4 text-slate-400 hover:text-white"
@@ -2658,15 +2658,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
 
             <div className="flex items-center gap-2 mb-4">
-              <Edit3 className="w-5 h-5 text-[#ff8800]" />
+              <Edit3 className="w-5 h-5 text-[#22C55E]" />
               <h3 className="text-sm font-black text-white uppercase tracking-wider">
                 Modify Account Balance
               </h3>
             </div>
 
-            <div className="p-3 rounded-xl bg-[#14141e] border border-white/5 text-xs space-y-1 mb-4">
+            <div className="p-3 rounded-xl bg-[#171B23] border border-white/5 text-xs space-y-1 mb-4">
               <div>Trader: <strong className="text-white">{selectedUserForBalance.user.full_name || selectedUserForBalance.user.email}</strong></div>
-              <div>Account ID: <strong className="text-[#ffaa00]">{selectedUserForBalance.account.id}</strong></div>
+              <div>Account ID: <strong className="text-sky-300">{selectedUserForBalance.account.id}</strong></div>
               <div>Current Balance: <strong className="text-emerald-400">${Number(selectedUserForBalance.account.current_balance ?? 0).toFixed(2)}</strong></div>
             </div>
 
@@ -2681,7 +2681,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   min="0"
                   value={newBalanceInput}
                   onChange={(e) => setNewBalanceInput(e.target.value)}
-                  className="w-full bg-[#14141f] border border-white/15 focus:border-[#ff8800] text-white px-3 py-2 rounded-xl text-xs outline-none font-bold"
+                  className="w-full bg-[#171B23] border border-white/15 focus:border-[#22C55E] text-white px-3 py-2 rounded-xl text-xs outline-none font-bold"
                   autoFocus
                 />
               </div>
@@ -2695,21 +2695,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   value={balanceReasonInput}
                   onChange={(e) => setBalanceReasonInput(e.target.value)}
                   placeholder="e.g. Administrative deposit credit / Prop drawdown fix"
-                  className="w-full bg-[#14141f] border border-white/15 focus:border-[#ff8800] text-white px-3 py-2 rounded-xl text-xs outline-none"
+                  className="w-full bg-[#171B23] border border-white/15 focus:border-[#22C55E] text-white px-3 py-2 rounded-xl text-xs outline-none"
                 />
               </div>
 
               <div className="flex items-center gap-2 pt-2">
                 <button
                   onClick={() => setSelectedUserForBalance(null)}
-                  className="flex-1 py-2 rounded-xl bg-[#14141f] hover:bg-white/10 text-slate-300 font-bold text-xs uppercase"
+                  className="flex-1 py-2 rounded-xl bg-[#171B23] hover:bg-white/10 text-slate-300 font-bold text-xs uppercase"
                 >
                   Cancel
                 </button>
                 <button
                   onClick={handleConfirmBalanceUpdate}
                   disabled={isActionLoading || !newBalanceInput}
-                  className="flex-1 py-2 rounded-xl bg-[#ff8800] hover:bg-[#ffaa00] disabled:opacity-50 text-slate-950 font-black text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 py-2 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 text-slate-950 font-black text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   {isActionLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5 stroke-[3]" />}
                   <span>Save Balance</span>
@@ -2724,8 +2724,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* MODAL 2: DECLINE TARGET (DEPOSIT / WITHDRAWAL / KYC) */}
       {/* ================================================================= */}
       {declineTarget && (
-        <div className="fixed inset-0 z-50 bg-[#070709]/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-[#0d0d14] border border-rose-500/50 rounded-2xl p-6 shadow-2xl relative">
+        <div className="fixed inset-0 z-50 bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-[#11141A] border border-rose-500/50 rounded-2xl p-6 shadow-2xl relative">
             <button
               onClick={() => setDeclineTarget(null)}
               className="absolute top-4 right-4 text-slate-400 hover:text-white"
@@ -2754,7 +2754,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   value={declineReason}
                   onChange={(e) => setDeclineReason(e.target.value)}
                   placeholder="e.g. Transaction cannot be validated on TronScan / Invalid TRC-20 wallet"
-                  className="w-full bg-[#14141f] border border-white/15 focus:border-rose-500 text-white p-3 rounded-xl text-xs outline-none"
+                  className="w-full bg-[#171B23] border border-white/15 focus:border-rose-500 text-white p-3 rounded-xl text-xs outline-none"
                   autoFocus
                 />
               </div>
@@ -2762,7 +2762,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="flex items-center gap-2 pt-2">
                 <button
                   onClick={() => setDeclineTarget(null)}
-                  className="flex-1 py-2 rounded-xl bg-[#14141f] hover:bg-white/10 text-slate-300 font-bold text-xs uppercase"
+                  className="flex-1 py-2 rounded-xl bg-[#171B23] hover:bg-white/10 text-slate-300 font-bold text-xs uppercase"
                 >
                   Cancel
                 </button>
@@ -2784,8 +2784,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* MODAL 3: KYC DUAL-SIDED DOCUMENT PREVIEW */}
       {/* ================================================================= */}
       {previewKycDoc && (
-        <div className="fixed inset-0 z-50 bg-[#070709]/90 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="max-w-2xl w-full bg-[#0d0d14] border border-white/20 rounded-2xl p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-[#07080A]/90 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="max-w-2xl w-full bg-[#11141A] border border-white/20 rounded-2xl p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto">
             <button
               onClick={() => setPreviewKycDoc(null)}
               className="absolute top-4 right-4 text-slate-400 hover:text-white p-1 rounded-lg bg-white/5"
@@ -2794,7 +2794,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
 
             <div className="flex items-center gap-2 mb-4">
-              <FileText className="w-5 h-5 text-[#ff8800]" />
+              <FileText className="w-5 h-5 text-[#22C55E]" />
               <h3 className="text-sm font-black text-white uppercase tracking-wider">
                 KYC Identity Documents: {previewKycDoc.user.full_name || previewKycDoc.user.email}
               </h3>
@@ -2805,7 +2805,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span className="text-[11px] font-bold text-slate-400 uppercase block mb-1">
                   Front Side Document
                 </span>
-                <div className="rounded-xl overflow-hidden border border-white/10 bg-[#14141e] h-48 flex items-center justify-center">
+                <div className="rounded-xl overflow-hidden border border-white/[0.08] bg-[#171B23] h-48 flex items-center justify-center">
                   <img
                     src={previewKycDoc.frontUrl}
                     alt="Front Document"
@@ -2818,7 +2818,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span className="text-[11px] font-bold text-slate-400 uppercase block mb-1">
                   Back Side Document
                 </span>
-                <div className="rounded-xl overflow-hidden border border-white/10 bg-[#14141e] h-48 flex items-center justify-center">
+                <div className="rounded-xl overflow-hidden border border-white/[0.08] bg-[#171B23] h-48 flex items-center justify-center">
                   {previewKycDoc.backUrl ? (
                     <img
                       src={previewKycDoc.backUrl}
@@ -2832,8 +2832,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
-            <div className="p-3 rounded-xl bg-[#14141e] border border-white/5 text-xs space-y-1 mb-4">
-              <div>Doc Number: <strong className="text-[#ffaa00]">{previewKycDoc.user.kyc_document_number || 'N/A'}</strong></div>
+            <div className="p-3 rounded-xl bg-[#171B23] border border-white/5 text-xs space-y-1 mb-4">
+              <div>Doc Number: <strong className="text-sky-300">{previewKycDoc.user.kyc_document_number || 'N/A'}</strong></div>
               <div>Extracted OCR Name: <strong className="text-white">{previewKycDoc.user.kyc_extracted_name || previewKycDoc.user.full_name}</strong></div>
               <div>Extracted DOB: <strong className="text-white">{previewKycDoc.user.date_of_birth || 'Not specified'}</strong></div>
             </div>
@@ -2871,8 +2871,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* MODAL 4: MANUAL 3-TIER COMMISSION DISTRIBUTION */}
       {/* ================================================================= */}
       {isDistributeModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#070709]/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-[#0d0d14] border border-purple-500/50 rounded-2xl p-6 shadow-2xl relative">
+        <div className="fixed inset-0 z-50 bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-[#11141A] border border-purple-500/50 rounded-2xl p-6 shadow-2xl relative">
             <button
               onClick={() => setIsDistributeModalOpen(false)}
               className="absolute top-4 right-4 text-slate-400 hover:text-white"
@@ -2895,7 +2895,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <select
                   value={distributeUserId}
                   onChange={(e) => setDistributeUserId(e.target.value)}
-                  className="w-full bg-[#14141f] border border-white/15 focus:border-purple-500 text-white p-2.5 rounded-xl text-xs outline-none"
+                  className="w-full bg-[#171B23] border border-white/15 focus:border-purple-500 text-white p-2.5 rounded-xl text-xs outline-none"
                   required
                 >
                   <option value="">Select a trader whose uplines get paid...</option>
@@ -2920,7 +2920,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   min="1"
                   value={distributeAmount}
                   onChange={(e) => setDistributeAmount(e.target.value)}
-                  className="w-full bg-[#14141f] border border-white/15 focus:border-purple-500 text-white p-2.5 rounded-xl text-xs outline-none font-bold"
+                  className="w-full bg-[#171B23] border border-white/15 focus:border-purple-500 text-white p-2.5 rounded-xl text-xs outline-none font-bold"
                   required
                 />
                 <span className="text-[10px] text-slate-400 mt-1 block">
@@ -2939,7 +2939,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className={`py-2 rounded-xl text-xs font-bold uppercase transition-colors ${
                       distributeSource === 'deposit'
                         ? 'bg-purple-600 text-white font-black'
-                        : 'bg-[#14141f] text-slate-400'
+                        : 'bg-[#171B23] text-slate-400'
                     }`}
                   >
                     Deposit / Purchase
@@ -2950,7 +2950,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className={`py-2 rounded-xl text-xs font-bold uppercase transition-colors ${
                       distributeSource === 'trade_activity'
                         ? 'bg-purple-600 text-white font-black'
-                        : 'bg-[#14141f] text-slate-400'
+                        : 'bg-[#171B23] text-slate-400'
                     }`}
                   >
                     Trading Activity
@@ -2967,7 +2967,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   value={distributeDetails}
                   onChange={(e) => setDistributeDetails(e.target.value)}
                   placeholder="e.g. Halloween trading volume incentive"
-                  className="w-full bg-[#14141f] border border-white/15 focus:border-purple-500 text-white p-2.5 rounded-xl text-xs outline-none"
+                  className="w-full bg-[#171B23] border border-white/15 focus:border-purple-500 text-white p-2.5 rounded-xl text-xs outline-none"
                 />
               </div>
 
@@ -2975,7 +2975,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsDistributeModalOpen(false)}
-                  className="flex-1 py-2 rounded-xl bg-[#14141f] hover:bg-white/10 text-slate-300 font-bold text-xs uppercase"
+                  className="flex-1 py-2 rounded-xl bg-[#171B23] hover:bg-white/10 text-slate-300 font-bold text-xs uppercase"
                 >
                   Cancel
                 </button>
@@ -3000,7 +3000,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           aria-modal="true"
           className="fixed inset-0 z-60 bg-black/95 backdrop-blur-md flex items-center justify-center p-4 font-mono"
         >
-          <div className="relative max-w-3xl w-full bg-[#0e0e15] border border-white/20 rounded-2xl p-5 shadow-2xl space-y-4">
+          <div className="relative max-w-3xl w-full bg-[#11141A] border border-white/20 rounded-2xl p-5 shadow-2xl space-y-4">
             <button
               onClick={() => setPreviewReceiptModal(null)}
               className="absolute top-4 right-4 p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
@@ -3009,7 +3009,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
 
             <div className="flex items-center gap-2 text-xs font-bold text-slate-300">
-              <FileText className="w-4 h-4 text-[#ff8800]" />
+              <FileText className="w-4 h-4 text-[#22C55E]" />
               <span>Payment Receipt Screenshot — Deposit {previewReceiptModal.depositId}</span>
             </div>
 
@@ -3020,7 +3020,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </strong>
             </div>
 
-            <div className="max-h-[70vh] overflow-auto rounded-xl border border-white/10 bg-black flex items-center justify-center p-2">
+            <div className="max-h-[70vh] overflow-auto rounded-xl border border-white/[0.08] bg-black flex items-center justify-center p-2">
               <img
                 src={previewReceiptModal.url}
                 alt="Full Payment Receipt"

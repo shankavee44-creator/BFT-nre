@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Award, Zap, ShieldCheck, ArrowRight, Sparkles, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Award, ShieldCheck, ArrowRight, ChevronLeft, ChevronRight, Clock, TrendingUp, Users } from 'lucide-react';
 
 interface FastestPayoutAwardBannerProps {
   onClaimDiscount?: () => void;
@@ -9,27 +9,25 @@ interface FastestPayoutAwardBannerProps {
 const AWARD_SLIDES = [
   {
     id: 'fastest-payout',
-    badge: 'OFFICIAL VERIFIED AWARD: "FASTEST PAYOUT PROP FIRM 2026"',
+    subtitle: 'Verified Payout Speed',
     image: '/assets/aistudio/Gemini_Generated_Image_cd6mk8cd6mk8cd6m_b651c85f.jpg',
-    title: 'Awarded as Fastest Payout Prop Firm',
+    title: 'Fastest Payout Prop Firm 2026',
     metrics: [
-      { label: 'Fastest Payout', value: '30 seconds', highlight: 'emerald' },
-      { label: 'Max SLA', value: '3 Minutes', highlight: 'amber' },
-      { label: 'Total Payouts', value: '$4.85M+', highlight: 'white' },
+      { label: 'Fastest Payout', value: '30 seconds', accent: 'green' },
+      { label: 'Max SLA', value: '3 Minutes', accent: 'white' },
+      { label: 'Total Payouts', value: '$4.85M+', accent: 'white' },
     ],
-    slaProof: '3-MIN SLA PROOF',
   },
   {
     id: 'best-binary-firm',
-    badge: 'OFFICIAL VERIFIED AWARD: "BEST BINARY PROP FIRM 2026"',
+    subtitle: 'Institutional Binary Prop Capital',
     image: '/assets/aistudio/Gemini_Generated_Image_unvvjtunvvjtunvv_f0b85906.jpg',
-    title: 'Awarded as Best Binary Prop Firm 2026',
+    title: 'Best Binary Prop Firm 2026',
     metrics: [
-      { label: 'Avg Payout', value: '$2,300', highlight: 'emerald' },
-      { label: 'Funds Funded', value: '$15M+', highlight: 'amber' },
-      { label: 'Active Traders', value: '10K+', highlight: 'white' },
+      { label: 'Avg Payout', value: '$2,300', accent: 'green' },
+      { label: 'Funded Capital', value: '$15M+', accent: 'white' },
+      { label: 'Active Traders', value: '10K+', accent: 'white' },
     ],
-    slaProof: '10K+ ACTIVE TRADERS',
   },
 ];
 
@@ -41,12 +39,11 @@ export const FastestPayoutAwardBanner: React.FC<FastestPayoutAwardBannerProps> =
   const [isHovered, setIsHovered] = useState(false);
   const touchStartXRef = useRef<number | null>(null);
 
-  // Auto-scrolling interval timer (every 5 seconds)
   useEffect(() => {
     if (isHovered) return;
     const interval = setInterval(() => {
       setCurrentIndex((prev) => (prev + 1) % AWARD_SLIDES.length);
-    }, 5000);
+    }, 5500);
     return () => clearInterval(interval);
   }, [isHovered]);
 
@@ -71,179 +68,187 @@ export const FastestPayoutAwardBanner: React.FC<FastestPayoutAwardBannerProps> =
     if (e.changedTouches && e.changedTouches[0]) {
       const diffX = e.changedTouches[0].clientX - touchStartXRef.current;
       if (Math.abs(diffX) > 40) {
-        if (diffX > 0) {
-          handlePrev();
-        } else {
-          handleNext();
-        }
+        if (diffX > 0) handlePrev();
+        else handleNext();
       }
     }
     touchStartXRef.current = null;
   };
 
   return (
-    <section className="py-8 sm:py-20 bg-[#07090e] border-b border-white/[0.08] relative overflow-hidden">
-      {/* Background Subtle Cyber Grid */}
-      <div className="absolute inset-0 bg-cyber-grid opacity-20 pointer-events-none" />
-
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 relative z-10">
-        {/* Section Top Header Pill */}
-        <div className="text-center mb-6 sm:mb-10 font-sans">
-          <div className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-1.5 rounded-full bg-[#111827] border border-[#ff8800]/60 text-[#ffaa00] text-[10px] sm:text-xs font-bold uppercase tracking-wider shadow-lg">
-            <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#ff8800] fill-[#ff8800]" />
-            <span>GLOBAL INDUSTRY RECOGNITION • 2026</span>
-            <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#ffaa00]" />
+    <section
+      id="about"
+      data-testid="about-section"
+      className="py-16 sm:py-24 bg-[#0B0D10] border-b border-white/[0.08] relative overflow-hidden font-sans"
+    >
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+        {/* Clean Minimal Section Header */}
+        <div className="text-center mb-12 sm:mb-14">
+          <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[#22C55E] mb-3">
+            About Binaryfundedtrader
           </div>
-          <h2 className="text-2xl sm:text-4xl lg:text-[42px] font-extrabold text-white font-sans mt-3 tracking-[-0.02em] leading-[1.12]">
-            Certified Excellence &amp; Verified Payout Speed
+          <h2 className="font-display text-2xl sm:text-4xl lg:text-[42px] font-bold text-white tracking-[-0.025em] leading-[1.12] text-balance max-w-3xl mx-auto">
+            Institutional Funding Without the Evaluation Wait
           </h2>
-          <p className="text-xs sm:text-base text-slate-200 font-medium leading-relaxed mt-2 px-2 max-w-2xl mx-auto">
-            Independently audited and recognized across global institutional prop trading networks.
+          <p className="text-sm sm:text-base text-[#9BA3AF] font-normal leading-relaxed mt-3 max-w-2xl mx-auto">
+            Start directly on a Live Funded account up to $200,000 with a 90% reward split, automated risk protection, and sub-3-minute TRC-20 payouts.
           </p>
         </div>
 
-        {/* Animated Auto-Scrolling Carousel Banner Container with Touch Swipe Support */}
+        {/* Clean Key Stats Row */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-10">
+          <div className="p-5 rounded-xl bg-[#11141A] border border-white/[0.08]">
+            <div className="flex items-center gap-2 text-xs text-[#9BA3AF] mb-2">
+              <TrendingUp className="w-4 h-4 text-[#22C55E]" />
+              <span>Total Trader Payouts</span>
+            </div>
+            <div className="text-2xl sm:text-3xl font-bold text-white tracking-tight tabular-nums">
+              $4,850,000+
+            </div>
+          </div>
+          <div className="p-5 rounded-xl bg-[#11141A] border border-white/[0.08]">
+            <div className="flex items-center gap-2 text-xs text-[#9BA3AF] mb-2">
+              <Clock className="w-4 h-4 text-[#22C55E]" />
+              <span>Avg Payout Speed</span>
+            </div>
+            <div className="text-2xl sm:text-3xl font-bold text-[#22C55E] tracking-tight tabular-nums">
+              1m 42s
+            </div>
+          </div>
+          <div className="p-5 rounded-xl bg-[#11141A] border border-white/[0.08]">
+            <div className="flex items-center gap-2 text-xs text-[#9BA3AF] mb-2">
+              <Award className="w-4 h-4 text-[#22C55E]" />
+              <span>Reward Split</span>
+            </div>
+            <div className="text-2xl sm:text-3xl font-bold text-white tracking-tight tabular-nums">
+              90%
+            </div>
+          </div>
+          <div className="p-5 rounded-xl bg-[#11141A] border border-white/[0.08]">
+            <div className="flex items-center gap-2 text-xs text-[#9BA3AF] mb-2">
+              <Users className="w-4 h-4 text-[#22C55E]" />
+              <span>Active Traders</span>
+            </div>
+            <div className="text-2xl sm:text-3xl font-bold text-white tracking-tight tabular-nums">
+              10,000+
+            </div>
+          </div>
+        </div>
+
+        {/* Clean Matte Showcase Carousel */}
         <div
-          className="relative group rounded-2xl sm:rounded-3xl p-1 sm:p-1.5 bg-gradient-to-r from-[#0066ff]/60 via-[#ff8800]/60 to-[#0066ff]/60 transition-all duration-700 shadow-[0_0_30px_rgba(0,102,255,0.15)] hover:shadow-[0_0_60px_rgba(0,102,255,0.28)]"
+          className="rounded-2xl bg-[#11141A] border border-white/[0.08] overflow-hidden"
           onMouseEnter={() => setIsHovered(true)}
           onMouseLeave={() => setIsHovered(false)}
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
         >
-          <div className="relative rounded-[16px] sm:rounded-[20px] bg-[#0b0f19] overflow-hidden border border-white/[0.08] flex flex-col items-center">
-            
-            {/* Top Floating Badge Bar with Slide Indicators */}
-            <div className="w-full bg-[#111827] border-b border-white/[0.08] px-3 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2 text-[10px] sm:text-xs font-sans">
-              <div className="flex items-center gap-1.5 text-[#ffaa00] font-bold tracking-wide truncate max-w-[65%] sm:max-w-none">
-                <span className="w-2 h-2 rounded-full bg-[#00e676] animate-ping shrink-0" />
-                <span key={currentSlide.id} className="animate-in fade-in duration-500 truncate">
-                  {currentSlide.badge}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 sm:gap-3 text-[#9ca3af] text-[10px] sm:text-[11px] shrink-0">
-                <div className="flex items-center gap-1.5">
-                  {AWARD_SLIDES.map((slide, idx) => (
-                    <button
-                      key={slide.id}
-                      type="button"
-                      onClick={() => setCurrentIndex(idx)}
-                      className={`h-2 rounded-full transition-all duration-500 cursor-pointer ${
-                        idx === currentIndex ? 'w-6 sm:w-8 bg-[#0066ff] shadow-[0_0_10px_#0066ff]' : 'w-1.5 sm:w-2 bg-white/25 hover:bg-white/50'
-                      }`}
-                      title={`Go to slide ${idx + 1}`}
-                    />
-                  ))}
+          {/* Header Bar */}
+          <div className="w-full bg-[#07080A] border-b border-white/[0.08] px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 text-[#F5F7FA] font-semibold truncate min-w-0">
+              <span className="w-2 h-2 rounded-full bg-[#22C55E] shrink-0" />
+              <span className="truncate">{currentSlide.title}</span>
+              <span className="hidden sm:inline text-white/25">·</span>
+              <span className="hidden sm:inline text-[#9BA3AF] font-normal">
+                {currentSlide.subtitle}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {AWARD_SLIDES.map((slide, idx) => (
+                <button
+                  key={slide.id}
+                  type="button"
+                  onClick={() => setCurrentIndex(idx)}
+                  className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                    idx === currentIndex ? 'w-6 bg-[#22C55E]' : 'w-2 bg-white/20 hover:bg-white/40'
+                  }`}
+                  title={`Go to slide ${idx + 1}`}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Award Image Track */}
+          <div className="relative w-full overflow-hidden bg-[#07080A]">
+            <div
+              className="flex transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] w-full"
+              style={{ transform: `translateX(-${currentIndex * 100}%)` }}
+            >
+              {AWARD_SLIDES.map((slide) => (
+                <div key={slide.id} className="w-full shrink-0 relative aspect-[16/9] max-h-[520px] bg-[#07080A]">
+                  <img
+                    src={slide.image}
+                    alt={slide.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover object-center block"
+                  />
                 </div>
-                <span className="text-[#9ca3af] hidden sm:inline">|</span>
-                <span className="hidden sm:inline font-bold text-white">TRC-20 Instant</span>
-              </div>
+              ))}
             </div>
 
-            {/* Main Award Image with Smooth Horizontal Sliding Marquee Container */}
-            <div className="relative w-full overflow-hidden flex items-center justify-center p-2 sm:p-6 bg-[#07090e]">
-              <div className="relative w-full max-w-6xl rounded-xl sm:rounded-2xl overflow-hidden border border-white/[0.08] shadow-2xl bg-[#111827]">
-                
-                {/* Sliding Track */}
+            <button
+              type="button"
+              onClick={handlePrev}
+              className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 w-9 sm:w-10 h-9 sm:h-10 rounded-full bg-[#07080A]/85 hover:bg-[#11141A] text-white border border-white/[0.12] flex items-center justify-center transition-colors cursor-pointer z-20"
+              title="Previous Award"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleNext}
+              className="absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 w-9 sm:w-10 h-9 sm:h-10 rounded-full bg-[#07080A]/85 hover:bg-[#11141A] text-white border border-white/[0.12] flex items-center justify-center transition-colors cursor-pointer z-20"
+              title="Next Award"
+            >
+              <ChevronRight className="w-5 h-5" />
+            </button>
+          </div>
+
+          {/* Bottom Metrics & Actions */}
+          <div className="w-full p-4 sm:p-6 bg-[#11141A] border-t border-white/[0.08] flex flex-col md:flex-row items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 text-xs w-full md:w-auto">
+              {currentSlide.metrics.map((m, i) => (
                 <div
-                  className="flex transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] w-full"
-                  style={{ transform: `translateX(-${currentIndex * 100}%)` }}
+                  key={i}
+                  className="px-3.5 py-2 rounded-lg bg-[#07080A] border border-white/[0.08] text-[#9BA3AF] flex items-center gap-2"
                 >
-                  {AWARD_SLIDES.map((slide) => (
-                    <div key={slide.id} className="w-full shrink-0 relative group/slide">
-                      <img
-                        src={slide.image}
-                        alt={slide.title}
-                        className="w-full h-auto object-cover rounded-lg sm:rounded-xl transition-transform duration-700"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent pointer-events-none" />
-                    </div>
-                  ))}
+                  <span>{m.label}:</span>
+                  <strong
+                    className={
+                      m.accent === 'green'
+                        ? 'text-[#22C55E] font-bold tabular-nums'
+                        : 'text-white font-bold tabular-nums'
+                    }
+                  >
+                    {m.value}
+                  </strong>
                 </div>
-
-                {/* Animated Glass Shine Sweep Layer */}
-                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-1000 pointer-events-none animate-pulse" />
-
-                {/* Left/Right Carousel Navigation Arrows (Compact on mobile) */}
-                <button
-                  type="button"
-                  onClick={handlePrev}
-                  className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 w-8 sm:w-12 h-8 sm:h-12 rounded-xl sm:rounded-2xl bg-[#111827] hover:bg-[#0066ff] text-white border border-white/20 flex items-center justify-center transition-all shadow-2xl cursor-pointer z-25"
-                  title="Previous Award"
-                >
-                  <ChevronLeft className="w-4 h-4 sm:w-6 sm:h-6 stroke-[2.5]" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleNext}
-                  className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 w-8 sm:w-12 h-8 sm:h-12 rounded-xl sm:rounded-2xl bg-[#111827] hover:bg-[#0066ff] text-white border border-white/20 flex items-center justify-center transition-all shadow-2xl cursor-pointer z-25"
-                  title="Next Award"
-                >
-                  <ChevronRight className="w-4 h-4 sm:w-6 sm:h-6 stroke-[2.5]" />
-                </button>
-
-                {/* Floating SLA Proof / Badge */}
-                <div className="absolute top-2.5 right-2.5 sm:top-6 sm:right-6 bg-[#0b0f19] border border-[#ff8800]/80 text-white px-2.5 py-1 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl flex items-center gap-1.5 text-[10px] sm:text-xs font-mono font-black shadow-2xl z-20">
-                  <Zap className="w-3 h-3 sm:w-4 sm:h-4 text-[#ff8800] fill-[#ff8800]" />
-                  <span key={currentSlide.id} className="animate-in fade-in duration-300">
-                    {currentSlide.slaProof}
-                  </span>
-                </div>
-              </div>
+              ))}
             </div>
 
-            {/* Bottom Interactive Action & Metrics Bar */}
-            <div className="w-full p-3 sm:p-6 bg-[#111827] border-t border-white/[0.08] flex flex-col md:flex-row items-center justify-between gap-3 sm:gap-4">
-              <div
-                key={currentSlide.id}
-                className="flex flex-wrap items-center justify-center md:justify-start gap-2 sm:gap-3 text-[11px] sm:text-xs font-mono animate-in fade-in slide-in-from-bottom-2 duration-500 w-full md:w-auto"
-              >
-                {currentSlide.metrics.map((m, i) => (
-                  <div
-                    key={i}
-                    className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-[#0b0f19] border border-white/[0.08] text-[#9ca3af] shadow-inner flex items-center gap-1.5 sm:gap-2 flex-1 md:flex-initial justify-center"
-                  >
-                    <span className="text-[#0066ff] text-[10px]">◆</span>
-                    <span className="text-[#9ca3af]">{m.label}:</span>
-                    <strong
-                      className={
-                        m.highlight === 'emerald'
-                          ? 'text-emerald-400 font-black'
-                          : m.highlight === 'amber'
-                          ? 'text-[#ffaa00] font-black'
-                          : 'text-white font-black'
-                      }
-                    >
-                      {m.value}
-                    </strong>
-                  </div>
-                ))}
-              </div>
+            <div className="flex items-center gap-3 shrink-0 w-full md:w-auto justify-center">
+              {onOpenWithdrawals && (
+                <button
+                  type="button"
+                  onClick={onOpenWithdrawals}
+                  className="flex-1 md:flex-initial px-4 py-2.5 rounded-xl bg-[#07080A] hover:bg-[#171B23] border border-white/[0.12] text-white text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <ShieldCheck className="w-4 h-4 text-[#22C55E]" />
+                  <span>3-Min Payout SLA</span>
+                </button>
+              )}
 
-              <div className="flex items-center gap-2 sm:gap-3 shrink-0 w-full md:w-auto justify-center">
-                {onOpenWithdrawals && (
-                  <button
-                    type="button"
-                    onClick={onOpenWithdrawals}
-                    className="flex-1 md:flex-initial px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#0b0f19] hover:bg-[#161f33] border border-white/[0.08] text-white font-mono text-[11px] sm:text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#ff8800]" />
-                    <span>Payout SLA</span>
-                  </button>
-                )}
-
-                {onClaimDiscount && (
-                  <button
-                    type="button"
-                    onClick={onClaimDiscount}
-                    className="flex-1 md:flex-initial px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl bg-[#0066ff] hover:bg-[#1a75ff] text-white font-mono text-[11px] sm:text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-[0_4px_14px_rgba(0,102,255,0.35)] active:scale-95"
-                  >
-                    <span>Get Funded</span>
-                    <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
-                  </button>
-                )}
-              </div>
+              {onClaimDiscount && (
+                <button
+                  type="button"
+                  onClick={onClaimDiscount}
+                  className="flex-1 md:flex-initial px-5 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <span>View Funded Plans</span>
+                  <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                </button>
+              )}
             </div>
-
           </div>
         </div>
       </div>

@@ -1,4 +1,4 @@
-export type ChallengeTier = 'funded-challenge' | 'two-step' | 'one-step' | 'instant' | 'demo' | 'personal' | string;
+export type ChallengeTier = 'funded-challenge' | 'demo' | 'personal' | string;
 export type AccountSize = 5000 | 10000 | 25000 | 50000 | 100000 | 200000 | number;
 export type PromoCodeType = 'NONE' | 'SPOOKY40' | 'BFT40' | string | null;
 export type BinaryOptionDirection = 'CALL' | 'PUT';

@@ -23,17 +23,17 @@ function makeChallengeAccount(overrides: Partial<TradingAccount> = {}): TradingA
     id: 'BFT-2S-101',
     loginId: 'BFT-2S-101',
     passwordHash: 'pw_1',
-    tier: 'two-step',
-    accountType: 'two_step',
-    tierName: 'Two-Step Challenge',
+    tier: 'funded-challenge',
+    accountType: 'funded_challenge',
+    tierName: 'Funded Challenge',
     size: 10000,
     initialBalance: 10000,
     currentBalance: 10000,
     startingDayEquity: 10000,
     equity: 10000,
-    dailyLossLimitPercent: 5,
+    dailyLossLimitPercent: 0,
     maxOverallLossPercent: 10,
-    profitTargetPercent: 8,
+    profitTargetPercent: 30,
     maxRiskPerTradePercent: 5,
     status: 'active',
     createdDate: '2026-11-10',
@@ -108,20 +108,20 @@ test('mapPurchaseOrdersToAccounts maps multiple identical-SKU purchases 1-to-1 w
   const purchases = [
     {
       id: 'PUR-001',
-      package_name: '$10K Two-Step Challenge',
-      package_sku: 'BFT-2S-10K',
-      amount: 99,
-      package_amount: 99,
+      package_name: '$10K Funded Challenge',
+      package_sku: 'BFT-FC-10K',
+      amount: 89,
+      package_amount: 89,
       account_type: 'challenge',
       status: 'completed',
       created_at: '2026-11-15T10:00:00Z',
     },
     {
       id: 'PUR-002',
-      package_name: '$10K Two-Step Challenge',
-      package_sku: 'BFT-2S-10K',
-      amount: 99,
-      package_amount: 99,
+      package_name: '$10K Funded Challenge',
+      package_sku: 'BFT-FC-10K',
+      amount: 89,
+      package_amount: 89,
       account_type: 'challenge',
       status: 'completed',
       created_at: '2026-11-15T10:01:00Z',
@@ -145,36 +145,36 @@ test('mapPurchaseOrdersToAccounts maps multiple identical-SKU purchases 1-to-1 w
   assert.equal(mapped.get('PUR-003')?.id, 'BFT-PERS-001');
 });
 
-test('buildTradingAccountFromDbRow constructs accurate accounts from trading_accounts and user_purchases rows', () => {
+test('buildTradingAccountFromDbRow constructs accurate accounts from trading_accounts and purchase rows', () => {
   const fromTradingRow = buildTradingAccountFromDbRow({
     id: '22222222-2222-4222-a222-222222222222',
     user_id: 'usr_abc',
-    account_type: 'instant',
+    account_type: 'funded_challenge',
     starting_balance: 25000,
     current_balance: 26350.5,
     equity: 26350.5,
-    challenge_phase: 'funded',
+    challenge_phase: 'phase_1',
     status: 'active',
   });
   assert.equal(fromTradingRow.id, '22222222-2222-4222-a222-222222222222');
   assert.equal(fromTradingRow.currentBalance, 26350.5);
   assert.equal(fromTradingRow.initialBalance, 25000);
-  assert.equal(fromTradingRow.accountType, 'instant');
+  assert.equal(fromTradingRow.accountType, 'funded_challenge');
 
   const fromPurchaseRow = buildTradingAccountFromDbRow({
     id: 'PUR-909',
     account_id: 'BFT-IF-909',
     user_id: 'usr_abc',
-    package_name: '$25K Instant Funded',
-    package_sku: 'BFT-IF-25K',
-    amount: 250,
+    package_name: '$25K Funded Challenge',
+    package_sku: 'BFT-FC-25K',
+    amount: 199,
     account_type: 'challenge',
     status: 'completed',
   });
   assert.equal(fromPurchaseRow.id, 'BFT-IF-909');
   assert.equal(fromPurchaseRow.initialBalance, 25000);
   assert.equal(fromPurchaseRow.currentBalance, 25000);
-  assert.equal(fromPurchaseRow.accountType, 'instant');
+  assert.equal(fromPurchaseRow.accountType, 'funded_challenge');
 });
 
 test('mergeRealtimePurchase keeps multiple same-SKU/same-amount purchases separate', () => {
@@ -185,9 +185,9 @@ test('mergeRealtimePurchase keeps multiple same-SKU/same-amount purchases separa
     id: 'PUR-FIRST-1',
     user_id: 'usr_1',
     account_id: 'BFT-2S-101',
-    package_name: '$10K Two-Step Challenge',
-    package_sku: 'BFT-2S-10K',
-    amount: 99,
+    package_name: '$10K Funded Challenge',
+    package_sku: 'BFT-FC-10K',
+    amount: 89,
     account_type: 'challenge',
     status: 'completed',
     created_at: nowIso1,
@@ -197,9 +197,9 @@ test('mergeRealtimePurchase keeps multiple same-SKU/same-amount purchases separa
     id: 'PUR-SECOND-2',
     user_id: 'usr_1',
     account_id: 'BFT-2S-102',
-    package_name: '$10K Two-Step Challenge',
-    package_sku: 'BFT-2S-10K',
-    amount: 99,
+    package_name: '$10K Funded Challenge',
+    package_sku: 'BFT-FC-10K',
+    amount: 89,
     account_type: 'challenge',
     status: 'completed',
     created_at: nowIso2,
@@ -211,9 +211,9 @@ test('mergeRealtimePurchase keeps multiple same-SKU/same-amount purchases separa
   let uuidList = mergeRealtimePurchase([], {
     id: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaa1',
     user_id: 'usr_1',
-    package_name: '$10K Two-Step Challenge',
-    package_sku: 'BFT-2S-10K',
-    amount: 99,
+    package_name: '$10K Funded Challenge',
+    package_sku: 'BFT-FC-10K',
+    amount: 89,
     account_type: 'challenge',
     status: 'completed',
     created_at: nowIso1,
@@ -221,9 +221,9 @@ test('mergeRealtimePurchase keeps multiple same-SKU/same-amount purchases separa
   uuidList = mergeRealtimePurchase(uuidList, {
     id: 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbb2',
     user_id: 'usr_1',
-    package_name: '$10K Two-Step Challenge',
-    package_sku: 'BFT-2S-10K',
-    amount: 99,
+    package_name: '$10K Funded Challenge',
+    package_sku: 'BFT-FC-10K',
+    amount: 89,
     account_type: 'challenge',
     status: 'completed',
     created_at: nowIso2,
@@ -239,8 +239,8 @@ test('Affiliate multi-account purchase tracking counts & displays all accounts p
     userId: 'ref_trader_1',
     userEmail: 'alex@trader.com',
     userName: 'Alex Trader',
-    packageName: '$10K Two-Step Challenge',
-    packageSku: 'BFT-2S-10K',
+    packageName: '$10K Funded Challenge',
+    packageSku: 'BFT-FC-10K',
     amount: 99,
   });
   const records = recordAffiliateUserPurchase({
@@ -249,8 +249,8 @@ test('Affiliate multi-account purchase tracking counts & displays all accounts p
     userId: 'ref_trader_1',
     userEmail: 'alex@trader.com',
     userName: 'Alex Trader',
-    packageName: '$25K Instant Funded',
-    packageSku: 'BFT-IF-25K',
+    packageName: '$25K Funded Challenge',
+    packageSku: 'BFT-FC-25K',
     amount: 250,
   });
 
@@ -336,8 +336,8 @@ test('Network tree preserves multiple deposits sharing a wallet accountId and mu
       id: 'CHAL-L1-1',
       account_id: 'BFT-2S-L1-A',
       user_id: 'l1_user',
-      package_name: '$10K Two-Step Challenge',
-      package_sku: 'BFT-2S-10K',
+      package_name: '$10K Funded Challenge',
+      package_sku: 'BFT-FC-10K',
       amount: 99,
       account_type: 'challenge',
       status: 'active',
@@ -360,8 +360,8 @@ test('Network tree preserves multiple deposits sharing a wallet accountId and mu
       id: 'CHAL-L2-1',
       account_id: 'BFT-2S-L2-A',
       user_id: 'l2_user',
-      package_name: '$25K Instant Funded',
-      package_sku: 'BFT-IF-25K',
+      package_name: '$25K Funded Challenge',
+      package_sku: 'BFT-FC-25K',
       amount: 250,
       account_type: 'challenge',
       status: 'completed',
@@ -371,8 +371,8 @@ test('Network tree preserves multiple deposits sharing a wallet accountId and mu
       id: 'TA-BFT-1S-L2-B',
       account_id: 'BFT-1S-L2-B',
       user_id: 'l2_user',
-      package_name: '$50K 1-Step Challenge',
-      package_sku: 'BFT-1S-50K',
+      package_name: '$50K Funded Challenge',
+      package_sku: 'BFT-FC-50K',
       amount: 279,
       account_type: 'challenge',
       status: 'active',

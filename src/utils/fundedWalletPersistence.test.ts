@@ -41,8 +41,8 @@ test('buildSupabaseWalletPayload omits null certificate_id so live schema insert
 
   assert.equal(payload.user_id, TEST_UUID);
   assert.equal(payload.account_id, account.id);
-  assert.equal(payload.account_tier, 'CHALLENGE');
-  assert.equal(payload.badge_color, 'red');
+  assert.equal(payload.account_tier, 'REAL_FUNDED');
+  assert.equal(payload.badge_color, 'purple');
   assert.equal(payload.account_status, 'ACTIVE');
   assert.equal('certificate_id' in payload, false);
   assert.equal('min_profitable_days' in payload, false);
@@ -80,7 +80,7 @@ test('persistWalletWithAdapter adapts across 9 missing schema columns without hi
               data: null,
               error: {
                 code: 'PGRST204',
-                message: `Could not find the '${col}' column of 'purchased_funded_wallets' in the schema cache`,
+                message: `Could not find the '${col}' column of 'funded_accounts' in the schema cache`,
               },
             };
           }
@@ -111,7 +111,7 @@ test('persistWalletWithAdapter surfaces RLS errors instead of failing silently',
 
   const rlsError = {
     code: '42501',
-    message: 'new row violates row-level security policy for table "purchased_funded_wallets"',
+    message: 'new row violates row-level security policy for table "funded_accounts"',
   };
 
   const result = await persistWalletWithAdapter(
@@ -181,7 +181,7 @@ test('persistWalletWithAdapter recovers from duplicate key 23505 by updating exi
   assert.equal(result.syncedToSupabase, true);
 });
 
-test('mapPurchasedFundedWalletToTradingAccount reconstructs Challenge account with exact badge and rules', () => {
+test('mapPurchasedFundedWalletToTradingAccount reconstructs Direct Live Funded account with exact badge and rules', () => {
   const account = createPurchasedChallengeAccount();
   const wallet = buildInitialFundedWalletFromAccount(account, TEST_UUID);
   const mapped = mapPurchasedFundedWalletToTradingAccount(wallet, 'trader@binaryfundedtrader.com');
@@ -189,17 +189,17 @@ test('mapPurchasedFundedWalletToTradingAccount reconstructs Challenge account wi
   assert.equal(mapped.id, account.id);
   assert.equal(mapped.tier, 'funded-challenge');
   assert.equal(mapped.accountType, 'funded_challenge');
-  assert.equal(mapped.account_tier, 'CHALLENGE');
-  assert.equal(mapped.badge_color, 'red');
-  assert.equal(mapped.isRealFunded, false);
-  assert.equal(getAccountBadgeDisplayText(mapped), 'Challenge');
+  assert.equal(mapped.account_tier, 'REAL_FUNDED');
+  assert.equal(mapped.badge_color, 'purple');
+  assert.equal(mapped.isRealFunded, true);
+  assert.equal(getAccountBadgeDisplayText(mapped), 'REAL FUNDED');
   assert.equal(mapped.initialBalance, account.initialBalance);
   assert.equal(mapped.currentBalance, account.currentBalance);
-  assert.equal(mapped.profitTargetPercent, 30);
-  assert.equal(mapped.maxOverallLossPercent, 10);
+  assert.equal(mapped.profitTargetPercent, 0);
+  assert.equal(mapped.maxOverallLossPercent, 12);
 });
 
-test('mapSupabaseTradingAccountRow maps funded_challenge correctly instead of Demo Practice', () => {
+test('mapSupabaseTradingAccountRow maps funded_challenge correctly to Direct Live Funded instead of Demo Practice', () => {
   const row = {
     id: '2a1b3c4d-5678-4e9f-8a1b-2c3d4e5f6789',
     user_id: TEST_UUID,
@@ -208,22 +208,22 @@ test('mapSupabaseTradingAccountRow maps funded_challenge correctly instead of De
     current_balance: 5000,
     equity: 5000,
     daily_drawdown: 0,
-    max_drawdown: 10,
-    profit_target: 30,
-    challenge_phase: 'phase_1',
+    max_drawdown: 12,
+    profit_target: 0,
+    challenge_phase: 'funded',
     status: 'active',
     created_at: '2026-11-25T10:00:00.000Z',
     updated_at: '2026-11-25T10:00:00.000Z',
   };
 
   const mapped = mapSupabaseTradingAccountRow(row);
-  assert.equal(mapped.tierName, 'Funded Challenge');
+  assert.equal(mapped.tierName, 'Direct Live Funded');
   assert.equal(mapped.accountType, 'funded_challenge');
-  assert.equal(mapped.account_tier, 'CHALLENGE');
-  assert.equal(mapped.badge_color, 'red');
-  assert.equal(getAccountBadgeDisplayText(mapped), 'Challenge');
-  assert.equal(mapped.profitTargetPercent, 30);
-  assert.equal(mapped.maxOverallLossPercent, 10);
+  assert.equal(mapped.account_tier, 'REAL_FUNDED');
+  assert.equal(mapped.badge_color, 'purple');
+  assert.equal(getAccountBadgeDisplayText(mapped), 'REAL FUNDED');
+  assert.equal(mapped.profitTargetPercent, 0);
+  assert.equal(mapped.maxOverallLossPercent, 12);
 });
 
 test('insertTradingAccountWithAdapter falls back from funded_challenge to one_step on legacy CHECK constraint', async () => {
@@ -263,10 +263,10 @@ test('insertTradingAccountWithAdapter falls back from funded_challenge to one_st
   assert.deepEqual(attemptedTypes, ['funded_challenge', 'one_step']);
   assert.equal(result.account?.supabaseAccountId, '99887766-5544-4332-8110-aabbccddeeff');
   assert.equal(result.account?.id, account.id);
-  assert.equal(getAccountBadgeDisplayText(result.account!), 'Challenge');
+  assert.equal(getAccountBadgeDisplayText(result.account!), 'REAL FUNDED');
 });
 
-test('mergeSupabaseFundedAccounts deduplicates dual-inserted challenge rows while keeping unique rows from either table', () => {
+test('mergeSupabaseFundedAccounts deduplicates dual-inserted funded rows while keeping unique rows from either table', () => {
   const merged = mergeSupabaseFundedAccounts({
     ownerEmail: 'trader@binaryfundedtrader.com',
     fundedWalletRows: [
@@ -274,16 +274,16 @@ test('mergeSupabaseFundedAccounts deduplicates dual-inserted challenge rows whil
         id: '11111111-1111-4111-8111-111111111111',
         account_id: 'BFT-CH-100001',
         user_id: TEST_UUID,
-        challenge_type: 'Funded Challenge',
-        account_tier: 'CHALLENGE',
-        badge_color: 'red',
-        is_real_funded: false,
+        challenge_type: 'Direct Live Funded',
+        account_tier: 'REAL_FUNDED',
+        badge_color: 'purple',
+        is_real_funded: true,
         account_status: 'ACTIVE',
         initial_balance: 5000,
         current_balance: 5000,
         current_equity: 5000,
-        profit_target_percent: 30,
-        max_drawdown_limit_percent: 10,
+        profit_target_percent: 0,
+        max_drawdown_limit_percent: 12,
         daily_drawdown_limit_percent: 0,
         created_at: '2026-11-25T10:00:00.000Z',
         updated_at: '2026-11-25T10:00:00.000Z',
@@ -292,16 +292,16 @@ test('mergeSupabaseFundedAccounts deduplicates dual-inserted challenge rows whil
         id: '22222222-2222-4222-8222-222222222222',
         account_id: 'BFT-CH-100002',
         user_id: TEST_UUID,
-        challenge_type: 'Funded Challenge',
-        account_tier: 'CHALLENGE',
-        badge_color: 'red',
-        is_real_funded: false,
+        challenge_type: 'Direct Live Funded',
+        account_tier: 'REAL_FUNDED',
+        badge_color: 'purple',
+        is_real_funded: true,
         account_status: 'ACTIVE',
         initial_balance: 10000,
         current_balance: 10450,
         current_equity: 10450,
-        profit_target_percent: 30,
-        max_drawdown_limit_percent: 10,
+        profit_target_percent: 0,
+        max_drawdown_limit_percent: 12,
         daily_drawdown_limit_percent: 0,
         created_at: '2026-11-25T11:00:00.000Z',
         updated_at: '2026-11-25T11:00:00.000Z',
@@ -317,9 +317,10 @@ test('mergeSupabaseFundedAccounts deduplicates dual-inserted challenge rows whil
         current_balance: 5000,
         equity: 5000,
         daily_drawdown: 0,
-        max_drawdown: 10,
-        profit_target: 30,
-        challenge_phase: 'phase_1',
+        max_drawdown: 12,
+        profit_target: 0,
+        challenge_phase: 'funded',
+        is_real_funded: true,
         status: 'active',
         created_at: '2026-11-25T10:00:02.000Z',
         updated_at: '2026-11-25T10:00:02.000Z',
@@ -333,9 +334,10 @@ test('mergeSupabaseFundedAccounts deduplicates dual-inserted challenge rows whil
         current_balance: 25200,
         equity: 25200,
         daily_drawdown: 0,
-        max_drawdown: 10,
-        profit_target: 30,
-        challenge_phase: 'phase_1',
+        max_drawdown: 12,
+        profit_target: 0,
+        challenge_phase: 'funded',
+        is_real_funded: true,
         status: 'active',
         created_at: '2026-11-20T09:00:00.000Z',
         updated_at: '2026-11-20T09:00:00.000Z',
@@ -348,7 +350,7 @@ test('mergeSupabaseFundedAccounts deduplicates dual-inserted challenge rows whil
   const first = merged.find((a) => a.id === 'BFT-CH-100001');
   assert.ok(first);
   assert.equal(first!.supabaseAccountId, '33333333-3333-4333-8333-333333333333');
-  assert.equal(getAccountBadgeDisplayText(first!), 'Challenge');
+  assert.equal(getAccountBadgeDisplayText(first!), 'REAL FUNDED');
 
   const second = merged.find((a) => a.id === 'BFT-CH-100002');
   assert.ok(second);
@@ -357,5 +359,5 @@ test('mergeSupabaseFundedAccounts deduplicates dual-inserted challenge rows whil
   const legacy = merged.find((a) => a.id === '44444444-4444-4444-8444-444444444444');
   assert.ok(legacy);
   assert.equal(legacy!.size, 25000);
-  assert.equal(legacy!.tierName, 'Funded Challenge');
+  assert.equal(legacy!.tierName, 'Direct Live Funded');
 });

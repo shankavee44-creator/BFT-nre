@@ -90,6 +90,7 @@ import {
   filterTradesForActiveAccount,
   ensureTradeUuid,
 } from './utils/supabaseTradeSync';
+import { syncUserTradeToDailyLeaderboard } from './utils/dailyLeaderboardSync';
 import {
   subscribeUserRealtimeChannels,
   applyRealtimeProfileUpdate,
@@ -170,9 +171,17 @@ export default function App() {
   const forceTourParam = searchParams.get('tour') === '1';
   const requestedInitialTab = searchParams.get('tab');
 
-  const [currentTab, setCurrentTab] = useState<string>(
-    requestedInitialTab || (isAutostart ? 'terminal' : 'home')
-  );
+  const [currentTab, setCurrentTab] = useState<string>(() => {
+    const initialLoggedIn = Boolean(loadProfile()?.isLoggedIn);
+    if (requestedInitialTab) {
+      if (requestedInitialTab === 'home' && initialLoggedIn) {
+        return 'terminal';
+      }
+      return requestedInitialTab;
+    }
+    if (isAutostart) return 'terminal';
+    return initialLoggedIn ? 'terminal' : 'home';
+  });
   const [dashboardSubTab, setDashboardSubTab] = useState<'accounts' | 'live_funded'>('accounts');
   const [accounts, setAccounts] = useState<TradingAccount[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<string>('');
@@ -218,6 +227,12 @@ export default function App() {
 
   const userProfileRef = React.useRef<UserProfile>(userProfile);
   userProfileRef.current = userProfile;
+  const accountsRef = React.useRef<TradingAccount[]>(accounts);
+  accountsRef.current = accounts;
+  const activeAccountIdRef = React.useRef<string>(activeAccountId);
+  activeAccountIdRef.current = activeAccountId;
+  const tradesRef = React.useRef<BinaryTrade[]>(trades);
+  tradesRef.current = trades;
 
   const applyProfileRowToState = React.useCallback(
     (profileRow: Record<string, any> | null | undefined, source: ProfileSyncSource = 'realtime') => {
@@ -326,12 +341,18 @@ export default function App() {
     setAffiliatePayouts(loadAffiliatePayouts());
 
     // Check URL for admin access challenge
+    const initialStored = loadProfile();
     const urlParams = new URLSearchParams(window.location.search);
     if (urlParams.get('admin') === '1' || window.location.pathname === '/admin') {
       setIsAdminDashboardOpen(true);
     }
     if (urlParams.get('tab')) {
-      setCurrentTab(urlParams.get('tab')!);
+      const requestedTab = urlParams.get('tab')!;
+      setCurrentTab(
+        requestedTab === 'home' && (initialStored?.isLoggedIn || userProfileRef.current?.isLoggedIn)
+          ? 'terminal'
+          : requestedTab
+      );
     } else if (urlParams.get('autostart') === '1' || initialUrlAccountId) {
       if (window.location.pathname === '/terminal' || urlParams.get('autostart') === '1') {
         setCurrentTab('terminal');
@@ -339,7 +360,6 @@ export default function App() {
     }
 
     // Check live database session on backend
-    const initialStored = loadProfile();
     apiGetMe(
       initialStored?.isLoggedIn && (initialStored.id || initialStored.email)
         ? { userId: initialStored.id, email: initialStored.email }
@@ -512,7 +532,7 @@ export default function App() {
                 amount: row.gross_amount,
                 withdrawalFee: row.fee_amount,
                 netReceivedAmount: row.net_payout,
-                profitSplitApplied: Math.round((row.profit_share_rate || 0.8) * 100),
+                profitSplitApplied: Math.round((row.profit_share_rate || 0.9) * 100),
                 paymentMethod: row.payment_method || 'crypto_trc20',
                 trc20Address: row.wallet_address,
                 referenceNumber: row.reference_number,
@@ -998,6 +1018,10 @@ export default function App() {
         applyProfileRowToState(existingProfile);
       }
       setIsAuthModalOpen(false);
+      setCurrentTab((prev) => (prev === 'home' ? 'terminal' : prev));
+      if (typeof window !== 'undefined' && window.location.pathname === '/') {
+        window.history.replaceState(null, '', '/terminal');
+      }
     };
 
     const { data: authSubscription } = supabase.auth.onAuthStateChange((event, session) => {
@@ -1400,8 +1424,26 @@ export default function App() {
   };
 
   const handleUpdateTrade = (trade: BinaryTrade) => {
+    const canonicalTargetId = ensureTradeUuid(trade.id);
+    const prevSnapshot = tradesRef.current;
+    let foundInSnapshot = false;
+    const nextSnapshot = prevSnapshot.map((t) => {
+      if (t.id === trade.id || ensureTradeUuid(t.id) === canonicalTargetId) {
+        foundInSnapshot = true;
+        return {
+          ...t,
+          ...trade,
+          status: trade.status,
+          closePrice: trade.closePrice ?? t.closePrice,
+          pnl: trade.pnl ?? t.pnl,
+        };
+      }
+      return t;
+    });
+    const resolvedFinalTrades = foundInSnapshot ? nextSnapshot : [trade, ...prevSnapshot];
+    tradesRef.current = resolvedFinalTrades;
+
     setTrades((prev) => {
-      const canonicalTargetId = ensureTradeUuid(trade.id);
       let found = false;
       const updated = prev.map((t) => {
         if (t.id === trade.id || ensureTradeUuid(t.id) === canonicalTargetId) {
@@ -1417,6 +1459,7 @@ export default function App() {
         return t;
       });
       const finalTrades = found ? updated : [trade, ...prev];
+      tradesRef.current = finalTrades;
       saveTrades(finalTrades);
       try {
         localStorage.setItem('bft_trades', JSON.stringify(finalTrades));
@@ -1426,9 +1469,31 @@ export default function App() {
     });
     broadcastSyncEvent('TRADE_UPDATED', trade);
 
-
     // Update directly in Supabase user_trades for all accounts
     updateSupabaseTrade(trade, userProfileRef.current.id || userProfile.id).catch(() => {});
+
+    // Sync settled real Funded / Self-Funded trades to today's UTC daily leaderboard in Supabase
+    if (trade.status === 'won' || trade.status === 'lost') {
+      const currentAccounts = accountsRef.current;
+      const currentActiveAccount =
+        currentAccounts.find((a) => a.id === activeAccountIdRef.current) ||
+        currentAccounts[0] ||
+        null;
+
+      syncUserTradeToDailyLeaderboard({
+        trade,
+        allTrades: resolvedFinalTrades,
+        accounts: currentAccounts,
+        activeAccount: currentActiveAccount,
+        userProfile: userProfileRef.current,
+      })
+        .then((res) => {
+          if (res.ok && !res.skipped && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('bft-daily-leaderboard-synced'));
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const handleAddAffiliatePayout = (payout: AffiliatePayout) => {
@@ -1500,9 +1565,9 @@ export default function App() {
       passed_at: nowIso,
       sourceChallengeAccountId: accountToPass.id,
       dailyLossLimitPercent: 0,
-      maxOverallLossPercent: 10,
+      maxOverallLossPercent: 12,
       profitTargetPercent: 0,
-      minTradingDaysRequired: 5,
+      minTradingDaysRequired: 0,
       withdrawalFrequency: accountToPass.withdrawalFrequency || 'WEEKLY',
       dailyWithdrawalsUnlocked: Boolean(accountToPass.dailyWithdrawalsUnlocked),
       ownerId: userProfile.id,
@@ -1695,6 +1760,16 @@ export default function App() {
   };
 
   const handleNavigateToPricingSection = () => {
+    if (userProfileRef.current?.isLoggedIn) {
+      setCurrentTab('pricing');
+      if (typeof window !== 'undefined' && window.location.pathname !== '/pricing') {
+        window.history.pushState(null, '', '/pricing');
+      }
+      setTimeout(() => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 40);
+      return;
+    }
     setCurrentTab('home');
     if (typeof window !== 'undefined' && window.location.pathname !== '/') {
       window.history.pushState(null, '', '/');
@@ -1927,7 +2002,7 @@ export default function App() {
         referralCode: nextProfile.referredBy || getStoredReferralCode(),
       }).catch(() => {});
     } catch (err: any) {
-      const msg = `Failed to complete funded challenge purchase: ${
+      const msg = `Failed to complete Direct Live Funded purchase: ${
         err?.message || 'Unexpected error'
       }. Your Self Capital balance was not changed.`;
       console.error('[BFT Start Now] Unexpected purchase exception:', err);
@@ -1993,16 +2068,20 @@ export default function App() {
       saveActiveAccountId(urlAccId);
     }
     const rawPath = window.location.pathname.replace(/^\//, '');
-    const path =
+    let path =
       urlParams.get('tab') ||
-      (urlParams.get('autostart') === '1' ? 'terminal' : rawPath || 'home');
-    const validTabs = ['home', 'terminal', 'rules', 'affiliate', 'withdrawals', 'dashboard', 'faq'];
+      (urlParams.get('autostart') === '1' ? 'terminal' : rawPath || (userProfile.isLoggedIn ? 'terminal' : 'home'));
+    if (userProfile.isLoggedIn && path === 'home') {
+      path = 'terminal';
+    }
+    const validTabs = ['home', 'terminal', 'rules', 'affiliate', 'withdrawals', 'dashboard', 'faq', 'pricing'];
     if (validTabs.includes(path) && (path !== currentTab || Boolean(urlAccId))) {
       handleNavigateTab(path, urlAccId ? { accountId: urlAccId } : undefined);
     }
 
     const handlePopState = () => {
-      const p = window.location.pathname.replace(/^\//, '') || 'home';
+      const poppedRaw = window.location.pathname.replace(/^\//, '') || (userProfileRef.current?.isLoggedIn ? 'terminal' : 'home');
+      const p = userProfileRef.current?.isLoggedIn && poppedRaw === 'home' ? 'terminal' : poppedRaw;
       const poppedAccId = parseAccountIdFromSearch(window.location.search);
       if (poppedAccId) {
         setUrlRequestedAccountId(poppedAccId);
@@ -2019,7 +2098,8 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [userProfile.isLoggedIn]);
 
-  // Route protection guard: redirect immediately if on a protected route while unauthenticated
+  // Route protection & authenticated landing guard:
+  // Unauthenticated users cannot access protected routes; logged-in users bypass the public landing page straight to Trading Chart.
   useEffect(() => {
     if (isRouteProtected(currentTab) && !userProfile.isLoggedIn) {
       const routeCheck = resolveTargetRoute(currentTab, false);
@@ -2027,6 +2107,13 @@ export default function App() {
       setCurrentTab('home');
       setAuthModalMode('login');
       setIsAuthModalOpen(true);
+      return;
+    }
+    if (userProfile.isLoggedIn && currentTab === 'home') {
+      setCurrentTab('terminal');
+      if (typeof window !== 'undefined' && window.location.pathname === '/') {
+        window.history.replaceState(null, '', '/terminal');
+      }
     }
   }, [currentTab, userProfile.isLoggedIn]);
 
@@ -2036,6 +2123,9 @@ export default function App() {
     handleUpdateProfile({ ...userProfile, isLoggedIn: false });
     setProtectedRouteNotice(null);
     setCurrentTab('home');
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
   };
 
   const baseOwnedAccounts = filterAccountsForUser(accounts, userProfile);
@@ -2043,7 +2133,7 @@ export default function App() {
     if (!userProfile?.isLoggedIn) return [];
     
     // Ensure every authenticated user's Personal Live and Demo accounts reflect profile balances,
-    // while Prop (1-Step, 2-Step, Instant Funded) accounts preserve their own trading_accounts balance & rules.
+    // while Funded Challenge accounts preserve their own funded_accounts balance & rules.
     const list = baseOwnedAccounts.map((acc) => {
       if (isPersonalLiveAccount(acc) && userProfile.selfBalance !== undefined) {
         return {
@@ -2202,7 +2292,7 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-[#0b0f19] text-white flex flex-col selection:bg-[#0066ff] selection:text-white w-full max-w-[100vw] overflow-x-hidden relative">
+    <div className="min-h-screen bg-[#0b0d10] text-white flex flex-col selection:bg-[#00c864] selection:text-[#07110b] w-full max-w-[100vw] overflow-x-hidden relative">
       {/* Top Header (Hidden on mobile when inside full-screen Trading Terminal) */}
       <div className={currentTab === 'terminal' ? 'hidden md:block' : 'block'}>
         <Header
@@ -2255,19 +2345,19 @@ export default function App() {
 
       {/* Active Referral Notification Banner with Direct Sign-Up Trigger */}
       {activeReferralNotification && (
-        <div className="bg-[#111827] border-b border-[#0066ff]/30 px-4 py-2.5 flex items-center justify-between text-xs text-slate-200">
+        <div className="bg-[#11141A] border-b border-white/[0.08] px-4 py-2.5 flex items-center justify-between text-xs text-slate-200">
           <div className="flex flex-wrap items-center gap-3 max-w-5xl mx-auto flex-1 justify-center">
-            <Gift className="w-4 h-4 text-[#ff7b00] shrink-0 animate-bounce" />
+            <Gift className="w-4 h-4 text-[#22C55E] shrink-0" />
             <span>
               <strong className="text-white">Direct Referral Partner Active:</strong> Sponsor Code{' '}
-              <span className="bg-[#0066ff]/15 border border-[#0066ff]/40 px-2 py-0.5 rounded text-white font-bold">
+              <span className="bg-[#171B23] border border-white/[0.1] px-2 py-0.5 rounded text-white font-bold">
                 {activeReferralNotification}
               </span>{' '}
               stored in 30-day browser cookie!
             </span>
             <button
               onClick={() => handleOpenAuthModal('register')}
-              className="px-3 py-1 rounded-lg bg-[#0066ff] hover:bg-[#1a75ff] text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+              className="px-3 py-1 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-slate-950 font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
             >
               <UserPlus className="w-3 h-3" />
               <span>Open Referral Registration</span>
@@ -2284,7 +2374,7 @@ export default function App() {
 
       {/* Main View Switcher */}
       <main className="flex-1 w-full max-w-full overflow-x-hidden">
-        {currentTab === 'home' && (
+        {currentTab === 'home' && !userProfile?.isLoggedIn && (
           <div>
             <HeroBanner
               activePromoCode={activePromoCode}
@@ -2313,6 +2403,18 @@ export default function App() {
             />
             <TradingRules />
             <FAQSection />
+          </div>
+        )}
+
+        {currentTab === 'pricing' && (
+          <div>
+            <PricingTiers
+              activePromoCode={activePromoCode}
+              onSelectPromoCode={setActivePromoCode}
+              onSelectPackage={(pkg, unlockDaily) => handleStartNowPackage(pkg, unlockDaily)}
+              onOpenRules={() => handleNavigateTab('rules')}
+            />
+            <TradingRules />
           </div>
         )}
 
@@ -2624,7 +2726,7 @@ export default function App() {
                   amount: row.gross_amount,
                   withdrawalFee: row.fee_amount,
                   netReceivedAmount: row.net_payout,
-                  profitSplitApplied: Math.round((row.profit_share_rate || 0.8) * 100),
+                  profitSplitApplied: Math.round((row.profit_share_rate || 0.9) * 100),
                   paymentMethod: row.payment_method || 'crypto_trc20',
                   trc20Address: row.wallet_address,
                   referenceNumber: row.reference_number,
@@ -2649,7 +2751,10 @@ export default function App() {
 
           setProtectedRouteNotice(null);
           setIsAuthModalOpen(false);
-          setCurrentTab('dashboard');
+          setCurrentTab('terminal');
+          if (typeof window !== 'undefined' && window.location.pathname === '/') {
+            window.history.replaceState(null, '', '/terminal');
+          }
 
           if (isNewRegistration || !isUserOnboardingCompleted(loadedOrCreatedProfile)) {
             setIsOnboardingTourOpen(true);
@@ -2683,10 +2788,7 @@ export default function App() {
           userProfile={userProfile}
           onNavigateToPricing={() => {
             setIsGlobalCopyTradingOpen(false);
-            setCurrentTab('home');
-            setTimeout(() => {
-              document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth' });
-            }, 100);
+            handleNavigateToPricingSection();
           }}
           onOpenDepositModal={() => {
             setIsGlobalCopyTradingOpen(false);

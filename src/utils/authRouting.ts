@@ -2,7 +2,7 @@
  * Binary Funded Trader (BFT) Route Protection & Navigation Guard Engine
  */
 
-export const PUBLIC_ROUTES = ['home', 'rules', 'faq'] as const;
+export const PUBLIC_ROUTES = ['home', 'rules', 'faq', 'pricing'] as const;
 export type PublicRoute = (typeof PUBLIC_ROUTES)[number];
 
 export const PROTECTED_ROUTES = ['terminal', 'dashboard', 'affiliate', 'withdrawals'] as const;

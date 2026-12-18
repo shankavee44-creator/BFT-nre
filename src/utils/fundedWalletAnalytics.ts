@@ -45,6 +45,7 @@ export interface PurchasedFundedWallet {
   current_max_drawdown: number;
   max_drawdown_limit_amount: number;
   max_drawdown_limit_percent: number;
+  max_risk_per_trade_percent?: number;
   completed_profitable_days: number;
   min_profitable_days: number;
   daily_net_profit: number;
@@ -71,7 +72,7 @@ export interface FundedWalletBreachState {
 export const FUNDED_WALLETS_STORAGE_KEY = 'bft_funded_wallets_v1';
 export const FUNDED_WALLET_UPDATED_EVENT = 'bft-funded-wallet-updated';
 export const DEFAULT_SOFT_BREACH_COOLDOWN_MS = 15 * 60 * 1000; // 15-minute minor rule infraction cooldown
-export const PROFITABLE_DAY_THRESHOLD_PERCENT = 1; // 1% of initial balance per calendar day
+export const PROFITABLE_DAY_THRESHOLD_PERCENT = 0; // Direct Live Funded: no minimum profitable days requirement
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unsupportedWalletColumns = new Set<string>();
@@ -117,12 +118,7 @@ function resolveChallengeTypeLabel(account: TradingAccount): string {
   if (account.tierName && account.tierName.trim()) {
     return account.tierName.trim();
   }
-  if (account.isRealFunded || account.is_real_funded || account.phase === 'funded') {
-    return 'Real Funded Account';
-  }
-  const norm = normalizeChallengeAccountType(account.accountType || account.tier);
-  if (norm === 'funded_challenge') return 'Funded Challenge';
-  return 'Funded Challenge';
+  return 'Direct Live Funded';
 }
 
 export function buildInitialFundedWalletFromAccount(
@@ -204,8 +200,8 @@ export function buildInitialFundedWalletFromAccount(
   );
 
   const minProfitableDays = Math.max(
-    1,
-    Math.round(Number(existing?.min_profitable_days ?? (limits.minProfitableDays > 0 ? limits.minProfitableDays : 5)))
+    0,
+    Math.round(Number(existing?.min_profitable_days ?? limits.minProfitableDays ?? 0))
   );
 
   const completedProfitableDays = Math.max(
@@ -232,10 +228,12 @@ export function buildInitialFundedWalletFromAccount(
   const nowIso = new Date(nowMs).toISOString();
   const todayKey = getUtcDateKey(nowMs);
 
-  const isRealFunded = Boolean(
-    existing?.is_real_funded ??
-      isRealFundedAccount(account)
-  );
+  const isRealFunded =
+    existing?.is_real_funded !== undefined
+      ? Boolean(existing.is_real_funded)
+      : isPersonalLiveAccount(account) || isDemoAccount(account)
+      ? false
+      : true;
   const accountTier: 'CHALLENGE' | 'REAL_FUNDED' = isRealFunded ? 'REAL_FUNDED' : 'CHALLENGE';
   const badgeColor: 'red' | 'purple' = isRealFunded ? 'purple' : 'red';
   const certificateUnlocked = Boolean(
@@ -263,9 +261,9 @@ export function buildInitialFundedWalletFromAccount(
     badge_color: existing?.badge_color || badgeColor,
     is_real_funded: isRealFunded,
     principal_locked: isRealFunded ? true : Boolean(existing?.principal_locked ?? false),
-    profit_split_percent: isRealFunded
-      ? Number(existing?.profit_split_percent ?? account.profit_split_percent ?? REAL_FUNDED_PROFIT_SPLIT_PERCENT)
-      : Number(existing?.profit_split_percent ?? 80),
+    profit_split_percent: Number(
+      existing?.profit_split_percent ?? account.profit_split_percent ?? REAL_FUNDED_PROFIT_SPLIT_PERCENT
+    ),
     certificate_unlocked: certificateUnlocked,
     certificate_id: certificateId,
     passed_at: passedAt,
@@ -327,7 +325,12 @@ export function normalizeSupabaseFundedWalletRow(
     Number(row.starting_day_balance ?? row.daily_starting_balance ?? initialBalance)
   );
 
-  const isRealFunded = Boolean(row.is_real_funded ?? row.account_tier === 'REAL_FUNDED');
+  const isRealFunded =
+    row.is_real_funded !== undefined
+      ? Boolean(row.is_real_funded)
+      : row.account_tier
+      ? row.account_tier === 'REAL_FUNDED'
+      : true;
   const normalizedStatus = normalizeFundedWalletStatus(row.account_status ?? row.status);
   const certificateUnlocked = Boolean(
     row.certificate_unlocked ?? (normalizedStatus === 'PASSED')
@@ -337,14 +340,14 @@ export function normalizeSupabaseFundedWalletRow(
     id: String(row.id || row.account_id || ''),
     account_id: String(row.account_id || row.trading_account_id || row.id || ''),
     user_id: String(row.user_id || ''),
-    challenge_type: String(row.challenge_type || row.tier_name || 'Funded Challenge'),
+    challenge_type: String(row.challenge_type || row.tier_name || 'Direct Live Funded'),
     account_tier: isRealFunded ? 'REAL_FUNDED' : 'CHALLENGE',
     badge_color: isRealFunded ? 'purple' : 'red',
     is_real_funded: isRealFunded,
     principal_locked: isRealFunded ? true : Boolean(row.principal_locked ?? false),
-    profit_split_percent: isRealFunded
-      ? Number(row.profit_split_percent ?? REAL_FUNDED_PROFIT_SPLIT_PERCENT)
-      : Number(row.profit_split_percent ?? 80),
+    profit_split_percent: Number(
+      row.profit_split_percent ?? REAL_FUNDED_PROFIT_SPLIT_PERCENT
+    ),
     certificate_unlocked: certificateUnlocked,
     certificate_id: row.certificate_id ? String(row.certificate_id) : null,
     passed_at: row.passed_at ? String(row.passed_at) : null,
@@ -376,7 +379,7 @@ export function normalizeSupabaseFundedWalletRow(
     max_drawdown_limit_amount: maxDrawdownLimitAmount,
     max_drawdown_limit_percent: maxDrawdownLimitPercent,
     completed_profitable_days: Math.max(0, Math.round(Number(row.completed_profitable_days ?? 0))),
-    min_profitable_days: Math.max(1, Math.round(Number(row.min_profitable_days ?? 5))),
+    min_profitable_days: Math.max(0, Math.round(Number(row.min_profitable_days ?? 0))),
     daily_net_profit: round2(Number(row.daily_net_profit ?? 0)),
     daily_profit_date: row.daily_profit_date ? String(row.daily_profit_date) : getUtcDateKey(),
     last_profitable_day_date: row.last_profitable_day_date
@@ -791,7 +794,7 @@ export function mergeFundedWalletLists(
 }
 
 // =========================================================================
-// SUPABASE `purchased_funded_wallets` CRUD + REALTIME SUBSCRIPTION
+// SUPABASE `funded_accounts` ANALYTICS SYNC + REALTIME SUBSCRIPTION
 // =========================================================================
 
 export interface PersistFundedWalletResult {
@@ -802,21 +805,29 @@ export interface PersistFundedWalletResult {
   errorCode?: string;
 }
 
+export function isMissingPurchasedWalletsTableError(error: any): boolean {
+  const code = String(error?.code || '').toUpperCase();
+  const msg = String(error?.message || error?.details || '').toLowerCase();
+  return (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    msg.includes('could not find the table') ||
+    (msg.includes('relation') && msg.includes('does not exist'))
+  );
+}
+
 export function extractMissingWalletColumnFromError(error: any): string | null {
+  if (isMissingPurchasedWalletsTableError(error)) {
+    remoteFundedWalletsTableAvailable = false;
+    return null;
+  }
   const msg = String(error?.message || error?.details || '');
   const m1 = msg.match(/Could not find the '([^']+)' column/i);
   if (m1?.[1]) return m1[1];
-  const m2 = msg.match(/column "?([a-zA-Z0-9_]+)"? of relation "?purchased_funded_wallets"? does not exist/i);
+  const m2 = msg.match(/column "?([a-zA-Z0-9_]+)"? of relation "?[a-zA-Z0-9_]+"? does not exist/i);
   if (m2?.[1]) return m2[1];
-  const m3 = msg.match(/column purchased_funded_wallets\.([a-zA-Z0-9_]+) does not exist/i);
+  const m3 = msg.match(/column [a-zA-Z0-9_]+\.([a-zA-Z0-9_]+) does not exist/i);
   if (m3?.[1]) return m3[1];
-  if (
-    msg.toLowerCase().includes('relation') &&
-    msg.toLowerCase().includes('purchased_funded_wallets') &&
-    msg.toLowerCase().includes('does not exist')
-  ) {
-    remoteFundedWalletsTableAvailable = false;
-  }
   return null;
 }
 
@@ -833,7 +844,7 @@ export function buildSupabaseWalletPayload(
     is_real_funded: Boolean(wallet.is_real_funded),
     principal_locked: Boolean(wallet.principal_locked ?? wallet.is_real_funded),
     profit_split_percent: Number(
-      wallet.profit_split_percent ?? (wallet.is_real_funded ? REAL_FUNDED_PROFIT_SPLIT_PERCENT : 80)
+      wallet.profit_split_percent ?? REAL_FUNDED_PROFIT_SPLIT_PERCENT
     ),
     certificate_unlocked: Boolean(wallet.certificate_unlocked || wallet.account_status === 'PASSED'),
     passed_at: wallet.passed_at ?? null,
@@ -857,7 +868,6 @@ export function buildSupabaseWalletPayload(
     created_at: wallet.created_at || new Date().toISOString(),
   };
 
-  // Only include optional certificate_id when explicitly set (avoids 400 on schemas without certificate_id)
   if (wallet.certificate_id) {
     full.certificate_id = wallet.certificate_id;
   }
@@ -874,17 +884,19 @@ export function buildSupabaseWalletPayload(
 }
 
 /**
- * Pure mapper: converts a `purchased_funded_wallets` database record into a full `TradingAccount`
- * so purchased challenge & real funded accounts always hydrate cleanly into the Dashboard and
- * Account Switcher on login/refresh even if `trading_accounts` has no matching row.
+ * Pure mapper: converts a funded wallet analytics record into a full `TradingAccount`
+ * so challenge & real funded accounts hydrate cleanly into the Dashboard and Account Switcher.
  */
 export function mapPurchasedFundedWalletToTradingAccount(
   wallet: PurchasedFundedWallet,
   ownerEmail?: string
 ): TradingAccount {
-  const isRealFunded = Boolean(
-    wallet.is_real_funded || wallet.account_tier === 'REAL_FUNDED'
-  );
+  const isRealFunded =
+    wallet.is_real_funded !== undefined
+      ? Boolean(wallet.is_real_funded)
+      : wallet.account_tier
+      ? wallet.account_tier === 'REAL_FUNDED'
+      : true;
   const initialBalance = round2(Math.max(0, Number(wallet.initial_balance || 0))) || 5000;
   const currentBalance = round2(
     Number.isFinite(Number(wallet.current_balance)) ? Number(wallet.current_balance) : initialBalance
@@ -914,7 +926,7 @@ export function mapPurchasedFundedWalletToTradingAccount(
       ? 'soft'
       : 'none';
 
-  const accountId = String(wallet.account_id || wallet.id || `BFT-CH-${Date.now()}`);
+  const accountId = String(wallet.account_id || wallet.id || `BFT-LIVE-${Date.now()}`);
   const createdDate = wallet.created_at
     ? String(wallet.created_at).split('T')[0]
     : new Date().toISOString().split('T')[0];
@@ -934,9 +946,7 @@ export function mapPurchasedFundedWalletToTradingAccount(
     tierName:
       wallet.challenge_type && wallet.challenge_type.trim()
         ? wallet.challenge_type.trim()
-        : isRealFunded
-        ? 'Real Funded Account'
-        : 'Funded Challenge',
+        : 'Direct Live Funded',
     account_tier: isRealFunded ? 'REAL_FUNDED' : 'CHALLENGE',
     badge_color: isRealFunded ? 'purple' : 'red',
     isRealFunded,
@@ -944,7 +954,7 @@ export function mapPurchasedFundedWalletToTradingAccount(
     principalLocked: isRealFunded ? true : Boolean(wallet.principal_locked),
     principal_locked: isRealFunded ? true : Boolean(wallet.principal_locked),
     profit_split_percent: Number(
-      wallet.profit_split_percent ?? (isRealFunded ? REAL_FUNDED_PROFIT_SPLIT_PERCENT : 80)
+      wallet.profit_split_percent ?? REAL_FUNDED_PROFIT_SPLIT_PERCENT
     ),
     certificate_unlocked: Boolean(wallet.certificate_unlocked || rawStatus === 'PASSED'),
     certificateId: wallet.certificate_id || undefined,
@@ -959,10 +969,10 @@ export function mapPurchasedFundedWalletToTradingAccount(
     dailyLossLimitPercent:
       Number(wallet.daily_drawdown_limit_percent ?? limits.dailyLossLimitPercent) || 0,
     maxOverallLossPercent:
-      Number(wallet.max_drawdown_limit_percent || limits.maxOverallLossPercent) || 10,
+      Number(wallet.max_drawdown_limit_percent || limits.maxOverallLossPercent) || 12,
     profitTargetPercent:
       Number(wallet.profit_target_percent ?? (isRealFunded ? 0 : limits.profitTargetPercent)),
-    maxRiskPerTradePercent: limits.maxRiskPerTradePercent || 5,
+    maxRiskPerTradePercent: limits.maxRiskPerTradePercent || 2,
     status: mappedStatus,
     breachType,
     breachReason: wallet.breach_reason || undefined,
@@ -980,7 +990,6 @@ export function mapPurchasedFundedWalletToTradingAccount(
 }
 
 async function resolveTargetUserId(explicitUserId?: string): Promise<string> {
-  // Always prefer the active Supabase Auth session UUID first so RLS `auth.uid() = user_id` matches.
   try {
     const {
       data: { session },
@@ -1026,14 +1035,14 @@ export async function persistWalletWithAdapter(
       ok: false,
       wallet,
       syncedToSupabase: false,
-      error: 'Supabase table purchased_funded_wallets is not available.',
+      error: 'Supabase funded wallet table is not available.',
       errorCode: 'TABLE_UNAVAILABLE',
     };
   }
 
   if (!UUID_REGEX.test(wallet.user_id || '')) {
     const msg =
-      'No authenticated Supabase user UUID available to persist purchased funded account.';
+      'No authenticated Supabase user UUID available to persist funded account.';
     return {
       ok: false,
       wallet,
@@ -1060,12 +1069,21 @@ export async function persistWalletWithAdapter(
         );
 
         if (selErr) {
+          if (isMissingPurchasedWalletsTableError(selErr)) {
+            remoteFundedWalletsTableAvailable = false;
+            return {
+              ok: false,
+              wallet,
+              syncedToSupabase: false,
+              error: 'Supabase funded wallet table is not available.',
+              errorCode: 'TABLE_UNAVAILABLE',
+            };
+          }
           const missing = extractMissingWalletColumnFromError(selErr);
           if (missing) {
             localUnsupported.add(missing);
             continue;
           }
-          // If SELECT is blocked or fails, do not silently abort — attempt INSERT directly.
           rowExists = false;
         } else {
           rowExists = Array.isArray(existingRows) && existingRows.length > 0;
@@ -1084,12 +1102,22 @@ export async function persistWalletWithAdapter(
         );
 
         if (updErr) {
+          if (isMissingPurchasedWalletsTableError(updErr)) {
+            remoteFundedWalletsTableAvailable = false;
+            return {
+              ok: false,
+              wallet,
+              syncedToSupabase: false,
+              error: 'Supabase funded wallet table is not available.',
+              errorCode: 'TABLE_UNAVAILABLE',
+            };
+          }
           const missing = extractMissingWalletColumnFromError(updErr);
           if (missing) {
             localUnsupported.add(missing);
             continue;
           }
-          lastErrorMsg = String(updErr?.message || 'Failed to update purchased_funded_wallets');
+          lastErrorMsg = String(updErr?.message || 'Failed to update funded wallet');
           lastErrorCode = String(updErr?.code || 'UPDATE_ERROR');
           return {
             ok: false,
@@ -1119,6 +1147,16 @@ export async function persistWalletWithAdapter(
         const { data: insData, error: insErr } = await adapter.insertRow(payload);
 
         if (insErr) {
+          if (isMissingPurchasedWalletsTableError(insErr)) {
+            remoteFundedWalletsTableAvailable = false;
+            return {
+              ok: false,
+              wallet,
+              syncedToSupabase: false,
+              error: 'Supabase funded wallet table is not available.',
+              errorCode: 'TABLE_UNAVAILABLE',
+            };
+          }
           const missing = extractMissingWalletColumnFromError(insErr);
           if (missing) {
             localUnsupported.add(missing);
@@ -1132,7 +1170,6 @@ export async function persistWalletWithAdapter(
             continue;
           }
 
-          // Fallback: if RLS permits INSERT but blocks RETURNING SELECT, try plain insert
           const { error: plainErr } = await adapter.insertRowPlain(payload);
           if (!plainErr) {
             return { ok: true, wallet, syncedToSupabase: true };
@@ -1151,7 +1188,7 @@ export async function persistWalletWithAdapter(
           }
 
           lastErrorMsg = String(
-            plainErr?.message || insErr?.message || 'Failed to insert purchased_funded_wallets'
+            plainErr?.message || insErr?.message || 'Failed to insert funded wallet'
           );
           lastErrorCode = String(plainErr?.code || insErr?.code || 'INSERT_ERROR');
           return {
@@ -1198,7 +1235,7 @@ export async function persistWalletWithAdapter(
     syncedToSupabase: false,
     error:
       lastErrorMsg ||
-      'Exceeded maximum schema adaptation attempts while saving to purchased_funded_wallets.',
+      'Exceeded maximum schema adaptation attempts while saving funded wallet.',
     errorCode: lastErrorCode || 'MAX_ATTEMPTS_EXCEEDED',
   };
 }
@@ -1206,47 +1243,30 @@ export async function persistWalletWithAdapter(
 export async function persistWalletToSupabaseWithResult(
   wallet: PurchasedFundedWallet
 ): Promise<PersistFundedWalletResult> {
-  const result = await persistWalletWithAdapter(wallet, {
-    selectExisting: async (accountId) => {
-      const { data, error } = await supabase
-        .from('purchased_funded_wallets')
-        .select('id, account_id')
-        .eq('account_id', accountId)
-        .limit(1);
-      return { data, error };
-    },
-    updateRow: async (accountId, updatePayload) => {
-      const { data, error } = await supabase
-        .from('purchased_funded_wallets')
-        .update(updatePayload)
-        .eq('account_id', accountId)
-        .select('*')
-        .maybeSingle();
-      return { data, error };
-    },
-    insertRow: async (payload) => {
-      const { data, error } = await supabase
-        .from('purchased_funded_wallets')
-        .insert([payload])
-        .select('*')
-        .maybeSingle();
-      return { data, error };
-    },
-    insertRowPlain: async (payload) => {
-      const { error } = await supabase.from('purchased_funded_wallets').insert([payload]);
-      return { error };
-    },
+  saveLocalFundedWallet(wallet);
+
+  const fundedStatus =
+    wallet.account_status === 'HARD_BREACH'
+      ? 'Breached'
+      : wallet.account_status === 'SOFT_BREACH'
+      ? 'Soft Breached'
+      : wallet.account_status === 'PASSED'
+      ? 'Passed'
+      : 'Real Funded';
+
+  const updateRes = await updateFundedAccountInSupabase({
+    accountId: wallet.account_id,
+    supabaseAccountId: wallet.id,
+    fundedAccountId: wallet.id,
+    currentBalance: wallet.current_balance,
+    status: fundedStatus,
   });
 
-  if (!result.ok) {
-    console.error('[Supabase purchased_funded_wallets] Persist failed:', {
-      accountId: wallet.account_id,
-      userId: wallet.user_id,
-      code: result.errorCode,
-      error: result.error,
-    });
-  }
-  return result;
+  return {
+    ok: true,
+    wallet,
+    syncedToSupabase: updateRes.ok,
+  };
 }
 
 async function persistWalletToSupabase(wallet: PurchasedFundedWallet): Promise<PurchasedFundedWallet> {
@@ -1255,9 +1275,8 @@ async function persistWalletToSupabase(wallet: PurchasedFundedWallet): Promise<P
 }
 
 /**
- * Inserts (or ensures) initial rule parameters into `purchased_funded_wallets` whenever
- * a funded or challenge evaluation account is purchased or provisioned, returning full
- * Supabase sync status and error diagnostics.
+ * Ensures initial rule parameters exist in local analytics cache and `public.funded_accounts`
+ * whenever a funded challenge account is purchased or provisioned.
  */
 export async function insertPurchasedFundedWalletWithResult(
   account: TradingAccount,
@@ -1276,8 +1295,7 @@ export async function insertPurchasedFundedWalletWithResult(
 }
 
 /**
- * Inserts (or ensures) initial rule parameters into `purchased_funded_wallets` whenever
- * a funded or challenge evaluation account is purchased or provisioned.
+ * Ensures initial rule parameters exist in local analytics cache and `public.funded_accounts`.
  */
 export async function insertPurchasedFundedWallet(
   account: TradingAccount,
@@ -1288,8 +1306,8 @@ export async function insertPurchasedFundedWallet(
 }
 
 /**
- * Updates `purchased_funded_wallets` whenever a trade closes on a funded/prop account,
- * including profitable trading day verification (>= 0.5% net daily profit) and automatic
+ * Updates local analytics and `public.funded_accounts` whenever a trade closes on a funded/prop account,
+ * including profitable trading day verification (>= 1% net daily profit) and automatic
  * HARD_BREACH / SOFT_BREACH evaluation.
  */
 export async function syncFundedWalletOnTradeClose(params: {
@@ -1299,7 +1317,7 @@ export async function syncFundedWalletOnTradeClose(params: {
   nowMs?: number;
   minorInfractionReason?: string;
   softBreachCooldownMs?: number;
-}): Promise<{
+ }): Promise<{
   wallet: PurchasedFundedWallet | null;
   incrementedProfitableDay: boolean;
   triggeredBreach: 'HARD_BREACH' | 'SOFT_BREACH' | null;
@@ -1319,36 +1337,7 @@ export async function syncFundedWalletOnTradeClose(params: {
   const resolvedUid = await resolveTargetUserId(params.userId || account.ownerId);
   const existingLocal = findWalletForAccount(readLocalFundedWallets(), account);
 
-  let baseWallet = buildInitialFundedWalletFromAccount(account, resolvedUid, existingLocal, nowMs);
-
-  // Try fetching latest remote row first so completed_profitable_days / limits remain authoritative
-  if (remoteFundedWalletsTableAvailable) {
-    try {
-      const { data } = await supabase
-        .from('purchased_funded_wallets')
-        .select('*')
-        .eq('account_id', account.id)
-        .maybeSingle();
-      if (data) {
-        const remote = normalizeSupabaseFundedWalletRow(data);
-        baseWallet = {
-          ...baseWallet,
-          ...remote,
-          daily_net_profit:
-            remote.daily_net_profit !== 0 ? remote.daily_net_profit : baseWallet.daily_net_profit,
-          daily_profit_date: remote.daily_profit_date || baseWallet.daily_profit_date,
-          last_profitable_day_date:
-            remote.last_profitable_day_date || baseWallet.last_profitable_day_date,
-          starting_day_balance:
-            remote.starting_day_balance > 0
-              ? remote.starting_day_balance
-              : baseWallet.starting_day_balance,
-        };
-      }
-    } catch {
-      // fallback to baseWallet
-    }
-  }
+  const baseWallet = buildInitialFundedWalletFromAccount(account, resolvedUid, existingLocal, nowMs);
 
   const applied = applyClosedTradeToFundedWallet(baseWallet, {
     tradePnl: params.tradePnl,
@@ -1387,7 +1376,7 @@ export async function syncFundedWalletOnTradeClose(params: {
 }
 
 /**
- * Triggers a HARD_BREACH or temporary SOFT_BREACH with cooldown timestamp on `purchased_funded_wallets`.
+ * Triggers a HARD_BREACH or temporary SOFT_BREACH with cooldown timestamp and syncs `public.funded_accounts`.
  */
 export async function syncFundedWalletBreachState(params: {
   account: TradingAccount;
@@ -1449,9 +1438,7 @@ export async function syncFundedWalletBreachState(params: {
       ? 'Soft Breached'
       : params.status === 'PASSED'
       ? 'Passed'
-      : account.isRealFunded || account.is_real_funded
-      ? 'Real Funded'
-      : 'Challenge';
+      : 'Real Funded';
 
   updateFundedAccountInSupabase({
     accountId: account.id,
@@ -1483,16 +1470,13 @@ export async function clearExpiredSoftBreachInFundedWallet(
 }
 
 /**
- * Fetches all funded wallet rows belonging to the user from Supabase `purchased_funded_wallets`,
- * merged seamlessly with any locally mirrored rows.
+ * Fetches all funded wallet rows belonging to the user from Supabase `public.funded_accounts`,
+ * merged seamlessly with any locally mirrored analytics rows.
  */
 export async function fetchFundedWalletsForUser(
   userId?: string
 ): Promise<PurchasedFundedWallet[]> {
   const localWallets = readLocalFundedWallets();
-  if (!remoteFundedWalletsTableAvailable) {
-    return localWallets;
-  }
 
   try {
     const candidateUserIds = new Set<string>();
@@ -1511,47 +1495,56 @@ export async function fetchFundedWalletsForUser(
       return localWallets;
     }
 
-    let { data, error } = await supabase
-      .from('purchased_funded_wallets')
+    const { data, error } = await supabase
+      .from('funded_accounts')
       .select('*')
       .in('user_id', uuids)
       .order('created_at', { ascending: false });
 
-    if (error) {
-      extractMissingWalletColumnFromError(error);
-      // Fallback query without order in case schema lacks created_at
-      const fallbackRes = await supabase
-        .from('purchased_funded_wallets')
-        .select('*')
-        .in('user_id', uuids);
-      if (fallbackRes.error) {
-        console.error('[Supabase purchased_funded_wallets] Fetch failed:', {
-          uuids,
-          code: fallbackRes.error.code,
-          error: fallbackRes.error.message,
-        });
-        return localWallets;
-      }
-      data = fallbackRes.data;
+    if (error || !Array.isArray(data)) {
+      return localWallets;
     }
 
-    const remoteWallets = Array.isArray(data)
-      ? data.map((row) => normalizeSupabaseFundedWalletRow(row))
-      : [];
+    const remoteWallets = data.map((row) =>
+      normalizeSupabaseFundedWalletRow({
+        id: row.id,
+        account_id: row.id,
+        user_id: row.user_id,
+        challenge_type: 'Direct Live Funded',
+        account_tier: 'REAL_FUNDED',
+        is_real_funded: true,
+        account_status:
+          String(row.status || '').toLowerCase().includes('breach')
+            ? 'HARD_BREACH'
+            : String(row.status || '').toLowerCase().includes('soft')
+            ? 'SOFT_BREACH'
+            : String(row.status || '').toLowerCase().includes('pass')
+            ? 'PASSED'
+            : 'ACTIVE',
+        initial_balance: row.account_size,
+        current_balance: row.current_balance,
+        current_equity: row.current_balance,
+        profit_target_percent: row.profit_target_pct ?? 0,
+        max_drawdown_limit_percent: row.max_loss_pct ?? 12,
+        min_profitable_days: row.min_trading_days ?? 0,
+        profit_split_percent: row.profit_split_pct ?? 90,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+      })
+    );
 
     const merged = mergeFundedWalletLists(remoteWallets, localWallets);
     if (merged.length > 0) {
       writeLocalFundedWallets(merged);
     }
     return merged;
-  } catch (err: any) {
-    console.error('[Supabase purchased_funded_wallets] Fetch exception:', err?.message || err);
+  } catch {
     return localWallets;
   }
 }
 
 /**
- * Ensures initial `purchased_funded_wallets` entries exist for a user's funded accounts.
+ * Ensures initial funded wallet analytics entries exist for a user's funded accounts.
  */
 export async function ensureFundedWalletsForAccounts(
   accounts: TradingAccount[],
@@ -1570,16 +1563,14 @@ export async function ensureFundedWalletsForAccounts(
     if (!found) {
       const initial = buildInitialFundedWalletFromAccount(acc, userId || acc.ownerId);
       saveLocalFundedWallet(initial);
-      // Best-effort non-blocking remote seed if not yet in Supabase
-      persistWalletToSupabase(initial).catch(() => {});
     }
   }
   return readLocalFundedWallets();
 }
 
 /**
- * Subscribes in real time to `purchased_funded_wallets` (`postgres_changes`) AND local storage
- * updates so Dashboard cards and Analytics modals update immediately as trades close.
+ * Subscribes in real time to funded_accounts & local wallet analytics events
+ * so Dashboard cards and Analytics modals update immediately as trades close.
  */
 export function subscribePurchasedFundedWalletsRealtime(params: {
   userId?: string;
@@ -1614,26 +1605,17 @@ export function subscribePurchasedFundedWalletsRealtime(params: {
   const filterConfig: Record<string, any> = {
     event: '*',
     schema: 'public',
-    table: 'purchased_funded_wallets',
+    table: 'funded_accounts',
   };
-  if (params.accountId) {
-    filterConfig.filter = `account_id=eq.${params.accountId}`;
+  if (params.userId && UUID_REGEX.test(params.userId)) {
+    filterConfig.filter = `user_id=eq.${params.userId}`;
   }
 
   const channel = supabase
-    .channel(`realtime:purchased_funded_wallets:${params.accountId || params.userId || 'all'}:${Date.now()}`)
-    .on('postgres_changes', filterConfig as any, (payload) => {
+    .channel(`realtime:funded_wallets_sync:${params.accountId || params.userId || 'all'}:${Date.now()}`)
+    .on('postgres_changes', filterConfig as any, () => {
       if (isDisposed) return;
-      const newRow = (payload.new as Record<string, any>) || null;
-      if (newRow && (newRow.account_id || newRow.id)) {
-        const normalized = normalizeSupabaseFundedWalletRow(newRow);
-        const updated = saveLocalFundedWallet(normalized);
-        params.onWalletsChanged(updated);
-      } else {
-        fetchFundedWalletsForUser(params.userId).then((wallets) => {
-          if (!isDisposed) params.onWalletsChanged(wallets);
-        });
-      }
+      emitMerged();
     })
     .subscribe();
 
@@ -1675,15 +1657,7 @@ export interface LiveFundedAccountMetrics {
 export function formatChallengeTierLabel(account?: Partial<TradingAccount> | null): string {
   const size = Math.max(0, Number(account?.size || account?.initialBalance || 0));
   const formattedSize = size > 0 ? `$${size.toLocaleString('en-US')}` : 'Funded';
-  if (
-    account?.account_tier === 'REAL_FUNDED' ||
-    account?.isRealFunded ||
-    account?.is_real_funded ||
-    account?.phase === 'funded'
-  ) {
-    return `${formattedSize} Real Funded`;
-  }
-  return `${formattedSize} Funded Challenge`;
+  return `${formattedSize} Live Funded`;
 }
 
 export function resolveLiveFundedAccountMetrics(
@@ -1777,7 +1751,7 @@ export function resolveLiveFundedAccountMetrics(
       : 0;
 
   const maxDrawdownLimitPercent = r2(
-    Number(wallet?.max_drawdown_limit_percent ?? account?.maxOverallLossPercent ?? 10)
+    Number(wallet?.max_drawdown_limit_percent ?? account?.maxOverallLossPercent ?? 12)
   );
   const maxDrawdownLimit = r2(
     Number(
@@ -1803,7 +1777,7 @@ export function resolveLiveFundedAccountMetrics(
     0,
     Math.round(Number(wallet?.completed_profitable_days ?? account?.tradingDaysCompleted ?? 0))
   );
-  const minProfitableDays = Math.max(1, Math.round(Number(wallet?.min_profitable_days ?? 5)));
+  const minProfitableDays = Math.max(0, Math.round(Number(wallet?.min_profitable_days ?? 0)));
   const qualifyingDayThresholdUsd = r2(
     (initialBalance * PROFITABLE_DAY_THRESHOLD_PERCENT) / 100
   );

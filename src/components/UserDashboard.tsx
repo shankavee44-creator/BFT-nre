@@ -611,7 +611,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     return () => clearInterval(t);
   }, []);
 
-  // Subscribe in real time to `purchased_funded_wallets` and ensure initial records for funded accounts
+  // Subscribe in real time to funded_accounts analytics and ensure initial records for funded accounts
   useEffect(() => {
     ensureFundedWalletsForAccounts(accounts, userProfile?.id).then((seeded) => {
       if (seeded.length > 0) setFundedWallets(seeded);
@@ -958,10 +958,15 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
         if (effectiveUserUuid) {
           await expireStaleSupabaseCryptoDeposits(effectiveUserUuid).catch(() => {});
-          // Query Supabase user_purchases, crypto_deposits, withdrawals, and user_trades tables
-          const [purchasesRes, cryptoDepsRes, wdsRes, userTradesRes] = await Promise.all([
+          // Query Supabase funded_accounts, deposits, crypto_deposits, withdrawals, and user_trades tables
+          const [fundedRes, depositsRes, cryptoDepsRes, wdsRes, userTradesRes] = await Promise.all([
             supabase
-              .from('user_purchases')
+              .from('funded_accounts')
+              .select('*')
+              .eq('user_id', effectiveUserUuid)
+              .order('created_at', { ascending: false }),
+            supabase
+              .from('deposits')
               .select('*')
               .eq('user_id', effectiveUserUuid)
               .order('created_at', { ascending: false }),
@@ -982,9 +987,36 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               .order('created_at', { ascending: false }),
           ]);
 
-          if (Array.isArray(purchasesRes.data)) {
-            for (const row of purchasesRes.data) {
+          if (Array.isArray(fundedRes.data)) {
+            for (const row of fundedRes.data) {
+              const sizeNum = Number(row.account_size || 5000);
+              const sizeK = sizeNum >= 1000 ? `${Math.round(sizeNum / 1000)}K` : String(sizeNum);
+              mergedPurchases = mergeRealtimePurchase(
+                mergedPurchases,
+                {
+                  id: row.id,
+                  user_id: row.user_id,
+                  account_id: row.id,
+                  package_id: `DLF-${sizeK}`,
+                  package_name: `Direct Live Funded ($${sizeNum.toLocaleString('en-US')})`,
+                  package_sku: `DLF-${sizeK}`,
+                  amount: Number(row.paid_amount || 0),
+                  package_amount: sizeNum,
+                  account_type: 'challenge',
+                  status: 'completed',
+                  created_at: row.created_at,
+                },
+                'INSERT'
+              );
+            }
+          }
+
+          if (Array.isArray(depositsRes.data)) {
+            for (const row of depositsRes.data) {
               mergedPurchases = mergeRealtimePurchase(mergedPurchases, row, 'INSERT');
+              if (!mergedDeposits.some((d) => String(d.id) === String(row.id))) {
+                mergedDeposits.unshift(row);
+              }
             }
           }
 
@@ -996,6 +1028,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               }
             }
           }
+
+          mergedDeposits.sort(
+            (a, b) =>
+              new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+          );
 
           if (isMounted) {
             if (wdsRes.data) setSupabaseWithdrawals(wdsRes.data);
@@ -1048,7 +1085,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'user_purchases' },
+        { event: '*', schema: 'public', table: 'funded_accounts' },
+        () => {
+          if (isMounted) syncLiveSupabaseData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'deposits' },
         () => {
           if (isMounted) syncLiveSupabaseData();
         }
@@ -1743,7 +1787,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       className="py-3 sm:py-10 max-w-6xl mx-auto px-2.5 sm:px-6 lg:px-8 font-sans w-full max-w-full overflow-y-visible touch-pan-y"
     >
       {/* Ultra-Compact Trader Profile Header Card */}
-      <div className="p-3.5 sm:p-7 rounded-2xl sm:rounded-3xl bg-[#111827]/95 backdrop-blur-md border border-white/[0.08] shadow-[0_8px_30px_rgba(0,0,0,0.65)] mb-4 sm:mb-6">
+      <div className="p-3.5 sm:p-7 rounded-2xl sm:rounded-3xl bg-[#11141A]/95 backdrop-blur-md border border-white/[0.08] shadow-[0_8px_30px_rgba(0,0,0,0.65)] mb-4 sm:mb-6">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 sm:gap-6">
           {/* Top / Left Identity Row: Compact side-by-side layout on mobile */}
           <div className="flex items-center gap-3 sm:gap-5 text-left min-w-0">
@@ -1751,14 +1795,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               <img
                 src={userProfile.avatarUrl || BUILTIN_AVATARS[0]}
                 alt={userProfile.fullName || 'Trader'}
-                className="w-14 h-14 sm:w-20 sm:h-20 rounded-xl sm:rounded-2xl object-cover ring-2 ring-[#0066ff] bg-[#0b0f19]"
+                className="w-14 h-14 sm:w-20 sm:h-20 rounded-xl sm:rounded-2xl object-cover ring-2 ring-white/20 bg-[#07080A]"
               />
               <label
                 htmlFor="quick-avatar-upload"
                 className="absolute inset-0 bg-black/60 rounded-xl sm:rounded-2xl opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity"
                 title="Upload Custom Profile Photo"
               >
-                <Camera className="w-4 h-4 sm:w-6 sm:h-6 text-[#ff8800]" />
+                <Camera className="w-4 h-4 sm:w-6 sm:h-6 text-[#22C55E]" />
                 <input
                   id="quick-avatar-upload"
                   type="file"
@@ -1771,9 +1815,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 data-testid="user-kyc-status-badge"
                 className={`absolute -bottom-1 -right-1 px-1.5 sm:px-2 py-0.5 rounded-full text-[8px] sm:text-[9px] font-black uppercase tracking-wider font-mono border shadow-sm ${
                   userProfile.kycStatus === 'verified'
-                    ? 'bg-emerald-400 text-slate-950 border-emerald-300'
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                     : userProfile.kycStatus === 'pending'
-                    ? 'bg-[#ff8800] text-slate-950 border-amber-300'
+                    ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
                     : 'bg-rose-600 text-white border-rose-400'
                 }`}
               >
@@ -1788,7 +1832,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   testId="dashboard-header-bft-logo"
                   alt="BFT Bull Logo"
                 />
-                <h1 className="text-sm sm:text-2xl font-black text-white truncate">
+                <h1 className="text-sm sm:text-2xl font-display font-bold tracking-tight text-[#F5F7FA] truncate">
                   {userProfile.fullName || 'New BFT Trader'}
                 </h1>
                 <button
@@ -1805,7 +1849,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     <Copy className="w-3 h-3 text-emerald-400 shrink-0" />
                   )}
                 </button>
-                <span className="text-[10px] sm:text-xs font-mono text-[#ff8800] bg-[#ff8800]/15 border border-[#ff8800]/40 px-2 sm:px-2.5 py-0.5 rounded-lg font-bold shrink-0">
+                <span className="text-[10px] sm:text-xs font-mono text-sky-300 bg-sky-500/10 border border-sky-400/30 px-2 sm:px-2.5 py-0.5 rounded-lg font-bold shrink-0">
                   Ref Code: {userProfile.referralCode || (userProfile.id ? `BFT-${String(userProfile.id).replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase()}` : 'BFT-TRADER')}
                 </span>
                 {isProfileLocked && (
@@ -1818,19 +1862,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 )}
               </div>
 
-              <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 sm:mt-1 font-mono truncate">
+              <p className="text-[11px] sm:text-xs text-[#9BA3AF] mt-0.5 sm:mt-1 font-mono truncate">
                 {userProfile.email}
               </p>
 
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1.5 sm:mt-2.5 text-[10.5px] sm:text-xs text-slate-300">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1.5 sm:mt-2.5 text-[10.5px] sm:text-xs text-[#9BA3AF]">
                 <span data-testid="profile-header-country" className="flex items-center gap-1 font-mono">
-                  <Globe className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#ff8800] shrink-0" />
+                  <Globe className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#9BA3AF] shrink-0" />
                   <CountryFlagIcon country={userProfile.country} className="w-4 h-3 sm:w-5 sm:h-3.5 rounded-[2px] shadow-sm border border-white/10 shrink-0 inline-block align-middle object-cover" />
                   <span className="truncate">{userProfile.country || 'United States'}</span>
                 </span>
                 {userProfile.dateOfBirth && (
-                  <span className="flex items-center gap-1 font-mono text-slate-300">
-                    <Calendar className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#ff8800]" /> DOB: {userProfile.dateOfBirth}
+                  <span className="flex items-center gap-1 font-mono text-[#9BA3AF]">
+                    <Calendar className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#9BA3AF]" /> DOB: {userProfile.dateOfBirth}
                   </span>
                 )}
                 <span
@@ -1839,7 +1883,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     userProfile.kycStatus === 'verified'
                       ? 'text-emerald-400'
                       : userProfile.kycStatus === 'pending'
-                      ? 'text-[#ff8800]'
+                      ? 'text-sky-300'
                       : 'text-rose-400'
                   }`}
                 >
@@ -1870,9 +1914,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 soundEngine.playUiClick();
                 setIsP2PModalOpen(true);
               }}
-              className="min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-[#ff8800]/15 hover:bg-[#ff8800]/25 border border-[#ff8800]/50 text-[#ff8800] hover:text-white font-mono text-[11px] sm:text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer bft-touch-scale"
+              className="min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#F5F7FA] font-mono text-[11px] sm:text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer bft-touch-scale"
             >
-              <Send className="w-3.5 h-3.5 shrink-0" />
+              <Send className="w-3.5 h-3.5 text-sky-400 shrink-0" />
               <span className="truncate">P2P Transfer</span>
             </button>
 
@@ -1880,16 +1924,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               type="button"
               data-testid="dashboard-request-withdrawal-btn"
               onClick={() => handleAttemptWithdrawal()}
-              className={`min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl font-mono text-[11px] sm:text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer border bft-touch-scale ${
+              className={`min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl font-mono text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer border bft-touch-scale ${
                 kycWithdrawalCheck.allowed
-                  ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-400'
-                  : 'bg-[#141418] hover:bg-[#1c1c22] text-slate-200 border-white/15'
+                  ? 'bg-[#22C55E] hover:bg-[#16A34A] text-white border-[#22C55E]'
+                  : 'bg-[#171B23] hover:bg-white/[0.08] text-[#F5F7FA] border-white/[0.12]'
               }`}
             >
               {kycWithdrawalCheck.allowed ? (
                 <Zap className="w-3.5 h-3.5 fill-current shrink-0" />
               ) : (
-                <Lock className="w-3.5 h-3.5 text-[#ff8800] shrink-0" />
+                <Lock className="w-3.5 h-3.5 text-sky-400 shrink-0" />
               )}
               <span className="truncate">Request Withdrawal</span>
             </button>
@@ -1898,9 +1942,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               type="button"
               data-testid="dashboard-export-csv-btn"
               onClick={() => handleExportCSV()}
-              className="min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-[#141418] hover:bg-white/10 border border-white/15 text-slate-200 hover:text-white font-mono text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer bft-touch-scale"
+              className="min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#F5F7FA] font-mono text-[11px] sm:text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer bft-touch-scale"
             >
-              <Download className="w-3.5 h-3.5 text-[#ff8800] shrink-0" />
+              <Download className="w-3.5 h-3.5 text-[#9BA3AF] shrink-0" />
               <span className="truncate">Export CSV</span>
             </button>
 
@@ -1908,7 +1952,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               type="button"
               data-testid="dashboard-buy-challenge-btn"
               onClick={onOpenChallengeModal}
-              className="min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 font-black text-[11px] sm:text-xs transition-all cursor-pointer shrink-0 font-mono flex items-center justify-center gap-1.5 bft-touch-scale"
+              className="min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-[11px] sm:text-xs transition-all cursor-pointer shrink-0 font-mono flex items-center justify-center gap-1.5 bft-touch-scale"
             >
               <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">
@@ -1944,7 +1988,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     setActiveTab('admin_users');
                   }
                 }}
-                className="col-span-2 sm:col-span-1 min-h-[38px] sm:min-h-[42px] px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-mono text-[11px] sm:text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-lg shadow-purple-600/25 bft-touch-scale"
+                className="col-span-2 sm:col-span-1 min-h-[38px] sm:min-h-[42px] px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-mono text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0 bft-touch-scale"
                 title="Open Administrative Command Center"
               >
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
@@ -1958,18 +2002,18 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         {userProfile.kycStatus !== 'verified' && (
           <div
             data-testid="dashboard-kyc-lock-banner"
-            className="mt-3 sm:mt-5 p-2.5 sm:p-4 rounded-xl sm:rounded-2xl bg-[#14100a] border border-[#ff8800]/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-3 text-[11px] sm:text-xs font-mono"
+            className="mt-3 sm:mt-5 p-2.5 sm:p-4 rounded-xl sm:rounded-2xl bg-[#0B0D10] border border-white/[0.08] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-3 text-[11px] sm:text-xs font-mono"
           >
             <div className="flex items-start gap-2">
-              <ShieldAlert className="w-4 h-4 sm:w-5 sm:h-5 text-[#ff8800] shrink-0 mt-0.5" />
+              <ShieldAlert className="w-4 h-4 sm:w-5 sm:h-5 text-sky-400 shrink-0 mt-0.5" />
               <div>
-                <div className="font-black text-white uppercase">
+                <div className="font-bold text-[#F5F7FA] uppercase">
                   KYC Status: {formatKycStatusBadgeText(userProfile.kycStatus)} —{' '}
                   {userProfile.kycStatus === 'pending'
                     ? 'Document Review In Progress'
                     : 'Withdrawals Restricted'}
                 </div>
-                <p className="text-slate-300 mt-0.5 text-[10.5px] sm:text-xs">
+                <p className="text-[#9BA3AF] mt-0.5 text-[10.5px] sm:text-xs">
                   {userProfile.kycStatus === 'pending'
                     ? 'Your personal details and dual-sided ID documents have been saved to the database and are currently Pending Verification.'
                     : KYC_WITHDRAWAL_LOCK_MESSAGE}
@@ -1983,7 +2027,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 soundEngine.playUiClick();
                 setActiveTab('kyc');
               }}
-              className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 font-black text-[11px] sm:text-xs uppercase shrink-0 cursor-pointer transition-colors text-center"
+              className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-[11px] sm:text-xs uppercase shrink-0 cursor-pointer transition-colors text-center"
             >
               {userProfile.kycStatus === 'pending' ? 'View KYC Status →' : 'Complete Automated KYC →'}
             </button>
@@ -2014,7 +2058,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   setActiveTab('kyc');
                 }
               }}
-              className="px-3 py-1 rounded-lg bg-[#ff8800] text-slate-950 font-black text-[11px] uppercase cursor-pointer shrink-0 hover:bg-[#ff9900] transition-colors"
+              className="px-3 py-1 rounded-lg bg-[#22C55E] text-white font-bold text-[11px] uppercase cursor-pointer shrink-0 hover:bg-[#16A34A] transition-colors"
             >
               {withdrawalBlockNotice.toLowerCase().includes('2fa') ||
               withdrawalBlockNotice.toLowerCase().includes('two-factor')
@@ -2026,7 +2070,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       </div>
 
       {/* Navigation Tabs (Desktop view) */}
-      <div className="hidden lg:flex gap-2 border-b border-white/10 mb-8 overflow-x-auto pb-2 font-mono">
+      <div className="hidden lg:flex gap-2 border-b border-white/[0.08] mb-8 overflow-x-auto pb-2 font-mono">
         {[
           { id: 'accounts', label: `My Trading Accounts (${accounts.length})` },
           { id: 'live_funded', label: 'Live Funded Account' },
@@ -2049,11 +2093,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               className={`px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
                 activeTab === tab.id
                   ? isIceBlueTab
-                    ? 'bg-gradient-to-r from-[#38BDF8] to-[#00E5FF] text-[#06090F] font-black'
-                    : 'bg-[#ff8800] text-slate-950 font-black'
+                    ? 'bg-[#38BDF8] text-[#07080A] font-bold'
+                    : 'bg-[#22C55E] text-white font-bold'
                   : isIceBlueTab
                   ? 'text-[#38BDF8] hover:text-white hover:bg-[#38BDF8]/10 border border-[#38BDF8]/25'
-                  : 'text-slate-400 hover:text-white hover:bg-white/5'
+                  : 'text-[#9BA3AF] hover:text-white hover:bg-white/[0.05]'
               }`}
             >
               {tab.label}
@@ -2064,7 +2108,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
       {/* Navigation Tabs (Mobile & Tablet Glassmorphic Dropdown Popover) */}
       <div className="lg:hidden mb-4 sm:mb-6 relative font-mono">
-        <label className="text-[10px] uppercase font-mono font-bold tracking-wider text-slate-400 block mb-1.5">
+        <label className="text-[10px] uppercase font-mono font-bold tracking-wider text-[#9BA3AF] block mb-1.5">
           Select Profile Section:
         </label>
         <div className="relative">
@@ -2076,21 +2120,21 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               soundEngine.playUiClick();
               setIsMobileTabDropdownOpen(!isMobileTabDropdownOpen);
             }}
-            className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-zinc-900/95 backdrop-blur-md border text-white text-xs font-black flex items-center justify-between transition-all duration-200 cursor-pointer touch-manipulation bft-touch-scale ${
+            className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#11141A] border text-[#F5F7FA] text-xs font-bold flex items-center justify-between transition-all duration-200 cursor-pointer touch-manipulation bft-touch-scale ${
               isMobileTabDropdownOpen
-                ? 'border-[#ff8800] shadow-[0_0_20px_rgba(255,136,0,0.22)]'
-                : 'border-[#ff8800]/45 hover:border-[#ff8800]/75 shadow-[0_8px_24px_rgba(0,0,0,0.65)]'
+                ? 'border-white/25'
+                : 'border-white/[0.1] hover:border-white/20'
             }`}
           >
             <div className="flex items-center gap-2.5 truncate">
-              <span className="w-7 h-7 rounded-lg bg-[#ff8800]/15 border border-[#ff8800]/40 flex items-center justify-center shrink-0">
-                {activeTab === 'accounts' && <CreditCard className="w-4 h-4 text-[#ff8800]" />}
-                {activeTab === 'live_funded' && <Zap className="w-4 h-4 text-[#00E5FF]" />}
-                {activeTab === 'kyc' && <ShieldCheck className="w-4 h-4 text-[#ff8800]" />}
-                {activeTab === 'profile' && <User className="w-4 h-4 text-[#ff8800]" />}
-                {activeTab === 'analytics' && <TrendingUp className="w-4 h-4 text-[#ff8800]" />}
-                {activeTab === 'affiliate' && <Sparkles className="w-4 h-4 text-[#ff8800]" />}
-                {activeTab === 'security' && <Smartphone className="w-4 h-4 text-[#ff8800]" />}
+              <span className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0">
+                {activeTab === 'accounts' && <CreditCard className="w-4 h-4 text-[#22C55E]" />}
+                {activeTab === 'live_funded' && <Zap className="w-4 h-4 text-[#38BDF8]" />}
+                {activeTab === 'kyc' && <ShieldCheck className="w-4 h-4 text-[#22C55E]" />}
+                {activeTab === 'profile' && <User className="w-4 h-4 text-[#22C55E]" />}
+                {activeTab === 'analytics' && <TrendingUp className="w-4 h-4 text-[#22C55E]" />}
+                {activeTab === 'affiliate' && <Sparkles className="w-4 h-4 text-[#22C55E]" />}
+                {activeTab === 'security' && <Smartphone className="w-4 h-4 text-[#22C55E]" />}
                 {activeTab === 'admin_users' && <ShieldCheck className="w-4 h-4 text-purple-400" />}
               </span>
 
@@ -2105,23 +2149,23 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 {activeTab === 'admin_users' && 'Admin Command Center'}
               </span>
 
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#00e676]/15 border border-[#00e676]/40 text-[#00e676] text-[9.5px] font-black uppercase tracking-wider shrink-0">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] text-[9.5px] font-bold uppercase tracking-wider shrink-0">
                 <Check className="w-2.5 h-2.5 stroke-[3]" />
                 <span>Active</span>
               </span>
             </div>
             <ChevronDown
-              className={`w-4 h-4 text-[#ff8800] transition-transform duration-200 shrink-0 ${
+              className={`w-4 h-4 text-[#9BA3AF] transition-transform duration-200 shrink-0 ${
                 isMobileTabDropdownOpen ? 'rotate-180' : ''
               }`}
             />
           </button>
 
           {isMobileTabDropdownOpen && (
-            <div className="absolute left-0 right-0 top-full mt-2 z-50 rounded-xl bg-zinc-900/95 backdrop-blur-md border border-[#ff8800]/45 shadow-[0_20px_50px_rgba(0,0,0,0.9),0_0_24px_rgba(255,136,0,0.15)] p-1.5 space-y-1 text-xs animate-in fade-in zoom-in-95 slide-in-from-top-1 duration-150">
+            <div className="absolute left-0 right-0 top-full mt-2 z-50 rounded-xl bg-[#11141A] border border-white/[0.12] shadow-2xl p-1.5 space-y-1 text-xs">
               {[
                 { id: 'accounts', label: `My Trading Accounts (${accounts.length})`, icon: <CreditCard className="w-4 h-4 shrink-0" /> },
-                { id: 'live_funded', label: 'Live Funded Account', icon: <Zap className="w-4 h-4 text-[#00E5FF] shrink-0" /> },
+                { id: 'live_funded', label: 'Live Funded Account', icon: <Zap className="w-4 h-4 text-[#38BDF8] shrink-0" /> },
                 { id: 'kyc', label: 'KYC Verification', icon: <ShieldCheck className="w-4 h-4 shrink-0" />, badge: formatKycStatusBadgeText(userProfile.kycStatus) },
                 { id: 'profile', label: 'Profile & Personal Details', icon: <User className="w-4 h-4 shrink-0" /> },
                 { id: 'analytics', label: 'Performance Analytics', icon: <TrendingUp className="w-4 h-4 shrink-0" /> },
@@ -2141,16 +2185,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     }}
                     className={`w-full min-h-[44px] px-3 py-2.5 rounded-lg flex items-center justify-between font-bold text-left transition-all duration-150 cursor-pointer touch-manipulation bft-touch-scale ${
                       isTabSelected
-                        ? 'bg-gradient-to-r from-[#ff8800]/25 via-[#ff8800]/10 to-transparent border border-[#ff8800]/60 text-white font-black shadow-[0_0_14px_rgba(255,136,0,0.18)]'
-                        : 'text-slate-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
+                        ? 'bg-white/[0.08] border border-white/[0.15] text-white font-bold'
+                        : 'text-[#9BA3AF] hover:text-white hover:bg-white/[0.04] border border-transparent'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 truncate">
                       <span
                         className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
                           isTabSelected
-                            ? 'bg-[#ff8800] text-slate-950'
-                            : 'bg-white/5 text-[#ff8800] border border-white/10'
+                            ? 'bg-[#22C55E] text-white'
+                            : 'bg-white/5 text-[#9BA3AF] border border-white/10'
                         }`}
                       >
                         {tab.icon}
@@ -2159,12 +2203,12 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0 ml-2">
                       {tab.badge && (
-                        <span className="text-[9.5px] px-2 py-0.5 rounded font-black uppercase bg-black/50 text-[#ff8800] border border-[#ff8800]/30">
+                        <span className="text-[9.5px] px-2 py-0.5 rounded font-bold uppercase bg-[#07080A] text-sky-300 border border-white/10">
                           {tab.badge}
                         </span>
                       )}
                       {isTabSelected && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#00e676]/15 border border-[#00e676]/45 text-[#00e676] text-[10px] font-black shadow-[0_0_10px_rgba(0,230,118,0.2)]">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] text-[10px] font-bold">
                           <Check className="w-3 h-3 stroke-[3]" />
                           <span>✓ (Active)</span>
                         </span>
@@ -2184,15 +2228,15 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           {/* P2P Balance Transfer & Trader Numeric ID Quick Bar */}
           <div
             data-testid="dashboard-p2p-transfer-card"
-            className="p-4 sm:p-5 rounded-2xl bg-[#0e0e14] border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 font-mono"
+            className="p-4 sm:p-5 rounded-2xl bg-[#11141A] border border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 font-mono"
           >
             <div className="flex items-start sm:items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#ff8800]/15 border border-[#ff8800]/40 flex items-center justify-center text-[#ff8800] shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-sky-400 shrink-0">
                 <Send className="w-4 h-4 sm:w-5 sm:h-5" />
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm sm:text-base font-black text-white">
+                  <h3 className="text-sm sm:text-base font-display font-bold text-[#F5F7FA]">
                     P2P Instant Balance Transfer
                   </h3>
                   <span
@@ -2202,7 +2246,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     Your Numeric ID: #{userNumericId}
                   </span>
                 </div>
-                <p className="text-xs text-slate-400 mt-0.5 font-sans">
+                <p className="text-xs text-[#9BA3AF] mt-0.5 font-sans">
                   Self-Capital Balance:{' '}
                   <strong
                     data-testid="dashboard-p2p-live-balance"
@@ -2227,16 +2271,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   soundEngine.playUiClick();
                   window.dispatchEvent(new CustomEvent('bft-open-copy-trading-modal'));
                 }}
-                className="px-3.5 py-2.5 rounded-xl bg-[#0066ff] hover:bg-[#1a75ff] text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="px-3.5 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#F5F7FA] text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
               >
-                <UserCheck className="w-3.5 h-3.5" />
+                <UserCheck className="w-3.5 h-3.5 text-sky-400" />
                 <span>Copy Trading</span>
               </button>
               <button
                 type="button"
                 data-testid="dashboard-copy-numeric-id-btn"
                 onClick={handleCopyUserNumericId}
-                className="px-3 py-2.5 rounded-xl bg-[#16161e] hover:bg-white/10 border border-white/15 text-slate-200 hover:text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="px-3 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#F5F7FA] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 {copiedNumericId ? (
                   <>
@@ -2245,7 +2289,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   </>
                 ) : (
                   <>
-                    <Copy className="w-3.5 h-3.5 text-[#ff8800]" />
+                    <Copy className="w-3.5 h-3.5 text-[#9BA3AF]" />
                     <span>Copy ID</span>
                   </>
                 )}
@@ -2257,7 +2301,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   soundEngine.playUiClick();
                   setIsP2PModalOpen(true);
                 }}
-                className="px-4 py-2.5 rounded-xl bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="px-4 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>Send P2P Balance</span>
@@ -2299,27 +2343,27 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           {!isSelectedAccountDemo && (
             <div
               data-testid="dashboard-trades-summary-card"
-              className="p-4 sm:p-6 rounded-2xl bg-[#0e0e12] border border-[#ff8800]/40 shadow-2xl mb-4 font-mono"
+              className="p-4 sm:p-6 rounded-2xl bg-[#11141A] border border-white/[0.08] mb-4 font-mono"
             >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 sm:pb-4 border-b border-white/10">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 sm:pb-4 border-b border-white/[0.08]">
                 <div className="flex items-center gap-2.5 sm:gap-3">
-                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#ff8800]/15 border border-[#ff8800]/40 flex items-center justify-center text-[#ff8800] shrink-0">
+                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-[#22C55E] shrink-0">
                     <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" />
                   </div>
                   <div>
-                    <h3 className="text-sm sm:text-lg font-black text-white flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm sm:text-lg font-display font-bold text-[#F5F7FA] flex flex-wrap items-center gap-2">
                       <span>Overall Trading Summary</span>
                       {tradingSummary.totalTradesCount > 0 ? (
                         <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30">
                           {tradingSummary.totalTradesCount} Total Trades
                         </span>
                       ) : (
-                        <span className="text-[10px] px-2 py-0.5 rounded bg-slate-500/20 text-slate-400 font-bold border border-slate-500/30">
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-white/[0.06] text-[#9BA3AF] font-bold border border-white/[0.08]">
                           0 Trades
                         </span>
                       )}
                       {!isCurrentActiveAccountEligible && (
-                        <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 font-medium border border-amber-500/30">
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 font-medium border border-sky-400/30">
                           {Number(currentActiveAccount?.currentBalance ?? currentActiveAccount?.equity ?? 0) <= 0
                             ? 'Unfunded Live Account ($0 Balance)'
                             : '0 Executed Trades'}
@@ -2330,11 +2374,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t border-white/5 sm:border-t-0">
-                  <span className="text-[10px] text-slate-400 uppercase font-mono sm:hidden">
+                  <span className="text-[10px] text-[#9BA3AF] uppercase font-mono sm:hidden">
                     Total Net Profit/Loss
                   </span>
                   <div className="text-right">
-                    <span className="text-[10px] text-slate-400 hidden sm:block uppercase font-mono">
+                    <span className="text-[10px] text-[#9BA3AF] hidden sm:block uppercase font-mono">
                       Total Net Profit / Loss
                     </span>
                     <span
@@ -2344,7 +2388,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           ? 'text-emerald-400'
                           : tradingSummary.totalTradesCount > 0 && tradingSummary.totalNetProfitLoss < 0
                           ? 'text-rose-400'
-                          : 'text-slate-200'
+                          : 'text-[#F5F7FA]'
                       }`}
                     >
                       {tradingSummary.totalTradesCount > 0 ? tradingSummary.formattedNetProfitLoss : '$0.00'}
@@ -2354,8 +2398,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               </div>
 
               {tradingSummary.totalTradesCount === 0 && (
-                <div className="mt-3 py-2 px-3 rounded-lg bg-white/[0.03] border border-white/5 flex items-center gap-2 text-xs text-slate-400">
-                  <Info className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <div className="mt-3 py-2 px-3 rounded-lg bg-[#0B0D10] border border-white/[0.06] flex items-center gap-2 text-xs text-[#9BA3AF]">
+                  <Info className="w-3.5 h-3.5 text-[#9BA3AF] shrink-0" />
                   <span>
                     No active accounts with completed trades. Default zero / empty states displayed.
                   </span>
@@ -2363,8 +2407,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               )}
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 mt-3 sm:mt-4">
-                <div className="p-3 sm:p-3.5 rounded-xl bg-[#14141a] border border-white/10">
-                  <span className="text-[10px] text-slate-400 block uppercase font-mono">
+                <div className="p-3 sm:p-3.5 rounded-xl bg-[#0B0D10] border border-white/[0.08]">
+                  <span className="text-[10px] text-[#9BA3AF] block uppercase font-mono">
                     Total Trades Count
                   </span>
                   <span
@@ -2373,30 +2417,30 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   >
                     {tradingSummary.totalTradesCount > 0 ? tradingSummary.totalTradesCount : '0'}
                   </span>
-                  <span className="text-[10px] text-slate-500 block mt-0.5">
+                  <span className="text-[10px] text-[#9BA3AF] block mt-0.5">
                     {tradingSummary.totalCompletedTrades > 0
                       ? `${tradingSummary.winningTradesCount}W / ${tradingSummary.losingTradesCount}L (${tradingSummary.totalCompletedTrades} Settled)`
                       : '0 Settled'}
                   </span>
                 </div>
 
-                <div className="p-3 sm:p-3.5 rounded-xl bg-[#14141a] border border-white/10">
-                  <span className="text-[10px] text-slate-400 block uppercase font-mono">
+                <div className="p-3 sm:p-3.5 rounded-xl bg-[#0B0D10] border border-white/[0.08]">
+                  <span className="text-[10px] text-[#9BA3AF] block uppercase font-mono">
                     Win Rate (%)
                   </span>
                   <span
                     data-testid="summary-win-rate"
-                    className="text-sm sm:text-base font-black text-cyan-400 mt-1 block"
+                    className="text-sm sm:text-base font-black text-sky-300 mt-1 block"
                   >
                     {tradingSummary.totalCompletedTrades > 0 ? tradingSummary.formattedWinRate : 'N/A'}
                   </span>
-                  <span className="text-[10px] text-slate-500 block mt-0.5">
+                  <span className="text-[10px] text-[#9BA3AF] block mt-0.5">
                     Wins / Completed Trades
                   </span>
                 </div>
 
-                <div className="p-3 sm:p-3.5 rounded-xl bg-[#14141a] border border-white/10">
-                  <span className="text-[10px] text-slate-400 block uppercase font-mono">
+                <div className="p-3 sm:p-3.5 rounded-xl bg-[#0B0D10] border border-white/[0.08]">
+                  <span className="text-[10px] text-[#9BA3AF] block uppercase font-mono">
                     Total Net Profit/Loss
                   </span>
                   <span
@@ -2405,27 +2449,27 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         ? 'text-emerald-400'
                         : tradingSummary.totalTradesCount > 0 && tradingSummary.totalNetProfitLoss < 0
                         ? 'text-rose-400'
-                        : 'text-slate-200'
+                        : 'text-[#F5F7FA]'
                     }`}
                   >
                     {tradingSummary.totalTradesCount > 0 ? tradingSummary.formattedNetProfitLoss : '$0.00'}
                   </span>
-                  <span className="text-[10px] text-slate-500 block mt-0.5">
+                  <span className="text-[10px] text-[#9BA3AF] block mt-0.5">
                     Realized Net P&amp;L
                   </span>
                 </div>
 
-                <div className="p-3 sm:p-3.5 rounded-xl bg-[#14141a] border border-white/10">
-                  <span className="text-[10px] text-slate-400 block uppercase font-mono">
+                <div className="p-3 sm:p-3.5 rounded-xl bg-[#0B0D10] border border-white/[0.08]">
+                  <span className="text-[10px] text-[#9BA3AF] block uppercase font-mono">
                     Total Volume Traded
                   </span>
                   <span
                     data-testid="summary-total-volume"
-                    className="text-sm sm:text-base font-black text-[#ff8800] mt-1 block"
+                    className="text-sm sm:text-base font-black text-[#F5F7FA] mt-1 block"
                   >
                     {tradingSummary.totalTradesCount > 0 ? tradingSummary.formattedVolumeTraded : '$0.00'}
                   </span>
-                  <span className="text-[10px] text-slate-500 block mt-0.5">
+                  <span className="text-[10px] text-[#9BA3AF] block mt-0.5">
                     Cumulative Stake Volume
                   </span>
                 </div>
@@ -2436,7 +2480,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           {accounts.length === 0 ? (
             <div
               data-testid="no-active-account-state"
-              className="p-8 sm:p-12 rounded-3xl bg-[#0a0a0a] border border-[#ff8800]/40 text-center max-w-3xl mx-auto my-4"
+              className="p-8 sm:p-12 rounded-3xl bg-[#11141A] border border-white/[0.08] text-center max-w-3xl mx-auto my-4"
             >
               <div className="flex items-center justify-center mx-auto mb-4">
                 <BftLogo
@@ -2446,18 +2490,18 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 />
               </div>
 
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ff8800]/15 border border-[#ff8800]/40 text-[#ff8800] text-[11px] font-mono font-black uppercase tracking-wider mb-3">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] border border-white/[0.1] text-[#9BA3AF] text-[11px] font-mono font-bold uppercase tracking-wider mb-3">
                 Account Status: No Active Account
               </span>
 
-              <h2 className="text-2xl sm:text-3xl font-black text-white font-mono">
+              <h2 className="text-2xl sm:text-3xl font-display font-bold text-[#F5F7FA]">
                 No Active Account
               </h2>
 
-              <p className="text-xs sm:text-sm text-slate-400 max-w-xl mx-auto mt-2 leading-relaxed">
+              <p className="text-xs sm:text-sm text-[#9BA3AF] max-w-xl mx-auto mt-2 leading-relaxed">
                 Welcome to Binary Funded Trader,{' '}
                 <strong className="text-white">{userProfile.fullName || userProfile.email}</strong>. You have not
-                yet purchased a Funded Challenge account. Select a funding challenge package below to
+                yet purchased a Direct Live Funded account. Select a funded account plan below to
                 receive your live OTC trading terminal credentials immediately.
               </p>
 
@@ -2469,10 +2513,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     soundEngine.playUiClick();
                     onOpenChallengeModal();
                   }}
-                  className="w-full sm:w-auto px-6 py-3.5 min-h-[44px] rounded-xl bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 font-black text-xs sm:text-sm font-mono uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  className="w-full sm:w-auto px-6 py-3.5 min-h-[44px] rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs sm:text-sm font-mono uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <ShoppingBag className="w-4 h-4" />
-                  <span>Choose a Plan / Buy Challenge</span>
+                  <span>Choose a Plan / Get Funded</span>
                   <ArrowRight className="w-4 h-4 stroke-[2.5]" />
                 </button>
 
@@ -2484,29 +2528,29 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       soundEngine.playUiClick();
                       onNavigateToPricing();
                     }}
-                    className="w-full sm:w-auto px-6 py-3.5 min-h-[44px] rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-white/15 text-white font-bold text-xs sm:text-sm font-mono flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    className="w-full sm:w-auto px-6 py-3.5 min-h-[44px] rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-white font-bold text-xs sm:text-sm font-mono flex items-center justify-center gap-2 cursor-pointer transition-colors"
                   >
-                    <span>Compare All Challenge Packages</span>
+                    <span>Compare All Funded Plans</span>
                   </button>
                 )}
               </div>
 
-              <div className="mt-8 pt-6 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-3 text-left font-mono text-xs">
-                <div className="p-3.5 rounded-xl bg-[#111115] border border-white/10">
-                  <div className="text-[#ff8800] font-black">1. Choose Funded Challenge</div>
-                  <div className="text-[11px] text-slate-400 mt-1">
-                    Select unified Funded Challenge capital from $5,000 ($49) up to $200,000 ($1,199).
+              <div className="mt-8 pt-6 border-t border-white/[0.08] grid grid-cols-1 sm:grid-cols-3 gap-3 text-left font-mono text-xs">
+                <div className="p-3.5 rounded-xl bg-[#0B0D10] border border-white/[0.08]">
+                  <div className="text-[#F5F7FA] font-bold">1. Choose Direct Live Funded</div>
+                  <div className="text-[11px] text-[#9BA3AF] mt-1">
+                    Select Direct Live Funded capital from $5,000 ($139) up to $200,000 ($4,499).
                   </div>
                 </div>
-                <div className="p-3.5 rounded-xl bg-[#111115] border border-white/10">
-                  <div className="text-[#ff8800] font-black">2. Complete KYC</div>
-                  <div className="text-[11px] text-slate-400 mt-1">
+                <div className="p-3.5 rounded-xl bg-[#0B0D10] border border-white/[0.08]">
+                  <div className="text-sky-300 font-bold">2. Complete KYC</div>
+                  <div className="text-[11px] text-[#9BA3AF] mt-1">
                     Lock your personal details & upload ID for automated 2-minute verification.
                   </div>
                 </div>
-                <div className="p-3.5 rounded-xl bg-[#111115] border border-white/10">
-                  <div className="text-[#00e676] font-black">3. 3-Min USDT Payouts</div>
-                  <div className="text-[11px] text-slate-400 mt-1">
+                <div className="p-3.5 rounded-xl bg-[#0B0D10] border border-white/[0.08]">
+                  <div className="text-[#22C55E] font-bold">3. 3-Min USDT Payouts</div>
+                  <div className="text-[11px] text-[#9BA3AF] mt-1">
                     Trade OTC binary options & withdraw up to 90% profit split via TRC-20.
                   </div>
                 </div>
@@ -2519,7 +2563,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   Active Trading Accounts ({accounts.length})
                 </div>
                 <div className="text-[11px] text-slate-400">
-                  {accounts.filter((a) => !isPersonalLiveAccount(a) && !isDemoAccount(a)).length} Challenge / Funded ·{' '}
+                  {accounts.filter((a) => !isPersonalLiveAccount(a) && !isDemoAccount(a)).length} Direct Live Funded ·{' '}
                   {accounts.filter((a) => isPersonalLiveAccount(a)).length} Personal Live
                 </div>
               </div>
@@ -2591,20 +2635,20 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   <div
                     key={acc.id}
                     data-testid={`account-card-${acc.id}`}
-                    className={`p-5 rounded-2xl bg-[#0a0a0a] border transition-colors ${
+                    className={`p-5 rounded-2xl bg-[#11141A] border transition-colors ${
                       isHardBreached
                         ? 'border-rose-500/60'
                         : isSoftBreached
-                        ? 'border-amber-500/60'
+                        ? 'border-sky-400/50'
                         : isPersonal
-                        ? 'border-[#00e676]/45 hover:border-[#00e676]'
+                        ? 'border-[#22C55E]/45 hover:border-[#22C55E]'
                         : isDemo
-                        ? 'border-amber-400/35 hover:border-amber-400/70'
+                        ? 'border-amber-400/35 hover:border-amber-400/60'
                         : isRealFunded
                         ? 'border-purple-500/60 hover:border-purple-400'
                         : isPassedChallenge
                         ? 'border-emerald-500/50'
-                        : 'border-red-500/35 hover:border-red-400/70'
+                        : 'border-white/[0.1] hover:border-white/20'
                     }`}
                   >
                     <div className="flex items-center justify-between mb-3 gap-2">
@@ -2629,11 +2673,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                 isChallengeCard ? '' : 'uppercase '
                               }px-2 py-0.5 rounded font-mono border ${
                                 isPersonal
-                                  ? 'bg-[#00e676]/15 text-[#00e676] border-[#00e676]/45'
+                                  ? 'bg-[#22C55E]/15 text-[#22C55E] border-[#22C55E]/45'
                                   : isDemo
                                   ? 'bg-amber-400/15 text-amber-300 border-amber-400/45'
                                   : isRealFunded
-                                  ? 'bg-purple-500/20 text-purple-300 border-purple-500/55 shadow-[0_0_12px_rgba(168,85,247,0.2)]'
+                                  ? 'bg-purple-500/20 text-purple-300 border-purple-500/55'
                                   : isPassedChallenge
                                   ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/50'
                                   : 'bg-red-500/20 text-red-400 border-red-500/45'
@@ -2664,7 +2708,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           isHardBreached
                             ? 'bg-rose-950/90 text-rose-300 border border-rose-500/70 font-black'
                             : isSoftBreached
-                            ? 'bg-amber-950/90 text-amber-300 border border-amber-500/70 font-black'
+                            ? 'bg-sky-950/90 text-sky-300 border border-sky-400/60 font-black'
                             : isRealFunded
                             ? 'bg-purple-950/80 text-purple-300 border border-purple-500/50'
                             : isPassedChallenge
@@ -2682,7 +2726,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         className={`mb-3 p-3 rounded-xl border text-xs font-mono ${
                           isHardBreached
                             ? 'bg-rose-950/40 border-rose-500/45 text-rose-200'
-                            : 'bg-amber-950/40 border-amber-500/45 text-amber-200'
+                            : 'bg-sky-950/40 border-sky-400/45 text-sky-200'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 mb-1">
@@ -2690,14 +2734,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             {isHardBreached ? (
                               <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
                             ) : (
-                              <Clock className="w-3.5 h-3.5 text-amber-400" />
+                              <Clock className="w-3.5 h-3.5 text-sky-400" />
                             )}
                             {isHardBreached ? 'HARD BREACH' : 'SOFT BREACH COOLDOWN'}
                           </span>
                           {isSoftBreached && (
                             <span
                               data-testid={`soft-breach-countdown-${acc.id}`}
-                              className="font-bold text-amber-300 tabular-nums"
+                              className="font-bold text-sky-300 tabular-nums"
                             >
                               Locked - Resumes in {breachState.countdownFormatted}
                             </span>
@@ -2728,12 +2772,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       </div>
                     )}
 
-                    {/* Challenge Profit Target & 5 Qualifying Days (>=1%/day) Progress Bar */}
-                    {!isLive && !isPersonal && !isDemo && acc.status === 'active' && !isHardBreached && !isSoftBreached && (
+                    {/* Legacy Challenge Progress Bar (hidden for Direct Live Funded where targetPercent is 0) */}
+                    {!isLive &&
+                      !isPersonal &&
+                      !isDemo &&
+                      challengeTarget.isChallenge &&
+                      challengeTarget.targetPercent > 0 &&
+                      acc.status === 'active' &&
+                      !isHardBreached &&
+                      !isSoftBreached && (
                       <div className="mb-3 p-3 rounded-xl bg-[#111115] border border-red-500/30 font-mono text-xs">
                         <div className="flex items-center justify-between mb-1.5">
                           <span className="text-[10px] uppercase font-bold text-red-400">
-                            Challenge Target ({challengeTarget.targetPercent}%) · {challengeTarget.completedProfitableDays}/{challengeTarget.minProfitableDays} Days (≥1%)
+                            Profit Target ({challengeTarget.targetPercent}%) · {challengeTarget.completedProfitableDays}/{challengeTarget.minProfitableDays} Days
                           </span>
                           <span className="text-[11px] font-black text-white">
                             ${Math.max(0, profit).toFixed(2)} / ${challengeTarget.targetAmount.toLocaleString()}
@@ -2746,7 +2797,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           />
                         </div>
                         <div className="flex items-center justify-between mt-1.5 text-[10px] text-slate-400">
-                          <span>Auto-unlocks Purple REAL FUNDED &amp; Certificate at 30% + 5 qualifying ≥1% days</span>
+                          <span>Unlocks Purple REAL FUNDED &amp; Certificate on completion</span>
                           {challengeTarget.isTargetMet && onPassChallengePhase && (
                             <button
                               type="button"
@@ -2761,13 +2812,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       </div>
                     )}
 
-                    <div className="grid grid-cols-4 gap-2 p-3 rounded-xl bg-[#111115] border border-white/10 mb-4 font-mono text-xs">
+                    <div className="grid grid-cols-4 gap-2 p-3 rounded-xl bg-[#0B0D10] border border-white/[0.08] mb-4 font-mono text-xs">
                       <div>
-                        <span className="text-[10px] text-slate-400 block uppercase">Balance / Equity</span>
+                        <span className="text-[10px] text-[#9BA3AF] block uppercase">Balance / Equity</span>
                         <span className="font-bold text-white tabular-nums">${acc.currentBalance.toLocaleString()} / ${acc.equity.toLocaleString()}</span>
                       </div>
                       <div>
-                        <span className="text-[10px] text-slate-400 block uppercase">
+                        <span className="text-[10px] text-[#9BA3AF] block uppercase">
                           {isPersonal ? 'Deposited' : 'Net Profit'}
                         </span>
                         <span className={`font-bold tabular-nums ${profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -2777,19 +2828,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         </span>
                       </div>
                       <div>
-                        <span className="text-[10px] text-slate-400 block uppercase">
+                        <span className="text-[10px] text-[#9BA3AF] block uppercase">
                           {isPersonal || isDemo ? 'Limits' : acc.dailyLossLimitPercent > 0 ? 'Limits (DD/Max)' : 'Max Loss / Risk'}
                         </span>
-                        <span className="font-bold text-[#ff8800] tabular-nums">
+                        <span className="font-bold text-sky-300 tabular-nums">
                           {isPersonal || isDemo
                             ? 'NONE'
                             : acc.dailyLossLimitPercent > 0
                             ? `${acc.dailyLossLimitPercent}% / ${acc.maxOverallLossPercent}%`
-                            : `${acc.maxOverallLossPercent}% Max · 5% Risk`}
+                            : `${acc.maxOverallLossPercent || 12}% Max · ${acc.maxRiskPerTradePercent || 2}% Risk`}
                         </span>
                       </div>
                       <div>
-                        <span className="text-[10px] text-slate-400 block uppercase">Profit Target</span>
+                        <span className="text-[10px] text-[#9BA3AF] block uppercase">Profit Target</span>
                         <span className="font-bold text-emerald-400 tabular-nums">
                           {isPersonal || isDemo || acc.tier === 'instant' || acc.accountType === 'instant' || acc.phase === 'funded'
                             ? 'NONE'
@@ -2798,14 +2849,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs text-slate-400 font-mono mb-4 bg-[#141418] p-2.5 rounded-lg border border-white/10">
+                    <div className="flex items-center justify-between text-xs text-[#9BA3AF] font-mono mb-4 bg-[#0B0D10] p-2.5 rounded-lg border border-white/[0.08]">
                       <span>
-                        Password: <code className="text-slate-200">{acc.passwordHash}</code>
+                        Password: <code className="text-[#F5F7FA]">{acc.passwordHash}</code>
                       </span>
                       <button
                         type="button"
                         onClick={() => handleCopy(acc.passwordHash, acc.id)}
-                        className="p-1 rounded hover:bg-white/10 text-[#ff8800] cursor-pointer"
+                        className="p-1 rounded hover:bg-white/10 text-[#9BA3AF] hover:text-white cursor-pointer"
                       >
                         {copiedId === acc.id ? (
                           <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -2833,7 +2884,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                               type="button"
                               disabled
                               data-testid={`launch-account-terminal-btn-${acc.id}`}
-                              className="flex-1 min-w-[190px] py-2.5 px-3.5 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 font-mono bg-amber-950/60 text-amber-300 border border-amber-500/45 cursor-not-allowed tabular-nums whitespace-nowrap"
+                              className="flex-1 min-w-[190px] py-2.5 px-3.5 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 font-mono bg-sky-950/60 text-sky-300 border border-sky-400/45 cursor-not-allowed tabular-nums whitespace-nowrap"
                             >
                               <Clock className="w-3.5 h-3.5 shrink-0" />
                               <span>Locked - Resumes in {breachState?.countdownFormatted || '00:00:00'}</span>
@@ -2846,7 +2897,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                 onSelectAccount(acc.id);
                                 onOpenTerminal(acc.id);
                               }}
-                              className="flex-1 min-w-[150px] py-2.5 px-3.5 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 whitespace-nowrap"
+                              className="flex-1 min-w-[150px] py-2.5 px-3.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono bg-[#22C55E] hover:bg-[#16A34A] text-white whitespace-nowrap transition-colors"
                             >
                               <span>Launch Terminal</span>
                               <ArrowRight className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
@@ -2860,9 +2911,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                               soundEngine.playUiClick();
                               setAnalyticsModalAccount(acc);
                             }}
-                            className="px-3.5 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono bg-[#0B111A] hover:bg-[#082F49]/80 text-[#38BDF8] hover:text-[#00E5FF] border border-[#38BDF8]/40 hover:border-[#00E5FF] shadow-[0_0_14px_rgba(56,189,248,0.12)] transition-all whitespace-nowrap shrink-0"
+                            className="px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono bg-[#171B23] hover:bg-white/[0.08] text-[#38BDF8] border border-[#38BDF8]/35 transition-all whitespace-nowrap shrink-0"
                           >
-                            <BarChart3 className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" />
+                            <BarChart3 className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
                             <span>Analytics</span>
                           </button>
 
@@ -2874,7 +2925,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                 soundEngine.playUiClick();
                                 onOpenPassedCertificate(acc);
                               }}
-                              className="px-3.5 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-500/50 transition-all whitespace-nowrap shrink-0"
+                              className="px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-500/50 transition-all whitespace-nowrap shrink-0"
                             >
                               <Award className="w-3.5 h-3.5 text-purple-300 shrink-0" />
                               <span>View Certificate</span>
@@ -2885,7 +2936,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             <button
                               type="button"
                               onClick={onOpenChallengeModal}
-                              className="px-3.5 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono bg-[#ff8800] text-slate-950 whitespace-nowrap shrink-0"
+                              className="px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono bg-[#22C55E] hover:bg-[#16A34A] text-white whitespace-nowrap shrink-0"
                             >
                               <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
                               <span>10% Reset Courtesy</span>
@@ -2895,16 +2946,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                               type="button"
                               data-testid={`withdraw-account-btn-${acc.id}`}
                               onClick={() => handleAttemptWithdrawal(acc.id)}
-                              className={`px-3.5 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono border whitespace-nowrap shrink-0 ${
+                              className={`px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono border whitespace-nowrap shrink-0 ${
                                 kycWithdrawalCheck.allowed
                                   ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-400 hover:bg-emerald-500/30'
-                                  : 'bg-[#141418] border-white/15 text-slate-400 hover:text-white'
+                                  : 'bg-[#171B23] border-white/[0.12] text-[#9BA3AF] hover:text-white'
                               }`}
                             >
                               {kycWithdrawalCheck.allowed ? (
                                 <Zap className="w-3.5 h-3.5" />
                               ) : (
-                                <Lock className="w-3.5 h-3.5 text-[#ff8800]" />
+                                <Lock className="w-3.5 h-3.5 text-sky-400" />
                               )}
                               <span>Withdraw (90% Profit)</span>
                             </button>
@@ -2917,14 +2968,23 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                               <span>Challenge Passed</span>
                             </div>
                           ) : (
-                            <div
-                              data-testid={`withdraw-locked-challenge-${acc.id}`}
-                              title="Challenge accounts cannot withdraw funds until the profit target is reached and the Real Funded Account is provisioned."
-                              className="px-3 py-2.5 rounded-xl bg-[#141418] border border-white/10 text-slate-400 font-mono text-[11px] font-bold flex items-center gap-1.5 select-none whitespace-nowrap shrink-0"
+                            <button
+                              type="button"
+                              data-testid={`withdraw-account-btn-${acc.id}`}
+                              onClick={() => handleAttemptWithdrawal(acc.id)}
+                              className={`px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono border whitespace-nowrap shrink-0 ${
+                                kycWithdrawalCheck.allowed
+                                  ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-400 hover:bg-emerald-500/30'
+                                  : 'bg-[#171B23] border-white/[0.12] text-[#9BA3AF] hover:text-white'
+                              }`}
                             >
-                              <Lock className="w-3.5 h-3.5 text-red-400" />
-                              <span>Challenge Phase (No Withdrawals)</span>
-                            </div>
+                              {kycWithdrawalCheck.allowed ? (
+                                <Zap className="w-3.5 h-3.5" />
+                              ) : (
+                                <Lock className="w-3.5 h-3.5 text-sky-400" />
+                              )}
+                              <span>Withdraw (90% Profit)</span>
+                            </button>
                           )}
                         </>
                       ) : (
@@ -2936,7 +2996,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                               onSelectAccount(acc.id);
                               onOpenTerminal(acc.id);
                             }}
-                            className="flex-1 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 whitespace-nowrap"
+                            className="flex-1 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono bg-[#22C55E] hover:bg-[#16A34A] text-white whitespace-nowrap transition-colors"
                           >
                             <span>Launch Terminal</span>
                             <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -2947,16 +3007,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                               type="button"
                               data-testid={`withdraw-account-btn-${acc.id}`}
                               onClick={() => handleAttemptWithdrawal(acc.id)}
-                              className={`px-3.5 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono border whitespace-nowrap shrink-0 ${
+                              className={`px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono border whitespace-nowrap shrink-0 ${
                                 kycWithdrawalCheck.allowed
                                   ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-400 hover:bg-emerald-500/30'
-                                  : 'bg-[#141418] border-white/15 text-slate-400 hover:text-white'
+                                  : 'bg-[#171B23] border-white/[0.12] text-[#9BA3AF] hover:text-white'
                               }`}
                             >
                               {kycWithdrawalCheck.allowed ? (
                                 <Zap className="w-3.5 h-3.5" />
                               ) : (
-                                <Lock className="w-3.5 h-3.5 text-[#ff8800]" />
+                                <Lock className="w-3.5 h-3.5 text-sky-400" />
                               )}
                               <span>Withdraw</span>
                             </button>
@@ -2964,9 +3024,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             <div
                               data-testid={`withdraw-locked-challenge-${acc.id}`}
                               title="Challenge accounts cannot withdraw funds until the profit target is reached and the Live Funded Account is provisioned."
-                              className="px-3 py-2.5 rounded-xl bg-[#141418] border border-white/10 text-slate-400 font-mono text-[11px] font-bold flex items-center gap-1.5 select-none whitespace-nowrap shrink-0"
+                              className="px-3 py-2.5 rounded-xl bg-[#0B0D10] border border-white/[0.08] text-[#9BA3AF] font-mono text-[11px] font-bold flex items-center gap-1.5 select-none whitespace-nowrap shrink-0"
                             >
-                              <Lock className="w-3.5 h-3.5 text-[#ff8800]" />
+                              <Lock className="w-3.5 h-3.5 text-sky-400" />
                               <span>Challenge Phase (No Withdrawals)</span>
                             </div>
                           )}
@@ -2983,26 +3043,26 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           {/* Active Challenge Purchases & Order History Section */}
           <div
             data-testid="user-purchase-history-section"
-            className="mt-8 p-6 rounded-3xl bg-[#0a0a0a] border border-[#ff8800]/40 font-mono"
+            className="mt-8 p-6 rounded-3xl bg-[#11141A] border border-white/[0.08] font-mono"
           >
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-6 pb-4 border-b border-white/10">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-6 pb-4 border-b border-white/[0.08]">
               <div>
-                <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded bg-[#ff8800]/15 text-[#ff8800] border border-[#ff8800]/40">
+                <span className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded bg-white/[0.06] text-[#9BA3AF] border border-white/[0.1]">
                   CHALLENGE PURCHASES & ORDERS
                 </span>
-                <h3 className="text-lg font-black text-white mt-1">
+                <h3 className="text-lg font-display font-bold text-[#F5F7FA] mt-1">
                   Active Challenge Accounts & Purchase History ({displayPurchases.length})
                 </h3>
               </div>
-              <span className="text-xs text-slate-400">
-                Real-Time Sync (<code className="text-[#ff8800]">user_purchases</code> & <code className="text-[#ff8800]">crypto_deposits</code>)
+              <span className="text-xs text-[#9BA3AF]">
+                Real-Time Sync (<code className="text-sky-300">funded_accounts</code> & <code className="text-sky-300">crypto_deposits</code>)
               </span>
             </div>
 
             {displayPurchases.length === 0 ? (
               <div
                 data-testid="empty-purchase-history"
-                className="p-4 rounded-xl bg-[#16161b] text-center text-xs text-slate-500"
+                className="p-4 rounded-xl bg-[#0B0D10] text-center text-xs text-[#9BA3AF]"
               >
                 No active challenge purchases found.
               </div>
@@ -3032,30 +3092,30 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     <div
                       key={purchase.id}
                       data-testid={`user-purchase-row-${purchase.id}`}
-                      className="p-4 rounded-xl bg-[#111115] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                      className="p-4 rounded-xl bg-[#0B0D10] border border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                     >
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-bold text-white">
                             {purchase.package_name || purchase.package_sku || 'Challenge Account'}
                           </span>
-                          <span className="px-2 py-0.5 rounded bg-[#ff8800]/15 text-[#ff8800] border border-[#ff8800]/30 text-[10px] font-black uppercase">
+                          <span className="px-2 py-0.5 rounded bg-white/[0.06] text-sky-300 border border-white/[0.1] text-[10px] font-bold uppercase">
                             {purchase.package_sku || purchase.package_id}
                           </span>
                           <span
                             data-testid={`purchase-status-badge-${purchase.id}`}
-                            className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${
+                            className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase border ${
                               isCompleted
                                 ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
                                 : isFailed
                                 ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
-                                : 'bg-[#ff8800] text-slate-950 border-amber-300 font-extrabold'
+                                : 'bg-sky-500/20 text-sky-300 border-sky-400/40'
                             }`}
                           >
                             {liveStatus}
                           </span>
                         </div>
-                        <div className="text-xs text-slate-400 flex flex-wrap items-center gap-2">
+                        <div className="text-xs text-[#9BA3AF] flex flex-wrap items-center gap-2">
                           <span>
                             Amount:{' '}
                             <strong className="text-emerald-400">
@@ -3063,11 +3123,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             </strong>
                           </span>
                           <span>•</span>
-                          <span className="uppercase text-[10px] text-slate-500">
+                          <span className="uppercase text-[10px] text-[#9BA3AF]">
                             {purchase.account_type === 'self_funded' ? 'Self-Funded' : 'Challenge'}
                           </span>
                           <span>•</span>
-                          <span className="text-[10px] text-slate-400">
+                          <span className="text-[10px] text-[#9BA3AF]">
                             Acct:{' '}
                             <strong className="text-white">
                               {accountForPurchase?.id || purchase.account_id || String(purchase.id).slice(0, 12)}
@@ -3083,8 +3143,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           )}
                         </div>
                         {liveStatus === 'pending' && (
-                          <div className="inline-flex items-center gap-1 text-[10px] text-[#ffaa00] bg-[#ff8800]/10 border border-[#ff8800]/30 px-2 py-0.5 rounded font-bold mt-1">
-                            <Clock className="w-3 h-3 animate-pulse" />
+                          <div className="inline-flex items-center gap-1 text-[10px] text-sky-300 bg-sky-500/10 border border-sky-400/30 px-2 py-0.5 rounded font-bold mt-1">
+                            <Clock className="w-3 h-3" />
                             <span>
                               1h Expiry: {formatDepositCountdown(evalExpiry.remainingMs)} remaining
                             </span>
@@ -3097,7 +3157,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         )}
                       </div>
                       <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                        <div className="text-xs text-slate-400 text-right">
+                        <div className="text-xs text-[#9BA3AF] text-right">
                           {purchase.created_at
                             ? new Date(purchase.created_at).toLocaleDateString()
                             : 'Today'}
@@ -3110,7 +3170,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                               onSelectAccount(targetLaunchId);
                               onOpenTerminal(targetLaunchId);
                             }}
-                            className="px-3 py-2 rounded-xl bg-[#ff8800] text-slate-950 font-black text-[10px] hover:bg-[#ff9900] transition-colors cursor-pointer"
+                            className="px-3 py-2 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-[10px] transition-colors cursor-pointer"
                           >
                             Launch Terminal
                           </button>
@@ -3124,29 +3184,29 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           </div>
 
           {/* Supabase Financials & Manual Approvals Ledger */}
-          <div className="mt-8 p-6 rounded-3xl bg-[#0a0a0a] border border-[#ff8800]/40 font-mono">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-6 pb-4 border-b border-white/10">
+          <div className="mt-8 p-6 rounded-3xl bg-[#11141A] border border-white/[0.08] font-mono">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-6 pb-4 border-b border-white/[0.08]">
               <div>
-                <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded bg-[#ff8800]/15 text-[#ff8800] border border-[#ff8800]/40">
+                <span className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded bg-white/[0.06] text-[#9BA3AF] border border-white/[0.1]">
                   SUPABASE DATABASE REAL-TIME LEDGER
                 </span>
-                <h3 className="text-lg font-black text-white mt-1">
+                <h3 className="text-lg font-display font-bold text-[#F5F7FA] mt-1">
                   Crypto Deposits &amp; Withdrawals Verification Tracker
                 </h3>
               </div>
-              <span className="text-xs text-slate-400">
-                Live Status from Supabase (<code className="text-[#ff8800]">crypto_deposits</code>, <code className="text-[#ff8800]">transactions</code> &amp; <code className="text-[#ff8800]">withdrawals</code>)
+              <span className="text-xs text-[#9BA3AF]">
+                Live Status from Supabase (<code className="text-sky-300">crypto_deposits</code>, <code className="text-sky-300">transactions</code> &amp; <code className="text-sky-300">withdrawals</code>)
               </span>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Deposits Column */}
-              <div className="p-4 rounded-2xl bg-[#111115] border border-white/10 space-y-3">
+              <div className="p-4 rounded-2xl bg-[#0B0D10] border border-white/[0.08] space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold uppercase text-white flex items-center gap-1.5">
-                    <UploadCloud className="w-4 h-4 text-[#ff8800]" /> Crypto Deposits ({supabaseDeposits.length})
+                    <UploadCloud className="w-4 h-4 text-[#22C55E]" /> Crypto Deposits ({supabaseDeposits.length})
                   </h4>
-                  <span className="text-[10px] text-slate-400">Gateway / 1h Expiry</span>
+                  <span className="text-[10px] text-[#9BA3AF]">Gateway / 1h Expiry</span>
                 </div>
 
                 {supabaseDeposits.length === 0 ? (
@@ -3174,30 +3234,30 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         <div
                           key={dep.id}
                           data-testid={`supabase-deposit-row-${dep.id}`}
-                          className="p-3 rounded-xl bg-[#16161c] border border-white/10 flex items-center justify-between text-xs"
+                          className="p-3 rounded-xl bg-[#11141A] border border-white/[0.08] flex items-center justify-between text-xs"
                         >
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-black text-[#00e676]">
+                              <span className="font-black text-[#22C55E]">
                                 +${Number(dep.amount || dep.package_amount || 0).toFixed(2)} USDT
                               </span>
                               <span
                                 data-testid={`deposit-status-badge-${dep.id}`}
-                                className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${
+                                className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase border ${
                                   isDepSuccess
                                     ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
                                     : isDepFailed
                                     ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
-                                    : 'bg-[#ff8800] text-slate-950 border-amber-300 font-extrabold'
+                                    : 'bg-sky-500/20 text-sky-300 border-sky-400/40'
                                 }`}
                               >
                                 {depStatus}
                               </span>
                             </div>
-                            <div className="text-[10px] text-slate-400 mt-1 flex flex-wrap items-center gap-2">
+                            <div className="text-[10px] text-[#9BA3AF] mt-1 flex flex-wrap items-center gap-2">
                               <span>ID: {String(dep.id).slice(0, 8)}...</span>
                               {depStatus === 'pending' && (
-                                <span className="text-[#ffaa00] font-bold">
+                                <span className="text-sky-300 font-bold">
                                   {String(dep.payment_method || dep.network || '')
                                     .toLowerCase()
                                     .includes('bank')
@@ -3215,14 +3275,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                   href={dep.slip_url || dep.receipt_url || dep.screenshot_url}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="text-cyan-400 hover:underline flex items-center gap-0.5"
+                                  className="text-sky-400 hover:underline flex items-center gap-0.5"
                                 >
                                   View Receipt ↗
                                 </a>
                               )}
                             </div>
                           </div>
-                          <div className="text-[10px] text-slate-500">
+                          <div className="text-[10px] text-[#9BA3AF]">
                             {dep.created_at ? new Date(dep.created_at).toLocaleDateString() : 'Today'}
                           </div>
                         </div>
@@ -3233,16 +3293,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               </div>
 
               {/* Withdrawals Column */}
-              <div className="p-4 rounded-2xl bg-[#111115] border border-white/10 space-y-3">
+              <div className="p-4 rounded-2xl bg-[#0B0D10] border border-white/[0.08] space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold uppercase text-white flex items-center gap-1.5">
-                    <Zap className="w-4 h-4 text-[#ff8800]" /> Withdrawals ({supabaseWithdrawals.length})
+                    <Zap className="w-4 h-4 text-[#22C55E]" /> Withdrawals ({supabaseWithdrawals.length})
                   </h4>
-                  <span className="text-[10px] text-slate-400">Payout Records</span>
+                  <span className="text-[10px] text-[#9BA3AF]">Payout Records</span>
                 </div>
 
                 {supabaseWithdrawals.length === 0 ? (
-                  <div className="p-4 rounded-xl bg-[#16161b] text-center text-xs text-slate-500">
+                  <div className="p-4 rounded-xl bg-[#11141A] text-center text-xs text-[#9BA3AF]">
                     No withdrawal requests recorded in Supabase yet.
                   </div>
                 ) : (
@@ -3259,7 +3319,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         <div
                           key={wd.id}
                           data-testid={`supabase-withdrawal-row-${wd.id}`}
-                          className="p-3 rounded-xl bg-[#16161c] border border-white/10 flex items-center justify-between gap-2 text-xs"
+                          className="p-3 rounded-xl bg-[#11141A] border border-white/[0.08] flex items-center justify-between gap-2 text-xs"
                         >
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
@@ -3269,26 +3329,26 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                               </span>
                               <span
                                 data-testid={`withdrawal-status-badge-${wd.id}`}
-                                className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${
+                                className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase border ${
                                   wd.status === 'completed' || wd.status === 'paid'
                                     ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
                                     : wd.status === 'rejected' || wd.status === 'cancelled'
                                     ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
-                                    : 'bg-[#ff8800] text-slate-950 border-amber-300 font-extrabold'
+                                    : 'bg-sky-500/20 text-sky-300 border-sky-400/40'
                                 }`}
                               >
                                 {isPendingWd ? 'Pending Approval' : wd.status}
                               </span>
                             </div>
-                            <div className="text-[10px] text-slate-400 mt-1">
+                            <div className="text-[10px] text-[#9BA3AF] mt-1">
                               ID: {String(wd.id).slice(0, 8)}... • {String(wd.account_type || 'self').toUpperCase()} • {payoutLabel}
                             </div>
                             {isPendingWd && (wd.account_type === 'self' || wd.account_type === 'personal_live') && (
                               <div
                                 data-testid={`user-withdrawal-countdown-${wd.id}`}
-                                className="mt-1.5 inline-flex items-center gap-1.5 text-[10px] font-mono font-bold text-[#ff8800] bg-[#ff8800]/10 border border-[#ff8800]/30 px-2 py-0.5 rounded"
+                                className="mt-1.5 inline-flex items-center gap-1.5 text-[10px] font-mono font-bold text-sky-300 bg-sky-500/10 border border-sky-400/30 px-2 py-0.5 rounded"
                               >
-                                <Clock className="w-3 h-3 animate-pulse text-[#ff8800]" />
+                                <Clock className="w-3 h-3 text-sky-400" />
                                 <span>1h SLA Timer: {formatCountdownRemaining(wd.countdown_ends_at)}</span>
                               </div>
                             )}
@@ -3320,19 +3380,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             {/* P2P Transfers Payment History Section (Sent & Received) */}
             <div
               data-testid="dashboard-p2p-payment-history-section"
-              className="mt-6 p-4 rounded-2xl bg-[#111115] border border-white/10 space-y-3"
+              className="mt-6 p-4 rounded-2xl bg-[#0B0D10] border border-white/[0.08] space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs font-bold uppercase text-white flex items-center gap-1.5">
-                  <Send className="w-4 h-4 text-[#ff8800]" /> P2P Transfers Payment History ({dedupedP2PTransfers.length})
+                  <Send className="w-4 h-4 text-sky-400" /> P2P Transfers Payment History ({dedupedP2PTransfers.length})
                 </h4>
-                <span className="text-[10px] text-slate-400">
-                  Self-Capital Ledger (<code className="text-[#ff8800]">transfer_balance_p2p</code>)
+                <span className="text-[10px] text-[#9BA3AF]">
+                  Self-Capital Ledger (<code className="text-sky-300">transfer_balance_p2p</code>)
                 </span>
               </div>
 
               {dedupedP2PTransfers.length === 0 ? (
-                <div className="p-4 rounded-xl bg-[#16161b] text-center text-xs text-slate-500">
+                <div className="p-4 rounded-xl bg-[#11141A] text-center text-xs text-[#9BA3AF]">
                   No P2P Self-Capital transfers recorded yet.
                 </div>
               ) : (
@@ -3424,32 +3484,32 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         />
       )}
 
-      {/* Tab 2: Strict 2-Step KYC Verification & Profile Lock */}
+      {/* Tab 2: Strict KYC Identity Verification & Profile Lock */}
       {activeTab === 'kyc' && (
         <div className="space-y-4">
           {/* KYC Status Header Banner */}
           <div
             data-testid="kyc-tab-status-header"
-            className="p-4 sm:p-5 rounded-2xl bg-[#0a0a0a] border border-[#ff8800]/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 font-mono"
+            className="p-4 sm:p-5 rounded-2xl bg-[#11141A] border border-white/[0.08] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 font-mono"
           >
             <div>
-              <div className="text-[11px] uppercase tracking-wider text-slate-400">
+              <div className="text-[11px] uppercase tracking-wider text-[#9BA3AF]">
                 BFT Institutional Compliance & Identity Verification
               </div>
-              <h2 className="text-base sm:text-lg font-black text-white mt-0.5">
-                2-Step KYC Verification Module
+              <h2 className="text-base sm:text-lg font-display font-bold text-[#F5F7FA] mt-0.5">
+                KYC Identity Verification Module
               </h2>
             </div>
             <div className="flex items-center gap-2.5">
-              <span className="text-xs text-slate-400">Current Status:</span>
+              <span className="text-xs text-[#9BA3AF]">Current Status:</span>
               <span
                 data-testid="kyc-tab-status-badge"
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-black uppercase tracking-wide border ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wide border ${
                   userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
                     ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
                     : userProfile.kycStatus === 'pending'
-                    ? 'bg-[#ff8800] text-slate-950 border-[#ff8800]'
-                    : 'bg-[#141418] text-rose-400 border-rose-500/40'
+                    ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
+                    : 'bg-[#171B23] text-rose-400 border-rose-500/40'
                 }`}
               >
                 {formatKycStatusBadgeText(userProfile.kycStatus)}
@@ -3458,19 +3518,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           </div>
 
           {/* Mobile Responsive Stepper Tabs (< 1024px) */}
-          <div className="lg:hidden p-1 rounded-2xl bg-[#141418] border border-white/10 flex font-mono text-xs">
+          <div className="lg:hidden p-1 rounded-2xl bg-[#0B0D10] border border-white/[0.08] flex font-mono text-xs">
             <button
               type="button"
               data-testid="kyc-mobile-step1-btn"
               onClick={() => setKycMobileStep(1)}
               className={`flex-1 py-3 px-3 rounded-xl font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer min-h-[44px] ${
                 kycMobileStep === 1
-                  ? 'bg-[#ff8800] text-slate-950 font-black'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-[#22C55E] text-white'
+                  : 'text-[#9BA3AF] hover:text-white'
               }`}
             >
               <span>1. Personal Details</span>
-              {isProfileLocked && <Check className="w-3.5 h-3.5 text-emerald-950" />}
+              {isProfileLocked && <Check className="w-3.5 h-3.5 text-white" />}
             </button>
             <button
               type="button"
@@ -3480,9 +3540,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               }}
               className={`flex-1 py-3 px-3 rounded-xl font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer min-h-[44px] ${
                 kycMobileStep === 2
-                  ? 'bg-[#ff8800] text-slate-950 font-black'
+                  ? 'bg-[#22C55E] text-white'
                   : isProfileLocked
-                  ? 'text-slate-300 hover:text-white'
+                  ? 'text-[#F5F7FA] hover:text-white'
                   : 'text-slate-600 cursor-not-allowed'
               }`}
             >
@@ -3493,10 +3553,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Step 1 Column (5 cols): Personal Profile Details & Permanent Lock */}
-            <div className={`lg:col-span-5 p-5 sm:p-6 rounded-3xl bg-[#0a0a0a] border border-[#ff8800]/40 flex flex-col justify-between ${kycMobileStep === 2 ? 'hidden lg:flex' : 'flex'}`}>
+            <div className={`lg:col-span-5 p-5 sm:p-6 rounded-3xl bg-[#11141A] border border-white/[0.08] flex flex-col justify-between ${kycMobileStep === 2 ? 'hidden lg:flex' : 'flex'}`}>
             <div>
               <div className="flex items-center justify-between mb-4">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#ff8800]/15 border border-[#ff8800]/40 text-[#ff8800] text-xs font-mono font-black uppercase">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/[0.1] text-[#F5F7FA] text-xs font-mono font-bold uppercase">
                   Step 1 of 2 • Identity Details
                 </span>
                 {isProfileLocked ? (
@@ -3507,7 +3567,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     <Lock className="w-3 h-3" /> Locked & Immutable
                   </span>
                 ) : (
-                  <span className="text-[11px] font-mono text-[#ff8800] font-bold">
+                  <span className="text-[11px] font-mono text-sky-300 font-bold">
                     Action Required
                   </span>
                 )}
@@ -3544,13 +3604,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 <div>
                   <label
                     htmlFor="kyc-fullname-input"
-                    className="flex items-center justify-between text-xs font-mono text-slate-300 mb-1.5"
+                    className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1.5"
                   >
                     <span>Official Full Name *</span>
-                    {isProfileLocked && <Lock className="w-3.5 h-3.5 text-[#ff8800]" />}
+                    {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
                   </label>
                   <div className="relative">
-                    <User className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                    <User className="w-4 h-4 text-[#9BA3AF] absolute left-3.5 top-3" />
                     <input
                       id="kyc-fullname-input"
                       data-testid="kyc-fullname-input"
@@ -3563,8 +3623,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       placeholder="e.g. Jordan Vance"
                       className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
                         isProfileLocked
-                          ? 'bg-[#141418] border-white/10 text-slate-400 cursor-not-allowed'
-                          : 'bg-[#111115] border-white/20 text-white focus:border-[#ff8800]'
+                          ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
+                          : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
                       }`}
                     />
                   </div>
@@ -3573,13 +3633,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 <div>
                   <label
                     htmlFor="kyc-address-input"
-                    className="flex items-center justify-between text-xs font-mono text-slate-300 mb-1.5"
+                    className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1.5"
                   >
                     <span>Residential Address *</span>
-                    {isProfileLocked && <Lock className="w-3.5 h-3.5 text-[#ff8800]" />}
+                    {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
                   </label>
                   <div className="relative">
-                    <MapPin className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                    <MapPin className="w-4 h-4 text-[#9BA3AF] absolute left-3.5 top-3" />
                     <input
                       id="kyc-address-input"
                       data-testid="kyc-address-input"
@@ -3592,8 +3652,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       placeholder="Street Address, City, Postal Code, Country"
                       className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
                         isProfileLocked
-                          ? 'bg-[#141418] border-white/10 text-slate-400 cursor-not-allowed'
-                          : 'bg-[#111115] border-white/20 text-white focus:border-[#ff8800]'
+                          ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
+                          : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
                       }`}
                     />
                   </div>
@@ -3602,13 +3662,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 <div>
                   <label
                     htmlFor="kyc-dob-input"
-                    className="flex items-center justify-between text-xs font-mono text-slate-300 mb-1.5"
+                    className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1.5"
                   >
                     <span>Date of Birth *</span>
-                    {isProfileLocked && <Lock className="w-3.5 h-3.5 text-[#ff8800]" />}
+                    {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
                   </label>
                   <div className="relative">
-                    <Calendar className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                    <Calendar className="w-4 h-4 text-[#9BA3AF] absolute left-3.5 top-3" />
                     <input
                       id="kyc-dob-input"
                       data-testid="kyc-dob-input"
@@ -3620,8 +3680,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       onChange={(e) => setDateOfBirth(e.target.value)}
                       className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
                         isProfileLocked
-                          ? 'bg-[#141418] border-white/10 text-slate-400 cursor-not-allowed'
-                          : 'bg-[#111115] border-white/20 text-white focus:border-[#ff8800]'
+                          ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
+                          : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
                       }`}
                     />
                   </div>
@@ -3630,10 +3690,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 <div>
                   <label
                     htmlFor="kyc-country-select"
-                    className="flex items-center justify-between text-xs font-mono text-slate-300 mb-1.5"
+                    className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1.5"
                   >
                     <span>Country of Residence (National Flag) *</span>
-                    {isProfileLocked && <Lock className="w-3.5 h-3.5 text-[#ff8800]" />}
+                    {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
                   </label>
                   <select
                     id="kyc-country-select"
@@ -3643,8 +3703,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     onChange={(e) => setCountry(e.target.value)}
                     className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
                       isProfileLocked
-                        ? 'bg-[#141418] border-white/10 text-slate-400 cursor-not-allowed'
-                        : 'bg-[#111115] border-white/20 text-white focus:border-[#ff8800]'
+                        ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
+                        : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
                     }`}
                   >
                     {SUPPORTED_COUNTRIES.map((c) => (
@@ -3660,7 +3720,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     type="submit"
                     disabled={isSavingDetails}
                     data-testid="save-lock-profile-btn"
-                    className="w-full py-3.5 min-h-[44px] rounded-xl bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 font-black text-xs font-mono uppercase tracking-wider cursor-pointer transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+                    className="w-full py-3.5 min-h-[44px] rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs font-mono uppercase tracking-wider cursor-pointer transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
                   >
                     <Lock className="w-4 h-4" />
                     <span>
@@ -3672,9 +3732,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 ) : (
                   <div
                     data-testid="immutable-profile-notice"
-                    className="p-3.5 rounded-xl bg-[#141418] border border-white/10 text-[11px] font-mono text-slate-300 flex items-center gap-2.5"
+                    className="p-3.5 rounded-xl bg-[#0B0D10] border border-white/[0.08] text-[11px] font-mono text-[#9BA3AF] flex items-center gap-2.5"
                   >
-                    <Lock className="w-4 h-4 text-[#ff8800] shrink-0" />
+                    <Lock className="w-4 h-4 text-emerald-400 shrink-0" />
                     <span>
                       Personal details are permanently locked in the database and immutable for AML/KYC security compliance.
                     </span>
@@ -3685,18 +3745,18 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           </div>
 
           {/* Step 2 Column (7 cols): Dual-Sided Document Upload & Backend Storage */}
-          <div id="kyc-step2-container" className={`lg:col-span-7 p-5 sm:p-6 rounded-3xl bg-[#0a0a0a] border border-[#ff8800]/40 ${kycMobileStep === 1 && !isProfileLocked ? 'hidden lg:block' : 'block'}`}>
+          <div id="kyc-step2-container" className={`lg:col-span-7 p-5 sm:p-6 rounded-3xl bg-[#11141A] border border-white/[0.08] ${kycMobileStep === 1 && !isProfileLocked ? 'hidden lg:block' : 'block'}`}>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#ff8800]/15 border border-[#ff8800]/40 text-[#ff8800] text-xs font-mono font-black uppercase">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/[0.1] text-[#F5F7FA] text-xs font-mono font-bold uppercase">
                 Step 2 of 2 • Dual-Sided Document Upload
               </span>
               <span
                 data-testid="kyc-panel-status-pill"
-                className={`px-3 py-1 rounded-full text-xs font-black uppercase font-mono border ${
+                className={`px-3 py-1 rounded-full text-xs font-bold uppercase font-mono border ${
                   userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
                     ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
                     : userProfile.kycStatus === 'pending'
-                    ? 'bg-[#ff8800] text-slate-950 border-[#ff8800]'
+                    ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
                     : 'bg-rose-500/20 text-rose-400 border-rose-500/40'
                 }`}
               >
@@ -3704,25 +3764,25 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               </span>
             </div>
 
-            <h3 className="text-lg font-black text-white font-mono flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-[#ff8800]" />
+            <h3 className="text-lg font-display font-bold text-[#F5F7FA] flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-[#22C55E]" />
               Government ID Dual-Sided Upload & Storage
             </h3>
-            <p className="text-xs text-slate-400 mt-1">
-              Upload both <strong className="text-white">Front Side</strong> and <strong className="text-white">Back Side</strong> of your government-issued ID (or single-page bio page for Passports). Files are uploaded to the <code className="text-[#ff8800]">kyc-documents</code> Supabase Storage bucket and linked to your KYC record.
+            <p className="text-xs text-[#9BA3AF] mt-1">
+              Upload both <strong className="text-white">Front Side</strong> and <strong className="text-white">Back Side</strong> of your government-issued ID (or single-page bio page for Passports). Files are uploaded to the <code className="text-sky-300">kyc-documents</code> Supabase Storage bucket and linked to your KYC record.
             </p>
 
             {/* Guard if Step 1 is not locked yet */}
             {!isProfileLocked ? (
               <div
                 data-testid="kyc-step2-locked-overlay"
-                className="mt-6 p-8 rounded-2xl bg-[#111115] border border-white/10 text-center space-y-3"
+                className="mt-6 p-8 rounded-2xl bg-[#0B0D10] border border-white/[0.08] text-center space-y-3"
               >
-                <Lock className="w-8 h-8 text-[#ff8800] mx-auto" />
+                <Lock className="w-8 h-8 text-sky-400 mx-auto" />
                 <div className="text-sm font-black text-white font-mono">
                   Complete & Lock Step 1 Personal Details First
                 </div>
-                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                <p className="text-xs text-[#9BA3AF] max-w-md mx-auto">
                   Please enter and save your official Full Name, Residential Address, Date of Birth, and Country in Step 1 to unlock identification document upload.
                 </p>
               </div>
@@ -3732,39 +3792,39 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 {userProfile.kycStatus === 'pending' && (
                   <div
                     data-testid="kyc-pending-timer-card"
-                    className="p-5 rounded-2xl bg-[#14100a] border border-[#ff8800] space-y-3 font-mono"
+                    className="p-5 rounded-2xl bg-[#0B0D10] border border-sky-400/40 space-y-3 font-mono"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
-                        <Clock className="w-5 h-5 text-[#ff8800] shrink-0" />
+                        <Clock className="w-5 h-5 text-sky-400 shrink-0" />
                         <div>
-                          <div className="text-xs font-black text-white uppercase">
+                          <div className="text-xs font-bold text-white uppercase">
                             Documents Submitted — Pending Verification
                           </div>
-                          <div className="text-[11px] text-slate-300 mt-0.5">
-                            Full Name: <strong className="text-[#ff8800]">{userProfile.fullName}</strong> • DOB:{' '}
-                            <strong className="text-[#ff8800]">{userProfile.dateOfBirth}</strong> • Country:{' '}
-                            <strong className="text-[#ff8800]">{userProfile.country}</strong>
+                          <div className="text-[11px] text-[#9BA3AF] mt-0.5">
+                            Full Name: <strong className="text-white">{userProfile.fullName}</strong> • DOB:{' '}
+                            <strong className="text-white">{userProfile.dateOfBirth}</strong> • Country:{' '}
+                            <strong className="text-white">{userProfile.country}</strong>
                           </div>
                         </div>
                       </div>
                       <span
                         data-testid="kyc-countdown-timer"
-                        className="text-xs font-black text-slate-950 bg-[#ff8800] px-3.5 py-1.5 rounded-xl text-center shrink-0"
+                        className="text-xs font-bold text-sky-300 bg-sky-500/15 border border-sky-400/35 px-3.5 py-1.5 rounded-xl text-center shrink-0"
                       >
                         Pending Verification
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[#ff8800]/30 text-[11px]">
-                      <div className="p-2.5 rounded-xl bg-[#0a0a0a] border border-white/10">
-                        <span className="text-slate-400 block text-[10px] uppercase">Front Side Document</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-white/[0.08] text-[11px]">
+                      <div className="p-2.5 rounded-xl bg-[#11141A] border border-white/[0.08]">
+                        <span className="text-[#9BA3AF] block text-[10px] uppercase">Front Side Document</span>
                         <span className="text-emerald-400 font-bold truncate block">
                           ✓ {userProfile.kycDocumentFileName || frontFileName || 'Front_ID_Uploaded'}
                         </span>
                       </div>
-                      <div className="p-2.5 rounded-xl bg-[#0a0a0a] border border-white/10">
-                        <span className="text-slate-400 block text-[10px] uppercase">Back Side Document</span>
+                      <div className="p-2.5 rounded-xl bg-[#11141A] border border-white/[0.08]">
+                        <span className="text-[#9BA3AF] block text-[10px] uppercase">Back Side Document</span>
                         <span className="text-emerald-400 font-bold truncate block">
                           {userProfile.kycBackDocumentFileName || backFileName
                             ? `✓ ${userProfile.kycBackDocumentFileName || backFileName}`
@@ -3773,10 +3833,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1 text-xs text-slate-300">
+                    <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1 text-xs text-[#9BA3AF]">
                       <span>
                         Your KYC submission and document URLs are synced with the backend database under status{' '}
-                        <strong className="text-[#ff8800]">Pending Verification</strong>.
+                        <strong className="text-sky-300">Pending Verification</strong>.
                       </span>
                     </div>
                   </div>
@@ -3848,8 +3908,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           onClick={() => setDocType(type)}
                           className={`py-3 px-3 min-h-[44px] rounded-xl border font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
                             docType === type
-                              ? 'bg-[#ff8800] text-slate-950 border-[#ff8800] font-black'
-                              : 'bg-[#111115] text-slate-300 border-white/10 hover:text-white'
+                              ? 'bg-[#22C55E] text-white border-[#22C55E]'
+                              : 'bg-[#0B0D10] text-[#9BA3AF] border-white/[0.08] hover:text-white'
                           }`}
                         >
                           <CreditCard className="w-4 h-4 shrink-0" />
@@ -3860,7 +3920,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-xs">
                       <div>
-                        <label className="block text-[11px] text-slate-300 mb-1">
+                        <label className="block text-[11px] text-[#9BA3AF] mb-1">
                           {docType} Document Number *
                         </label>
                         <input
@@ -3869,13 +3929,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           required
                           value={documentNumber}
                           onChange={(e) => setDocumentNumber(e.target.value)}
-                          className="w-full px-3 py-2.5 rounded-xl bg-[#111115] border border-white/15 text-white text-xs font-mono focus:outline-none focus:border-[#ff8800]"
+                          className="w-full px-3 py-2.5 rounded-xl bg-[#0B0D10] border border-white/15 text-white text-xs font-mono focus:outline-none focus:border-[#22C55E]"
                           placeholder="e.g. ID-89401293"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[11px] text-slate-300 mb-1">
+                        <label className="block text-[11px] text-[#9BA3AF] mb-1">
                           Name on {docType} (OCR Check) *
                         </label>
                         <input
@@ -3884,13 +3944,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           required
                           value={extractedDocName}
                           onChange={(e) => setExtractedDocName(e.target.value)}
-                          className="w-full px-3 py-2.5 rounded-xl bg-[#111115] border border-white/15 text-white text-xs font-mono focus:outline-none focus:border-[#ff8800]"
+                          className="w-full px-3 py-2.5 rounded-xl bg-[#0B0D10] border border-white/15 text-white text-xs font-mono focus:outline-none focus:border-[#22C55E]"
                           placeholder="Must match Full Name"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[11px] text-slate-300 mb-1">
+                        <label className="block text-[11px] text-[#9BA3AF] mb-1">
                           DOB on {docType} (OCR Check) *
                         </label>
                         <input
@@ -3899,7 +3959,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           required
                           value={extractedDocDob}
                           onChange={(e) => setExtractedDocDob(e.target.value)}
-                          className="w-full px-3 py-2.5 rounded-xl bg-[#111115] border border-white/15 text-white text-xs font-mono focus:outline-none focus:border-[#ff8800]"
+                          className="w-full px-3 py-2.5 rounded-xl bg-[#0B0D10] border border-white/15 text-white text-xs font-mono focus:outline-none focus:border-[#22C55E]"
                         />
                       </div>
                     </div>
@@ -3908,11 +3968,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       {/* Front Side Upload */}
                       <div>
-                        <label className="block text-xs font-mono text-slate-300 mb-1.5 font-bold">
+                        <label className="block text-xs font-mono text-[#9BA3AF] mb-1.5 font-bold">
                           1. Front Side of {docType} *
                         </label>
-                        <div className="border-2 border-dashed border-white/15 hover:border-[#ff8800] rounded-2xl p-4 text-center transition-colors bg-[#111115]">
-                          <UploadCloud className="w-6 h-6 text-[#ff8800] mx-auto mb-1.5" />
+                        <div className="border-2 border-dashed border-white/15 hover:border-[#22C55E] rounded-2xl p-4 text-center transition-colors bg-[#0B0D10]">
+                          <UploadCloud className="w-6 h-6 text-[#22C55E] mx-auto mb-1.5" />
                           <input
                             type="file"
                             id="kyc-file-front"
@@ -3930,14 +3990,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           />
                           <label
                             htmlFor="kyc-file-front"
-                            className="cursor-pointer mt-1 px-3 py-2.5 rounded-xl bg-[#ff8800] hover:bg-[#ff9900] active:scale-[0.98] text-slate-950 font-black text-xs font-mono uppercase tracking-wider transition-all min-h-[44px] flex items-center justify-center gap-1.5"
+                            className="cursor-pointer mt-1 px-3 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] active:scale-[0.98] text-[#F5F7FA] font-bold text-xs font-mono uppercase tracking-wider transition-all min-h-[44px] flex items-center justify-center gap-1.5"
                           >
-                            <Camera className="w-4 h-4 shrink-0" />
+                            <Camera className="w-4 h-4 text-[#22C55E] shrink-0" />
                             <span data-testid="kyc-front-filename" className="truncate">
                               {frontFileName ? `✓ ${frontFileName}` : 'Front Side'}
                             </span>
                           </label>
-                          <span className="text-[10px] text-slate-400 block mt-2 font-mono">
+                          <span className="text-[10px] text-[#9BA3AF] block mt-2 font-mono">
                             Photo ID page (Required)
                           </span>
                         </div>
@@ -3945,11 +4005,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
                       {/* Back Side Upload */}
                       <div>
-                        <label className="block text-xs font-mono text-slate-300 mb-1.5 font-bold">
+                        <label className="block text-xs font-mono text-[#9BA3AF] mb-1.5 font-bold">
                           2. Back Side of {docType} {docType === 'Passport' ? '(Optional)' : '*'}
                         </label>
-                        <div className="border-2 border-dashed border-white/15 hover:border-[#ff8800] rounded-2xl p-4 text-center transition-colors bg-[#111115]">
-                          <UploadCloud className="w-6 h-6 text-[#ff8800] mx-auto mb-1.5" />
+                        <div className="border-2 border-dashed border-white/15 hover:border-[#22C55E] rounded-2xl p-4 text-center transition-colors bg-[#0B0D10]">
+                          <UploadCloud className="w-6 h-6 text-[#22C55E] mx-auto mb-1.5" />
                           <input
                             type="file"
                             id="kyc-file-back"
@@ -3965,9 +4025,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           />
                           <label
                             htmlFor="kyc-file-back"
-                            className="cursor-pointer mt-1 px-3 py-2.5 rounded-xl bg-[#ff8800] hover:bg-[#ff9900] active:scale-[0.98] text-slate-950 font-black text-xs font-mono uppercase tracking-wider transition-all min-h-[44px] flex items-center justify-center gap-1.5"
+                            className="cursor-pointer mt-1 px-3 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] active:scale-[0.98] text-[#F5F7FA] font-bold text-xs font-mono uppercase tracking-wider transition-all min-h-[44px] flex items-center justify-center gap-1.5"
                           >
-                            <Camera className="w-4 h-4 shrink-0" />
+                            <Camera className="w-4 h-4 text-[#22C55E] shrink-0" />
                             <span data-testid="kyc-back-filename" className="truncate">
                               {backFileName
                                 ? `✓ ${backFileName}`
@@ -3976,7 +4036,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                 : 'Back Side'}
                             </span>
                           </label>
-                          <span className="text-[10px] text-slate-400 block mt-2 font-mono">
+                          <span className="text-[10px] text-[#9BA3AF] block mt-2 font-mono">
                             {docType === 'Passport'
                               ? 'Single-Page Passport'
                               : 'Reverse side (Required)'}
@@ -3986,11 +4046,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
                       {/* Live Selfie Upload */}
                       <div>
-                        <label className="block text-xs font-mono text-slate-300 mb-1.5 font-bold">
+                        <label className="block text-xs font-mono text-[#9BA3AF] mb-1.5 font-bold">
                           3. Live Selfie Photo *
                         </label>
-                        <div className="border-2 border-dashed border-white/15 hover:border-[#ff8800] rounded-2xl p-4 text-center transition-colors bg-[#111115]">
-                          <Camera className="w-6 h-6 text-[#ff8800] mx-auto mb-1.5" />
+                        <div className="border-2 border-dashed border-white/15 hover:border-[#22C55E] rounded-2xl p-4 text-center transition-colors bg-[#0B0D10]">
+                          <Camera className="w-6 h-6 text-[#22C55E] mx-auto mb-1.5" />
                           <input
                             type="file"
                             id="kyc-file-selfie"
@@ -4006,14 +4066,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           />
                           <label
                             htmlFor="kyc-file-selfie"
-                            className="cursor-pointer mt-1 px-3 py-2.5 rounded-xl bg-[#ff8800] hover:bg-[#ff9900] active:scale-[0.98] text-slate-950 font-black text-xs font-mono uppercase tracking-wider transition-all min-h-[44px] flex items-center justify-center gap-1.5"
+                            className="cursor-pointer mt-1 px-3 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] active:scale-[0.98] text-[#F5F7FA] font-bold text-xs font-mono uppercase tracking-wider transition-all min-h-[44px] flex items-center justify-center gap-1.5"
                           >
-                            <Camera className="w-4 h-4 shrink-0" />
+                            <Camera className="w-4 h-4 text-[#22C55E] shrink-0" />
                             <span data-testid="kyc-selfie-filename" className="truncate">
                               {selfieFileName ? `✓ ${selfieFileName}` : 'Upload Selfie'}
                             </span>
                           </label>
-                          <span className="text-[10px] text-slate-400 block mt-2 font-mono">
+                          <span className="text-[10px] text-[#9BA3AF] block mt-2 font-mono">
                             Clear facial photo (Required)
                           </span>
                         </div>
@@ -4024,7 +4084,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       type="submit"
                       disabled={isUploadingKyc}
                       data-testid="submit-kyc-doc-btn"
-                      className="w-full py-3.5 min-h-[44px] rounded-xl bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 font-black text-xs font-mono uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-60"
+                      className="w-full py-3.5 min-h-[44px] rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs font-mono uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-60"
                     >
                       {isUploadingKyc
                         ? 'Uploading Documents to Storage...'
@@ -4043,9 +4103,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
       {/* Tab 3: Profile Settings & Immutable Personal Details */}
       {activeTab === 'profile' && (
-        <div className="p-6 sm:p-8 rounded-3xl bg-[#0a0a0a] border border-[#ff8800]/40 max-w-2xl">
+        <div className="p-6 sm:p-8 rounded-3xl bg-[#11141A] border border-white/[0.08] max-w-2xl">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-black text-white font-mono">
+            <h3 className="text-lg font-display font-bold text-[#F5F7FA]">
               Trader Profile & Personal Details
             </h3>
             {isProfileLocked && (
@@ -4069,19 +4129,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
           <form onSubmit={handleSaveAndLockPersonalDetails} className="space-y-5">
             {/* Custom Photo Upload Box */}
-            <div className="p-4 rounded-2xl bg-[#111115] border border-white/10 flex flex-col sm:flex-row items-center gap-4">
+            <div className="p-4 rounded-2xl bg-[#0B0D10] border border-white/[0.08] flex flex-col sm:flex-row items-center gap-4">
               <img
                 src={userProfile.avatarUrl || BUILTIN_AVATARS[0]}
                 alt={userProfile.fullName || 'Trader'}
-                className="w-16 h-16 rounded-2xl object-cover ring-2 ring-[#ff8800]"
+                className="w-16 h-16 rounded-2xl object-cover ring-2 ring-white/20"
               />
               <div className="flex-1 text-center sm:text-left">
                 <div className="text-xs font-bold text-white mb-1">Custom Profile Picture</div>
-                <p className="text-[11px] text-slate-400 mb-2">
+                <p className="text-[11px] text-[#9BA3AF] mb-2">
                   Upload your own custom profile photo or choose an institutional avatar below.
                 </p>
-                <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#ff8800]/20 hover:bg-[#ff8800]/30 border border-[#ff8800]/40 text-[#ff8800] text-xs font-mono font-bold cursor-pointer">
-                  <Camera className="w-3.5 h-3.5" />
+                <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#F5F7FA] text-xs font-mono font-bold cursor-pointer">
+                  <Camera className="w-3.5 h-3.5 text-[#22C55E]" />
                   <span>Upload Custom Photo</span>
                   <input
                     type="file"
@@ -4094,7 +4154,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-mono text-slate-300 mb-2">
+              <label className="block text-xs font-mono text-[#9BA3AF] mb-2">
                 Or Choose Built-In Institutional Avatar
               </label>
               <div className="flex gap-3">
@@ -4106,7 +4166,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     onClick={() => onUpdateProfile({ ...userProfile, avatarUrl: url })}
                     className={`w-12 h-12 rounded-xl object-cover cursor-pointer transition-all ${
                       userProfile.avatarUrl === url
-                        ? 'ring-2 ring-[#ff8800] scale-105'
+                        ? 'ring-2 ring-[#22C55E] scale-105'
                         : 'opacity-60 hover:opacity-100'
                     }`}
                   />
@@ -4115,9 +4175,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </div>
 
             <div>
-              <label className="flex items-center justify-between text-xs font-mono text-slate-300 mb-1">
+              <label className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1">
                 <span>Official Full Name {isProfileLocked && '(Locked)'}</span>
-                {isProfileLocked && <Lock className="w-3.5 h-3.5 text-[#ff8800]" />}
+                {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
               </label>
               <input
                 data-testid="profile-fullname-input"
@@ -4130,16 +4190,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 placeholder="Enter your full legal name"
                 className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
                   isProfileLocked
-                    ? 'bg-[#141418] border-white/10 text-slate-400 cursor-not-allowed'
-                    : 'bg-[#111115] border-white/15 text-white focus:border-[#ff8800]'
+                    ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
+                    : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
                 }`}
               />
             </div>
 
             <div>
-              <label className="flex items-center justify-between text-xs font-mono text-slate-300 mb-1">
+              <label className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1">
                 <span>Residential Address {isProfileLocked && '(Locked)'}</span>
-                {isProfileLocked && <Lock className="w-3.5 h-3.5 text-[#ff8800]" />}
+                {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
               </label>
               <input
                 data-testid="profile-address-input"
@@ -4152,16 +4212,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 placeholder="Street Address, City, Postal Code, Country"
                 className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
                   isProfileLocked
-                    ? 'bg-[#141418] border-white/10 text-slate-400 cursor-not-allowed'
-                    : 'bg-[#111115] border-white/15 text-white focus:border-[#ff8800]'
+                    ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
+                    : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
                 }`}
               />
             </div>
 
             <div>
-              <label className="flex items-center justify-between text-xs font-mono text-slate-300 mb-1">
+              <label className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1">
                 <span>Date of Birth {isProfileLocked && '(Locked)'}</span>
-                {isProfileLocked && <Lock className="w-3.5 h-3.5 text-[#ff8800]" />}
+                {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
               </label>
               <input
                 data-testid="profile-dob-input"
@@ -4173,17 +4233,17 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 onChange={(e) => setDateOfBirth(e.target.value)}
                 className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
                   isProfileLocked
-                    ? 'bg-[#141418] border-white/10 text-slate-400 cursor-not-allowed'
-                    : 'bg-[#111115] border-white/15 text-white focus:border-[#ff8800]'
+                    ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
+                    : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
                 }`}
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label htmlFor="profile-country-select" className="flex items-center justify-between text-xs font-mono text-slate-300 mb-1">
+                <label htmlFor="profile-country-select" className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1">
                   <span>Country of Residence {isProfileLocked && '(Locked)'}</span>
-                  {isProfileLocked && <Lock className="w-3.5 h-3.5 text-[#ff8800]" />}
+                  {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
                 </label>
                 <select
                   id="profile-country-select"
@@ -4193,8 +4253,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   onChange={(e) => setCountry(e.target.value)}
                   className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
                     isProfileLocked
-                      ? 'bg-[#141418] border-white/10 text-slate-400 cursor-not-allowed'
-                      : 'bg-[#111115] border-white/15 text-white focus:border-[#ff8800]'
+                      ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
+                      : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
                   }`}
                 >
                   {SUPPORTED_COUNTRIES.map((c) => (
@@ -4206,12 +4266,12 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-mono text-slate-300 mb-1">Telegram Handle</label>
+                <label className="block text-xs font-mono text-[#9BA3AF] mb-1">Telegram Handle</label>
                 <input
                   type="text"
                   value={telegramHandle}
                   onChange={(e) => setTelegramHandle(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#111115] border border-white/15 text-white text-xs font-mono focus:outline-none focus:border-[#ff8800]"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0D10] border border-white/15 text-white text-xs font-mono focus:outline-none focus:border-[#22C55E]"
                 />
               </div>
             </div>
@@ -4219,7 +4279,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             <button
               type="submit"
               data-testid="profile-save-btn"
-              className="px-6 py-3 min-h-[44px] rounded-xl bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 font-black text-xs font-mono uppercase cursor-pointer transition-colors"
+              className="px-6 py-3 min-h-[44px] rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs font-mono uppercase cursor-pointer transition-colors"
             >
               {isProfileLocked
                 ? 'Save Contact Preferences (Identity Locked)'
@@ -4228,20 +4288,20 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           </form>
 
           {/* Customizable Demo Account Balance ($1 to $10,000) Card */}
-          <div className="p-6 rounded-3xl bg-[#0a0a0a] border border-amber-500/30 space-y-4 font-mono shadow-xl">
+          <div className="p-6 rounded-3xl bg-[#0B0D10] border border-white/[0.08] space-y-4 font-mono mt-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-amber-400" />
+                  <Sparkles className="w-4 h-4 text-sky-400" />
                   Customizable Practice Capital (Demo Account)
                 </h3>
-                <p className="text-xs text-slate-400 mt-1 font-sans">
+                <p className="text-xs text-[#9BA3AF] mt-1 font-sans">
                   Set any custom demo balance between <strong className="text-white">$1.00</strong> and <strong className="text-white">$10,000.00</strong>. Automatically synchronizes with your top Account Switcher and OTC Trading Terminal.
                 </p>
               </div>
               <div className="text-left sm:text-right">
-                <span className="text-[10px] text-slate-400 block uppercase">Current Demo Balance</span>
-                <span className="text-xl font-black text-amber-400">
+                <span className="text-[10px] text-[#9BA3AF] block uppercase">Current Demo Balance</span>
+                <span className="text-xl font-black text-sky-300">
                   ${(userProfile.demoBalance ?? 10000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
@@ -4286,11 +4346,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   setIsSavingDashboardDemo(false);
                 }
               }}
-              className="space-y-3 pt-2 border-t border-white/10"
+              className="space-y-3 pt-2 border-t border-white/[0.08]"
             >
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                 <div className="relative flex-1">
-                  <span className="absolute left-3.5 top-2.5 text-slate-400 text-sm">$</span>
+                  <span className="absolute left-3.5 top-2.5 text-[#9BA3AF] text-sm">$</span>
                   <input
                     type="number"
                     min="1"
@@ -4302,7 +4362,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       setDashboardDemoNotice(null);
                     }}
                     placeholder="10000.00"
-                    className="w-full pl-8 pr-4 py-2.5 rounded-xl bg-[#141418] border border-white/15 text-sm font-bold text-white focus:outline-none focus:border-amber-400"
+                    className="w-full pl-8 pr-4 py-2.5 rounded-xl bg-[#11141A] border border-white/15 text-sm font-bold text-white focus:outline-none focus:border-[#22C55E]"
                   />
                 </div>
 
@@ -4322,7 +4382,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 <button
                   type="submit"
                   disabled={isSavingDashboardDemo}
-                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs uppercase tracking-wide cursor-pointer transition-all disabled:opacity-50 shrink-0"
+                  className="px-6 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs uppercase tracking-wide cursor-pointer transition-all disabled:opacity-50 shrink-0"
                 >
                   {isSavingDashboardDemo ? 'Saving...' : 'Set Demo Balance'}
                 </button>
@@ -4348,38 +4408,38 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       {activeTab === 'analytics' && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 font-mono text-xs">
-            <div className="p-4 rounded-2xl bg-[#0a0a0a] border border-white/10">
-              <span className="text-slate-400 text-[11px] block uppercase">30D Win Rate</span>
+            <div className="p-4 rounded-2xl bg-[#11141A] border border-white/[0.08]">
+              <span className="text-[#9BA3AF] text-[11px] block uppercase">30D Win Rate</span>
               <span className="text-2xl font-black text-emerald-400 block mt-1">
                 {totalSettled > 0 ? `${winRatePercent}%` : 'N/A'}
               </span>
-              <span className="text-[10px] text-slate-500">
+              <span className="text-[10px] text-[#9BA3AF]">
                 {wonTradesCount} Wins / {lostTradesCount} Losses
               </span>
             </div>
-            <div className="p-4 rounded-2xl bg-[#0a0a0a] border border-white/10">
-              <span className="text-slate-400 text-[11px] block uppercase">Active Accounts</span>
+            <div className="p-4 rounded-2xl bg-[#11141A] border border-white/[0.08]">
+              <span className="text-[#9BA3AF] text-[11px] block uppercase">Active Accounts</span>
               <span className="text-2xl font-black text-white block mt-1">{accounts.length}</span>
-              <span className="text-[10px] text-[#ff8800]">Split: 80% → 90% Scaling</span>
+              <span className="text-[10px] text-emerald-400">Split: 90% Live Funded</span>
             </div>
-            <div className="p-4 rounded-2xl bg-[#0a0a0a] border border-white/10">
-              <span className="text-slate-400 text-[11px] block uppercase">Profit Factor</span>
-              <span className="text-2xl font-black text-[#ff8800] block mt-1">
+            <div className="p-4 rounded-2xl bg-[#11141A] border border-white/[0.08]">
+              <span className="text-[#9BA3AF] text-[11px] block uppercase">Profit Factor</span>
+              <span className="text-2xl font-black text-sky-300 block mt-1">
                 {totalSettled > 0 ? profitFactorDisplay : 'N/A'}
               </span>
-              <span className="text-[10px] text-slate-500">Gross Win / Gross Loss</span>
+              <span className="text-[10px] text-[#9BA3AF]">Gross Win / Gross Loss</span>
             </div>
-            <div className="p-4 rounded-2xl bg-[#0a0a0a] border border-white/10">
-              <span className="text-slate-400 text-[11px] block uppercase">Max Risk / Trade</span>
-              <span className="text-2xl font-black text-emerald-400 block mt-1">≤ 5.0%</span>
-              <span className="text-[10px] text-slate-500">100% Prop Rule Compliant</span>
+            <div className="p-4 rounded-2xl bg-[#11141A] border border-white/[0.08]">
+              <span className="text-[#9BA3AF] text-[11px] block uppercase">Max Risk / Open Pos</span>
+              <span className="text-2xl font-black text-emerald-400 block mt-1">≤ 2.0%</span>
+              <span className="text-[10px] text-[#9BA3AF]">100% Prop Rule Compliant</span>
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 p-5 rounded-2xl bg-[#0a0a0a] border border-white/10">
+            <div className="lg:col-span-2 p-5 rounded-2xl bg-[#11141A] border border-white/[0.08]">
               <h3 className="text-sm font-bold text-white font-mono flex items-center gap-2 mb-4">
-                <TrendingUp className="w-4 h-4 text-[#ff8800]" />
+                <TrendingUp className="w-4 h-4 text-[#22C55E]" />
                 30-Day Cumulative Profit Trajectory
               </h3>
               <div className="h-64 w-full">
@@ -4387,23 +4447,23 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   <AreaChart data={profitTrajectoryData}>
                     <defs>
                       <linearGradient id="profitGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#ff8800" stopOpacity={0.4} />
-                        <stop offset="95%" stopColor="#ff8800" stopOpacity={0.0} />
+                        <stop offset="5%" stopColor="#22C55E" stopOpacity={0.35} />
+                        <stop offset="95%" stopColor="#22C55E" stopOpacity={0.0} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#222" />
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
                     <XAxis dataKey="day" stroke="#64748b" tick={{ fontSize: 10 }} />
                     <YAxis stroke="#64748b" tick={{ fontSize: 10 }} tickFormatter={(val) => `$${val}`} />
                     <Tooltip
-                      contentStyle={{ backgroundColor: '#111115', borderColor: '#ff8800', borderRadius: '12px' }}
+                      contentStyle={{ backgroundColor: '#11141A', borderColor: 'rgba(255,255,255,0.12)', borderRadius: '12px' }}
                     />
-                    <Area type="monotone" dataKey="profit" stroke="#ff8800" strokeWidth={2.5} fill="url(#profitGrad)" />
+                    <Area type="monotone" dataKey="profit" stroke="#22C55E" strokeWidth={2.5} fill="url(#profitGrad)" />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
             </div>
 
-            <div className="p-5 rounded-2xl bg-[#0a0a0a] border border-white/10 flex flex-col justify-between">
+            <div className="p-5 rounded-2xl bg-[#11141A] border border-white/[0.08] flex flex-col justify-between">
               <h3 className="text-sm font-bold text-white font-mono flex items-center gap-2 mb-1">
                 <PieIcon className="w-4 h-4 text-emerald-400" />
                 Win / Loss Ratio
@@ -4422,26 +4482,26 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   <span className="text-2xl font-black text-emerald-400">
                     {totalSettled > 0 ? `${winRatePercent}%` : 'N/A'}
                   </span>
-                  <span className="text-[10px] text-slate-400 uppercase">Win Rate</span>
+                  <span className="text-[10px] text-[#9BA3AF] uppercase">Win Rate</span>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="p-5 rounded-2xl bg-[#0a0a0a] border border-white/10">
+          <div className="p-5 rounded-2xl bg-[#11141A] border border-white/[0.08]">
             <h3 className="text-sm font-bold text-white font-mono flex items-center gap-2 mb-4">
-              <Clock className="w-4 h-4 text-[#ff8800]" />
+              <Clock className="w-4 h-4 text-sky-400" />
               Duration Distribution & Win Rate per Expiry
             </h3>
             <div className="h-56 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={durationStats}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#222" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
                   <XAxis dataKey="duration" stroke="#64748b" tick={{ fontSize: 11 }} />
                   <YAxis stroke="#64748b" tick={{ fontSize: 11 }} />
                   <Legend wrapperStyle={{ fontSize: '11px' }} />
-                  <Bar dataKey="trades" name="Trades Count" fill="#ff8800" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="winRate" name="Win Rate (%)" fill="#10b981" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="trades" name="Trades Count" fill="#38BDF8" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="winRate" name="Win Rate (%)" fill="#22C55E" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -4462,19 +4522,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
       {/* Tab 6: Security & 2FA */}
       {activeTab === 'security' && (
-        <div className="p-6 sm:p-8 rounded-3xl bg-[#0a0a0a] border border-[#ff8800]/40 max-w-2xl font-mono">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 pb-4 border-b border-white/10">
+        <div className="p-6 sm:p-8 rounded-3xl bg-[#11141A] border border-white/[0.08] max-w-2xl font-mono">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 pb-4 border-b border-white/[0.08]">
             <div>
-              <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded bg-[#ff8800]/15 text-[#ff8800] border border-[#ff8800]/40">
+              <span className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded bg-white/[0.06] text-[#9BA3AF] border border-white/[0.1]">
                 ACCOUNT PROTECTION & CREDENTIALS
               </span>
-              <h3 className="text-xl font-black text-white mt-1 flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[#ff8800]" />
+              <h3 className="text-xl font-display font-bold text-[#F5F7FA] mt-1 flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-[#22C55E]" />
                 Two-Factor Authentication (2FA)
               </h3>
             </div>
             <span
-              className={`px-3 py-1 rounded-full text-xs font-black uppercase border shrink-0 text-center ${
+              className={`px-3 py-1 rounded-full text-xs font-bold uppercase border shrink-0 text-center ${
                 twoFactor
                   ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
                   : 'bg-rose-500/20 text-rose-400 border-rose-500/40'
@@ -4484,7 +4544,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </span>
           </div>
 
-          <p className="text-xs text-slate-400 mb-6 leading-relaxed">
+          <p className="text-xs text-[#9BA3AF] mb-6 leading-relaxed">
             Protect your funded trading accounts, balance credits, and TRC-20 withdrawals using time-based one-time password (TOTP) authentication via Google Authenticator or Authy.
           </p>
 
@@ -4552,11 +4612,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-3 border-t border-emerald-500/20 text-xs">
-                  <div className="p-3 rounded-xl bg-[#0a0a0a] border border-white/10 flex items-center gap-2">
+                  <div className="p-3 rounded-xl bg-[#0B0D10] border border-white/[0.08] flex items-center gap-2">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0" />
                     <span className="text-slate-300">TRC-20 Withdrawals Unlocked</span>
                   </div>
-                  <div className="p-3 rounded-xl bg-[#0a0a0a] border border-white/10 flex items-center gap-2">
+                  <div className="p-3 rounded-xl bg-[#0B0D10] border border-white/[0.08] flex items-center gap-2">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0" />
                     <span className="text-slate-300">TOTP Protected Sign-In</span>
                   </div>
@@ -4566,7 +4626,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   <button
                     type="button"
                     onClick={handleStart2faSetup}
-                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-white/15 text-slate-200 text-xs font-bold cursor-pointer transition-colors"
+                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-slate-200 text-xs font-bold cursor-pointer transition-colors"
                   >
                     Reconfigure / Re-link Authenticator
                   </button>
@@ -4583,10 +4643,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </div>
           ) : twoFactorSetupState === 'generating' ? (
             /* STATE 2: GENERATING CREDENTIALS SPINNER */
-            <div className="p-10 rounded-2xl bg-[#111115] border border-white/10 text-center space-y-3">
-              <Clock className="w-8 h-8 text-[#ff8800] mx-auto animate-spin" />
+            <div className="p-10 rounded-2xl bg-[#0B0D10] border border-white/[0.08] text-center space-y-3">
+              <Clock className="w-8 h-8 text-[#22C55E] mx-auto animate-spin" />
               <h4 className="text-sm font-bold text-white">Generating Unique TOTP Secret & QR Code...</h4>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[#9BA3AF]">
                 Contacting security module to generate your cryptographic key pair...
               </p>
             </div>
@@ -4594,8 +4654,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             /* STATE 3: STEP-BY-STEP QR CODE & 6-DIGIT VERIFICATION FLOW */
             <div data-testid="twofactor-setup-flow" className="space-y-6">
               {/* Stepper Header */}
-              <div className="flex items-center gap-2 text-xs text-slate-400 font-bold">
-                <span className="px-2 py-0.5 rounded bg-[#ff8800] text-slate-950 font-black">
+              <div className="flex items-center gap-2 text-xs text-[#9BA3AF] font-bold">
+                <span className="px-2 py-0.5 rounded bg-[#22C55E] text-white font-bold">
                   Step 1
                 </span>
                 <span className="text-white">Scan QR / Save Key</span>
@@ -4607,21 +4667,21 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               </div>
 
               {/* Step 1 Box: QR Code & Manual Secret Key */}
-              <div className="p-5 rounded-2xl bg-[#111115] border border-[#ff8800]/30 space-y-4">
+              <div className="p-5 rounded-2xl bg-[#0B0D10] border border-white/[0.08] space-y-4">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-black text-white flex items-center gap-2">
-                    <Smartphone className="w-4 h-4 text-[#ff8800]" />
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Smartphone className="w-4 h-4 text-[#22C55E]" />
                     1. Link with Google Authenticator or Authy
                   </h4>
-                  <span className="text-[10px] text-slate-400">Standard RFC 6238 TOTP</span>
+                  <span className="text-[10px] text-[#9BA3AF]">Standard RFC 6238 TOTP</span>
                 </div>
 
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[#9BA3AF]">
                   Open your authenticator app, tap <strong className="text-white">+ (Add Account)</strong>, and scan this QR code:
                 </p>
 
                 {/* QR Code Canvas */}
-                <div className="flex flex-col sm:flex-row items-center gap-6 p-4 rounded-xl bg-[#0a0a0a] border border-white/10">
+                <div className="flex flex-col sm:flex-row items-center gap-6 p-4 rounded-xl bg-[#11141A] border border-white/[0.08]">
                   <div
                     data-testid="totp-qrcode-container"
                     className="p-3 bg-white rounded-xl shadow-lg border border-white/20 shrink-0 flex items-center justify-center"
@@ -4640,13 +4700,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   {/* Manual Entry Secret Key Section */}
                   <div className="flex-1 space-y-3 w-full text-center sm:text-left">
                     <div>
-                      <span className="text-[10px] text-slate-400 uppercase tracking-wider block mb-1">
+                      <span className="text-[10px] text-[#9BA3AF] uppercase tracking-wider block mb-1">
                         Can&apos;t scan? Enter Secret Key manually:
                       </span>
                       <div className="flex items-center gap-2">
                         <code
                           data-testid="totp-secret-key"
-                          className="flex-1 px-3 py-2 rounded-lg bg-[#141418] border border-white/15 text-[#ff8800] font-black text-xs sm:text-sm tracking-wider select-all break-all"
+                          className="flex-1 px-3 py-2 rounded-lg bg-[#0B0D10] border border-white/15 text-sky-300 font-bold text-xs sm:text-sm tracking-wider select-all break-all"
                         >
                           {totpSecret || 'JBSWY3DPEHPK3PXP'}
                         </code>
@@ -4654,7 +4714,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           type="button"
                           data-testid="copy-totp-secret-btn"
                           onClick={handleCopySecretKey}
-                          className="px-3 py-2 rounded-lg bg-[#ff8800]/20 hover:bg-[#ff8800]/30 border border-[#ff8800]/40 text-[#ff8800] text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                          className="px-3 py-2 rounded-lg bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#F5F7FA] text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
                         >
                           {copiedSecret ? (
                             <>
@@ -4671,7 +4731,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       </div>
                     </div>
 
-                    <div className="text-[11px] text-slate-400 space-y-1">
+                    <div className="text-[11px] text-[#9BA3AF] space-y-1">
                       <div>Account: <strong className="text-slate-300">{userProfile.email}</strong></div>
                       <div>Issuer: <strong className="text-slate-300">BFT-Trading</strong></div>
                       <div>Key Type: <strong className="text-slate-300">Time-based (30s interval)</strong></div>
@@ -4681,13 +4741,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               </div>
 
               {/* Step 2 Box: 6-Digit Code Verification */}
-              <form onSubmit={handleVerify2faCode} className="p-5 rounded-2xl bg-[#111115] border border-white/15 space-y-4">
+              <form onSubmit={handleVerify2faCode} className="p-5 rounded-2xl bg-[#0B0D10] border border-white/[0.1] space-y-4">
                 <div>
-                  <h4 className="text-sm font-black text-white flex items-center gap-2 mb-1">
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2 mb-1">
                     <ShieldCheck className="w-4 h-4 text-emerald-400" />
                     2. Verify 6-Digit Code from Authenticator
                   </h4>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-[#9BA3AF]">
                     Enter the current 6-digit confirmation code generated by your app:
                   </p>
                 </div>
@@ -4705,9 +4765,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     value={verificationCode}
                     onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="000000"
-                    className="w-full px-4 py-3 rounded-xl bg-[#0a0a0a] border border-white/20 text-white text-center tracking-[0.5em] font-mono text-xl font-black focus:outline-none focus:border-[#ff8800]"
+                    className="w-full px-4 py-3 rounded-xl bg-[#11141A] border border-white/20 text-white text-center tracking-[0.5em] font-mono text-xl font-black focus:outline-none focus:border-[#22C55E]"
                   />
-                  <span className="text-[10px] text-slate-500 block text-center mt-1.5">
+                  <span className="text-[10px] text-[#9BA3AF] block text-center mt-1.5">
                     {verificationCode.length}/6 digits entered
                   </span>
                 </div>
@@ -4717,7 +4777,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     type="submit"
                     disabled={verificationCode.length !== 6 || isVerifyingCode}
                     data-testid="verify-enable-2fa-btn"
-                    className="w-full sm:flex-1 py-3.5 rounded-xl bg-[#ff8800] hover:bg-[#ff9900] disabled:opacity-50 text-slate-950 font-black text-xs uppercase tracking-wider cursor-pointer transition-colors flex items-center justify-center gap-2"
+                    className="w-full sm:flex-1 py-3.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider cursor-pointer transition-colors flex items-center justify-center gap-2"
                   >
                     <ShieldCheck className="w-4 h-4 stroke-[2.5]" />
                     <span>
@@ -4732,7 +4792,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       setTwoFactorError(null);
                       setVerificationCode('');
                     }}
-                    className="w-full sm:w-auto px-5 py-3.5 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-white/10 text-slate-400 hover:text-white text-xs font-bold cursor-pointer transition-colors"
+                    className="w-full sm:w-auto px-5 py-3.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#9BA3AF] hover:text-white text-xs font-bold cursor-pointer transition-colors"
                   >
                     Cancel
                   </button>
@@ -4744,23 +4804,23 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             <div className="space-y-4">
               <div
                 data-testid="twofactor-disabled-card"
-                className="p-5 sm:p-6 rounded-2xl bg-amber-950/20 border border-amber-500/40 space-y-4"
+                className="p-5 sm:p-6 rounded-2xl bg-[#0B0D10] border border-white/[0.12] space-y-4"
               >
                 <div className="flex items-center gap-3.5">
-                  <div className="w-12 h-12 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
+                  <div className="w-12 h-12 rounded-xl bg-sky-500/15 border border-sky-400/35 flex items-center justify-center text-sky-400 shrink-0">
                     <ShieldAlert className="w-7 h-7" />
                   </div>
                   <div>
-                    <h4 className="text-base font-black text-white">
+                    <h4 className="text-base font-bold text-white">
                       Two-Factor Authentication is Not Configured
                     </h4>
-                    <p className="text-xs text-amber-300 mt-0.5">
+                    <p className="text-xs text-sky-300 mt-0.5">
                       Withdrawals are blocked until Google Authenticator is enabled on your profile.
                     </p>
                   </div>
                 </div>
 
-                <p className="text-xs text-slate-300 leading-relaxed">
+                <p className="text-xs text-[#9BA3AF] leading-relaxed">
                   Setting up 2FA requires scanning a QR code with the Google Authenticator or Authy app on your phone. It adds an impenetrable secondary security layer to your trading accounts and payouts.
                 </p>
 
@@ -4768,7 +4828,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   type="button"
                   data-testid="start-2fa-setup-btn"
                   onClick={handleStart2faSetup}
-                  className="w-full py-3.5 rounded-xl bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 font-black text-xs uppercase tracking-wider cursor-pointer transition-colors flex items-center justify-center gap-2 shadow-lg"
+                  className="w-full py-3.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs uppercase tracking-wider cursor-pointer transition-colors flex items-center justify-center gap-2"
                 >
                   <Smartphone className="w-4 h-4 stroke-[2.5]" />
                   <span>Enable 2FA & Link Google Authenticator</span>
@@ -4779,11 +4839,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           )}
 
           {onLogout && (
-            <div className="mt-8 pt-6 border-t border-white/10">
+            <div className="mt-8 pt-6 border-t border-white/[0.08]">
               <h4 className="text-sm font-bold text-white mb-1 flex items-center gap-2">
                 <LogOut className="w-4 h-4 text-rose-400" /> Session & Profile Logout
               </h4>
-              <p className="text-xs text-slate-400 mb-4 font-mono">
+              <p className="text-xs text-[#9BA3AF] mb-4 font-mono">
                 Currently authenticated as <strong className="text-white">{userProfile.email}</strong>. Sign out to clear your active session.
               </p>
               <button
@@ -4793,7 +4853,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   soundEngine.playUiClick();
                   onLogout();
                 }}
-                className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-mono text-xs font-black transition-colors flex items-center gap-2 cursor-pointer shadow-lg"
+                className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-mono text-xs font-bold transition-colors flex items-center gap-2 cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 <span>Sign Out of Profile</span>
@@ -4807,25 +4867,25 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       {/* Tab 7: User Management / Admin Command Center */}
       {activeTab === 'admin_users' && (
         !isUserAdmin ? (
-          <div className="p-8 rounded-3xl bg-[#0a0a0a] border border-rose-500/40 text-center font-mono space-y-3">
+          <div className="p-8 rounded-3xl bg-[#11141A] border border-rose-500/40 text-center font-mono space-y-3">
             <div className="w-12 h-12 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-400 mx-auto">
               <Lock className="w-6 h-6" />
             </div>
             <h3 className="text-lg font-black text-white">Access Denied: Admin Role Required</h3>
-            <p className="text-xs text-slate-400 max-w-md mx-auto">
+            <p className="text-xs text-[#9BA3AF] max-w-md mx-auto">
               This area is restricted to authorized administrative personnel only. Your current account role does not have administrative clearance.
             </p>
           </div>
         ) : (
-        <div className="p-6 sm:p-8 rounded-3xl bg-[#0a0a0a] border border-purple-500/40 w-full font-mono space-y-6">
+        <div className="p-6 sm:p-8 rounded-3xl bg-[#11141A] border border-purple-500/40 w-full font-mono space-y-6">
           {/* Admin Command Center Launcher Card */}
-          <div className="p-5 rounded-2xl bg-gradient-to-r from-purple-950/40 to-[#12111c] border border-purple-500/40 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="p-5 rounded-2xl bg-[#0B0D10] border border-purple-500/40 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/40 text-[10px] font-bold uppercase mb-1">
                 <ShieldCheck className="w-3.5 h-3.5" /> Superadmin Console Access
               </span>
-              <h3 className="text-lg font-black text-white">Full Operations & Financial Command Center</h3>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <h3 className="text-lg font-display font-bold text-white">Full Operations & Financial Command Center</h3>
+              <p className="text-xs text-[#9BA3AF] mt-0.5">
                 Manage user account balances, review/approve deposits & withdrawals, verify KYC IDs, and inspect the 3-level referral matrix.
               </p>
             </div>
@@ -4833,7 +4893,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               <button
                 type="button"
                 onClick={onOpenAdminDashboard}
-                className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-colors shadow-lg shadow-purple-600/30 shrink-0"
+                className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-colors shrink-0"
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>Launch Full Admin Dashboard</span>
@@ -4843,11 +4903,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#ff8800]/15 border border-[#ff8800]/40 text-[#ff8800] text-[11px] font-bold uppercase mb-1">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.1] text-sky-300 text-[11px] font-bold uppercase mb-1">
                 <UserCheck className="w-3.5 h-3.5" /> Registered Platform Accounts
               </span>
-              <h3 className="text-xl font-black text-white">Google OAuth & Email Registered Users</h3>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <h3 className="text-xl font-display font-bold text-white">Google OAuth & Email Registered Users</h3>
+              <p className="text-xs text-[#9BA3AF] mt-0.5">
                 Live database tracking of all users registered via Google OAuth 2.0 or Email credentials.
               </p>
             </div>
@@ -4857,17 +4917,17 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 const res = await apiGetAdminUsers();
                 if (res?.ok && Array.isArray(res.users)) setAdminUsersList(res.users);
               }}
-              className="px-4 py-2 rounded-xl bg-[#141418] hover:bg-white/10 border border-white/20 text-slate-200 text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
+              className="px-4 py-2 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-slate-200 text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
             >
-              <Zap className="w-3.5 h-3.5 text-[#ff8800]" />
+              <Zap className="w-3.5 h-3.5 text-[#22C55E]" />
               <span>Refresh Users List</span>
             </button>
           </div>
 
-          <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[#111115]">
+          <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#0B0D10]">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="bg-[#181820] text-slate-400 border-b border-white/10">
+                <tr className="bg-[#171B23] text-[#9BA3AF] border-b border-white/[0.08]">
                   <th className="p-3.5 font-bold">TRADER / USER</th>
                   <th className="p-3.5 font-bold">AUTH METHOD</th>
                   <th className="p-3.5 font-bold">SIGNUP DATE</th>
@@ -4878,7 +4938,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               <tbody className="divide-y divide-white/5 text-slate-300">
                 {adminUsersList.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="p-8 text-center text-slate-500">
+                    <td colSpan={5} className="p-8 text-center text-[#9BA3AF]">
                       No user records found in backend database.
                     </td>
                   </tr>
@@ -4886,21 +4946,21 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   adminUsersList.map((u) => (
                     <tr key={u.id} className="hover:bg-white/[0.02] transition-colors">
                       <td className="p-3.5">
-                        <div className="font-black text-white">{u.fullName || 'Trader'}</div>
-                        <div className="text-[11px] text-slate-400">{u.email}</div>
+                        <div className="font-bold text-white">{u.fullName || 'Trader'}</div>
+                        <div className="text-[11px] text-[#9BA3AF]">{u.email}</div>
                       </td>
                       <td className="p-3.5">
                         <span
                           className={`px-2.5 py-1 rounded-lg text-[10px] font-bold ${
                             u.authMethod?.includes('Google')
                               ? 'bg-blue-500/15 border border-blue-500/40 text-blue-400'
-                              : 'bg-amber-500/15 border border-amber-500/40 text-amber-400'
+                              : 'bg-sky-500/15 border border-sky-400/35 text-sky-300'
                           }`}
                         >
                           {u.authMethod || 'Email/Password'}
                         </span>
                       </td>
-                      <td className="p-3.5 text-slate-400">
+                      <td className="p-3.5 text-[#9BA3AF]">
                         {u.createdAt ? new Date(u.createdAt).toLocaleDateString() : 'N/A'}
                       </td>
                       <td className="p-3.5">
@@ -4908,11 +4968,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       </td>
                       <td className="p-3.5">
                         <span
-                          className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
                             u.kycStatus === 'verified' || u.kycStatus === 'approved'
                               ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
                               : u.kycStatus === 'pending'
-                              ? 'bg-[#ff8800]/20 text-[#ff8800] border border-[#ff8800]/40'
+                              ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40'
                               : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
                           }`}
                         >

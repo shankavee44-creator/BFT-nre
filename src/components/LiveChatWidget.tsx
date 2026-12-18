@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { MessageSquare, X, Send, Sparkles, Bot, User, RefreshCw, ChevronDown } from 'lucide-react';
+import { MessageSquare, X, Send, Bot, User, RefreshCw } from 'lucide-react';
 import { BftLogo } from './BftLogo';
 import { soundEngine } from '../utils/soundEffects';
 
@@ -114,12 +114,12 @@ export const LiveChatWidget: React.FC = () => {
       {isOpen ? (
         <div
           data-testid="live-chat-panel"
-          className="w-80 sm:w-96 rounded-3xl bg-[#111827] border border-white/[0.08] shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 flex flex-col max-h-[580px]"
+          className="w-80 sm:w-96 rounded-3xl bg-[#11141A] border border-white/[0.1] shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 flex flex-col max-h-[min(580px,88dvh)]"
         >
           {/* Header */}
-          <div className="p-4 bg-[#0066ff] text-white flex items-center justify-between shrink-0">
+          <div className="p-4 bg-[#171B23] border-b border-white/[0.08] text-white flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[#0b0f19] flex items-center justify-center p-1">
+              <div className="w-9 h-9 rounded-xl bg-[#0B0D10] border border-white/[0.08] flex items-center justify-center p-1">
                 <BftLogo
                   imgClassName="h-7 w-auto"
                   testId="chat-widget-bft-logo"
@@ -128,11 +128,11 @@ export const LiveChatWidget: React.FC = () => {
               </div>
               <div>
                 <div className="text-xs font-black uppercase tracking-wider flex items-center gap-1.5">
-                  <span>BFT 24/7 AI Risk Desk</span>
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+                  <span>BFT 24/7 Risk & Support</span>
+                  <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
                 </div>
-                <div className="text-[11px] font-bold opacity-90 flex items-center gap-1 font-mono">
-                  <Bot className="w-3 h-3" /> Automated AI Support • Instant Reply
+                <div className="text-[11px] font-medium text-slate-400 flex items-center gap-1 font-mono">
+                  <Bot className="w-3 h-3 text-sky-300" /> Support Desk • Instant Reply
                 </div>
               </div>
             </div>
@@ -143,7 +143,7 @@ export const LiveChatWidget: React.FC = () => {
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="chat-widget-support-desk-link"
-                className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[10px] font-mono font-black flex items-center gap-1 cursor-pointer transition-colors"
+                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-white text-[10px] font-mono font-black flex items-center gap-1 cursor-pointer transition-colors"
                 title="Open Support Desk on Telegram (@bft_admin)"
               >
                 <Send className="w-3 h-3" />
@@ -151,7 +151,7 @@ export const LiveChatWidget: React.FC = () => {
               </a>
               <button
                 onClick={handleClearChat}
-                className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer transition-colors"
+                className="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer transition-colors"
                 title="Clear Conversation"
                 aria-label="Clear Conversation"
               >
@@ -159,7 +159,7 @@ export const LiveChatWidget: React.FC = () => {
               </button>
               <button
                 onClick={() => setIsOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer transition-colors"
+                className="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer transition-colors"
                 aria-label="Close Live Chat"
               >
                 <X className="w-4 h-4 stroke-[2.5]" />
@@ -168,22 +168,22 @@ export const LiveChatWidget: React.FC = () => {
           </div>
 
           {/* Messages Body */}
-          <div className="p-4 flex-1 h-72 sm:h-80 overflow-y-auto space-y-3 bg-[#0b0f19]">
+          <div className="p-4 flex-1 h-72 sm:h-80 overflow-y-auto space-y-3 bg-[#0B0D10]">
             {messages.map((m) => (
               <div
                 key={m.id}
                 className={`flex flex-col ${m.sender === 'user' ? 'items-end' : 'items-start'}`}
               >
-                <div className="flex items-center gap-1.5 mb-1 px-1 text-[10px] text-[#9ca3af] font-mono">
+                <div className="flex items-center gap-1.5 mb-1 px-1 text-[10px] text-[#9BA3AF] font-mono">
                   {m.sender === 'user' ? (
                     <>
                       <span>Trader</span>
-                      <User className="w-3 h-3 text-[#0066ff]" />
+                      <User className="w-3 h-3 text-[#22C55E]" />
                     </>
                   ) : (
                     <>
-                      <Bot className="w-3 h-3 text-[#0066ff]" />
-                      <span>AI Desk Specialist</span>
+                      <Bot className="w-3 h-3 text-sky-300" />
+                      <span>Support Specialist</span>
                     </>
                   )}
                 </div>
@@ -191,26 +191,26 @@ export const LiveChatWidget: React.FC = () => {
                 <div
                   className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words ${
                     m.sender === 'user'
-                      ? 'bg-[#0066ff] text-white font-bold shadow-md'
-                      : 'bg-[#111827] text-slate-200 border border-white/[0.08] shadow-md font-sans'
+                      ? 'bg-[#22C55E] text-slate-950 font-bold'
+                      : 'bg-[#171B23] text-slate-200 border border-white/[0.08] font-sans'
                   }`}
                 >
                   {m.text}
                 </div>
-                <span className="text-[9px] text-[#9ca3af] mt-1 px-1 font-mono">{m.time}</span>
+                <span className="text-[9px] text-[#9BA3AF] mt-1 px-1 font-mono">{m.time}</span>
               </div>
             ))}
 
             {isLoading && (
-              <div className="flex flex-col items-start animate-pulse">
-                <div className="flex items-center gap-1.5 mb-1 px-1 text-[10px] text-[#9ca3af] font-mono">
-                  <Bot className="w-3 h-3 text-[#0066ff] animate-spin" />
-                  <span>AI Risk Desk is analyzing...</span>
+              <div className="flex flex-col items-start">
+                <div className="flex items-center gap-1.5 mb-1 px-1 text-[10px] text-[#9BA3AF] font-mono">
+                  <Bot className="w-3 h-3 text-sky-300 animate-spin" />
+                  <span>Support Desk is reviewing...</span>
                 </div>
-                <div className="bg-[#111827] text-[#9ca3af] border border-white/[0.08] rounded-2xl px-4 py-2.5 text-xs flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#0066ff] animate-bounce" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#0066ff] animate-bounce [animation-delay:0.2s]" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#0066ff] animate-bounce [animation-delay:0.4s]" />
+                <div className="bg-[#171B23] text-[#9BA3AF] border border-white/[0.08] rounded-2xl px-4 py-2.5 text-xs flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400/70" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400/40" />
                 </div>
               </div>
             )}
@@ -218,7 +218,7 @@ export const LiveChatWidget: React.FC = () => {
           </div>
 
           {/* Quick FAQ Suggestion Chips */}
-          <div className="px-3 py-2 bg-[#111827] border-t border-white/[0.08] flex gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="px-3 py-2 bg-[#11141A] border-t border-white/[0.08] flex gap-1.5 overflow-x-auto no-scrollbar">
             {[
               'SPOOKY40 Code',
               'Sub-3-Min Payouts',
@@ -229,7 +229,7 @@ export const LiveChatWidget: React.FC = () => {
                 key={q}
                 type="button"
                 onClick={() => handleSend(undefined, q)}
-                className="px-2.5 py-1 rounded-lg bg-[#0b0f19] hover:bg-[#0066ff]/20 border border-white/[0.08] text-[10px] font-mono text-[#9ca3af] hover:text-white whitespace-nowrap cursor-pointer transition-colors shrink-0"
+                className="px-2.5 py-1 rounded-lg bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-[10px] font-mono text-[#9BA3AF] hover:text-white whitespace-nowrap cursor-pointer transition-colors shrink-0"
               >
                 {q}
               </button>
@@ -237,19 +237,19 @@ export const LiveChatWidget: React.FC = () => {
           </div>
 
           {/* Input Form */}
-          <form onSubmit={handleSend} className="p-3 bg-[#111827] border-t border-white/[0.08] flex gap-2 shrink-0">
+          <form onSubmit={handleSend} className="p-3 bg-[#11141A] border-t border-white/[0.08] flex gap-2 shrink-0">
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Ask about SPOOKY40, payouts, rules..."
-              className="flex-1 px-3 py-2 rounded-xl bg-[#0b0f19] border border-white/[0.08] text-xs text-white placeholder-[#9ca3af] focus:outline-none focus:border-[#0066ff]"
+              className="flex-1 px-3 py-2 rounded-xl bg-[#0B0D10] border border-white/[0.08] text-xs text-white placeholder-[#9BA3AF] focus:outline-none focus:border-sky-400"
               disabled={isLoading}
             />
             <button
               type="submit"
               disabled={isLoading || !input.trim()}
-              className="px-3.5 py-2 rounded-xl bg-[#0066ff] hover:bg-[#1a75ff] text-white font-black text-xs cursor-pointer flex items-center justify-center transition-all disabled:opacity-50"
+              className="px-3.5 py-2 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-slate-950 font-black text-xs cursor-pointer flex items-center justify-center transition-colors disabled:opacity-50"
               aria-label="Send message"
             >
               <Send className="w-3.5 h-3.5" />
@@ -262,11 +262,10 @@ export const LiveChatWidget: React.FC = () => {
             soundEngine.playUiClick();
             setIsOpen(true);
           }}
-          className="flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#0066ff] hover:bg-[#1a75ff] text-white font-black text-xs font-mono shadow-[0_4px_20px_rgba(0,102,255,0.4)] hover:scale-105 transition-all cursor-pointer"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.12] text-white font-bold text-xs font-mono shadow-xl transition-colors cursor-pointer"
         >
-          <MessageSquare className="w-4 h-4 fill-white" />
+          <MessageSquare className="w-4 h-4 text-[#22C55E]" />
           <span>24/7 Live Chat</span>
-          <Sparkles className="w-3.5 h-3.5" />
         </button>
       )}
     </div>

@@ -192,8 +192,8 @@ describe('Dual Affiliate Commission Structure (Funded + Self-Funded Turnover)', 
         purchases: [
           {
             id: `pur-chal-${i}`,
-            packageName: '$25K Instant Funded',
-            sku: 'BFT-IF-25K',
+            packageName: '$25K Funded Challenge',
+            sku: 'BFT-FC-25K',
             amount: 250,
             accountType: 'challenge',
             status: 'completed',
@@ -346,8 +346,8 @@ describe('Dual Affiliate Commission Structure (Funded + Self-Funded Turnover)', 
           purchases: [
             {
               id: 'p-pend',
-              name: '$25K Instant Funded',
-              sku: 'BFT-IF-25K',
+              name: '$25K Funded Challenge',
+              sku: 'BFT-FC-25K',
               amount: 250,
               accountType: 'challenge',
               status: 'pending',
@@ -361,8 +361,8 @@ describe('Dual Affiliate Commission Structure (Funded + Self-Funded Turnover)', 
           purchases: [
             {
               id: 'p-fail',
-              name: '$50K 1-Step Challenge',
-              sku: 'BFT-1S-50K',
+              name: '$50K Funded Challenge',
+              sku: 'BFT-FC-50K',
               amount: 279,
               accountType: 'challenge',
               status: 'failed',
@@ -376,8 +376,8 @@ describe('Dual Affiliate Commission Structure (Funded + Self-Funded Turnover)', 
           purchases: [
             {
               id: 'p-l1',
-              name: '$25K Instant Funded',
-              sku: 'BFT-IF-25K',
+              name: '$25K Funded Challenge',
+              sku: 'BFT-FC-25K',
               amount: 250,
               accountType: 'challenge',
               status: 'completed',
@@ -391,8 +391,8 @@ describe('Dual Affiliate Commission Structure (Funded + Self-Funded Turnover)', 
           purchases: [
             {
               id: 'p-l3',
-              name: '$10K Two-Step Challenge',
-              sku: 'BFT-2S-10K',
+              name: '$10K Funded Challenge',
+              sku: 'BFT-FC-10K',
               amount: 99,
               accountType: 'challenge',
               status: 'active',
@@ -403,7 +403,7 @@ describe('Dual Affiliate Commission Structure (Funded + Self-Funded Turnover)', 
     });
     assert.equal(fundedCount, 2);
     assert.equal(isUserActiveFunded({ id: 'u-self-only', purchases: [{ name: 'Self-Funded Live', sku: 'BFT-SELF-500', amount: 500, accountType: 'self_funded', status: 'completed' }] }), false);
-    assert.equal(isUserActiveFunded({ id: 'u-pending', purchases: [{ name: '$25K Instant Funded', sku: 'BFT-IF-25K', amount: 250, accountType: 'challenge', status: 'pending' }] }), false);
+    assert.equal(isUserActiveFunded({ id: 'u-pending', purchases: [{ name: '$25K Funded Challenge', sku: 'BFT-FC-25K', amount: 250, accountType: 'challenge', status: 'pending' }] }), false);
   });
 
   it('enforces $100 min withdrawal, 15 combined active traders, and Friday-only payout window', () => {
@@ -493,8 +493,8 @@ describe('Dual Affiliate Commission Structure (Funded + Self-Funded Turnover)', 
         referredUserName: 'Trader One',
         referredUserEmail: 't@bft.io',
         level: 1,
-        packageTier: 'one-step',
-        packageName: '$25K Instant',
+        packageTier: 'funded-challenge',
+        packageName: '$25K Funded Challenge',
         packagePrice: 2500,
         commissionRate: 0.1,
         commissionAmount: 250,

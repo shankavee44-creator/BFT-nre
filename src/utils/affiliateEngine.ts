@@ -464,7 +464,7 @@ export function isSelfFundedAccountOrDeposit(item: Record<string, any> | null | 
 
 /**
  * Returns true if the purchase/account item represents a Funded Challenge account
- * (Two-Step, One-Step, or Instant Funded — excluding Demo and Self-Funded Live deposits).
+ * (excluding Demo and Self-Funded Live deposits).
  */
 export function isFundedChallengeItem(item: Record<string, any> | null | undefined): boolean {
   if (!item) return false;
@@ -569,7 +569,7 @@ export function isUserActiveFunded(
 }
 
 /**
- * Counts unique referred users who hold at least one active purchased Funded Challenge Account (Instant Funded or Challenge).
+ * Counts unique referred users who hold at least one active purchased Funded Challenge Account.
  */
 export function countActiveFundedReferrals(params: {
   sponsorId: string;
@@ -788,11 +788,11 @@ export interface AffiliateUserPurchaseRecord {
   createdAt: string;
 }
 
-const AFFILIATE_PURCHASES_STORAGE_KEY = 'bft_affiliate_user_purchases_v2';
+const AFFILIATE_PURCHASES_STORAGE_KEY = 'bft_affiliate_funded_accounts_v2';
 
 /**
  * Formats any raw package name or SKU into the clean canonical display format
- * expected by the Full Referred Network Tree table (e.g. "$25K Instant Funded", "$50K 1-Step Challenge").
+ * expected by the Full Referred Network Tree table (e.g. "$25K Funded Challenge").
  */
 export function formatPurchasedPackageLabel(
   rawName?: string | null,
@@ -828,25 +828,20 @@ export function formatPurchasedPackageLabel(
   } else if (fallbackAmount && fallbackAmount > 0) {
     // Infer standard BFT package size from price if size isn't in the string
     const amt = Math.round(Number(fallbackAmount));
-    if (amt === 49 || amt === 59) sizeLabel = '$5K';
-    else if (amt === 89 || amt === 99 || amt === 149 || amt === 249) sizeLabel = '$10K';
-    else if (amt === 189 || amt === 199 || amt === 250 || amt === 299 || amt === 499) sizeLabel = '$25K';
-    else if (amt === 279 || amt === 289 || amt === 349 || amt === 399 || amt === 899) sizeLabel = '$50K';
-    else if (amt === 469 || amt === 499 || amt === 549 || amt === 599 || amt === 999) sizeLabel = '$100K';
+    if (amt === 49 || amt === 59 || amt === 83 || amt === 139) sizeLabel = '$5K';
+    else if (amt === 89 || amt === 99 || amt === 107 || amt === 149 || amt === 179 || amt === 249) sizeLabel = '$10K';
+    else if (amt === 189 || amt === 199 || amt === 239 || amt === 250 || amt === 299 || amt === 399 || amt === 499) sizeLabel = '$25K';
+    else if (amt === 279 || amt === 289 || amt === 329 || amt === 349 || amt === 719 || amt === 899 || amt === 1199) sizeLabel = '$50K';
+    else if (amt === 469 || amt === 549 || amt === 599 || amt === 999 || amt === 1559 || amt === 2599) sizeLabel = '$100K';
+    else if (amt === 2699 || amt === 4499) sizeLabel = '$200K';
   }
 
   // Determine package tier label
   let tierLabel = '';
-  if (/instant\s*funded|bft-if|instant/i.test(combined)) {
-    tierLabel = 'Instant Funded';
-  } else if (/one[-\s]*step|1[-\s]*step|bft-1s/i.test(combined)) {
-    tierLabel = '1-Step Challenge';
-  } else if (/two[-\s]*step|2[-\s]*step|bft-2s/i.test(combined)) {
-    tierLabel = '2-Step Challenge';
-  } else if (/self[-\s]*funded|personal\s*live|bft-self/i.test(combined)) {
+  if (/self[-\s]*funded|personal\s*live|bft-self/i.test(combined)) {
     tierLabel = 'Self-Funded Live';
-  } else if (/challenge/i.test(combined)) {
-    tierLabel = 'Challenge';
+  } else if (/challenge|funded|bft-fc/i.test(combined)) {
+    tierLabel = 'Direct Live Funded';
   }
 
   if (sizeLabel && tierLabel) {
@@ -858,7 +853,7 @@ export function formatPurchasedPackageLabel(
   if (cleanedName) {
     return cleanedName;
   }
-  return sku || 'Challenge Package';
+  return sku || 'Funded Package';
 }
 
 /**
@@ -1124,7 +1119,7 @@ export function process3TierCommissions(params: {
 
 /**
  * Resolves ALL distinct package purchases / accounts for a referred user across:
- * 1) Direct purchase records (`user_purchases` / `AffiliateUserPurchaseRecord`)
+ * 1) Direct purchase records (`funded_accounts` / `AffiliateUserPurchaseRecord`)
  * 2) Pre-populated `purchases` or `latestPurchase` on the node
  * 3) Commission ledger entries (`ReferralRecord[]` where `referredUserId === user.id` and `commissionType !== 'withdrawal'`)
  */

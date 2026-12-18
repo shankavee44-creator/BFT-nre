@@ -234,18 +234,27 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
           for (const u of l1) profileById.set(u.id, u);
 
           if (allIds.length > 0) {
-            // Fetch user_purchases across ALL L1, L2, L3 users
+            // Fetch funded_accounts across ALL L1, L2, L3 users
             try {
-              const { data: purchases } = await supabase
-                .from('user_purchases')
+              const { data: fundedRows } = await supabase
+                .from('funded_accounts')
                 .select('*')
                 .in('user_id', allIds);
-              if (Array.isArray(purchases)) {
-                for (const p of purchases) {
+              if (Array.isArray(fundedRows)) {
+                for (const p of fundedRows) {
+                  const sizeNum = Number(p.account_size || 5000);
+                  const sizeK = sizeNum >= 1000 ? `${Math.round(sizeNum / 1000)}K` : String(sizeNum);
                   collectedPurchases.push({
-                    ...p,
-                    status: p.status || 'completed',
-                    account_type: p.account_type || 'challenge',
+                    id: p.id,
+                    user_id: p.user_id,
+                    account_id: p.id,
+                    package_name: `Funded Challenge ($${sizeNum.toLocaleString('en-US')})`,
+                    package_sku: `FC-${sizeK}`,
+                    amount: Number(p.paid_amount || 0),
+                    package_amount: sizeNum,
+                    status: 'completed',
+                    account_type: 'challenge',
+                    created_at: p.created_at,
                   });
                 }
               }
@@ -451,7 +460,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
         }
       }
 
-      // Also fetch backend affiliate dashboard (syncs SQLite user_purchases, deposits, accounts, commissions & networkTree)
+      // Also fetch backend affiliate dashboard (syncs purchases, deposits, accounts, commissions & networkTree)
       try {
         const dashRes = await apiGetAffiliateDashboard({
           userId: targetUuid || userId,
@@ -618,7 +627,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'user_purchases' },
+        { event: '*', schema: 'public', table: 'funded_accounts' },
         fetchNetworkAndReferralDetails
       )
       .on(
@@ -733,7 +742,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
          ===================================================================== */}
       <div
         data-testid="quotex-referral-details-section"
-        className="p-5 sm:p-7 rounded-3xl bg-[#0b0f19] border border-white/10 shadow-2xl"
+        className="p-5 sm:p-7 rounded-3xl bg-[#11141A] border border-white/10 shadow-2xl"
       >
         {/* Top Header & Self-Funded Turnover Tier Banner */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-white/10">
@@ -758,7 +767,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
               type="button"
               data-testid="refresh-referral-details-btn"
               onClick={fetchNetworkAndReferralDetails}
-              className="px-3 py-2 rounded-xl bg-[#131926] hover:bg-[#1a2234] text-slate-200 border border-white/10 text-xs font-mono font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="px-3 py-2 rounded-xl bg-[#171B23] hover:bg-[#1a2234] text-slate-200 border border-white/10 text-xs font-mono font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDetails ? 'animate-spin text-[#0ecb81]' : 'text-slate-400'}`} />
               <span>Sync</span>
@@ -770,7 +779,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 my-5">
           <div
             data-testid="self-funded-tier-progression-card"
-            className="p-3.5 rounded-2xl bg-[#111726] border border-white/10"
+            className="p-3.5 rounded-2xl bg-[#171B23] border border-white/10"
           >
             <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-1">
               <span>Active Deposited Accounts</span>
@@ -792,9 +801,9 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                 {detailSummary.totalRegisteredReferrals}
               </span>
             </div>
-            <div className="w-full h-1.5 rounded-full bg-[#070a10] overflow-hidden mt-2 border border-white/5">
+            <div className="w-full h-1.5 rounded-full bg-[#0B0D10] overflow-hidden mt-2 border border-white/5">
               <div
-                className="h-full bg-gradient-to-r from-[#0ecb81] to-amber-400 transition-all duration-300"
+                className="h-full bg-[#22C55E] transition-all duration-300"
                 style={{ width: `${detailSummary.tierStatus.progressPercent}%` }}
               />
             </div>
@@ -805,7 +814,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
             </div>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#111726] border border-white/10">
+          <div className="p-3.5 rounded-2xl bg-[#171B23] border border-white/10">
             <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-1">
               <span>Active Turnover Rate</span>
               <TrendingUp className="w-3.5 h-3.5 text-[#0ecb81]" />
@@ -823,7 +832,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
             </div>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#111726] border border-white/10">
+          <div className="p-3.5 rounded-2xl bg-[#171B23] border border-white/10">
             <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-1">
               <span>Referrals Live Balance</span>
               <Wallet className="w-3.5 h-3.5 text-cyan-400" />
@@ -836,7 +845,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
             </div>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#111726] border border-white/10">
+          <div className="p-3.5 rounded-2xl bg-[#171B23] border border-white/10">
             <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-1">
               <span>Total Trade Turnover</span>
               <BarChart3 className="w-3.5 h-3.5 text-purple-400" />
@@ -876,12 +885,12 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search by Referral Name or Trader ID (e.g. UID-8849)..."
-              className="w-full pl-9 pr-4 py-2 rounded-xl bg-[#111726] border border-white/10 text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-[#0ecb81]"
+              className="w-full pl-9 pr-4 py-2 rounded-xl bg-[#171B23] border border-white/10 text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-[#0ecb81]"
             />
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
-            <div className="flex items-center gap-1 bg-[#111726] p-1 rounded-xl border border-white/10 text-[11px] font-mono">
+            <div className="flex items-center gap-1 bg-[#171B23] p-1 rounded-xl border border-white/10 text-[11px] font-mono">
               {(
                 [
                   { id: 'all', label: 'All Referrals' },
@@ -911,7 +920,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
         {displayedReferralDetails.length === 0 ? (
           <div
             data-testid="quotex-referral-empty-state"
-            className="text-center py-10 px-4 rounded-2xl bg-[#111726]/70 border border-white/10 font-mono"
+            className="text-center py-10 px-4 rounded-2xl bg-[#171B23]/70 border border-white/10 font-mono"
           >
             <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-[#0ecb81]/10 border border-[#0ecb81]/30 flex items-center justify-center">
               <BarChart3 className="w-6 h-6 text-[#0ecb81]" />
@@ -950,7 +959,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                   <div
                     key={row.id}
                     data-testid={`referral-detail-card-${row.referredUserId}`}
-                    className="p-4 rounded-2xl bg-[#111726] border border-white/10 space-y-3"
+                    className="p-4 rounded-2xl bg-[#171B23] border border-white/10 space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -994,19 +1003,19 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 font-mono text-xs pt-2 border-t border-white/10">
-                      <div className="p-2.5 rounded-xl bg-[#0b0f19] border border-white/5">
+                      <div className="p-2.5 rounded-xl bg-[#11141A] border border-white/5">
                         <div className="text-[10px] text-slate-400 uppercase">Account Balance (Live)</div>
                         <div className="text-sm font-bold text-white mt-0.5">
                           ${row.accountBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </div>
                       </div>
-                      <div className="p-2.5 rounded-xl bg-[#0b0f19] border border-white/5">
+                      <div className="p-2.5 rounded-xl bg-[#11141A] border border-white/5">
                         <div className="text-[10px] text-slate-400 uppercase">Bonus Amount</div>
                         <div className="text-sm font-bold text-cyan-400 mt-0.5">
                           +${row.bonusAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </div>
                       </div>
-                      <div className="p-2.5 rounded-xl bg-[#0b0f19] border border-white/5">
+                      <div className="p-2.5 rounded-xl bg-[#11141A] border border-white/5">
                         <div className="text-[10px] text-slate-400 uppercase">Total Trade Turnover</div>
                         <div className="text-sm font-bold text-slate-200 mt-0.5">
                           ${row.totalTradeTurnover.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -1030,14 +1039,14 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
             <div
               data-testid="quotex-referral-details-table-wrapper"
               style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
-              className="hidden md:block overflow-x-auto rounded-2xl border border-white/10 bg-[#111726]"
+              className="hidden md:block overflow-x-auto rounded-2xl border border-white/10 bg-[#171B23]"
             >
               <table
                 data-testid="quotex-referral-details-table"
                 className="w-full text-left font-mono text-xs border-collapse"
               >
                 <thead>
-                  <tr className="border-b border-white/10 bg-[#161f33] text-[11px] uppercase text-slate-300 tracking-wider">
+                  <tr className="border-b border-white/10 bg-[#1C212B] text-[11px] uppercase text-slate-300 tracking-wider">
                     <th className="py-3.5 px-4 font-bold">Referral Name / ID</th>
                     <th className="py-3.5 px-4 text-right font-bold">Account Balance (Live)</th>
                     <th className="py-3.5 px-4 text-right font-bold">Bonus Amount</th>
@@ -1074,7 +1083,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                               <div className="font-bold text-white font-sans text-sm leading-tight flex items-center gap-2">
                                 <span>{row.referralName}</span>
                                 {Number(row.accountCount || 0) > 1 && (
-                                  <span className="px-1.5 py-0.5 rounded bg-[#ff8800]/15 text-[#ff8800] border border-[#ff8800]/30 text-[10px] font-mono font-bold">
+                                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/30 text-[10px] font-mono font-bold">
                                     {row.accountCount} Accounts
                                   </span>
                                 )}
@@ -1168,12 +1177,12 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
          ===================================================================== */}
       <div
         data-testid="referral-network-tree"
-        className="p-5 sm:p-6 rounded-3xl bg-[#0b0f19] border border-white/10"
+        className="p-5 sm:p-6 rounded-3xl bg-[#11141A] border border-white/10"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div>
             <h3 className="text-lg font-black text-white font-mono flex items-center gap-2">
-              <Layers className="w-5 h-5 text-[#ff8800]" />
+              <Layers className="w-5 h-5 text-sky-300" />
               <span>Full Referred Network Tree (L1, L2, L3 Active Accounts)</span>
             </h3>
             <p className="text-xs text-slate-300 font-mono mt-0.5">
@@ -1181,7 +1190,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
-            <div className="flex items-center gap-1 bg-[#111726] p-1 rounded-xl border border-white/10 text-[10px] font-mono">
+            <div className="flex items-center gap-1 bg-[#171B23] p-1 rounded-xl border border-white/10 text-[10px] font-mono">
               {(['all', 1, 2, 3] as const).map((lvl) => {
                 const count =
                   lvl === 'all'
@@ -1196,7 +1205,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                     onClick={() => setLevelFilter(lvl)}
                     className={`px-2 py-0.5 rounded-lg font-bold transition-colors cursor-pointer ${
                       levelFilter === lvl
-                        ? 'bg-[#ff8800] text-slate-950 font-black'
+                        ? 'bg-[#22C55E] text-slate-950 font-black'
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
@@ -1224,10 +1233,10 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
         {activeNetworkNodes.length === 0 ? (
           <div
             data-testid="referral-network-empty-state"
-            className="text-center py-10 px-4 rounded-2xl bg-[#111726]/70 border border-white/5 font-mono"
+            className="text-center py-10 px-4 rounded-2xl bg-[#171B23]/70 border border-white/5 font-mono"
           >
-            <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-[#ff8800]/10 border border-[#ff8800]/20 flex items-center justify-center">
-              <Users className="w-7 h-7 text-[#ff8800]" />
+            <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-sky-500/10 border border-sky-400/20 flex items-center justify-center">
+              <Users className="w-7 h-7 text-sky-300" />
             </div>
             <h4 className="text-base font-black text-white mb-2">
               {network.length > 0
@@ -1241,7 +1250,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
               <strong className="text-[#0ecb81]">7%</strong> on self-funded trading turnover.
             </p>
 
-            <div className="max-w-md mx-auto p-2 rounded-2xl bg-[#0b0f19] border border-white/10 flex items-center gap-2 mb-4">
+            <div className="max-w-md mx-auto p-2 rounded-2xl bg-[#11141A] border border-white/10 flex items-center gap-2 mb-4">
               <div className="flex-1 px-3 py-2 text-left text-xs text-slate-200 font-mono truncate select-all">
                 {effectiveReferralLink}
               </div>
@@ -1249,8 +1258,8 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                 onClick={handleCopy}
                 className={`px-4 py-2 rounded-xl font-black text-xs font-mono uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
                   copiedLink
-                    ? 'bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20'
-                    : 'bg-[#ff8800] hover:bg-[#ffaa00] text-slate-950'
+                    ? 'bg-[#22C55E] text-slate-950'
+                    : 'bg-[#22C55E] hover:bg-[#16A34A] text-slate-950'
                 }`}
               >
                 {copiedLink ? (
@@ -1271,7 +1280,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
               <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10">L1 Direct: 10%–15%</span>
               <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10">L2 Sub: 5%–8%</span>
               <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10">L3 Network: 2%–5%</span>
-              <span className="px-2 py-0.5 rounded bg-[#ff8800]/10 border border-[#ff8800]/20 text-[#ffaa00]">
+              <span className="px-2 py-0.5 rounded bg-sky-500/10 border border-sky-400/20 text-sky-300">
                 Payout Bonus: 8%–10%
               </span>
               <span className="px-2 py-0.5 rounded bg-[#0ecb81]/15 border border-[#0ecb81]/30 text-[#0ecb81]">
@@ -1310,7 +1319,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                   <div
                     key={u.id}
                     data-testid={`network-tree-mobile-card-${u.id}`}
-                    className="p-3.5 rounded-2xl bg-[#111726] border border-white/10 font-mono text-xs space-y-2.5"
+                    className="p-3.5 rounded-2xl bg-[#171B23] border border-white/10 font-mono text-xs space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -1318,7 +1327,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                           <span
                             className={`w-2 h-2 rounded-full shrink-0 ${
                               u.level === 1
-                                ? 'bg-[#ff8800]'
+                                ? 'bg-[#22C55E]'
                                 : u.level === 2
                                 ? 'bg-blue-400'
                                 : 'bg-purple-400'
@@ -1340,7 +1349,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                             {u.level === 1 ? '(Direct)' : u.level === 2 ? '(Sub)' : '(Network)'}
                           </span>
                           {displayPurchases.length > 1 && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#ff8800]/15 text-[#ff8800] border border-[#ff8800]/30 text-[9px] font-black">
+                            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/30 text-[9px] font-black">
                               {displayPurchases.length} Wallets/Accts
                             </span>
                           )}
@@ -1379,7 +1388,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                           return (
                             <div
                               key={pur.id || pur.accountId || `${u.id}-mob-${idx}`}
-                              className="p-2 rounded-xl bg-[#0b0f19] border border-white/10 flex flex-col gap-1"
+                              className="p-2 rounded-xl bg-[#11141A] border border-white/10 flex flex-col gap-1"
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <span
@@ -1387,7 +1396,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                                     isSelf
                                       ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
                                       : isChallenge
-                                      ? 'bg-[#ff8800]/15 text-[#ffaa00] border-[#ff8800]/30'
+                                      ? 'bg-sky-500/15 text-sky-300 border-sky-400/30'
                                       : 'bg-white/10 text-slate-300 border-white/15'
                                   }`}
                                 >
@@ -1478,7 +1487,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                             <span
                               className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                                 u.level === 1
-                                  ? 'bg-[#ff8800]'
+                                  ? 'bg-[#22C55E]'
                                   : u.level === 2
                                   ? 'bg-blue-400'
                                   : 'bg-purple-400'
@@ -1488,7 +1497,7 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                             {displayPurchases.length > 1 && (
                               <span
                                 data-testid={`network-tree-multi-count-${u.id}`}
-                                className="px-1.5 py-0.5 rounded bg-[#ff8800]/15 text-[#ff8800] border border-[#ff8800]/30 text-[9px] font-black"
+                                className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/30 text-[9px] font-black"
                               >
                                 {displayPurchases.length} Wallets/Accts
                               </span>
@@ -1536,14 +1545,14 @@ export const ReferralNetworkList: React.FC<ReferralNetworkListProps> = ({
                                   <div
                                     key={pur.id || pur.accountId || `${u.id}-${idx}`}
                                     data-testid={`network-tree-item-${u.id}-${idx}`}
-                                    className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#111726] border border-white/10"
+                                    className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#171B23] border border-white/10"
                                   >
                                     <span
                                       className={`text-[9px] px-1.5 py-0.5 rounded font-black uppercase border ${
                                         isSelf
                                           ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
                                           : isChallenge
-                                          ? 'bg-[#ff8800]/15 text-[#ffaa00] border-[#ff8800]/30'
+                                          ? 'bg-sky-500/15 text-sky-300 border-sky-400/30'
                                           : 'bg-white/10 text-slate-300 border-white/15'
                                       }`}
                                     >

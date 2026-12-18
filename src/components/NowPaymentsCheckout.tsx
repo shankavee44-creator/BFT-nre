@@ -122,12 +122,30 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
       }
     }, 3500);
 
-    // Supabase Realtime listener on crypto_deposits table
+    // Supabase Realtime listener on public.deposits and crypto_deposits tables
     let channel: any = null;
     if (supabase) {
       try {
         channel = supabase
           .channel(`nowpayments-deposit-${payment.payment_id}`)
+          .on(
+            'postgres_changes',
+            {
+              event: 'UPDATE',
+              schema: 'public',
+              table: 'deposits',
+            },
+            (payload) => {
+              const updatedStatus = String(payload?.new?.status || '').toLowerCase();
+              if (
+                updatedStatus === 'completed' ||
+                updatedStatus === 'active' ||
+                updatedStatus === 'approved'
+              ) {
+                handleFinishedPayment(payload?.new?.tx_hash);
+              }
+            }
+          )
           .on(
             'postgres_changes',
             {
@@ -193,7 +211,7 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
       {copyToast && (
         <div
           data-testid="nowpayments-copy-toast"
-          className="fixed top-6 left-1/2 -translate-x-1/2 z-[80] px-4 py-2 rounded-lg bg-[#00e5ff] text-[#0b132b] font-bold text-xs shadow-xl flex items-center gap-2 animate-in fade-in duration-150"
+          className="fixed top-6 left-1/2 -translate-x-1/2 z-[80] px-4 py-2 rounded-lg bg-[#22C55E] text-[#07080A] font-bold text-xs shadow-xl flex items-center gap-2 animate-in fade-in duration-150"
         >
           <Check className="w-4 h-4 stroke-[3]" />
           <span>{copyToast}</span>
@@ -201,31 +219,31 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
       )}
 
       {/* Header Info Banner */}
-      <div className="bg-[#172033] border border-[#233554] rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="bg-[#11141A] border border-white/[0.08] rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded bg-[#00e5ff]/20 text-[#00e5ff] flex items-center justify-center font-bold">
+          <div className="w-7 h-7 rounded bg-[#22C55E]/15 text-[#22C55E] flex items-center justify-center font-bold border border-[#22C55E]/30">
             NP
           </div>
           <div>
-            <div className="font-bold text-white flex items-center gap-2">
+            <div className="font-bold text-[#F5F7FA] flex items-center gap-2">
               <span>NOWPayments Automatic Gateway</span>
-              <span className="px-2 py-0.5 rounded bg-[#00e5ff]/20 border border-[#00e5ff]/40 text-[#00e5ff] font-mono text-[11px]">
+              <span className="px-2 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-[#F5F7FA] font-mono text-[11px]">
                 {currencyMeta.name}
               </span>
             </div>
-            <div className="text-slate-400 text-[11px] font-mono">
+            <div className="text-[#9BA3AF] text-[11px] font-mono">
               Order: {payment.order_id} • ID: {payment.payment_id}
             </div>
           </div>
         </div>
 
         {/* Expiry Countdown Timer */}
-        <div className="flex items-center gap-2 bg-[#0b132b] px-3 py-1.5 rounded border border-[#233554]">
-          <Clock className="w-3.5 h-3.5 text-amber-400" />
-          <span className="text-slate-400 text-[11px]">Expires in:</span>
+        <div className="flex items-center gap-2 bg-[#07080A] px-3 py-1.5 rounded border border-white/[0.08]">
+          <Clock className="w-3.5 h-3.5 text-[#9BA3AF]" />
+          <span className="text-[#9BA3AF] text-[11px]">Expires in:</span>
           <span
             data-testid="nowpayments-countdown-timer"
-            className="font-mono font-bold text-amber-300 text-xs"
+            className="font-mono font-bold text-[#F5F7FA] text-xs"
           >
             {formatCountdown(remainingSeconds)}
           </span>
@@ -233,26 +251,26 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
       </div>
 
       {/* Real-Time Payment Status Tracker */}
-      <div className="bg-[#1e2638] border border-[#2c3852] rounded-lg p-3.5">
-        <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2.5 flex items-center justify-between">
+      <div className="bg-[#11141A] border border-white/[0.08] rounded-lg p-3.5">
+        <div className="text-[11px] font-semibold text-[#9BA3AF] uppercase tracking-wider mb-2.5 flex items-center justify-between">
           <span>Real-Time Payment Status Tracker</span>
           <span
             data-testid="nowpayments-live-status-badge"
             className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] uppercase flex items-center gap-1.5 ${
               isFinished
-                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/30'
                 : status === 'confirming' || status === 'confirmed'
-                ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40'
-                : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                : 'bg-white/[0.06] text-[#F5F7FA] border border-white/[0.12]'
             }`}
           >
             <span
               className={`w-2 h-2 rounded-full ${
                 isFinished
-                  ? 'bg-emerald-400'
+                  ? 'bg-[#22C55E]'
                   : status === 'confirming'
-                  ? 'bg-sky-400 animate-ping'
-                  : 'bg-amber-400 animate-pulse'
+                  ? 'bg-sky-400'
+                  : 'bg-[#9BA3AF]'
               }`}
             />
             <span>
@@ -273,11 +291,11 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
           <div
             className={`p-2 rounded border transition-all ${
               !isFinished && status === 'waiting'
-                ? 'bg-amber-500/10 border-amber-500/40 text-amber-300 font-bold'
-                : 'bg-black/20 border-white/5 text-slate-400'
+                ? 'bg-[#171B23] border-white/20 text-[#F5F7FA] font-bold'
+                : 'bg-[#07080A] border-white/[0.06] text-[#9BA3AF]'
             }`}
           >
-            <div className="text-[10px] uppercase tracking-wider text-slate-400">Step 1</div>
+            <div className="text-[10px] uppercase tracking-wider text-[#9BA3AF]">Step 1</div>
             <div className="truncate">Awaiting Deposit</div>
           </div>
 
@@ -285,13 +303,13 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
           <div
             className={`p-2 rounded border transition-all ${
               status === 'confirming' || status === 'confirmed'
-                ? 'bg-sky-500/15 border-sky-500/40 text-sky-300 font-bold'
+                ? 'bg-sky-500/15 border-sky-500/30 text-sky-300 font-bold'
                 : isFinished
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                : 'bg-black/20 border-white/5 text-slate-400'
+                ? 'bg-[#22C55E]/10 border-[#22C55E]/30 text-[#22C55E]'
+                : 'bg-[#07080A] border-white/[0.06] text-[#9BA3AF]'
             }`}
           >
-            <div className="text-[10px] uppercase tracking-wider text-slate-400">Step 2</div>
+            <div className="text-[10px] uppercase tracking-wider text-[#9BA3AF]">Step 2</div>
             <div className="truncate flex items-center justify-center gap-1">
               {status === 'confirming' && <Loader2 className="w-3 h-3 animate-spin" />}
               <span>Confirming</span>
@@ -302,13 +320,13 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
           <div
             className={`p-2 rounded border transition-all ${
               isFinished
-                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
-                : 'bg-black/20 border-white/5 text-slate-400'
+                ? 'bg-[#22C55E]/15 border-[#22C55E]/40 text-[#22C55E] font-bold'
+                : 'bg-[#07080A] border-white/[0.06] text-[#9BA3AF]'
             }`}
           >
-            <div className="text-[10px] uppercase tracking-wider text-slate-400">Step 3</div>
+            <div className="text-[10px] uppercase tracking-wider text-[#9BA3AF]">Step 3</div>
             <div className="truncate flex items-center justify-center gap-1">
-              {isFinished && <CheckCircle2 className="w-3 h-3 text-emerald-400" />}
+              {isFinished && <CheckCircle2 className="w-3 h-3 text-[#22C55E]" />}
               <span>Finished / Credited</span>
             </div>
           </div>
@@ -316,7 +334,7 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
       </div>
 
       {/* Main Payment Checkout Box */}
-      <div className="bg-[#242c3f] border border-[#344059] rounded-lg p-5">
+      <div className="bg-[#11141A] border border-white/[0.08] rounded-lg p-5">
         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6">
           {/* QR Code Container */}
           <div className="bg-white p-3 rounded-lg shadow-xl shrink-0 flex flex-col items-center">
@@ -337,18 +355,18 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
           <div className="flex-1 min-w-0 w-full space-y-3.5">
             {/* Amount to Send */}
             <div>
-              <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
+              <div className="flex items-center justify-between text-xs text-[#9BA3AF] mb-1">
                 <span>Exact Amount to Send:</span>
-                <span className="text-emerald-400 font-bold">Zero Fee Deductions</span>
+                <span className="text-[#22C55E] font-bold">Zero Fee Deductions</span>
               </div>
-              <div className="flex items-center gap-2 bg-[#171d2b] border border-[#2e3a52] rounded-md px-3 py-2">
+              <div className="flex items-center gap-2 bg-[#07080A] border border-white/[0.08] rounded-md px-3 py-2">
                 <div
                   data-testid="nowpayments-pay-amount"
                   className="font-mono font-bold text-base text-white tracking-wide truncate flex-1"
                 >
                   {payment.pay_amount || safeAmount}{' '}
-                  <span className="text-[#00e5ff] uppercase">{payment.pay_currency}</span>
-                  <span className="text-slate-400 text-xs ml-2 font-normal">
+                  <span className="text-[#22C55E] uppercase">{payment.pay_currency}</span>
+                  <span className="text-[#9BA3AF] text-xs ml-2 font-normal">
                     (≈ ${safeAmount.toFixed(2)} USD)
                   </span>
                 </div>
@@ -362,13 +380,13 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
                       'Amount copied to clipboard!'
                     )
                   }
-                  className="px-2.5 py-1 rounded bg-[#2a364f] hover:bg-[#354463] text-xs font-semibold text-white flex items-center gap-1 transition-colors cursor-pointer"
+                  className="px-2.5 py-1 rounded bg-[#171B23] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-semibold text-white flex items-center gap-1 transition-colors cursor-pointer"
                   title="Copy Amount"
                 >
                   {copiedField === 'amount' ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <Check className="w-3.5 h-3.5 text-[#22C55E]" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5 text-slate-300" />
+                    <Copy className="w-3.5 h-3.5 text-[#9BA3AF]" />
                   )}
                   <span>{copiedField === 'amount' ? 'Copied' : 'Copy'}</span>
                 </button>
@@ -377,16 +395,16 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
 
             {/* Destination Wallet Address */}
             <div>
-              <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
+              <div className="flex items-center justify-between text-xs text-[#9BA3AF] mb-1">
                 <span>Destination Wallet Address ({currencyMeta.network}):</span>
                 {isTrc20 && (
-                  <span className="text-amber-400 text-[11px] font-semibold">TRC-20 Network</span>
+                  <span className="text-[#F5F7FA] text-[11px] font-semibold">TRC-20 Network</span>
                 )}
               </div>
-              <div className="flex items-center gap-2 bg-[#171d2b] border border-[#2e3a52] rounded-md px-3 py-2">
+              <div className="flex items-center gap-2 bg-[#07080A] border border-white/[0.08] rounded-md px-3 py-2">
                 <div
                   data-testid="nowpayments-pay-address"
-                  className="font-mono font-bold text-xs text-[#00e5ff] break-all leading-snug flex-1 select-all"
+                  className="font-mono font-bold text-xs text-[#F5F7FA] break-all leading-snug flex-1 select-all"
                 >
                   {payment.pay_address}
                 </div>
@@ -400,13 +418,13 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
                       'Wallet address copied to clipboard!'
                     )
                   }
-                  className="px-2.5 py-1 rounded bg-[#0d84ff] hover:bg-[#0070e6] text-xs font-semibold text-white flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  className="px-2.5 py-1 rounded bg-[#22C55E] hover:bg-[#16A34A] text-xs font-semibold text-[#07080A] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                   title="Copy Address"
                 >
                   {copiedField === 'address' ? (
-                    <Check className="w-3.5 h-3.5 text-white" />
+                    <Check className="w-3.5 h-3.5" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5 text-white" />
+                    <Copy className="w-3.5 h-3.5" />
                   )}
                   <span>{copiedField === 'address' ? 'Copied' : 'Copy'}</span>
                 </button>
@@ -414,8 +432,8 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
             </div>
 
             {/* Network Warning Badge */}
-            <div className="flex items-start gap-2 bg-[#2a221d] border border-[#4d3a2e] rounded p-2.5 text-xs text-slate-200">
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2 bg-[#171B23] border border-white/[0.08] rounded p-2.5 text-xs text-[#9BA3AF]">
+              <AlertTriangle className="w-4 h-4 text-[#F5F7FA] shrink-0 mt-0.5" />
               <span>
                 Please transfer strictly via{' '}
                 <strong className="text-white font-semibold">{currencyMeta.network}</strong>. Sending
@@ -430,18 +448,18 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
       {isFinished && (
         <div
           data-testid="nowpayments-finished-banner"
-          className="bg-emerald-500/15 border border-emerald-500/40 rounded-lg p-4 text-emerald-300 flex items-start gap-3 animate-in fade-in"
+          className="bg-[#22C55E]/15 border border-[#22C55E]/40 rounded-lg p-4 text-[#22C55E] flex items-start gap-3 animate-in fade-in"
         >
-          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+          <CheckCircle2 className="w-5 h-5 text-[#22C55E] shrink-0 mt-0.5" />
           <div className="space-y-1">
             <div className="font-bold text-sm text-white">Payment Confirmed & Credited!</div>
-            <div className="text-xs text-emerald-200 leading-relaxed">
+            <div className="text-xs text-[#F5F7FA] leading-relaxed">
               Your blockchain deposit of{' '}
               <strong className="text-white">${safeAmount.toFixed(2)} USD</strong> has been
               verified by NOWPayments. Your active Self-Capital balance has been updated
               automatically.
               {bonusApplied && (
-                <span className="block text-amber-300 font-semibold mt-1">
+                <span className="block text-[#22C55E] font-semibold mt-1">
                   +100% BFT100 First Deposit Bonus (+${safeAmount.toFixed(2)}) activated!
                 </span>
               )}
@@ -455,7 +473,7 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
         <button
           type="button"
           onClick={handleBack}
-          className="px-4 py-2 rounded-md bg-[#232b3c] hover:bg-[#2e384e] text-slate-300 hover:text-white text-xs font-semibold transition-colors cursor-pointer"
+          className="px-4 py-2 rounded-md bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.08] text-[#9BA3AF] hover:text-white text-xs font-semibold transition-colors cursor-pointer"
         >
           ← Change Method / Amount
         </button>
@@ -466,7 +484,7 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
             data-testid="nowpayments-check-status-btn"
             disabled={isCheckingStatus || isFinished}
             onClick={handleManualCheckStatus}
-            className="px-4 py-2 rounded-md bg-[#1e2a42] hover:bg-[#283959] disabled:opacity-50 text-[#00e5ff] text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border border-[#00e5ff]/30"
+            className="px-4 py-2 rounded-md bg-[#171B23] hover:bg-white/[0.08] disabled:opacity-50 text-[#22C55E] text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border border-[#22C55E]/30"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isCheckingStatus ? 'animate-spin' : ''}`} />
             <span>{isCheckingStatus ? 'Checking Node...' : 'Check Payment Status'}</span>

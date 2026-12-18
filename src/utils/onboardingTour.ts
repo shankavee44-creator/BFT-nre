@@ -28,10 +28,10 @@ export const ONBOARDING_TOUR_STEPS: OnboardingTourStep[] = [
     kicker: 'Step 1 of 6 · Platform Introduction',
     title: 'Welcome to Binary Funded Trader',
     description:
-      'Binary Funded Trader (BFT) is an institutional binary options prop firm and personal trading ecosystem. Trade Funded Evaluation Challenges up to $100,000 or fund your own Personal Live account with up to 97% contract payouts.',
+      'Binary Funded Trader (BFT) is an institutional binary options prop firm and personal trading ecosystem. Trade Direct Live Funded Accounts up to $200,000 with zero challenge phase or fund your own Personal Live account with up to 97% contract payouts.',
     highlights: [
-      'Choose between 1-Step, 2-Step, and Instant Funded prop challenges',
-      'Keep up to 80%–90% profit split on funded accounts with fast crypto payouts',
+      'Direct Live Funded accounts from $5,000 to $200,000 with no profit target',
+      'Keep 90% reward split on funded accounts with fast weekly or daily crypto payouts',
       'Trade 260+ Forex, Crypto, Commodities, and OTC pairs 24/7',
     ],
     targetSelectors: [
@@ -50,7 +50,7 @@ export const ONBOARDING_TOUR_STEPS: OnboardingTourStep[] = [
       'Launch the high-speed Trading Terminal to analyze live multi-timeframe charts, apply technical indicators, and switch effortlessly between your $10,000 Demo Practice balance and Live accounts.',
     highlights: [
       'Instant 1-click CALL (Higher) and PUT (Lower) trade execution',
-      'Switch between $10,000 Demo Practice, Self-Funded Live, and Prop Challenge accounts',
+      'Switch between $10,000 Demo Practice, Self-Funded Live, and Direct Live Funded accounts',
       'Custom expiry timers from 5 seconds to 4 hours with real-time P&L tracking',
     ],
     targetSelectors: [
@@ -84,7 +84,7 @@ export const ONBOARDING_TOUR_STEPS: OnboardingTourStep[] = [
     kicker: 'Step 4 of 6 · Instant Crypto Funding',
     title: 'Making Deposits via NOWPayments',
     description:
-      'Fund your Self-Funded Personal Live account or purchase prop evaluation packages seamlessly using our integrated NOWPayments cryptocurrency gateway.',
+      'Fund your Self-Funded Personal Live account or activate Direct Live Funded packages seamlessly using our integrated NOWPayments cryptocurrency gateway.',
     highlights: [
       'Instant USDT (TRC-20), BTC, ETH, and multi-chain crypto deposits via NOWPayments',
       '0% platform deposit fees with automated blockchain transaction verification',

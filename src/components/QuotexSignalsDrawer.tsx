@@ -167,29 +167,29 @@ export const QuotexSignalsDrawer: React.FC<QuotexSignalsDrawerProps> = ({
             exit={{ x: '-100%' }}
             transition={{ type: 'tween', duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:w-80 md:w-[340px] h-full bg-[#181b25] border-r border-[#2a2e39] shadow-[16px_0_48px_rgba(0,0,0,0.8)] flex flex-col will-change-transform"
+            className="w-full sm:w-80 md:w-[340px] h-full bg-[#0B0D10] border-r border-white/[0.08] shadow-[16px_0_48px_rgba(0,0,0,0.8)] flex flex-col will-change-transform"
           >
             {/* Header */}
-            <div className="p-3 sm:p-4 bg-[#131722] border-b border-[#2a2e39] flex items-center justify-between">
+            <div className="p-3 sm:p-4 bg-[#11141A] border-b border-white/[0.08] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-400 shadow-md">
-            <Cpu className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400" />
+          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E]">
+            <Cpu className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#22C55E]" />
           </div>
           <div>
-            <h3 className="text-xs sm:text-sm font-black text-white font-mono flex items-center gap-1.5">
+            <h3 className="text-xs sm:text-sm font-black text-[#F5F7FA] font-display flex items-center gap-1.5">
               BFT Trading Signals
-              <span className="w-2 h-2 rounded-full bg-[#00e676] animate-ping" />
+              <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
             </h3>
-            <p className="text-[9.5px] sm:text-[10px] text-slate-400 font-mono">Algorithmic OTC Market Insights</p>
+            <p className="text-[9.5px] sm:text-[10px] text-[#9BA3AF] font-mono">Algorithmic OTC Market Insights</p>
           </div>
         </div>
         <div className="flex items-center gap-1">
           <button
             onClick={handleRefresh}
-            className={`p-1.5 rounded-lg hover:bg-[#252b3b] text-slate-400 hover:text-white transition-all cursor-pointer bft-touch-scale ${
-              isRefreshing ? 'animate-spin text-cyan-400' : ''
+            className={`p-1.5 rounded-lg hover:bg-[#171B23] text-[#9BA3AF] hover:text-white transition-all cursor-pointer bft-touch-scale ${
+              isRefreshing ? 'animate-spin text-[#22C55E]' : ''
             }`}
-            title="Refresh AI Signals"
+            title="Refresh Signals"
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
@@ -198,7 +198,7 @@ export const QuotexSignalsDrawer: React.FC<QuotexSignalsDrawerProps> = ({
               soundEngine.playUiClick();
               onClose();
             }}
-            className="p-1.5 rounded-lg hover:bg-[#252b3b] text-slate-400 hover:text-white transition-colors cursor-pointer bft-touch-scale"
+            className="p-1.5 rounded-lg hover:bg-[#171B23] text-[#9BA3AF] hover:text-white transition-colors cursor-pointer bft-touch-scale"
           >
             <X className="w-4 h-4" />
           </button>
@@ -206,18 +206,18 @@ export const QuotexSignalsDrawer: React.FC<QuotexSignalsDrawerProps> = ({
       </div>
 
       {/* Accuracy & Metric Banner */}
-      <div className="px-3 py-2 sm:p-3 bg-[#1e222d] border-b border-[#2a2e39] text-[11px] sm:text-xs font-mono flex items-center justify-between">
-        <div className="flex items-center gap-1.5 text-[#00e676] font-bold">
+      <div className="px-3 py-2 sm:p-3 bg-[#171B23] border-b border-white/[0.08] text-[11px] sm:text-xs font-mono flex items-center justify-between">
+        <div className="flex items-center gap-1.5 text-[#22C55E] font-bold">
           <ShieldCheck className="w-3.5 h-3.5" />
           <span>91.2% Backtested Win Rate</span>
         </div>
-        <span className="text-[10px] text-cyan-400 font-bold flex items-center gap-1">
-          <Sparkles className="w-3 h-3" /> Real-Time OTC
+        <span className="text-[10px] text-[#9BA3AF] font-bold flex items-center gap-1">
+          <Sparkles className="w-3 h-3 text-[#22C55E]" /> Real-Time OTC
         </span>
       </div>
 
       {/* Filter Tabs */}
-      <div className="p-2 sm:p-2.5 bg-[#131722] border-b border-[#2a2e39] flex gap-1.5 font-mono text-[10.5px] sm:text-[11px]">
+      <div className="p-2 sm:p-2.5 bg-[#11141A] border-b border-white/[0.08] flex gap-1.5 font-mono text-[10.5px] sm:text-[11px]">
         {(['ALL', 'CALL', 'PUT'] as const).map((t) => (
           <button
             key={t}
@@ -227,8 +227,8 @@ export const QuotexSignalsDrawer: React.FC<QuotexSignalsDrawerProps> = ({
             }}
             className={`flex-1 py-1 rounded-lg font-bold transition-all cursor-pointer bft-touch-scale ${
               filter === t
-                ? 'bg-cyan-500 text-slate-950 font-black'
-                : 'bg-[#1e222d] text-slate-400 hover:text-white border border-[#2a2e39]'
+                ? 'bg-[#22C55E] text-[#07080A] font-black'
+                : 'bg-[#171B23] text-[#9BA3AF] hover:text-white border border-white/[0.08]'
             }`}
           >
             {t === 'ALL' ? 'All Signals' : t === 'CALL' ? '▲ Calls (Up)' : '▼ Puts (Down)'}
@@ -245,7 +245,7 @@ export const QuotexSignalsDrawer: React.FC<QuotexSignalsDrawerProps> = ({
           return (
             <div
               key={sig.id}
-              className="p-2.5 sm:p-3 rounded-xl bg-[#131722] border border-[#2a2e39] hover:border-cyan-500/50 transition-all text-xs space-y-1.5 sm:space-y-2 group"
+              className="p-2.5 sm:p-3 rounded-xl bg-[#11141A] border border-white/[0.08] hover:border-white/20 transition-all text-xs space-y-1.5 sm:space-y-2 group"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
@@ -284,10 +284,10 @@ export const QuotexSignalsDrawer: React.FC<QuotexSignalsDrawerProps> = ({
 
                 <div className="flex items-center gap-2">
                   <div className="text-right">
-                    <span className="text-[11px] font-black text-cyan-400">
+                    <span className="text-[11px] font-black text-[#22C55E]">
                       {sig.confidence}%
                     </span>
-                    <span className="text-[8.5px] sm:text-[9px] text-slate-500 block uppercase">Confidence</span>
+                    <span className="text-[8.5px] sm:text-[9px] text-[#9BA3AF] block uppercase">Confidence</span>
                   </div>
                   <button
                     type="button"
@@ -295,7 +295,7 @@ export const QuotexSignalsDrawer: React.FC<QuotexSignalsDrawerProps> = ({
                       soundEngine.playUiClick();
                       setExpandedSignalId((prev) => (prev === sig.id ? null : sig.id));
                     }}
-                    className="sm:hidden px-1.5 py-1 rounded bg-[#1e222d] border border-[#2a2e39] text-[9.5px] text-cyan-300 font-bold bft-touch-scale cursor-pointer"
+                    className="sm:hidden px-1.5 py-1 rounded bg-[#171B23] border border-white/[0.08] text-[9.5px] text-[#F5F7FA] font-bold bft-touch-scale cursor-pointer"
                   >
                     {isExpanded ? 'Hide' : 'Basis'}
                   </button>
@@ -309,11 +309,11 @@ export const QuotexSignalsDrawer: React.FC<QuotexSignalsDrawerProps> = ({
                 }`}
               >
                 <div className="bft-accordion-inner">
-                  <div className="p-2 rounded-lg bg-[#181b25] border border-[#2a2e39]/80 space-y-1">
-                    <div className="text-[10px] text-cyan-300 font-bold">
+                  <div className="p-2 rounded-lg bg-[#07080A] border border-white/[0.08] space-y-1">
+                    <div className="text-[10px] text-[#F5F7FA] font-bold">
                       {sig.indicator}
                     </div>
-                    <div className="text-[10px] text-slate-400 leading-relaxed font-sans">
+                    <div className="text-[10px] text-[#9BA3AF] leading-relaxed font-sans">
                       {sig.aiRationale}
                     </div>
                   </div>
@@ -327,9 +327,9 @@ export const QuotexSignalsDrawer: React.FC<QuotexSignalsDrawerProps> = ({
                   onApplySignal(asset, sig.direction, sig.durationSeconds);
                   onClose();
                 }}
-                className="w-full py-1.5 sm:py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 text-slate-950 font-black text-xs transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-md shadow-cyan-500/20 bft-touch-scale"
+                className="w-full py-1.5 sm:py-2 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#07080A] font-black text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 bft-touch-scale"
               >
-                <Zap className="w-3.5 h-3.5 fill-slate-950" />
+                <Zap className="w-3.5 h-3.5 fill-[#07080A]" />
                 <span>Trade BFT Signal ({sig.direction} {sig.timeframe})</span>
               </button>
             </div>

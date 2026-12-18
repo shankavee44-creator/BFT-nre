@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -9,6 +9,7 @@ import {
   CalendarClock,
   Award,
   Wallet,
+  Radio,
 } from 'lucide-react';
 import { soundEngine } from '../utils/soundEffects';
 import { CountryFlagIcon } from './CountryFlagIcon';
@@ -16,31 +17,26 @@ import { supabase } from '../utils/supabase';
 import {
   LeaderboardTrader,
   LeaderboardTabCategory,
-  MATEUS_DOMINGOS_ENTRY,
-  AARAV_SHARMA_SELF_ENTRY,
-  YOHAN_SIRIWARDHANA_ENTRY,
-  getDynamicLeaderboardTraders,
-  getSriLankaDailyResetInfo,
-  getSriLankaWeeklyResetInfo,
-  calculateUserLeaderboardPnL,
   formatDailyProfitLoss,
-  resolveUserLeaderboardPosition,
-  normalizeFundedLeaderboard,
-  normalizeSelfFundedLeaderboard,
-  createFreshZeroSelfFundedLeaderboard,
-  syncSelfFundedLeaderboardToSupabase,
   formatCleanLeaderboardRow,
-  fetchFundedLeaderboardFromSupabase,
-  fetchSelfFundedLeaderboardFromSupabase,
-  subscribeToLeaderboardsRealtime,
-  invokeUpsertUserLeaderboard,
-  filterCrossTableDuplicates,
-  fetchCurrentUserLeaderboardEntry,
   resolveLeaderboardDisplayName,
   LeaderboardDisplayNameProfile,
 } from '../utils/leaderboardEngine';
+import {
+  DailyLeaderboardAccountType,
+  RankedDailyLeaderboardEntry,
+  getUtcLeaderboardDayInfo,
+  computeUserDailyLeaderboardStats,
+  resolveLiveUserDailyStanding,
+  applyDailyLeaderboardRealtimeEvent,
+  fetchDailyLeaderboardEntries,
+  upsertDailyLeaderboardEntryInSupabase,
+  subscribeDailyLeaderboardRealtime,
+} from '../utils/dailyLeaderboardSync';
 
 export type { LeaderboardTrader, LeaderboardTabCategory };
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface QuotexLeaderboardModalProps {
   isOpen: boolean;
@@ -48,7 +44,7 @@ interface QuotexLeaderboardModalProps {
   userProfit?: number;
   weeklyTradesCount?: number;
   userName?: string;
-  userProfile?: LeaderboardDisplayNameProfile | null;
+  userProfile?: (LeaderboardDisplayNameProfile & { id?: string }) | null;
   userCountry?: string;
   userCountryIso?: string;
   userAccountId?: string;
@@ -61,8 +57,6 @@ interface QuotexLeaderboardModalProps {
 export const QuotexLeaderboardModal: React.FC<QuotexLeaderboardModalProps> = ({
   isOpen,
   onClose,
-  userProfit,
-  weeklyTradesCount = 0,
   userName = 'Trader',
   userProfile,
   userCountry = 'Sri Lanka',
@@ -73,262 +67,257 @@ export const QuotexLeaderboardModal: React.FC<QuotexLeaderboardModalProps> = ({
   trades = [],
   defaultTab = 'funded',
 }) => {
-  const [activeTab, setActiveTab] = useState<LeaderboardTabCategory>(defaultTab);
-  const [fundedTraders, setFundedTraders] = useState<LeaderboardTrader[]>(() =>
-    getDynamicLeaderboardTraders({ category: 'funded', useEveningPeak: true })
-  );
-  const [selfFundedTraders, setSelfFundedTraders] = useState<LeaderboardTrader[]>(() =>
-    getDynamicLeaderboardTraders({ category: 'self_funded', useEveningPeak: false })
-  );
+  const [activeTab, setActiveTab] = useState<DailyLeaderboardAccountType>(defaultTab);
+  const [fundedEntries, setFundedEntries] = useState<RankedDailyLeaderboardEntry[]>([]);
+  const [selfFundedEntries, setSelfFundedEntries] = useState<RankedDailyLeaderboardEntry[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
   const [showHowItWorks, setShowHowItWorks] = useState<boolean>(false);
   const [lastUpdatedTraderId, setLastUpdatedTraderId] = useState<string | null>(null);
-  const [dailyResetInfo, setDailyResetInfo] = useState(() => getSriLankaDailyResetInfo());
-  const [weeklyResetInfo, setWeeklyResetInfo] = useState(() => getSriLankaWeeklyResetInfo());
-  const lastResetDateRef = React.useRef<string>(getSriLankaDailyResetInfo().sriLankaDateIso);
+  const [dayInfo, setDayInfo] = useState(() => getUtcLeaderboardDayInfo());
+  const [resolvedUserId, setResolvedUserId] = useState<string | null>(() => {
+    const candidate = String(userProfile?.id || '').trim();
+    return UUID_REGEX.test(candidate) ? candidate : null;
+  });
 
-  // Fetch initial leaderboard rows from Supabase tables and subscribe to Realtime updates
-  useEffect(() => {
-    if (!isOpen) return;
-
-    fetchFundedLeaderboardFromSupabase().then((data) => {
-      if (data && data.length > 0) setFundedTraders(data);
-    });
-    fetchSelfFundedLeaderboardFromSupabase().then((data) => {
-      if (data && data.length > 0) setSelfFundedTraders(data);
-    });
-
-    const unsubscribeRealtime = subscribeToLeaderboardsRealtime(
-      (updatedFunded) => {
-        if (updatedFunded && updatedFunded.length > 0) {
-          setFundedTraders(updatedFunded);
-        }
-      },
-      (updatedSelfFunded) => {
-        if (updatedSelfFunded && updatedSelfFunded.length > 0) {
-          setSelfFundedTraders(updatedSelfFunded);
-        }
-      }
-    );
-
-    const nowReset = getSriLankaDailyResetInfo();
-    setDailyResetInfo(nowReset);
-    setWeeklyResetInfo(getSriLankaWeeklyResetInfo());
-    lastResetDateRef.current = nowReset.sriLankaDateIso;
-
-    const interval = setInterval(() => {
-      const freshDaily = getSriLankaDailyResetInfo();
-      setDailyResetInfo(freshDaily);
-      setWeeklyResetInfo(getSriLankaWeeklyResetInfo());
-
-      // Automatic Daily Reset at 05:30 AM (UTC+5:30): clear cumulative totals so all traders start fresh at $0.00
-      if (freshDaily.sriLankaDateIso !== lastResetDateRef.current) {
-        lastResetDateRef.current = freshDaily.sriLankaDateIso;
-        const freshZero = createFreshZeroSelfFundedLeaderboard();
-        setSelfFundedTraders(freshZero);
-        syncSelfFundedLeaderboardToSupabase(freshZero).catch(() => {});
-        return;
-      }
-
-      const applyRealisticStep = (
-        prevList: LeaderboardTrader[],
-        tabCategory: LeaderboardTabCategory
-      ): LeaderboardTrader[] => {
-        const next = prevList.map((t) => ({ ...t }));
-        const eligibleIndices = next
-          .map((t, idx) =>
-            t.rank > 1 &&
-            t.name !== 'Mateus Domingos' &&
-            t.name !== 'Aarav Sharma' &&
-            !t.name.toLowerCase().includes('yohan') &&
-            !t.isCurrentUser
-              ? idx
-              : -1
-          )
-          .filter((idx) => idx !== -1);
-
-        if (eligibleIndices.length === 0) return next;
-
-        const randomIndex = eligibleIndices[Math.floor(Math.random() * eligibleIndices.length)];
-        const target = next[randomIndex];
-        const rank1 = next.find(
-          (t) =>
-            t.rank === 1 ||
-            (tabCategory === 'funded'
-              ? t.name === 'Mateus Domingos'
-              : t.name === 'Aarav Sharma')
-        );
-        const defaultCap =
-          tabCategory === 'funded'
-            ? MATEUS_DOMINGOS_ENTRY.profit
-            : AARAV_SHARMA_SELF_ENTRY.profit;
-        const maxAllowedForOthers = Math.max(0, (rank1?.profit ?? defaultCap) - 150);
-
-        // Realistic intraday increment (mostly positive gains with occasional small pullbacks on self_funded)
-        const isSmallPullback = tabCategory === 'self_funded' && Math.random() < 0.15 && target.profit > 50;
-        const stepDelta = isSmallPullback
-          ? -Number((Math.random() * 12 + 2.5).toFixed(2))
-          : Number((Math.random() * 35 + 5.5).toFixed(2));
-
-        target.profit = Math.max(
-          0,
-          Math.min(maxAllowedForOthers, Number((target.profit + stepDelta).toFixed(2)))
-        );
-        target.recentWin = stepDelta > 0;
-
-        setLastUpdatedTraderId(target.id);
-        setTimeout(() => setLastUpdatedTraderId(null), 2200);
-
-        if (tabCategory === 'funded') {
-          return normalizeFundedLeaderboard(next, true);
-        }
-        const normalizedSelf = normalizeSelfFundedLeaderboard(next, false, false);
-        syncSelfFundedLeaderboardToSupabase(normalizedSelf).catch(() => {});
-        return normalizedSelf;
-      };
-
-      // Funded Leaderboard is a stable, locked weekly snapshot; ONLY Self-Funded Leaderboard updates live throughout the day!
-      if (activeTab === 'self_funded') {
-        setSelfFundedTraders((prev) => applyRealisticStep(prev, 'self_funded'));
-      }
-    }, 5500);
-
-    return () => {
-      unsubscribeRealtime();
-      clearInterval(interval);
-    };
-  }, [isOpen, activeTab]);
-
-  const [remoteUserRecord, setRemoteUserRecord] = useState<{
-    profit: number;
-    rank: number | null;
-  } | null>(null);
+  const activeDateRef = useRef<string>(dayInfo.leaderboardDate);
+  const lastSyncedSignatureRef = useRef<string>('');
+  const highlightTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const displayUserName = resolveLeaderboardDisplayName({
     userName,
     userProfile,
   });
 
-  // Safely check if the current logged-in user (e.g. Yohan Siriwardana) exists in `global_leaderboards`
-  // using `.limit(1)` so missing records return `null` cleanly instead of 404/406 errors.
+  const resolvedUserCountry =
+    userCountry === 'United States' ? 'Sri Lanka' : userCountry || 'Sri Lanka';
+
+  // Keep resolvedUserId synced with userProfile or active Supabase auth session
   useEffect(() => {
-    if (!isOpen || displayUserName === 'Trader') {
-      setRemoteUserRecord(null);
+    const profileId = String(userProfile?.id || '').trim();
+    if (UUID_REGEX.test(profileId)) {
+      setResolvedUserId(profileId);
       return;
     }
     let cancelled = false;
-    fetchCurrentUserLeaderboardEntry({ userName: displayUserName, category: activeTab }).then(
-      (entry) => {
-        if (!cancelled) {
-          setRemoteUserRecord(entry);
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (cancelled) return;
+        const sessionId = String(data?.session?.user?.id || '').trim();
+        if (UUID_REGEX.test(sessionId)) {
+          setResolvedUserId(sessionId);
         }
-      }
-    );
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [isOpen, displayUserName, activeTab]);
+  }, [userProfile?.id, isOpen]);
 
-  // Track the logged-in user's real performance according to the active tab timeframe:
-  // - 'funded': Weekly PnL from Funded/Challenge accounts ONLY
-  // - 'self_funded': Daily PnL from Self-Funded accounts ONLY (since 05:30 AM SLST today)
-  const userMetrics = useMemo(() => {
-    const calculated = calculateUserLeaderboardPnL({
-      category: activeTab,
-      trades,
-      activeAccount,
-      accounts,
-      fallbackProfitLoss: userProfit,
-    });
-    if (calculated.pnl === 0 && remoteUserRecord && remoteUserRecord.profit > 0) {
-      return {
-        pnl: remoteUserRecord.profit,
-        tradesCount: Math.max(1, calculated.tradesCount),
-      };
-    }
-    return calculated;
-  }, [activeTab, trades, activeAccount, accounts, userProfit, remoteUserRecord]);
+  const loadDailyLeaderboardsForDate = useCallback(
+    async (targetDate: string, userId: string | null, showSpinner = false) => {
+      if (showSpinner) setIsLoading(true);
+      try {
+        const [fundedRes, selfRes] = await Promise.all([
+          fetchDailyLeaderboardEntries({
+            accountType: 'funded',
+            leaderboardDate: targetDate,
+            currentUserId: userId,
+          }),
+          fetchDailyLeaderboardEntries({
+            accountType: 'self_funded',
+            leaderboardDate: targetDate,
+            currentUserId: userId,
+          }),
+        ]);
 
-  const activeBaseTraders = useMemo(() => {
-    if (activeTab === 'funded') {
-      return filterCrossTableDuplicates(fundedTraders, selfFundedTraders);
-    }
-    return filterCrossTableDuplicates(selfFundedTraders, fundedTraders);
-  }, [activeTab, fundedTraders, selfFundedTraders]);
+        // Guard against stale async responses if UTC midnight rolled over mid-fetch
+        if (activeDateRef.current !== targetDate) return;
 
-  const userPosition = useMemo(() => {
-    return resolveUserLeaderboardPosition(
-      userMetrics.pnl,
-      userMetrics.tradesCount || weeklyTradesCount,
-      activeBaseTraders,
-      activeAccount,
-      {
-        name: displayUserName,
-        country: userCountry === 'United States' ? 'Sri Lanka' : userCountry,
-        isoCode: userCountryIso,
-        flag: '🇱🇰',
+        if (fundedRes.ok) {
+          setFundedEntries(fundedRes.entries);
+        } else if (fundedRes.missingTable) {
+          setFundedEntries([]);
+        }
+
+        if (selfRes.ok) {
+          setSelfFundedEntries(selfRes.entries);
+        } else if (selfRes.missingTable) {
+          setSelfFundedEntries([]);
+        }
+      } finally {
+        if (showSpinner) setIsLoading(false);
       }
-    );
+    },
+    []
+  );
+
+  // Fetch today's UTC entries, subscribe to Supabase Realtime, and handle automatic UTC midnight rollover
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const freshDay = getUtcLeaderboardDayInfo();
+    setDayInfo(freshDay);
+    activeDateRef.current = freshDay.leaderboardDate;
+
+    loadDailyLeaderboardsForDate(freshDay.leaderboardDate, resolvedUserId, true);
+
+    const unsubscribeRealtime = subscribeDailyLeaderboardRealtime({
+      leaderboardDate: freshDay.leaderboardDate,
+      onChange: ({ eventType, newRow, oldRow }) => {
+        const currentDate = activeDateRef.current;
+
+        setFundedEntries((prev) => {
+          const result = applyDailyLeaderboardRealtimeEvent({
+            currentEntries: prev,
+            eventType,
+            newRow,
+            oldRow,
+            activeDate: currentDate,
+            accountType: 'funded',
+            currentUserId: resolvedUserId,
+          });
+          if (result.changed && result.updatedEntryId) {
+            setLastUpdatedTraderId(result.updatedEntryId);
+            if (highlightTimeoutRef.current) clearTimeout(highlightTimeoutRef.current);
+            highlightTimeoutRef.current = setTimeout(() => setLastUpdatedTraderId(null), 2200);
+          }
+          return result.changed ? result.entries : prev;
+        });
+
+        setSelfFundedEntries((prev) => {
+          const result = applyDailyLeaderboardRealtimeEvent({
+            currentEntries: prev,
+            eventType,
+            newRow,
+            oldRow,
+            activeDate: currentDate,
+            accountType: 'self_funded',
+            currentUserId: resolvedUserId,
+          });
+          if (result.changed && result.updatedEntryId) {
+            setLastUpdatedTraderId(result.updatedEntryId);
+            if (highlightTimeoutRef.current) clearTimeout(highlightTimeoutRef.current);
+            highlightTimeoutRef.current = setTimeout(() => setLastUpdatedTraderId(null), 2200);
+          }
+          return result.changed ? result.entries : prev;
+        });
+      },
+    });
+
+    const handleLocalTradeSyncEvent = () => {
+      loadDailyLeaderboardsForDate(activeDateRef.current, resolvedUserId, false);
+    };
+    window.addEventListener('bft-daily-leaderboard-synced', handleLocalTradeSyncEvent);
+
+    // Automatic UTC midnight rollover check + live countdown refresh
+    const rolloverInterval = setInterval(() => {
+      const nextDayInfo = getUtcLeaderboardDayInfo();
+      setDayInfo(nextDayInfo);
+
+      if (nextDayInfo.leaderboardDate !== activeDateRef.current) {
+        activeDateRef.current = nextDayInfo.leaderboardDate;
+        lastSyncedSignatureRef.current = '';
+        // Fresh trading day: zero carry-over from previous UTC day
+        setFundedEntries([]);
+        setSelfFundedEntries([]);
+        loadDailyLeaderboardsForDate(nextDayInfo.leaderboardDate, resolvedUserId, false);
+      }
+    }, 15000);
+
+    return () => {
+      unsubscribeRealtime();
+      window.removeEventListener('bft-daily-leaderboard-synced', handleLocalTradeSyncEvent);
+      clearInterval(rolloverInterval);
+      if (highlightTimeoutRef.current) {
+        clearTimeout(highlightTimeoutRef.current);
+        highlightTimeoutRef.current = null;
+      }
+    };
+  }, [isOpen, resolvedUserId, loadDailyLeaderboardsForDate]);
+
+  // Compute strictly today-only (UTC) user daily stats for the active tab (zero carry-over from prior days)
+  const localUserStats = useMemo(() => {
+    return computeUserDailyLeaderboardStats({
+      accountType: activeTab,
+      trades,
+      accounts,
+      activeAccount,
+      nowMs: dayInfo.dayStartUtcMs + dayInfo.elapsedMsSinceReset,
+    });
+  }, [activeTab, trades, accounts, activeAccount, dayInfo.dayStartUtcMs, dayInfo.elapsedMsSinceReset]);
+
+  const activeDbEntries = activeTab === 'funded' ? fundedEntries : selfFundedEntries;
+
+  // Merge user's today trades into today's live ranked list so their position is always accurate
+  const userStanding = useMemo(() => {
+    return resolveLiveUserDailyStanding({
+      entries: activeDbEntries,
+      userId: resolvedUserId,
+      displayName: displayUserName,
+      country: resolvedUserCountry,
+      countryCode: userCountryIso,
+      accountType: activeTab,
+      leaderboardDate: dayInfo.leaderboardDate,
+      localStats: localUserStats,
+    });
   }, [
-    userMetrics.pnl,
-    userMetrics.tradesCount,
-    weeklyTradesCount,
-    activeBaseTraders,
-    activeAccount,
+    activeDbEntries,
+    resolvedUserId,
     displayUserName,
-    userCountry,
+    resolvedUserCountry,
     userCountryIso,
+    activeTab,
+    dayInfo.leaderboardDate,
+    localUserStats,
   ]);
 
-  // Synchronize real user's live position to Supabase globally via upsert_user_leaderboard RPC only when positive profit is generated
+  // Upsert current user's today stats into `public.daily_leaderboard_entries` when they have settled trades today
   useEffect(() => {
-    if (!isOpen || !userMetrics.pnl || userMetrics.pnl <= 0) return;
-    supabase.auth.getSession().then(({ data }) => {
-      const sessionUser = data?.session?.user;
-      if (sessionUser?.id) {
-        invokeUpsertUserLeaderboard({
-          userId: sessionUser.id,
-          userName: displayUserName,
-          country: userCountry === 'United States' ? 'Sri Lanka' : userCountry,
-          isoCode: userCountryIso,
-          category: activeTab,
-          profit: userMetrics.pnl,
-          tradesCount: userMetrics.tradesCount || weeklyTradesCount || 1,
-          accountTier: activeAccount?.tierName || activeAccount?.tier || 'Live Account',
-        }).catch(() => {});
-      }
-    });
+    if (!isOpen || !resolvedUserId || localUserStats.tradesCount <= 0) return;
+
+    const signature = `${resolvedUserId}:${activeTab}:${dayInfo.leaderboardDate}:${localUserStats.dailyPnl}:${localUserStats.tradesCount}:${localUserStats.winsCount}`;
+    if (lastSyncedSignatureRef.current === signature) return;
+    lastSyncedSignatureRef.current = signature;
+
+    upsertDailyLeaderboardEntryInSupabase({
+      userId: resolvedUserId,
+      userProfile,
+      displayName: displayUserName,
+      country: resolvedUserCountry,
+      countryCode: userCountryIso,
+      accountType: activeTab,
+      leaderboardDate: dayInfo.leaderboardDate,
+      dailyPnl: localUserStats.dailyPnl,
+      dailyPnlPct: localUserStats.dailyPnlPct,
+      tradesCount: localUserStats.tradesCount,
+      winsCount: localUserStats.winsCount,
+    })
+      .then((res) => {
+        if (!res.ok) {
+          lastSyncedSignatureRef.current = '';
+        }
+      })
+      .catch(() => {
+        lastSyncedSignatureRef.current = '';
+      });
   }, [
     isOpen,
+    resolvedUserId,
     activeTab,
-    userMetrics.pnl,
-    userMetrics.tradesCount,
-    weeklyTradesCount,
+    dayInfo.leaderboardDate,
+    localUserStats.dailyPnl,
+    localUserStats.dailyPnlPct,
+    localUserStats.tradesCount,
+    localUserStats.winsCount,
+    userProfile,
     displayUserName,
-    userCountry,
+    resolvedUserCountry,
     userCountryIso,
-    activeAccount,
   ]);
 
-  const userPnlFormatted = formatDailyProfitLoss(userMetrics.pnl);
-
-  // Guarantee strict descending sorting by profit (ORDER BY profit DESC) and never inject a $0.00 user into rank #15
-  const displayedTraders = useMemo(() => {
-    const isResetZero =
-      userPosition.mergedTraders.length > 0 &&
-      userPosition.mergedTraders.every((t) => t.profit === 0);
-    return [...userPosition.mergedTraders]
-      .filter((t) => !(t.isCurrentUser && t.profit <= 0) && (isResetZero || t.profit > 0))
-      .sort((a, b) => b.profit - a.profit)
-      .slice(0, 15)
-      .map((t, idx) => ({
-        ...t,
-        rank: idx + 1,
-      }));
-  }, [userPosition.mergedTraders]);
-  const currentResetSchedule =
-    activeTab === 'funded'
-      ? weeklyResetInfo.resetScheduleLabel
-      : dailyResetInfo.resetScheduleLabel;
+  const userPnlFormatted = formatDailyProfitLoss(userStanding.dailyPnl);
+  const displayedTraders = userStanding.rankedEntries;
 
   if (!isOpen) return null;
 
@@ -340,29 +329,37 @@ export const QuotexLeaderboardModal: React.FC<QuotexLeaderboardModalProps> = ({
       <div
         data-testid="quotex-leaderboard-modal"
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-2xl rounded-none sm:rounded-2xl bg-[#0a0c12] border-0 sm:border border-white/15 overflow-hidden flex flex-col h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[90vh] pt-0 mt-0 font-sans text-slate-100 select-none shadow-2xl"
+        className="w-full sm:max-w-2xl rounded-none sm:rounded-2xl bg-[#0B0D10] border-0 sm:border border-white/[0.08] overflow-hidden flex flex-col h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[92dvh] pt-0 mt-0 font-sans text-[#F5F7FA] select-none shadow-2xl"
       >
         {/* 1. Header Bar */}
-        <div className="px-3.5 py-2.5 sm:px-5 sm:py-3.5 bg-[#10131c] border-b border-white/10 flex items-center justify-between shrink-0">
+        <div className="px-3.5 py-2.5 sm:px-5 sm:py-3.5 bg-[#11141A] border-b border-white/[0.08] flex items-center justify-between shrink-0 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#ff8800]/15 border border-[#ff8800]/40 flex items-center justify-center text-[#ff8800] shrink-0">
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] shrink-0">
               <Trophy className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h3
-                data-testid="leaderboard-modal-title"
-                className="text-xs sm:text-base font-bold text-white leading-tight truncate"
-              >
-                {activeTab === 'funded'
-                  ? 'Past Week Best Funded Traders'
-                  : 'Daily Top 15 Traders'}
-              </h3>
+              <div className="flex items-center gap-2 min-w-0">
+                <h3
+                  data-testid="leaderboard-modal-title"
+                  className="text-xs sm:text-base font-bold font-display text-white leading-tight truncate"
+                >
+                  {activeTab === 'funded'
+                    ? 'Daily Funded Traders'
+                    : 'Daily Self-Funded Traders'}
+                </h3>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#22C55E]/15 border border-[#22C55E]/30 text-[#22C55E] font-mono text-[9px] font-bold shrink-0">
+                  <Radio className="w-2.5 h-2.5" />
+                  LIVE
+                </span>
+              </div>
               <div
                 data-testid="leaderboard-weekly-reset"
-                className="text-[9.5px] sm:text-[10.5px] font-mono text-[#ff8800] flex items-center gap-1 leading-tight truncate mt-0.5"
+                className="text-[9.5px] sm:text-[10.5px] font-mono text-[#9BA3AF] flex items-center gap-1 leading-tight truncate mt-0.5"
               >
-                <CalendarClock className="w-3 h-3 shrink-0" />
-                <span className="truncate">{currentResetSchedule}</span>
+                <CalendarClock className="w-3 h-3 shrink-0 text-[#22C55E]" />
+                <span data-testid="leaderboard-utc-reset" className="truncate">
+                  {dayInfo.resetScheduleLabel}
+                </span>
               </div>
             </div>
           </div>
@@ -375,18 +372,18 @@ export const QuotexLeaderboardModal: React.FC<QuotexLeaderboardModalProps> = ({
               onClose();
             }}
             aria-label="Close Leaderboard"
-            className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#181b24] hover:bg-[#222632] border border-white/10 text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.08] text-[#9BA3AF] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* 2. Distinct Two-Tab Switcher: [ Funded Traders | Self-Funded Traders ] */}
-        <div className="px-3.5 pt-2.5 pb-2 sm:px-5 bg-[#0d1018] border-b border-white/10 shrink-0">
+        <div className="px-3.5 pt-2.5 pb-2 sm:px-5 bg-[#0B0D10] border-b border-white/[0.08] shrink-0">
           <div
             role="tablist"
             aria-label="Leaderboard Tabs"
-            className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#141824] border border-white/10"
+            className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#11141A] border border-white/[0.08]"
           >
             <button
               type="button"
@@ -399,8 +396,8 @@ export const QuotexLeaderboardModal: React.FC<QuotexLeaderboardModalProps> = ({
               }}
               className={`py-2 px-3 rounded-lg font-bold text-xs sm:text-[13px] flex items-center justify-center gap-2 transition-all cursor-pointer ${
                 activeTab === 'funded'
-                  ? 'bg-[#ff8800] text-slate-950 shadow-md'
-                  : 'text-slate-300 hover:text-white hover:bg-white/5'
+                  ? 'bg-[#22C55E] text-[#07080A] font-black'
+                  : 'text-[#9BA3AF] hover:text-white hover:bg-white/[0.04]'
               }`}
             >
               <Award className="w-3.5 h-3.5 shrink-0" />
@@ -418,8 +415,8 @@ export const QuotexLeaderboardModal: React.FC<QuotexLeaderboardModalProps> = ({
               }}
               className={`py-2 px-3 rounded-lg font-bold text-xs sm:text-[13px] flex items-center justify-center gap-2 transition-all cursor-pointer ${
                 activeTab === 'self_funded'
-                  ? 'bg-[#00e676] text-slate-950 shadow-md'
-                  : 'text-slate-300 hover:text-white hover:bg-white/5'
+                  ? 'bg-[#22C55E] text-[#07080A] font-black'
+                  : 'text-[#9BA3AF] hover:text-white hover:bg-white/[0.04]'
               }`}
             >
               <Wallet className="w-3.5 h-3.5 shrink-0" />
@@ -428,7 +425,7 @@ export const QuotexLeaderboardModal: React.FC<QuotexLeaderboardModalProps> = ({
           </div>
         </div>
 
-        {/* 3. Dedicated "Your Position" Personal Standing Card (Separate from Top 15 Table) */}
+        {/* 3. Dedicated "Your Position" Personal Standing Card (Mobile-Safe Header Preserved) */}
         <div
           data-testid="leaderboard-user-position-card"
           className="px-3.5 py-2.5 sm:px-5 sm:py-3 bg-[#0e111a] border-b border-white/10 shrink-0 space-y-2"
@@ -436,7 +433,7 @@ export const QuotexLeaderboardModal: React.FC<QuotexLeaderboardModalProps> = ({
           <div className="flex items-center justify-between gap-2 sm:gap-3 text-[11px] sm:text-xs">
             <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
               <CountryFlagIcon
-                country={userCountry === 'United States' ? 'Sri Lanka' : userCountry}
+                country={resolvedUserCountry}
                 countryCode={userCountryIso}
                 isoCode={userCountryIso}
                 flagEmoji="🇱🇰"
@@ -452,13 +449,13 @@ export const QuotexLeaderboardModal: React.FC<QuotexLeaderboardModalProps> = ({
               </span>
               <span
                 data-testid="leaderboard-user-you-badge"
-                className="px-1.5 py-0.5 rounded bg-[#ff8800]/15 border border-[#ff8800]/30 text-[#ff8800] font-mono text-[9px] font-bold shrink-0"
+                className="px-1.5 py-0.5 rounded bg-[#22C55E]/15 border border-[#22C55E]/30 text-[#22C55E] font-mono text-[9px] font-bold shrink-0"
               >
                 YOU
               </span>
               <span
                 data-testid="leaderboard-user-account-id"
-                className="hidden sm:inline text-[10px] font-mono text-slate-400 truncate max-w-[160px]"
+                className="hidden sm:inline text-[10px] font-mono text-[#9BA3AF] truncate max-w-[160px]"
               >
                 · {userAccountId}
               </span>
@@ -471,7 +468,7 @@ export const QuotexLeaderboardModal: React.FC<QuotexLeaderboardModalProps> = ({
                 soundEngine.playUiClick();
                 setShowHowItWorks(!showHowItWorks);
               }}
-              className="text-[10px] sm:text-[11px] font-medium text-[#ff8800] hover:text-amber-300 flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
+              className="text-[10px] sm:text-[11px] font-medium text-[#22C55E] hover:text-[#16A34A] flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
             >
               <HelpCircle className="w-3.5 h-3.5 shrink-0" />
               <span>How does it work?</span>
@@ -484,143 +481,199 @@ export const QuotexLeaderboardModal: React.FC<QuotexLeaderboardModalProps> = ({
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <div className="px-3 py-1.5 sm:py-2 rounded-xl bg-[#141824] border border-white/10 flex items-center justify-between sm:block">
-              <div className="text-[9.5px] sm:text-[10px] text-slate-400 font-medium">
-                {activeTab === 'funded'
-                  ? 'Your Weekly Profit / Loss (Past Week):'
-                  : 'Your Daily Profit / Loss (Since 05:30 AM SLST):'}
+            <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#11141A] border border-white/[0.08] flex items-center justify-between gap-1.5 sm:block min-w-0">
+              <div className="text-[9.5px] sm:text-[10px] text-[#9BA3AF] font-medium truncate min-w-0">
+                <span className="sm:hidden">Today&apos;s P&amp;L:</span>
+                <span className="hidden sm:inline">
+                  {activeTab === 'funded'
+                    ? `Today's Funded P&L (${dayInfo.leaderboardDate}):`
+                    : `Today's Self-Funded P&L (${dayInfo.leaderboardDate}):`}
+                </span>
               </div>
-              <div
-                data-testid="user-leaderboard-profit"
-                className={`text-xs sm:text-sm font-black font-mono tabular-nums sm:mt-0.5 ${userPnlFormatted.colorClass}`}
-              >
-                {userPnlFormatted.formatted}
+              <div className="flex items-baseline gap-1.5 sm:mt-0.5 shrink-0">
+                <span
+                  data-testid="user-leaderboard-profit"
+                  className={`text-xs sm:text-sm font-black font-mono tabular-nums ${userPnlFormatted.colorClass}`}
+                >
+                  {userPnlFormatted.formatted}
+                </span>
+                {userStanding.tradesCount > 0 && (
+                  <span
+                    className={`hidden sm:inline text-[10px] font-mono font-bold tabular-nums ${
+                      userStanding.dailyPnlPct < 0 ? 'text-rose-400' : 'text-[#22C55E]'
+                    }`}
+                  >
+                    ({userStanding.dailyPnlPct >= 0 ? '+' : ''}
+                    {userStanding.dailyPnlPct.toFixed(2)}%)
+                  </span>
+                )}
               </div>
             </div>
 
-            <div className="px-3 py-1.5 sm:py-2 rounded-xl bg-[#141824] border border-white/10 flex items-center justify-between sm:block">
-              <div className="text-[9.5px] sm:text-[10px] text-slate-400 font-medium">
-                Your Position:
+            <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#11141A] border border-white/[0.08] flex items-center justify-between gap-1.5 sm:block min-w-0">
+              <div className="text-[9.5px] sm:text-[10px] text-[#9BA3AF] font-medium truncate min-w-0">
+                <span className="sm:hidden">Rank:</span>
+                <span className="hidden sm:inline">Your Live Position:</span>
               </div>
-              <div
-                data-testid="user-leaderboard-rank"
-                className="text-xs sm:text-sm font-black font-mono tabular-nums text-[#ff8800] sm:mt-0.5"
-              >
-                {userPosition.isUnranked ? '#1000+' : `#${userPosition.rank}`}
+              <div className="flex items-baseline gap-1.5 sm:mt-0.5 shrink-0">
+                <span
+                  data-testid="user-leaderboard-rank"
+                  className="text-xs sm:text-sm font-black font-mono tabular-nums text-[#22C55E]"
+                >
+                  {userStanding.isRanked && userStanding.userRank
+                    ? `#${userStanding.userRank}`
+                    : 'Unranked'}
+                </span>
+                {userStanding.isRanked && userStanding.totalRanked > 0 && (
+                  <span className="hidden sm:inline text-[10px] font-mono text-[#9BA3AF]">
+                    of {userStanding.totalRanked}
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
           {showHowItWorks && (
-            <div className="p-2.5 sm:p-3 rounded-xl bg-[#141824] border border-white/10 text-[10px] sm:text-[11px] text-slate-300 leading-relaxed font-sans space-y-1">
+            <div className="p-2.5 sm:p-3 rounded-xl bg-[#11141A] border border-white/[0.08] text-[10px] sm:text-[11px] text-[#9BA3AF] leading-relaxed font-sans space-y-1">
               <p>
-                <strong className="text-white">Funded Traders (Weekly):</strong> Displays Past-Week cumulative performance. Rotates weekly on Sunday 05:30 AM SLST.
+                <strong className="text-white">Daily UTC Reset (00:00 UTC):</strong> Both{' '}
+                <span className="text-[#F5F7FA] font-semibold">Funded</span> and{' '}
+                <span className="text-[#22C55E] font-semibold">Self-Funded</span> leaderboards track
+                strictly today&apos;s settled P&amp;L ({dayInfo.activeDayLabel}). Previous day profits
+                never carry over — every trader starts fresh at $0.00 each UTC day.
               </p>
               <p>
-                <strong className="text-white">Self-Funded Traders (Daily):</strong> Displays Daily intraday performance, resetting precisely every morning at{' '}
-                <span className="text-[#ff8800] font-semibold">05:30 AM SLST (UTC+5:30)</span> / 00:00 UTC.
-              </p>
-              <p>
-                Default user rank is <span className="font-mono text-white">#1000+</span>, updating automatically into the Top 15 if your profit surpasses an active Top 15 trader.
+                <strong className="text-white">Live Real-Time Ranking:</strong> As soon as any trader
+                closes a real Funded or Self-Funded trade, their daily P&amp;L syncs to the leaderboard
+                and positions (#1, #2, #3...) recalculate live across all users. Demo trades are excluded.
               </p>
             </div>
           )}
         </div>
 
-        {/* 4. Clean Table Column Headers: Rank | Trader Name | Country | Profit/Loss */}
-        <div className="px-3.5 sm:px-5 py-2 bg-[#111520] border-b border-white/10 grid grid-cols-12 items-center text-[10px] sm:text-[11px] font-mono uppercase tracking-wider text-slate-400 shrink-0">
+        {/* 4. Clean Table Column Headers: Rank | Trader Name | Country | Daily P&L */}
+        <div className="px-3.5 sm:px-5 py-2 bg-[#11141A] border-b border-white/[0.08] grid grid-cols-12 items-center text-[10px] sm:text-[11px] font-mono uppercase tracking-wider text-[#9BA3AF] shrink-0">
           <div className="col-span-2">Rank</div>
           <div className="col-span-4">Trader Name</div>
           <div className="col-span-3">Country</div>
-          <div className="col-span-3 text-right">
-            {activeTab === 'funded' ? 'Weekly Profit/Loss' : 'Daily Profit/Loss'}
-          </div>
+          <div className="col-span-3 text-right">Daily P&amp;L (UTC)</div>
         </div>
 
-        {/* 5. Top 15 Traders Table Rows (Strictly Top 15 Database/Seed Rows) */}
+        {/* 5. Live Daily Traders Table Rows */}
         <div
           data-testid="leaderboard-traders-list"
-          className="flex-1 overflow-y-auto divide-y divide-white/[0.06] px-2 sm:px-3.5 py-1.5 bg-[#0a0c12]"
+          className="flex-1 overflow-y-auto divide-y divide-white/[0.06] px-2 sm:px-3.5 py-1.5 bg-[#07080A] min-h-[240px]"
         >
-          {displayedTraders.map((trader) => {
-            const row = formatCleanLeaderboardRow(trader);
-            const wasJustUpdated = lastUpdatedTraderId === trader.id;
+          {isLoading && displayedTraders.length === 0 ? (
+            <div className="py-12 text-center text-xs font-mono text-[#9BA3AF]">
+              Syncing live {dayInfo.activeDayLabel} rankings...
+            </div>
+          ) : displayedTraders.length === 0 ? (
+            <div
+              data-testid="leaderboard-empty-state"
+              className="py-10 px-4 text-center space-y-2"
+            >
+              <div className="w-10 h-10 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center mx-auto text-[#22C55E]">
+                <Trophy className="w-5 h-5" />
+              </div>
+              <div className="text-xs sm:text-sm font-bold text-white">
+                Fresh Trading Day · {dayInfo.activeDayLabel}
+              </div>
+              <p className="text-[11px] text-[#9BA3AF] max-w-sm mx-auto leading-relaxed">
+                No {activeTab === 'funded' ? 'Funded' : 'Self-Funded'} trades have settled yet today.
+                Close a trade on your{' '}
+                {activeTab === 'funded' ? 'Funded / Challenge' : 'Self-Funded'} account to claim{' '}
+                <span className="text-[#22C55E] font-mono font-bold">#1</span>.
+              </p>
+            </div>
+          ) : (
+            displayedTraders.map((trader) => {
+              const row = formatCleanLeaderboardRow(trader);
+              const wasJustUpdated = lastUpdatedTraderId === trader.id;
 
-            return (
-              <div
-                key={`${activeTab}-${trader.id}-${trader.rank}`}
-                data-testid={`leaderboard-row-${trader.rank}`}
-                className={`grid grid-cols-12 items-center py-2 sm:py-2.5 px-1.5 sm:px-2 rounded-lg transition-colors ${
-                  trader.isCurrentUser
-                    ? 'bg-[#00e676]/10 border border-[#00e676]/30'
-                    : wasJustUpdated
-                    ? 'bg-white/[0.04]'
-                    : 'hover:bg-white/[0.02]'
-                }`}
-              >
-                {/* Column 1: Rank */}
-                <div className="col-span-2 flex items-center">
-                  <span
-                    className={`w-6 h-6 rounded-md font-mono font-black text-[11px] sm:text-xs tabular-nums flex items-center justify-center shrink-0 ${
-                      row.rank === 1
-                        ? 'bg-[#ff8800] text-slate-950 shadow-sm'
-                        : row.rank === 2
-                        ? 'bg-slate-300/20 text-slate-100 border border-slate-300/40'
-                        : row.rank === 3
-                        ? 'bg-amber-600/25 text-amber-300 border border-amber-500/40'
-                        : 'text-slate-400 bg-white/[0.03]'
-                    }`}
-                  >
-                    {row.rankDisplay}
-                  </span>
-                </div>
-
-                {/* Column 2: Trader Name (Plain layout without external avatar images) */}
-                <div className="col-span-4 min-w-0 pr-2 flex items-center gap-2">
-                  <span
-                    data-testid={`trader-name-${trader.rank}`}
-                    className="text-xs sm:text-sm font-semibold text-slate-100 truncate"
-                  >
-                    {row.name}
-                  </span>
-                  {trader.isCurrentUser && (
-                    <span className="px-1.5 py-0.5 rounded bg-[#00e676]/20 text-[#00e676] font-mono text-[9px] font-bold shrink-0">
-                      YOU
-                    </span>
-                  )}
-                </div>
-
-                {/* Column 3: Country Flag & ISO / Name */}
+              return (
                 <div
-                  data-testid={`trader-country-${trader.rank}`}
-                  className="col-span-3 flex items-center gap-1.5 min-w-0"
-                  title={`${trader.country} (${(trader.isoCode || '').toUpperCase()})`}
-                >
-                  <CountryFlagIcon
-                    country={trader.country}
-                    countryCode={trader.countryCode || trader.country_code}
-                    isoCode={trader.isoCode}
-                    flagEmoji={row.flag}
-                    showIsoBadge={true}
-                    className="w-5 h-3.5 rounded-[2px] shadow-sm border border-white/15 shrink-0 inline-block align-middle object-cover"
-                  />
-                  <span className="hidden sm:inline text-[11px] text-slate-300 truncate">
-                    {trader.country}
-                  </span>
-                </div>
-
-                {/* Column 4: Profit/Loss */}
-                <div
-                  data-testid={`trader-profit-${trader.rank}`}
-                  className={`col-span-3 text-xs sm:text-sm font-black font-mono tabular-nums text-right ${
-                    row.isLoss ? 'text-rose-500' : 'text-[#00e676]'
+                  key={`${activeTab}-${trader.userId || trader.id}-${trader.rank}`}
+                  data-testid={`leaderboard-row-${trader.rank}`}
+                  className={`grid grid-cols-12 items-center py-2 sm:py-2.5 px-1.5 sm:px-2 rounded-lg transition-colors ${
+                    trader.isCurrentUser
+                      ? 'bg-[#22C55E]/10 border border-[#22C55E]/30'
+                      : wasJustUpdated
+                      ? 'bg-white/[0.06]'
+                      : 'hover:bg-white/[0.02]'
                   }`}
                 >
-                  {row.profitFormatted}
+                  {/* Column 1: Rank */}
+                  <div className="col-span-2 flex items-center">
+                    <span
+                      className={`w-6 h-6 rounded-md font-mono font-black text-[11px] sm:text-xs tabular-nums flex items-center justify-center shrink-0 ${
+                        row.rank === 1
+                          ? 'bg-[#22C55E] text-[#07080A] shadow-sm'
+                          : row.rank === 2
+                          ? 'bg-white/15 text-[#F5F7FA] border border-white/25'
+                          : row.rank === 3
+                          ? 'bg-sky-400/15 text-sky-300 border border-sky-400/30'
+                          : 'text-[#9BA3AF] bg-white/[0.04]'
+                      }`}
+                    >
+                      {row.rankDisplay}
+                    </span>
+                  </div>
+
+                  {/* Column 2: Trader Name */}
+                  <div className="col-span-4 min-w-0 pr-2 flex items-center gap-1.5">
+                    <span
+                      data-testid={`trader-name-${trader.rank}`}
+                      className="text-xs sm:text-sm font-semibold text-slate-100 truncate"
+                      title={row.name}
+                    >
+                      {row.name}
+                    </span>
+                    {trader.isCurrentUser && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#00e676]/20 text-[#00e676] font-mono text-[9px] font-bold shrink-0">
+                        YOU
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Column 3: Country Flag & ISO / Name */}
+                  <div
+                    data-testid={`trader-country-${trader.rank}`}
+                    className="col-span-3 flex items-center gap-1.5 min-w-0"
+                    title={`${trader.country} (${(trader.isoCode || '').toUpperCase()})`}
+                  >
+                    <CountryFlagIcon
+                      country={trader.country}
+                      countryCode={trader.countryCode || trader.country_code}
+                      isoCode={trader.isoCode}
+                      flagEmoji={row.flag}
+                      showIsoBadge={true}
+                      className="w-5 h-3.5 rounded-[2px] shadow-sm border border-white/15 shrink-0 inline-block align-middle object-cover"
+                    />
+                    <span className="hidden sm:inline text-[11px] text-slate-300 truncate">
+                      {trader.country}
+                    </span>
+                  </div>
+
+                  {/* Column 4: Daily P&L & % */}
+                  <div className="col-span-3 text-right min-w-0">
+                    <div
+                      data-testid={`trader-profit-${trader.rank}`}
+                      className={`text-xs sm:text-sm font-black font-mono tabular-nums ${
+                        row.isLoss ? 'text-rose-500' : 'text-[#00e676]'
+                      }`}
+                    >
+                      {row.profitFormatted}
+                    </div>
+                    <div className="text-[9.5px] font-mono text-slate-400 tabular-nums">
+                      {trader.dailyPnlPct >= 0 ? '+' : ''}
+                      {trader.dailyPnlPct.toFixed(1)}% · {trader.tradesCount}T
+                    </div>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       </div>
     </div>

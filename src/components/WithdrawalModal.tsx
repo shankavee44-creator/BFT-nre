@@ -145,7 +145,23 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
   const kycCheck = canUserWithdraw(userProfile);
   const accountSummary = useMemo(() => calculateQuotexAccountSummary(account), [account]);
   const netProfit = accountSummary.availableForWithdrawal;
-  const firstWithdrawalCheck = useMemo(() => checkFirstWithdrawalWaitingPeriod(account), [account]);
+  const lastFundedWithdrawalMs = useMemo(() => {
+    if (!account) return null;
+    const matching = (withdrawals || []).filter(
+      (w) =>
+        w.accountId === account.id &&
+        w.status !== 'rejected' &&
+        w.status !== 'cancelled' &&
+        Number.isFinite(w.requestedAt)
+    );
+    if (matching.length === 0) return null;
+    return Math.max(...matching.map((w) => Number(w.requestedAt) || 0));
+  }, [withdrawals, account]);
+
+  const firstWithdrawalCheck = useMemo(
+    () => checkFirstWithdrawalWaitingPeriod(account, Date.now(), lastFundedWithdrawalMs),
+    [account, lastFundedWithdrawalMs]
+  );
 
   const accountTrades = useMemo(() => {
     return filterTradesForActiveAccount(trades, account);
@@ -281,7 +297,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
     };
   }, [userProfile?.id, userProfile?.email]);
 
-  // Sync user's latest crypto_deposits & user_purchases from Supabase on mount
+  // Sync user's latest crypto_deposits & funded_accounts from Supabase on mount
   useEffect(() => {
     let isMounted = true;
     fetchSupabasePurchasesForUser({
@@ -795,6 +811,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
 
     const validation = validateWithdrawalRequest(accountAfterBonusInterception, amount, {
       enforceFirstWithdrawalLock: true,
+      lastFundedWithdrawalMs,
     });
     if (!validation.valid) {
       setError(validation.reason || 'Withdrawal validation failed.');
@@ -857,13 +874,13 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
   const portalContent = (
     <div
       data-testid="withdrawal-dashboard"
-      className="w-full min-h-[720px] bg-[#0b0f19] text-white font-sans rounded-xl border border-white/[0.08] overflow-hidden flex flex-col justify-between pb-16 md:pb-0"
+      className="w-full min-h-[720px] bg-[#0B0D10] text-[#F5F7FA] font-sans rounded-xl border border-white/[0.08] overflow-hidden flex flex-col justify-between pb-16 md:pb-0"
     >
       <div>
         {/* =====================================================================
-            1. TOP NAVIGATION HEADER (Desktop & Mobile Quotex Sub-Header Bar)
+            1. TOP NAVIGATION HEADER (Desktop & Mobile Sub-Header Bar)
             ===================================================================== */}
-        <div className="bg-[#111827] border-b border-white/[0.08] px-3 sm:px-6">
+        <div className="bg-[#11141A] border-b border-white/[0.08] px-3 sm:px-6">
           {/* Mobile Compact Top Row: Live Balance Dropdown + Deposit Button */}
           <div className="flex md:hidden items-center justify-between py-2.5 border-b border-white/[0.08]">
             <div className="relative">
@@ -871,7 +888,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                 type="button"
                 data-testid="mobile-portal-balance-dropdown"
                 onClick={() => setAccountDropdownOpen(!accountDropdownOpen)}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#0b0f19] border border-white/[0.08] text-left cursor-pointer"
+                className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#0B0D10] border border-white/[0.08] text-left cursor-pointer"
               >
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
@@ -886,20 +903,12 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                 />
                 <div>
                   {(() => {
-                    const b = account ? resolveAccountBadgeMeta(account) : null;
-                    const isChallengeAcc = Boolean(
-                      b && b.account_tier === 'CHALLENGE' && !b.isPassedChallenge
-                    );
                     return (
                       <div
-                        className={`text-[9px] font-bold ${
-                          isChallengeAcc ? '' : 'uppercase '
-                        }tracking-wider text-[#8c96a6] leading-none`}
+                        className="text-[9px] font-bold uppercase tracking-wider text-[#8c96a6] leading-none"
                       >
                         {account
-                          ? isChallengeAcc
-                            ? 'Challenge'
-                            : getAccountStatusBadgeLabel(account)
+                          ? getAccountStatusBadgeLabel(account)
                           : 'LIVE ACCOUNT'}
                       </div>
                     );
@@ -912,12 +921,9 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
               </button>
 
               {accountDropdownOpen && accounts.length > 0 && (
-                <div className="absolute left-0 mt-2 w-64 rounded-xl bg-zinc-900/95 backdrop-blur-md border border-[#ff8800]/40 shadow-[0_16px_36px_rgba(0,0,0,0.85),0_0_16px_rgba(255,136,0,0.12)] p-1.5 z-50 animate-in fade-in zoom-in-95 slide-in-from-top-1 duration-150">
+                <div className="absolute left-0 mt-2 w-64 rounded-xl bg-[#11141A] border border-white/[0.12] shadow-2xl p-1.5 z-50 animate-in fade-in zoom-in-95 slide-in-from-top-1 duration-150">
                   {accounts.map((acc) => {
                     const isAccActive = account?.id === acc.id;
-                    const accBadge = resolveAccountBadgeMeta(acc);
-                    const isChallengeRow =
-                      accBadge.account_tier === 'CHALLENGE' && !accBadge.isPassedChallenge;
                     return (
                       <button
                         key={acc.id}
@@ -929,24 +935,24 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                         }}
                         className={`w-full flex items-center justify-between p-2.5 rounded-lg text-left text-xs transition-all cursor-pointer bft-touch-scale ${
                           isAccActive
-                            ? 'bg-gradient-to-r from-[#ff8800]/20 via-[#ff8800]/10 to-transparent border border-[#ff8800]/50 text-white shadow-sm'
+                            ? 'bg-[#22C55E]/15 border border-[#22C55E]/40 text-white'
                             : 'text-slate-300 hover:bg-white/[0.06] hover:text-white border border-transparent'
                         }`}
                       >
                         <div>
                           <div className="font-bold text-white font-mono flex items-center gap-1.5">
-                            <span>{isChallengeRow ? 'Challenge' : acc.id}</span>
+                            <span>{acc.id}</span>
                             {isAccActive && (
-                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-[#ff8800]/20 text-[#ff8800] border border-[#ff8800]/40 font-black">
+                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/40 font-black">
                                 ✓ Active
                               </span>
                             )}
                           </div>
-                          <div className="text-[10px] text-[#8c96a6]">
-                            {isChallengeRow ? 'Challenge' : acc.tierName}
+                          <div className="text-[10px] text-[#9BA3AF]">
+                            {acc.tierName || 'Direct Live Funded'}
                           </div>
                         </div>
-                        <span className="font-mono tabular-nums font-bold text-[#00e676]">
+                        <span className="font-mono tabular-nums font-bold text-[#22C55E]">
                           ${acc.currentBalance.toFixed(2)}
                         </span>
                       </button>
@@ -1043,14 +1049,14 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   soundEngine.playUiClick();
                   setMobilePortalDropdownOpen((prev) => !prev);
                 }}
-                className={`w-full px-3.5 py-2.5 rounded-xl bg-zinc-900/95 backdrop-blur-md border transition-all duration-200 flex items-center justify-between cursor-pointer bft-touch-scale ${
+                className={`w-full px-3.5 py-2.5 rounded-xl bg-[#171B23] border transition-all duration-200 flex items-center justify-between cursor-pointer bft-touch-scale ${
                   mobilePortalDropdownOpen
-                    ? 'border-[#ff8800] shadow-[0_0_20px_rgba(255,136,0,0.2)]'
-                    : 'border-[#ff8800]/40 hover:border-[#ff8800]/70 shadow-[0_4px_16px_rgba(0,0,0,0.6)]'
+                    ? 'border-[#22C55E]/60'
+                    : 'border-white/[0.12] hover:border-white/[0.2]'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-7 h-7 rounded-lg bg-[#ff8800]/15 border border-[#ff8800]/40 flex items-center justify-center text-[#ff8800] shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/40 flex items-center justify-center text-[#22C55E] shrink-0">
                     {activePortalTab === 'withdrawal' && <CreditCard className="w-3.5 h-3.5" />}
                     {activePortalTab === 'payments' && <History className="w-3.5 h-3.5" />}
                     {activePortalTab === 'trades' && <LineChart className="w-3.5 h-3.5" />}
@@ -1062,19 +1068,19 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   <span className="font-mono text-xs font-black text-white tracking-wide truncate">
                     {portalNavTabs.find((t) => t.id === activePortalTab)?.label || 'Withdrawal'}
                   </span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#00e676]/15 border border-[#00e676]/40 text-[#00e676] font-mono text-[9.5px] font-black uppercase tracking-wider shadow-[0_0_10px_rgba(0,230,118,0.15)]">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] font-mono text-[9.5px] font-black uppercase tracking-wider">
                     <Check className="w-2.5 h-2.5 stroke-[3]" />
                     <span>Active</span>
                   </span>
                 </div>
                 <ChevronDown
-                  className={`w-4 h-4 text-[#ff8800] transition-transform duration-200 shrink-0 ${
-                    mobilePortalDropdownOpen ? 'rotate-180' : ''
+                  className={`w-4 h-4 text-[#9BA3AF] transition-transform duration-200 shrink-0 ${
+                    mobilePortalDropdownOpen ? 'rotate-180 text-white' : ''
                   }`}
                 />
               </button>
 
-              {/* Smooth Open/Close Animated Glassmorphism Dropdown Menu */}
+              {/* Smooth Open/Close Animated Dropdown Menu */}
               <div
                 data-testid="mobile-portal-dropdown-menu"
                 className={`bft-accordion-grid transition-all duration-200 ${
@@ -1084,7 +1090,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                 }`}
               >
                 <div className="bft-accordion-inner">
-                  <div className="rounded-xl bg-zinc-900/95 backdrop-blur-md border border-[#ff8800]/45 shadow-[0_20px_50px_rgba(0,0,0,0.9),0_0_24px_rgba(255,136,0,0.14)] p-1.5 space-y-1 z-50">
+                  <div className="rounded-xl bg-[#11141A] border border-white/[0.12] shadow-2xl p-1.5 space-y-1 z-50">
                     {portalNavTabs.map((tab) => {
                       const isTabActive = activePortalTab === tab.id;
                       return (
@@ -1098,7 +1104,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                           }}
                           className={`w-full px-3 py-2.5 rounded-lg flex items-center justify-between font-mono text-xs transition-all duration-150 cursor-pointer bft-touch-scale ${
                             isTabActive
-                              ? 'bg-gradient-to-r from-[#ff8800]/25 via-[#ff8800]/10 to-transparent border border-[#ff8800]/60 text-white font-black shadow-[0_0_14px_rgba(255,136,0,0.18)]'
+                              ? 'bg-[#22C55E]/15 border border-[#22C55E]/40 text-white font-black'
                               : 'text-slate-300 hover:text-white hover:bg-white/[0.06] border border-transparent font-semibold'
                           }`}
                         >
@@ -1106,8 +1112,8 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                             <span
                               className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
                                 isTabActive
-                                  ? 'bg-[#ff8800] text-slate-950 shadow-sm'
-                                  : 'bg-white/5 text-slate-400 border border-white/10'
+                                  ? 'bg-[#22C55E] text-[#07080A]'
+                                  : 'bg-white/5 text-[#9BA3AF] border border-white/10'
                               }`}
                             >
                               {tab.id === 'withdrawal' && <CreditCard className="w-3.5 h-3.5" />}
@@ -1122,7 +1128,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                           </div>
 
                           {isTabActive ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#00e676]/15 border border-[#00e676]/45 text-[#00e676] text-[10px] font-black tracking-wide shrink-0 shadow-[0_0_10px_rgba(0,230,118,0.2)]">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] text-[10px] font-black tracking-wide shrink-0">
                               <Check className="w-3 h-3 stroke-[3]" />
                               <span>✓ (Active)</span>
                             </span>
@@ -1159,26 +1165,14 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     }`}
                   />
                   <div className="text-left">
-                    {(() => {
-                      const b = account ? resolveAccountBadgeMeta(account) : null;
-                      const isChallengeAcc = Boolean(
-                        b && b.account_tier === 'CHALLENGE' && !b.isPassedChallenge
-                      );
-                      return (
-                        <div
-                          data-testid={account ? 'withdrawal-account-badge' : 'withdrawal-no-account-badge'}
-                          className={`text-[10px] font-bold ${
-                            isChallengeAcc ? '' : 'uppercase '
-                          }tracking-wider text-[#8c96a6] leading-none`}
-                        >
-                          {account
-                            ? isChallengeAcc
-                              ? 'Challenge'
-                              : `${account.id} • ${getAccountStatusBadgeLabel(account)}`
-                            : 'LIVE ACCOUNT'}
-                        </div>
-                      );
-                    })()}
+                    <div
+                      data-testid={account ? 'withdrawal-account-badge' : 'withdrawal-no-account-badge'}
+                      className="text-[10px] font-bold uppercase tracking-wider text-[#8c96a6] leading-none"
+                    >
+                      {account
+                        ? `${account.id} • ${getAccountStatusBadgeLabel(account)}`
+                        : 'LIVE ACCOUNT'}
+                    </div>
                     <div className="text-xs font-bold font-mono tabular-nums text-white mt-0.5">
                       {accountSummary.inTheAccountFormatted}
                     </div>
@@ -1192,9 +1186,6 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                       Switch Account
                     </div>
                     {accounts.map((acc) => {
-                      const accBadge = resolveAccountBadgeMeta(acc);
-                      const isChallengeRow =
-                        accBadge.account_tier === 'CHALLENGE' && !accBadge.isPassedChallenge;
                       return (
                         <button
                           key={acc.id}
@@ -1209,10 +1200,10 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                         >
                           <div>
                             <div className="font-bold text-white font-mono">
-                              {isChallengeRow ? 'Challenge' : acc.id}
+                              {acc.id}
                             </div>
                             <div className="text-[10px] text-[#8c96a6]">
-                              {isChallengeRow ? 'Challenge' : acc.tierName}
+                              {acc.tierName || 'Direct Live Funded'}
                             </div>
                           </div>
                           <span className="font-mono tabular-nums font-bold text-[#00c853]">
@@ -1269,20 +1260,20 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
         {!kycCheck.allowed && (
           <div
             data-testid="kyc-withdrawal-lock-banner"
-            className="mx-3 sm:mx-6 mt-4 p-3.5 sm:p-4 rounded-xl bg-[#141720] border border-[#ff8800]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            className="mx-3 sm:mx-6 mt-4 p-3.5 sm:p-4 rounded-xl bg-[#11141A] border border-white/[0.12] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
           >
             <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-lg bg-[#ff8800]/15 border border-[#ff8800]/40 flex items-center justify-center shrink-0 text-[#ff8800]">
+              <div className="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-500/35 flex items-center justify-center shrink-0 text-sky-300">
                 <ShieldAlert className="w-5 h-5" />
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#ff8800]">
+                  <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-sky-300">
                     KYC Verification Required
                   </span>
                   <span
                     data-testid="withdrawal-kyc-badge"
-                    className="text-[10px] font-mono font-bold text-[#94a3b8]"
+                    className="text-[10px] font-mono font-bold text-[#9BA3AF]"
                   >
                     · Status: {userProfile?.kycStatus ? userProfile.kycStatus.toUpperCase() : 'UNVERIFIED'}
                   </span>
@@ -1301,7 +1292,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   soundEngine.playUiClick();
                   onNavigateToKyc();
                 }}
-                className="px-3.5 py-2 rounded-lg bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 font-bold text-xs shrink-0 cursor-pointer transition-colors whitespace-nowrap"
+                className="px-3.5 py-2 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#07080A] font-bold text-xs shrink-0 cursor-pointer transition-colors whitespace-nowrap"
               >
                 Complete KYC Verification →
               </button>
@@ -1309,38 +1300,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
           </div>
         )}
 
-        {/* =====================================================================
-            CHALLENGE PHASE WITHDRAWAL LOCK BANNER (One-Step / Two-Step Challenge)
-            ===================================================================== */}
-        {account && !isPersonalLiveAccount(account) && !isRealFundedAccount(account) && (
-          <div
-            data-testid="challenge-phase-withdrawal-lock-banner"
-            className="mx-3 sm:mx-6 mt-4 p-3.5 sm:p-4 rounded-xl bg-[#14100a] border border-red-500/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-          >
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-lg bg-red-500/15 border border-red-500/40 flex items-center justify-center shrink-0 text-red-400">
-                <Lock className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-red-400">
-                  Challenge Phase Account • Withdrawals Locked
-                </div>
-                <p className="text-xs sm:text-sm font-bold text-white mt-0.5">
-                  Account <span className="font-mono text-[#ff8800]">{account.id}</span> is currently in the Funded Challenge phase ({account.tierName}). Withdrawals unlock automatically once you reach the 30% profit target across at least 5 qualifying days (≥1% profit/day) and graduate to your Real Funded Account!
-                </p>
-              </div>
-            </div>
-            {onNavigateTab && (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('terminal')}
-                className="px-3.5 py-2 rounded-lg bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 font-bold text-xs shrink-0 cursor-pointer transition-colors whitespace-nowrap font-mono uppercase"
-              >
-                Trade to Pass Challenge →
-              </button>
-            )}
-          </div>
-        )}
+        {/* Direct Live Funded accounts start live immediately — no challenge phase withdrawal lock */}
 
         {/* =====================================================================
             VIEW 1: WITHDRAWAL INTERFACE (Desktop 2-Column Split / Mobile Stacked)
@@ -1349,18 +1309,18 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
           <div className="p-3 sm:p-6 space-y-6">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {/* LEFT COLUMN (7 Cols): Account Summary + Withdrawal Form + Security Badges */}
-              <div className="lg:col-span-7 bg-[#141720] border border-[#1e2330] rounded-xl p-4 sm:p-6 space-y-6">
+              <div className="lg:col-span-7 bg-[#11141A] border border-white/[0.08] rounded-xl p-4 sm:p-6 space-y-6">
                 {/* 3-Minute Double Payout Guarantee Banner */}
                 <div
                   data-testid="withdrawal-guarantee-notice"
-                  className="p-3.5 sm:p-4 rounded-xl bg-[#0e1017] border border-[#00c853]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-3.5 sm:p-4 rounded-xl bg-[#07080A] border border-[#22C55E]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="flex items-start gap-3">
-                    <div className="w-9 h-9 rounded-lg bg-[#00c853]/15 border border-[#00c853]/40 flex items-center justify-center shrink-0 text-[#00c853]">
+                    <div className="w-9 h-9 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/35 flex items-center justify-center shrink-0 text-[#22C55E]">
                       <Clock className="w-5 h-5" />
                     </div>
                     <div>
-                      <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#00c853]">
+                      <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#22C55E]">
                         Contractual 3-Minute Payout Guarantee
                       </div>
                       <p className="text-xs sm:text-sm font-black text-white mt-0.5">
@@ -1368,68 +1328,73 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                       </p>
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded bg-[#00c853]/15 border border-[#00c853]/40 text-[#00c853] text-[10px] font-mono font-bold uppercase shrink-0 self-start sm:self-center">
+                  <span className="px-2.5 py-1 rounded bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] text-[10px] font-mono font-bold uppercase shrink-0 self-start sm:self-center">
                     2X SLA Active
                   </span>
                 </div>
 
-                {/* First Withdrawal 14-Day Mandatory Lock OR Personal Live Unrestricted Policy Banner */}
+                {/* First Withdrawal Mandatory Lock OR Personal Live Unrestricted Policy Banner */}
                 {isPersonalLiveAccount(account) ? (
                   <div
                     data-testid="personal-live-withdrawal-banner"
-                    className="p-3.5 sm:p-4 rounded-xl bg-[#0a0a0a] border border-[#ff8800] space-y-2"
+                    className="p-3.5 sm:p-4 rounded-xl bg-[#07080A] border border-[#22C55E]/40 space-y-2"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <ShieldCheck className="w-4 h-4 shrink-0 text-[#00c853]" />
+                        <ShieldCheck className="w-4 h-4 shrink-0 text-[#22C55E]" />
                         <span className="text-xs font-bold text-white">
                           Personal Live Account (Self-Funded) • Unrestricted Capital & Profit Withdrawal
                         </span>
                       </div>
-                      <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded bg-[#ff8800] text-slate-950 border border-[#ff8800] uppercase">
+                      <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/40 uppercase">
                         100% Retention • No Prop Split Lock
                       </span>
                     </div>
-                    <p className="text-[11px] text-[#94a3b8] leading-relaxed">
-                      You are withdrawing from your <strong className="text-[#ff8800]">Personal Live Balance ({account?.id})</strong>. Personal Live accounts are not bound by challenge target phases, 7-day waiting periods, or prop profit split ceilings—withdraw both your <strong className="text-white">personal trading profits and deposited capital</strong> anytime following the <strong className="text-[#00c853]">$10.00 minimum threshold</strong> and <strong className="text-white">3% withdrawal fee</strong>.
+                    <p className="text-[11px] text-[#9BA3AF] leading-relaxed">
+                      You are withdrawing from your <strong className="text-white">Personal Live Balance ({account?.id})</strong>. Personal Live accounts are not bound by challenge target phases, 7-day waiting periods, or prop profit split ceilings—withdraw both your <strong className="text-white">personal trading profits and deposited capital</strong> anytime following the <strong className="text-[#22C55E]">$10.00 minimum threshold</strong> and <strong className="text-white">3% withdrawal fee</strong>.
                     </p>
                   </div>
                 ) : (
                   <div
                     data-testid="first-withdrawal-7day-banner"
-                    className={`p-3.5 sm:p-4 rounded-xl bg-[#0e1017] border ${
-                      firstWithdrawalCheck.eligible ? 'border-[#1e2330]' : 'border-[#ff8800]/60'
+                    className={`p-3.5 sm:p-4 rounded-xl bg-[#07080A] border ${
+                      firstWithdrawalCheck.eligible ? 'border-white/[0.08]' : 'border-sky-500/40'
                     } space-y-2`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <Lock
                           className={`w-4 h-4 shrink-0 ${
-                            firstWithdrawalCheck.eligible ? 'text-[#00c853]' : 'text-[#ff8800]'
+                            firstWithdrawalCheck.eligible ? 'text-[#22C55E]' : 'text-sky-300'
                           }`}
                         />
                         <span className="text-xs font-bold text-white">
-                          First Withdrawal Rule: Mandatory {FIRST_WITHDRAWAL_WAITING_DAYS}-Day Waiting Period
+                          {account?.dailyWithdrawalsUnlocked
+                            ? 'Daily Withdrawal Add-On (+30%): Daily Payouts Active'
+                            : `Weekly Withdrawal Schedule (Every ${FIRST_WITHDRAWAL_WAITING_DAYS} Days from Activation)`}
                         </span>
                       </div>
                       <span
                         data-testid="first-withdrawal-status-badge"
                         className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border uppercase ${
                           firstWithdrawalCheck.eligible
-                            ? 'bg-[#00c853]/15 text-[#00c853] border-[#00c853]/40'
-                            : 'bg-[#ff8800]/15 text-[#ff8800] border-[#ff8800]/40'
+                            ? 'bg-[#22C55E]/15 text-[#22C55E] border-[#22C55E]/40'
+                            : 'bg-sky-500/15 text-sky-300 border-sky-500/35'
                         }`}
                       >
-                        {firstWithdrawalCheck.eligible
-                          ? `7-Day Lock Satisfied (${firstWithdrawalCheck.daysElapsed}/${FIRST_WITHDRAWAL_WAITING_DAYS}d)`
+                        {account?.dailyWithdrawalsUnlocked
+                          ? firstWithdrawalCheck.eligible
+                            ? 'Daily Add-On Active (+30%)'
+                            : `${firstWithdrawalCheck.daysRemaining}d Remaining (24h Window)`
+                          : firstWithdrawalCheck.eligible
+                          ? `Weekly Cycle Ready (${firstWithdrawalCheck.daysElapsed}/${FIRST_WITHDRAWAL_WAITING_DAYS}d)`
                           : `${firstWithdrawalCheck.daysRemaining} Days Remaining (${firstWithdrawalCheck.daysElapsed}/${FIRST_WITHDRAWAL_WAITING_DAYS}d)`}
                       </span>
                     </div>
-                    <p className="text-[11px] text-[#94a3b8] leading-relaxed">
-                      A mandatory <strong className="text-white">7-day waiting period</strong> applies for the very first withdrawal on funded accounts. Standard withdrawals are processed{' '}
-                      <strong className="text-white">Weekly (once per week)</strong>; opting for the{' '}
-                      <strong className="text-[#00c853]">Daily Withdrawal Add-On (+15%)</strong> unlocks daily payouts (Current Account Schedule:{' '}
-                      <strong className="text-[#2b70ff] font-mono">{firstWithdrawalCheck.subsequentCycleLabel}</strong>).
+                    <p className="text-[11px] text-[#9BA3AF] leading-relaxed">
+                      Standard funded withdrawals run on a <strong className="text-white">Weekly schedule (every 7 days starting from purchase/activation date)</strong>. Adding the optional{' '}
+                      <strong className="text-[#22C55E]">Daily Withdrawal Add-On (+30% of account price)</strong> unlocks daily payouts (Current Account Schedule:{' '}
+                      <strong className="text-sky-300 font-mono">{firstWithdrawalCheck.subsequentCycleLabel}</strong>).
                     </p>
                   </div>
                 )}
@@ -1481,9 +1446,9 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     </div>
                     <div
                       data-testid="card-profit-ceiling-90"
-                      className="flex items-center justify-between gap-3 px-4 py-3 text-xs sm:text-sm bg-[#121622]/60"
+                      className="flex items-center justify-between gap-3 px-4 py-3 text-xs sm:text-sm bg-[#171B23]/70"
                     >
-                      <span className="text-[#8c96a6] flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className="text-[#9BA3AF] flex flex-wrap items-center gap-1.5 min-w-0">
                         <span>
                           {isPersonalLiveAccount(account)
                             ? 'Personal Live Retention:'
@@ -1492,14 +1457,14 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                         <span
                           className={`text-[10px] font-mono px-1.5 py-0.5 rounded border font-bold whitespace-nowrap ${
                             isPersonalLiveAccount(account)
-                              ? 'bg-[#ff8800]/15 text-[#ff8800] border-[#ff8800]/30'
+                              ? 'bg-[#22C55E]/15 text-[#22C55E] border-[#22C55E]/35'
                               : 'bg-purple-500/20 text-purple-300 border-purple-500/45'
                           }`}
                         >
                           {isPersonalLiveAccount(account) ? '100% Capital + Profit' : '90% Profit Only'}
                         </span>
                       </span>
-                      <span className="font-bold font-mono tabular-nums text-[#00c853] whitespace-nowrap shrink-0">
+                      <span className="font-bold font-mono tabular-nums text-[#22C55E] whitespace-nowrap shrink-0">
                         ${accountSummary.availableForWithdrawal.toFixed(2)} USD
                       </span>
                     </div>
@@ -1512,33 +1477,33 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                       return (
                         <div
                           data-testid="card-bft100-bonus-turnover"
-                          className="px-4 py-3 text-xs sm:text-sm bg-[#121622]/80 space-y-1.5"
+                          className="px-4 py-3 text-xs sm:text-sm bg-[#171B23]/80 space-y-1.5"
                         >
                           <div className="flex items-center justify-between">
-                            <span className="text-[#8c96a6] flex items-center gap-1.5">
+                            <span className="text-[#9BA3AF] flex items-center gap-1.5">
                               <span>Deposit Bonus (BFT100):</span>
                               <span
                                 className={`text-[10px] font-mono px-1.5 py-0.2 rounded font-bold border ${
                                   isTurnoverDone
-                                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                                    : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                                    ? 'bg-[#22C55E]/15 text-[#22C55E] border-[#22C55E]/35'
+                                    : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
                                 }`}
                               >
                                 {isTurnoverDone ? 'Turnover Completed' : '100x Turnover Required'}
                               </span>
                             </span>
-                            <span className="font-bold font-mono tabular-nums text-emerald-400">
+                            <span className="font-bold font-mono tabular-nums text-[#22C55E]">
                               ${bState.bonus_balance.toFixed(2)} USD
                             </span>
                           </div>
                           <div className="flex items-center justify-between text-[11px]">
-                            <span className="text-[#8c96a6]">Bonus Turnover Progress:</span>
+                            <span className="text-[#9BA3AF]">Bonus Turnover Progress:</span>
                             <span className="font-mono font-semibold text-slate-300">
                               ${bState.current_turnover.toFixed(2)} / ${bState.total_turnover_required.toFixed(2)} USD
                             </span>
                           </div>
                           {!isTurnoverDone && bState.bonus_balance > 0 && (
-                            <p className="text-[11px] text-amber-300/90 leading-snug pt-0.5">
+                            <p className="text-[11px] text-sky-300/90 leading-snug pt-0.5">
                               Note: Requesting a withdrawal before completing the 100x bonus turnover will automatically forfeit your remaining ${bState.bonus_balance.toFixed(2)} USD bonus balance.
                             </p>
                           )}
@@ -1549,17 +1514,17 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                       data-testid="card-withdrawal-commission"
                       className="flex items-center justify-between px-4 py-3 text-xs sm:text-sm"
                     >
-                      <span className="text-[#8c96a6]">Withdrawal Fee (Deducted):</span>
-                      <span className="font-bold font-mono tabular-nums text-[#ff8800]">
+                      <span className="text-[#9BA3AF]">Withdrawal Fee (Deducted):</span>
+                      <span className="font-bold font-mono tabular-nums text-[#F5F7FA]">
                         {breakdown.withdrawalFeePercent}% (-${breakdown.withdrawalFeeAmount.toFixed(2)})
                       </span>
                     </div>
                     <div
                       data-testid="card-net-payout-receive"
-                      className="flex items-center justify-between px-4 py-3 text-xs sm:text-sm bg-[#121622]"
+                      className="flex items-center justify-between px-4 py-3 text-xs sm:text-sm bg-[#171B23]"
                     >
                       <span className="text-[#cbd5e1] font-semibold">Net Payout to Receive (After {breakdown.withdrawalFeePercent}% Fee):</span>
-                      <span className="font-black font-mono tabular-nums text-[#00c853]">
+                      <span className="font-black font-mono tabular-nums text-[#22C55E]">
                         {breakdown.netPayoutToReceive.toFixed(2)} $
                       </span>
                     </div>
@@ -1572,10 +1537,10 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     <h3 className="text-sm sm:text-base font-bold text-white">Withdrawal:</h3>
                     <span
                       data-testid="min-withdrawal-250-badge"
-                      className="text-[11px] font-mono font-bold text-[#cbd5e1] bg-[#0e1017] px-2.5 py-1 rounded border border-[#262c3a]"
+                      className="text-[11px] font-mono font-bold text-[#cbd5e1] bg-[#07080A] px-2.5 py-1 rounded border border-white/[0.1]"
                     >
-                      Minimum Withdrawal: <strong className="text-[#00c853]">${isPersonalLiveAccount(account) ? '10.00' : '250.00'}</strong> • Fee:{' '}
-                      <strong className="text-[#ff8800]">{breakdown.withdrawalFeePercent}%</strong>
+                      Minimum Withdrawal: <strong className="text-[#22C55E]">${isPersonalLiveAccount(account) ? '10.00' : '250.00'}</strong> • Fee:{' '}
+                      <strong className="text-[#F5F7FA]">{breakdown.withdrawalFeePercent}%</strong>
                     </span>
                   </div>
 
@@ -1675,9 +1640,9 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
 
                   {/* Aptos Network Warning Box */}
                   {quotexMethod === ('Aptos' as any) && (
-                    <div className="p-3.5 rounded-xl bg-[#1d1b22] border border-amber-500/40 text-xs text-amber-200 flex items-start gap-2.5">
-                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                      <p className="text-[11px] text-slate-300 leading-relaxed">
+                    <div className="p-3.5 rounded-xl bg-[#11141A] border border-sky-500/35 text-xs text-slate-200 flex items-start gap-2.5">
+                      <AlertTriangle className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
+                      <p className="text-[11px] text-[#9BA3AF] leading-relaxed">
                         Ensure you only use this address for withdrawals on the Aptos network. Assets sent via the Sui network to this address will result in permanent loss.
                       </p>
                     </div>
@@ -1794,8 +1759,8 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                           </span>
                         </div>
                         <div className="flex items-center justify-between pt-1">
-                          <span className="text-slate-400 text-xs font-medium">Net LKR Payout Amount:</span>
-                          <strong className="text-amber-400 font-mono text-sm font-extrabold">
+                          <span className="text-[#9BA3AF] text-xs font-medium">Net LKR Payout Amount:</span>
+                          <strong className="text-[#22C55E] font-mono text-sm font-extrabold">
                             Rs. {(breakdown.netPayoutToReceive * 339.31).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} LKR
                           </strong>
                         </div>
@@ -1826,14 +1791,14 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   {hasActivePending && (
                     <div
                       data-testid="active-pending-withdrawal-warning"
-                      className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/50 space-y-3"
+                      className="p-4 rounded-xl bg-[#11141A] border border-sky-500/40 space-y-3"
                     >
                       <div className="flex items-start gap-3">
-                        <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center shrink-0 text-amber-400">
+                        <div className="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-500/35 flex items-center justify-center shrink-0 text-sky-300">
                           <AlertTriangle className="w-4 h-4" />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-amber-400">
+                          <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-sky-300">
                             Single Active Withdrawal Constraint
                           </div>
                           <p
@@ -1846,33 +1811,33 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                       </div>
 
                       {activePendingRequest && (
-                        <div className="bg-[#0e1017] p-3 rounded-lg border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                        <div className="bg-[#07080A] p-3 rounded-lg border border-white/[0.1] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                           <div>
                             <div className="flex items-center gap-2">
                               <span className="font-mono font-bold text-white">
                                 #{String(activePendingRequest.id).slice(0, 8)}
                               </span>
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 uppercase">
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-500/15 text-sky-300 uppercase">
                                 {activePendingRequest.status}
                               </span>
-                              <span className="text-[10px] text-slate-400 uppercase font-mono">
+                              <span className="text-[10px] text-[#9BA3AF] uppercase font-mono">
                                 {activePendingRequest.accountType === 'self'
                                   ? 'Personal Live (Self)'
                                   : 'Prop Funded'}
                               </span>
                             </div>
-                            <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap items-center gap-2">
+                            <div className="text-[11px] text-[#9BA3AF] mt-1 flex flex-wrap items-center gap-2">
                               <span>
                                 Amount: <strong className="text-white">${activePendingRequest.amount.toFixed(2)}</strong>
                               </span>
                               <span>•</span>
                               <span>
-                                Net Payout: <strong className="text-emerald-400">${(activePendingRequest.netReceivedAmount ?? (activePendingRequest.amount - (activePendingRequest.withdrawalFee ?? 0))).toFixed(2)}</strong>
+                                Net Payout: <strong className="text-[#22C55E]">${(activePendingRequest.netReceivedAmount ?? (activePendingRequest.amount - (activePendingRequest.withdrawalFee ?? 0))).toFixed(2)}</strong>
                               </span>
                               {activePendingRequest.countdownEndsAt && (
                                 <>
                                   <span>•</span>
-                                  <span className="text-amber-300 font-mono flex items-center gap-1">
+                                  <span className="text-sky-300 font-mono flex items-center gap-1">
                                     <Clock className="w-3 h-3" />
                                     {formatCountdownRemaining(activePendingRequest.countdownEndsAt)} remaining
                                   </span>
@@ -1906,14 +1871,14 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   {!is2faActive && (
                     <div
                       data-testid="withdrawal-2fa-warning-card"
-                      className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/40 flex items-start gap-3"
+                      className="p-4 rounded-xl bg-[#11141A] border border-sky-500/35 flex items-start gap-3"
                     >
-                      <Lock className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                      <Lock className="w-5 h-5 text-sky-300 shrink-0 mt-0.5" />
                       <div className="flex-1 text-xs">
-                        <strong className="block text-white font-bold mb-0.5 font-mono uppercase tracking-wider text-amber-400">
+                        <strong className="block font-bold mb-0.5 font-mono uppercase tracking-wider text-sky-300">
                           Two-Factor Authentication (2FA) Required
                         </strong>
-                        <p className="text-amber-200/90 mb-2.5 font-mono text-xs">
+                        <p className="text-[#9BA3AF] mb-2.5 font-mono text-xs">
                           For institutional security, Google Authenticator 2FA is mandatory before requesting any payout. Please enable 2FA in your Security settings.
                         </p>
                         <button
@@ -1927,7 +1892,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                               onClose();
                             }
                           }}
-                          className="px-3.5 py-1.5 rounded-lg bg-[#ff8800] hover:bg-[#ff9900] text-slate-950 font-black text-xs uppercase cursor-pointer transition-colors font-mono inline-flex items-center gap-1.5 shadow"
+                          className="px-3.5 py-1.5 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#07080A] font-black text-xs uppercase cursor-pointer transition-colors font-mono inline-flex items-center gap-1.5"
                         >
                           <ShieldCheck className="w-3.5 h-3.5" />
                           <span>Enable 2FA in Security & 2FA Settings →</span>
@@ -1989,19 +1954,23 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     </div>
                     <div>
                       <span className="block text-[#64748b]">Withdrawal Fee:</span>
-                      <strong className="text-[#ff8800] font-mono tabular-nums">
+                      <strong className="text-[#F5F7FA] font-mono tabular-nums">
                         {isPersonalLiveAccount(account) ? '3%' : '10%'} Deducted
                       </strong>
                     </div>
                     <div>
-                      <span className="block text-[#64748b]">First Withdrawal Lock:</span>
+                      <span className="block text-[#64748b]">Withdrawal Schedule:</span>
                       <strong className="text-white font-mono">
-                        {isPersonalLiveAccount(account) ? 'None (Instant Unlocked)' : '7 Days • Weekly Cycle'}
+                        {isPersonalLiveAccount(account)
+                          ? 'None (Instant Unlocked)'
+                          : account?.dailyWithdrawalsUnlocked
+                          ? 'Daily (+30% Add-On)'
+                          : 'Weekly (Every 7d)'}
                       </strong>
                     </div>
                     <div>
                       <span className="block text-[#64748b]">Settlement SLA:</span>
-                      <strong className="text-[#00c853] font-mono">
+                      <strong className="text-[#22C55E] font-mono">
                         {isPersonalLiveAccount(account) ? '1 Hour (Pending Review)' : '3 Min (2x Guarantee)'}
                       </strong>
                     </div>
@@ -2010,25 +1979,25 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   {/* Institutional Security Badges Row */}
                   <div
                     data-testid="withdrawal-security-badges"
-                    className="flex flex-wrap items-center gap-3 pt-2 text-[11px] text-[#8c96a6]"
+                    className="flex flex-wrap items-center gap-3 pt-2 text-[11px] text-[#9BA3AF]"
                   >
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#0e1017] border border-[#1e2330]">
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#07080A] border border-white/[0.08]">
                       <ShieldCheck className="w-3.5 h-3.5 text-[#2b70ff]" />
                       <span className="font-semibold text-[#cbd5e1]">Verified by VISA</span>
                     </div>
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#0e1017] border border-[#1e2330]">
-                      <Lock className="w-3.5 h-3.5 text-[#00c853]" />
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#07080A] border border-white/[0.08]">
+                      <Lock className="w-3.5 h-3.5 text-[#22C55E]" />
                       <span className="font-semibold text-[#cbd5e1]">Secure Payment</span>
                     </div>
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#0e1017] border border-[#1e2330]">
-                      <CreditCard className="w-3.5 h-3.5 text-[#ff8800]" />
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#07080A] border border-white/[0.08]">
+                      <CreditCard className="w-3.5 h-3.5 text-sky-300" />
                       <span className="font-semibold text-[#cbd5e1]">MasterCard SecureCode</span>
                     </div>
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#0e1017] border border-[#1e2330]">
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#00c853]" />
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#07080A] border border-white/[0.08]">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#22C55E]" />
                       <span className="font-semibold text-[#cbd5e1]">3D Secure</span>
                     </div>
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#0e1017] border border-[#1e2330]">
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#07080A] border border-white/[0.08]">
                       <Lock className="w-3.5 h-3.5 text-[#38bdf8]" />
                       <span className="font-semibold text-[#cbd5e1]">256-Bit SSL Encryption</span>
                     </div>
@@ -2083,15 +2052,15 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                                 <div className="flex flex-wrap items-center gap-3">
                                   <div className="flex items-center gap-1.5 font-mono font-bold text-white">
                                     {req.status === 'Succeeded' ? (
-                                      <CheckCircle2 className="w-4 h-4 text-[#00c853] shrink-0" />
+                                      <CheckCircle2 className="w-4 h-4 text-[#22C55E] shrink-0" />
                                     ) : req.status === 'Canceled' ? (
                                       <XCircle className="w-4 h-4 text-rose-500 shrink-0" />
                                     ) : (
-                                      <Clock className="w-4 h-4 text-[#ff8800] shrink-0" />
+                                      <Clock className="w-4 h-4 text-sky-300 shrink-0" />
                                     )}
                                     <span>#{req.orderNumber}</span>
                                   </div>
-                                  <span className="text-[#8c96a6] font-mono tabular-nums">
+                                  <span className="text-[#9BA3AF] font-mono tabular-nums">
                                     {req.dateFormatted} {req.timeFormatted}
                                   </span>
                                   <span className="text-[#cbd5e1] font-medium">
@@ -2100,7 +2069,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                                   {isStrictlyPending && rawReq?.countdownEndsAt && (
                                     <span
                                       data-testid={`withdrawal-countdown-${req.id}`}
-                                      className="px-2 py-0.5 rounded bg-[#ff8800]/15 border border-[#ff8800]/30 text-[#ff8800] font-mono text-[10px] font-bold"
+                                      className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-mono text-[10px] font-bold"
                                     >
                                       SLA Timer: {formatCountdownRemaining(rawReq.countdownEndsAt)}
                                     </span>
@@ -2111,10 +2080,10 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                                   <span
                                     className={`font-semibold ${
                                       req.status === 'Succeeded'
-                                        ? 'text-[#00c853]'
+                                        ? 'text-[#22C55E]'
                                         : req.status === 'Canceled'
                                         ? 'text-rose-400'
-                                        : 'text-[#ff8800]'
+                                        : 'text-sky-300'
                                     }`}
                                   >
                                     {req.status}
@@ -2334,19 +2303,19 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                         {/* Status */}
                         <td className="py-4 px-5 align-top">
                           {tx.status === 'Succeeded' && (
-                            <div className="inline-flex items-center gap-1.5 text-[#00c853] font-semibold">
+                            <div className="inline-flex items-center gap-1.5 text-[#22C55E] font-semibold">
                               <CheckCircle2 className="w-4 h-4 shrink-0" />
                               <span>Succeeded</span>
                             </div>
                           )}
                           {tx.status === 'Waiting confirmation' && (
-                            <div className="inline-flex items-center gap-1.5 text-[#ff8800] font-semibold">
+                            <div className="inline-flex items-center gap-1.5 text-sky-300 font-semibold">
                               <RefreshCw className="w-4 h-4 shrink-0 animate-spin" />
                               <span>Waiting confirmation</span>
                             </div>
                           )}
                           {tx.status === 'Pending' && (
-                            <div className="inline-flex items-center gap-1.5 text-[#ff8800] font-semibold">
+                            <div className="inline-flex items-center gap-1.5 text-sky-300 font-semibold">
                               <Clock className="w-4 h-4 shrink-0" />
                               <span>Pending</span>
                             </div>
@@ -2363,7 +2332,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                         <td className="py-4 px-5 text-white font-semibold align-top">
                           <div>{tx.type}</div>
                           {tx.counterpartyLabel && (
-                            <div className="text-[11px] font-mono text-[#ff8800] mt-0.5">
+                            <div className="text-[11px] font-mono text-sky-300 mt-0.5">
                               {tx.counterpartyLabel}
                             </div>
                           )}
@@ -2442,7 +2411,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     <div className="flex items-center justify-between">
                       <span className="text-[#8c96a6]">Status:</span>
                       {tx.status === 'Succeeded' ? (
-                        <span className="inline-flex items-center gap-1 text-[#00c853] font-semibold">
+                        <span className="inline-flex items-center gap-1 text-[#22C55E] font-semibold">
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>Succeeded</span>
                         </span>
@@ -2452,7 +2421,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                           <span>Canceled</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-[#ff8800] font-semibold">
+                        <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
                           <Clock className="w-3.5 h-3.5" />
                           <span>{tx.status}</span>
                         </span>
@@ -2577,11 +2546,11 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                                 <span
                                   className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                                     isOpen
-                                      ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
+                                      ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
                                       : isWin
-                                      ? 'bg-emerald-500/20 text-[#00c853] border border-emerald-500/30'
+                                      ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/30'
                                       : isTie
-                                      ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                                      ? 'bg-white/10 text-[#F5F7FA] border border-white/20'
                                       : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
                                   }`}
                                 >
@@ -2590,11 +2559,11 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                                 <span
                                   className={`font-black text-xs tabular-nums ${
                                     isOpen
-                                      ? 'text-cyan-400'
+                                      ? 'text-sky-300'
                                       : isWin
                                       ? 'text-[#00c853]'
                                       : isTie
-                                      ? 'text-amber-400'
+                                      ? 'text-[#F5F7FA]'
                                       : 'text-[#ff334b]'
                                   }`}
                                 >
@@ -2747,15 +2716,15 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
           data-testid="withdrawal-2fa-modal-overlay"
           className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm"
         >
-          <div className="w-full max-w-md rounded-2xl bg-[#0c0d12] border border-[#ff8800]/50 p-6 shadow-2xl space-y-5 font-mono text-left">
+          <div className="w-full max-w-md rounded-2xl bg-[#11141A] border border-white/[0.12] p-6 shadow-2xl space-y-5 font-mono text-left">
             <div className="flex items-center justify-between pb-3 border-b border-white/10">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#ff8800]/15 border border-[#ff8800]/40 flex items-center justify-center text-[#ff8800]">
+                <div className="w-9 h-9 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/35 flex items-center justify-center text-[#22C55E]">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
                   <h3 className="text-sm font-black text-white">Google Authenticator (2FA)</h3>
-                  <span className="text-[10px] text-slate-400">Withdrawal Security Verification</span>
+                  <span className="text-[10px] text-[#9BA3AF]">Withdrawal Security Verification</span>
                 </div>
               </div>
               <button
@@ -2772,7 +2741,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed">
-              To authorize payout of <strong className="text-emerald-400 font-bold">${breakdown.netPayoutToReceive.toFixed(2)} USD</strong>, please enter the current 6-digit code from your Google Authenticator app:
+              To authorize payout of <strong className="text-[#22C55E] font-bold">${breakdown.netPayoutToReceive.toFixed(2)} USD</strong>, please enter the current 6-digit code from your Google Authenticator app:
             </p>
 
             {totpError && (
@@ -2798,9 +2767,9 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   value={withdrawalTotpCode}
                   onChange={(e) => setWithdrawalTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="000000"
-                  className="w-full px-4 py-3 rounded-xl bg-[#050608] border border-white/20 text-white text-center tracking-[0.5em] font-mono text-2xl font-black focus:outline-none focus:border-[#ff8800]"
+                  className="w-full px-4 py-3 rounded-xl bg-[#07080A] border border-white/[0.15] text-white text-center tracking-[0.5em] font-mono text-2xl font-black focus:outline-none focus:border-[#22C55E]"
                 />
-                <span className="text-[10px] text-slate-500 block text-center mt-1.5">
+                <span className="text-[10px] text-[#9BA3AF] block text-center mt-1.5">
                   {withdrawalTotpCode.length}/6 digits entered
                 </span>
               </div>
@@ -2810,7 +2779,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   type="submit"
                   disabled={withdrawalTotpCode.length !== 6 || isVerifyingTotp || isSubmitting}
                   data-testid="confirm-withdrawal-2fa-btn"
-                  className="flex-1 py-3 rounded-xl bg-[#ff8800] hover:bg-[#ff9900] disabled:opacity-50 text-slate-950 font-black text-xs uppercase cursor-pointer transition-colors flex items-center justify-center gap-2"
+                  className="flex-1 py-3 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 text-[#07080A] font-black text-xs uppercase cursor-pointer transition-colors flex items-center justify-center gap-2"
                 >
                   {isSubmitting || isVerifyingTotp ? (
                     <>

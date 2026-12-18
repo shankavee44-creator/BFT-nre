@@ -16,6 +16,8 @@ import {
   submitCryptoDepositToSupabaseTable,
   fetchAdminCryptoDepositsFromSupabase,
   approveAdminCryptoDepositInSupabase,
+  fetchUserDepositsFromSupabase,
+  applyUserDepositRealtimeEvent,
   DEPOSIT_RECEIPTS_BUCKET,
 } from './depositBonus.ts';
 
@@ -421,7 +423,7 @@ test('Rule 6 (Crypto & Bank Transfer Deposits & Admin Portal Integration): Uploa
         };
       }
 
-      if (table === 'trading_accounts' || table === 'user_purchases') {
+      if (table === 'trading_accounts' || table === 'funded_accounts') {
         return {
           insert: (payload: Record<string, any>) => ({
             select: async () => {
@@ -529,7 +531,7 @@ test('Rule 6 (Crypto & Bank Transfer Deposits & Admin Portal Integration): Uploa
       user_id: baseProfile.id,
       user_email: baseProfile.email,
       amount: 89,
-      package_name: '2-Step Pro Challenge ($10,000)',
+      package_name: 'Funded Challenge ($10,000)',
       package_sku: 'CHALLENGE_PRO_10000',
       sku: 'CHALLENGE_PRO_10000',
       account_type: 'challenge',
@@ -546,5 +548,238 @@ test('Rule 6 (Crypto & Bank Transfer Deposits & Admin Portal Integration): Uploa
   assert.equal(challengeApproveRes.provisionedAccount?.status, 'active');
   assert.equal(tradingAccountsRows.length, 1);
 });
+
+test('Crypto-Only public.deposits Persistence & Real-Time User Deposit History: saves to lean public.deposits schema, updates existing invoice deposit, surfaces RLS errors, and applies Realtime events', async () => {
+  const allowedDepositsCols = new Set([
+    'id',
+    'user_id',
+    'amount',
+    'payment_method',
+    'network',
+    'wallet_address',
+    'tx_hash',
+    'status',
+    'created_at',
+  ]);
+  const depositsTableRows: Record<string, any>[] = [];
+  let simulateRlsError = false;
+
+  const fakeSupabase: any = {
+    auth: {
+      getSession: async () => ({
+        data: { session: { user: { id: baseProfile.id, email: baseProfile.email } } },
+      }),
+      getUser: async () => ({
+        data: { user: { id: baseProfile.id, email: baseProfile.email } },
+      }),
+    },
+    from: (table: string) => {
+      if (table === 'deposits') {
+        return {
+          insert: (rawPayload: Record<string, any> | Record<string, any>[]) => ({
+            select: async () => {
+              if (simulateRlsError) {
+                return {
+                  data: null,
+                  error: {
+                    message: 'new row violates row-level security policy for table "deposits"',
+                  },
+                };
+              }
+              const payload = Array.isArray(rawPayload) ? rawPayload[0] || {} : rawPayload || {};
+              for (const col of Object.keys(payload)) {
+                if (!allowedDepositsCols.has(col)) {
+                  return {
+                    data: null,
+                    error: {
+                      message: `Could not find the '${col}' column of 'deposits' in the schema cache`,
+                    },
+                  };
+                }
+              }
+              const inserted = {
+                id: `dep-${depositsTableRows.length + 1}`,
+                ...payload,
+              };
+              depositsTableRows.unshift(inserted);
+              return { data: [inserted], error: null };
+            },
+          }),
+          update: (payload: Record<string, any>) => ({
+            eq: (_col: string, idVal: any) => ({
+              select: async () => {
+                for (const col of Object.keys(payload)) {
+                  if (!allowedDepositsCols.has(col)) {
+                    return {
+                      data: null,
+                      error: {
+                        message: `Could not find the '${col}' column of 'deposits' in the schema cache`,
+                      },
+                    };
+                  }
+                }
+                const idx = depositsTableRows.findIndex((r) => String(r.id) === String(idVal));
+                if (idx === -1) {
+                  return { data: null, error: { message: 'Row not found' } };
+                }
+                depositsTableRows[idx] = { ...depositsTableRows[idx], ...payload };
+                return { data: [depositsTableRows[idx]], error: null };
+              },
+            }),
+          }),
+          select: () => ({
+            eq: (_col: string, uid: any) => ({
+              order: async (_orderCol: string, opts?: { ascending?: boolean }) => {
+                if (simulateRlsError) {
+                  return {
+                    data: null,
+                    error: { message: 'permission denied for table deposits' },
+                  };
+                }
+                const filtered = depositsTableRows
+                  .filter((r) => String(r.user_id) === String(uid))
+                  .sort((a, b) => {
+                    const diff =
+                      new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+                    return opts?.ascending ? -diff : diff;
+                  });
+                return { data: filtered, error: null };
+              },
+            }),
+          }),
+        };
+      }
+      if (table === 'crypto_deposits') {
+        return {
+          insert: () => ({
+            select: async () => ({
+              data: null,
+              error: { message: "Could not find the table 'public.crypto_deposits' in the schema cache" },
+            }),
+          }),
+          update: () => ({
+            eq: () => ({
+              select: async () => ({
+                data: null,
+                error: { message: "Could not find the table 'public.crypto_deposits' in the schema cache" },
+              }),
+            }),
+          }),
+          select: () => ({
+            eq: () => ({
+              order: async () => ({ data: [], error: null }),
+            }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+
+  // 1. Insert crypto deposit into lean public.deposits schema (stripping >10 unsupported columns cleanly)
+  const insertRes = await submitCryptoDepositToSupabaseTable({
+    userId: baseProfile.id,
+    userEmail: baseProfile.email,
+    userName: baseProfile.fullName,
+    amount: 250,
+    packageName: 'Self-Funded Deposit via USDT (TRC-20) ($250.00)',
+    sku: 'DEPOSIT_USDT_TRC20',
+    accountType: 'self_funded',
+    walletAddress: 'TXk9ef792a1B4d8c9E0f1A2b3C4d5E6f7G',
+    network: 'USDT (TRC-20)',
+    paymentMethod: 'usdttrc20',
+    txHash: 'NOWPAYMENTS:np_inv_1001',
+    status: 'pending',
+    supabaseClient: fakeSupabase,
+  });
+
+  assert.equal(insertRes.ok, true);
+  assert.equal(depositsTableRows.length, 1);
+  assert.equal(depositsTableRows[0].user_id, baseProfile.id);
+  assert.equal(depositsTableRows[0].amount, 250);
+  assert.equal(depositsTableRows[0].payment_method, 'usdttrc20');
+  assert.equal(depositsTableRows[0].network, 'USDT (TRC-20)');
+  assert.equal(depositsTableRows[0].wallet_address, 'TXk9ef792a1B4d8c9E0f1A2b3C4d5E6f7G');
+  assert.equal(depositsTableRows[0].tx_hash, 'NOWPAYMENTS:np_inv_1001');
+  assert.equal(depositsTableRows[0].status, 'pending');
+
+  // 2. Updating existing deposit with user-submitted blockchain TX hash updates the same row in public.deposits
+  const updateRes = await submitCryptoDepositToSupabaseTable({
+    userId: baseProfile.id,
+    amount: 250,
+    walletAddress: 'TXk9ef792a1B4d8c9E0f1A2b3C4d5E6f7G',
+    network: 'USDT (TRC-20)',
+    paymentMethod: 'usdttrc20',
+    txHash: '0x99887766554433221100aabbccddeeff',
+    existingDepositId: String(insertRes.row?.id),
+    status: 'pending',
+    supabaseClient: fakeSupabase,
+  });
+
+  assert.equal(updateRes.ok, true);
+  assert.equal(depositsTableRows.length, 1);
+  assert.equal(depositsTableRows[0].tx_hash, '0x99887766554433221100aabbccddeeff');
+
+  // 3. Fetch user's Deposit History from public.deposits ordered by created_at DESC
+  const historyRes = await fetchUserDepositsFromSupabase({
+    userId: baseProfile.id,
+    supabaseClient: fakeSupabase,
+  });
+  assert.equal(historyRes.error, null);
+  assert.equal(historyRes.deposits.length, 1);
+  assert.equal(historyRes.deposits[0].id, 'dep-1');
+  assert.equal(historyRes.deposits[0].amount, 250);
+  assert.equal(historyRes.deposits[0].network, 'USDT (TRC-20)');
+  assert.equal(historyRes.deposits[0].status, 'pending');
+
+  // 4. Apply Realtime UPDATE & INSERT events on public.deposits
+  const afterApprove = applyUserDepositRealtimeEvent(historyRes.deposits, {
+    eventType: 'UPDATE',
+    new: {
+      ...depositsTableRows[0],
+      status: 'approved',
+    },
+  });
+  assert.equal(afterApprove.length, 1);
+  assert.equal(afterApprove[0].status, 'approved');
+
+  const afterNewInsert = applyUserDepositRealtimeEvent(afterApprove, {
+    eventType: 'INSERT',
+    new: {
+      id: 'dep-2',
+      user_id: baseProfile.id,
+      amount: 500,
+      payment_method: 'usdttrc20',
+      network: 'USDT (TRC-20)',
+      wallet_address: 'TXk9ef792a1B4d8c9E0f1A2b3C4d5E6f7G',
+      tx_hash: '0x123456',
+      status: 'pending',
+      created_at: new Date(Date.now() + 5000).toISOString(),
+    },
+  });
+  assert.equal(afterNewInsert.length, 2);
+  assert.equal(afterNewInsert[0].id, 'dep-2');
+  assert.equal(afterNewInsert[0].amount, 500);
+
+  // 5. Surface RLS error clearly if insert or fetch is rejected
+  simulateRlsError = true;
+  const rlsInsertRes = await submitCryptoDepositToSupabaseTable({
+    userId: baseProfile.id,
+    amount: 100,
+    network: 'USDT (TRC-20)',
+    paymentMethod: 'usdttrc20',
+    status: 'pending',
+    supabaseClient: fakeSupabase,
+  });
+  assert.equal(rlsInsertRes.ok, false);
+  assert.match(rlsInsertRes.error || '', /row-level security policy/i);
+
+  const rlsFetchRes = await fetchUserDepositsFromSupabase({
+    userId: baseProfile.id,
+    supabaseClient: fakeSupabase,
+  });
+  assert.match(rlsFetchRes.error || '', /permission denied/i);
+});
+
 
 

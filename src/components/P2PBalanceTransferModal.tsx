@@ -385,12 +385,12 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
     >
       <div
         data-testid="p2p-transfer-modal"
-        className="w-full max-w-md sm:max-w-lg rounded-2xl bg-[#0b0b0f] border border-[#ff8800]/40 shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden font-sans my-auto mx-auto"
+        className="w-full max-w-md sm:max-w-lg rounded-2xl bg-[#11141A] border border-white/[0.1] shadow-2xl overflow-hidden font-sans my-auto mx-auto"
       >
         {/* Modal Header */}
-        <div className="px-5 py-4 bg-[#111116] border-b border-white/10 flex items-center justify-between gap-3">
+        <div className="px-5 py-4 bg-[#171B23] border-b border-white/[0.08] flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#ff8800]/15 border border-[#ff8800]/40 flex items-center justify-center text-[#ff8800] shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-400/40 flex items-center justify-center text-sky-300 shrink-0">
               <Send className="w-5 h-5" />
             </div>
             <div>
@@ -412,7 +412,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
             data-testid="p2p-transfer-close-btn"
             disabled={isSubmitting}
             onClick={onClose}
-            className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/[0.08] flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer"
             aria-label="Close P2P Balance Transfer Modal"
           >
             <X className="w-4 h-4" />
@@ -424,9 +424,9 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
           {/* Explicit Self-Capital Policy Banner */}
           <div
             data-testid="p2p-self-capital-policy-notice"
-            className="p-3 rounded-xl bg-[#ff8800]/10 border border-[#ff8800]/35 flex items-start gap-2.5 text-xs font-mono text-amber-200"
+            className="p-3 rounded-xl bg-sky-500/10 border border-sky-400/30 flex items-start gap-2.5 text-xs font-mono text-slate-200"
           >
-            <ShieldCheck className="w-4 h-4 text-[#ff8800] shrink-0 mt-0.5" />
+            <ShieldCheck className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
             <div>
               <span className="font-black text-white">Self-Capital (Live Balance) Only:</span>{' '}
               P2P transfers strictly deduct from your personal{' '}
@@ -437,14 +437,14 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
 
           {/* Sender Numeric ID + Self-Capital Balance Summary Row */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-3.5 rounded-xl bg-[#121218] border border-white/10 flex items-center justify-between gap-2">
+            <div className="p-3.5 rounded-xl bg-[#171B23] border border-white/[0.08] flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block">
                   Your Trader Numeric ID
                 </span>
                 <div
                   data-testid="p2p-modal-own-numeric-id"
-                  className="text-sm sm:text-base font-mono font-black text-[#ff8800] tabular-nums truncate mt-0.5"
+                  className="text-sm sm:text-base font-mono font-black text-sky-300 tabular-nums truncate mt-0.5"
                 >
                   #{ownNumericId}
                 </div>
@@ -453,7 +453,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                 type="button"
                 data-testid="p2p-modal-copy-own-id-btn"
                 onClick={handleCopyOwnNumericId}
-                className="px-2.5 py-1.5 rounded-lg bg-[#ff8800]/15 hover:bg-[#ff8800]/25 border border-[#ff8800]/40 text-[#ff8800] text-xs font-mono font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+                className="px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-300 text-xs font-mono font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
                 title="Copy your numeric_id to share with other traders"
               >
                 {copiedOwnId ? (
@@ -470,7 +470,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
               </button>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-[#121218] border border-emerald-500/35 flex flex-col justify-center">
+            <div className="p-3.5 rounded-xl bg-[#171B23] border border-emerald-500/35 flex flex-col justify-center">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-slate-300 font-bold">
                   Self-Capital Balance
@@ -552,7 +552,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                 <span className="text-[10px] text-slate-400 font-normal">Digits only</span>
               </label>
               <div className="relative">
-                <Hash className="w-4 h-4 text-[#ff8800] absolute left-3.5 top-3" />
+                <Hash className="w-4 h-4 text-sky-300 absolute left-3.5 top-3" />
                 <input
                   id="p2p-receiver-numeric-id-input"
                   data-testid="p2p-receiver-numeric-id-input"
@@ -567,7 +567,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                     if (modalToast?.type === 'error') setModalToast(null);
                   }}
                   placeholder="Enter recipient numeric ID (e.g. 100201)"
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#14141c] border border-white/15 focus:border-[#ff8800] text-white font-mono text-sm tabular-nums focus:outline-none transition-colors"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#171B23] border border-white/15 focus:border-[#22C55E] text-white font-mono text-sm tabular-nums focus:outline-none transition-colors"
                 />
               </div>
               {receiverNumericId.trim().length >= 3 && (
@@ -610,7 +610,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                   data-testid="p2p-max-amount-btn"
                   disabled={isSubmitting || availableLiveBalance <= 0}
                   onClick={() => handleQuickAmount(availableLiveBalance)}
-                  className="text-[11px] text-[#ff8800] hover:underline font-bold cursor-pointer disabled:opacity-40"
+                  className="text-[11px] text-sky-300 hover:underline font-bold cursor-pointer disabled:opacity-40"
                 >
                   Send Max (${availableLiveBalance.toFixed(2)})
                 </button>
@@ -631,10 +631,10 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                     if (modalToast?.type === 'error') setModalToast(null);
                   }}
                   placeholder="0.00"
-                  className={`w-full pl-10 pr-16 py-2.5 rounded-xl bg-[#14141c] border text-white font-mono text-sm tabular-nums focus:outline-none transition-colors ${
+                  className={`w-full pl-10 pr-16 py-2.5 rounded-xl bg-[#171B23] border text-white font-mono text-sm tabular-nums focus:outline-none transition-colors ${
                     exceedsSelfCapitalBalance
                       ? 'border-rose-500 focus:border-rose-500'
-                      : 'border-white/15 focus:border-[#ff8800]'
+                      : 'border-white/15 focus:border-[#22C55E]'
                   }`}
                 />
                 <span className="absolute right-3.5 top-2.5 text-xs font-mono font-bold text-slate-400">
@@ -650,7 +650,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                     type="button"
                     disabled={isSubmitting}
                     onClick={() => handleQuickAmount(preset)}
-                    className="py-1.5 rounded-lg bg-[#14141c] hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white font-mono text-xs font-bold tabular-nums cursor-pointer transition-colors"
+                    className="py-1.5 rounded-lg bg-[#171B23] hover:bg-white/10 border border-white/[0.08] text-slate-300 hover:text-white font-mono text-xs font-bold tabular-nums cursor-pointer transition-colors"
                   >
                     ${preset}
                   </button>
@@ -659,7 +659,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                   type="button"
                   disabled={isSubmitting || availableLiveBalance <= 0}
                   onClick={() => handleQuickAmount(availableLiveBalance)}
-                  className="py-1.5 rounded-lg bg-[#ff8800]/15 hover:bg-[#ff8800]/25 border border-[#ff8800]/40 text-[#ff8800] font-mono text-xs font-black uppercase cursor-pointer transition-colors disabled:opacity-40"
+                  className="py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-300 font-mono text-xs font-black uppercase cursor-pointer transition-colors disabled:opacity-40"
                 >
                   MAX
                 </button>
@@ -667,7 +667,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
             </div>
 
             {/* Live Self-Capital Transfer Calculation Preview */}
-            <div className="p-3.5 rounded-xl bg-[#111116] border border-white/10 space-y-2 font-mono text-xs">
+            <div className="p-3.5 rounded-xl bg-[#171B23] border border-white/[0.08] space-y-2 font-mono text-xs">
               <div className="flex items-center justify-between text-slate-400">
                 <span>Source Wallet</span>
                 <span className="text-emerald-400 font-bold">Self-Capital Balance (Live)</span>
@@ -693,7 +693,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                 <span>Platform P2P Transfer Fee</span>
                 <span className="text-emerald-400 font-bold">$0.00 (Free)</span>
               </div>
-              <div className="pt-2 border-t border-white/10 flex items-center justify-between">
+              <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between">
                 <span className="text-slate-300 font-bold">Remaining Self-Capital Balance</span>
                 <span
                   data-testid="p2p-projected-remaining-balance"
@@ -720,7 +720,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                   validAmountNumber <= 0 ||
                   exceedsSelfCapitalBalance
                 }
-                className="w-full sm:flex-1 py-3 px-5 rounded-xl bg-[#ff8800] hover:bg-[#ff9900] disabled:opacity-45 disabled:cursor-not-allowed text-slate-950 font-mono font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all"
+                className="w-full sm:flex-1 py-3 px-5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-45 disabled:cursor-not-allowed text-slate-950 font-mono font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all"
               >
                 {isSubmitting ? (
                   <>
@@ -739,7 +739,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                 type="button"
                 disabled={isSubmitting}
                 onClick={onClose}
-                className="w-full sm:w-auto py-3 px-5 rounded-xl bg-[#16161d] hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white font-mono text-xs font-bold cursor-pointer transition-colors"
+                className="w-full sm:w-auto py-3 px-5 rounded-xl bg-[#171B23] hover:bg-white/10 border border-white/[0.08] text-slate-300 hover:text-white font-mono text-xs font-bold cursor-pointer transition-colors"
               >
                 Close
               </button>
@@ -751,11 +751,11 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
             <form
               onSubmit={handleConfirm2faAndTransfer}
               data-testid="p2p-2fa-verification-prompt"
-              className="p-4 rounded-2xl bg-[#141720] border-2 border-[#ff8800]/60 shadow-[0_12px_40px_rgba(0,0,0,0.85)] space-y-3.5 font-mono"
+              className="p-4 rounded-2xl bg-[#11141A] border border-sky-400/45 shadow-xl space-y-3.5 font-mono"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-[#ff8800]/15 border border-[#ff8800]/40 flex items-center justify-center text-[#ff8800] shrink-0">
+                  <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/40 flex items-center justify-center text-sky-300 shrink-0">
                     <ShieldCheck className="w-5 h-5" />
                   </div>
                   <div>
@@ -834,7 +834,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                   className="flex items-center justify-between text-[11px] font-bold text-slate-300 mb-1"
                 >
                   <span className="flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5 text-[#ff8800]" />
+                    <Lock className="w-3.5 h-3.5 text-sky-300" />
                     <span>Enter 6-Digit 2FA Code (Email OTP or Authenticator) *</span>
                   </span>
                   <span className="text-[10px] text-slate-400">{twoFactorCode.length}/6</span>
@@ -854,7 +854,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                     if (twoFactorError) setTwoFactorError(null);
                   }}
                   placeholder="000000"
-                  className="w-full px-4 py-2.5 bg-[#0a0a0a] border border-white/20 focus:border-[#ff8800] rounded-xl text-white text-center text-lg font-black tracking-[0.5em] focus:outline-none"
+                  className="w-full px-4 py-2.5 bg-[#0a0a0a] border border-white/20 focus:border-[#22C55E] rounded-xl text-white text-center text-lg font-black tracking-[0.5em] focus:outline-none"
                 />
                 <div className="flex items-center justify-between mt-1.5 text-[10px]">
                   <span className="text-slate-400">Protected by 2-Factor Authentication</span>
@@ -871,7 +871,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                       setDispatchedP2pOtp(res.code);
                       setTwoFactorError(null);
                     }}
-                    className="text-[#ff8800] hover:underline font-bold cursor-pointer"
+                    className="text-sky-300 hover:underline font-bold cursor-pointer"
                   >
                     Resend 2FA OTP
                   </button>
@@ -898,7 +898,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                     setTwoFactorCode('');
                     setTwoFactorError(null);
                   }}
-                  className="py-2.5 px-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 text-xs font-bold cursor-pointer"
+                  className="py-2.5 px-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/[0.08] text-slate-300 text-xs font-bold cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -909,11 +909,11 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
           {/* P2P Transfer History (Sent & Received Transfers from balance_transfers) */}
           <div
             data-testid="p2p-modal-history-section"
-            className="pt-3 border-t border-white/10 space-y-2"
+            className="pt-3 border-t border-white/[0.08] space-y-2"
           >
             <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
               <span className="uppercase font-bold flex items-center gap-1.5 text-slate-200">
-                <Clock className="w-3.5 h-3.5 text-[#ff8800]" /> P2P Transfer History (
+                <Clock className="w-3.5 h-3.5 text-sky-300" /> P2P Transfer History (
                 {dedupedRecentTransfers.length})
               </span>
               <span>Date/Time • Counterparty • Amount • Status</span>
@@ -921,7 +921,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
             {dedupedRecentTransfers.length === 0 ? (
               <div
                 data-testid="p2p-history-empty"
-                className="px-3 py-3 rounded-lg bg-[#13131a] border border-white/10 text-center text-xs font-mono text-slate-500"
+                className="px-3 py-3 rounded-lg bg-[#171B23] border border-white/[0.08] text-center text-xs font-mono text-slate-500"
               >
                 No P2P transfers recorded yet.
               </div>
@@ -939,7 +939,7 @@ export const P2PBalanceTransferModal: React.FC<P2PBalanceTransferModalProps> = (
                     <div
                       key={`p2p-modal-${item.id}`}
                       data-testid={`p2p-history-row-${item.id}`}
-                      className="px-3 py-2.5 rounded-lg bg-[#13131a] border border-white/10 flex items-center justify-between text-xs font-mono gap-2"
+                      className="px-3 py-2.5 rounded-lg bg-[#171B23] border border-white/[0.08] flex items-center justify-between text-xs font-mono gap-2"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div

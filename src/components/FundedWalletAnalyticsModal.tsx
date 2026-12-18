@@ -196,20 +196,20 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
   const dailyMeterTone =
     dailyUsagePct >= 85
       ? {
-          bar: 'bg-gradient-to-r from-rose-500 to-red-400 shadow-[0_0_16px_rgba(244,63,94,0.6)]',
+          bar: 'bg-rose-500',
           text: 'text-rose-400',
           border: 'border-rose-500/45',
           badge: 'CRITICAL RISK',
         }
       : dailyUsagePct >= 60
       ? {
-          bar: 'bg-gradient-to-r from-amber-500 to-yellow-400 shadow-[0_0_14px_rgba(245,158,11,0.5)]',
+          bar: 'bg-amber-400',
           text: 'text-amber-300',
           border: 'border-amber-500/45',
           badge: 'WARNING ZONE',
         }
       : {
-          bar: 'bg-gradient-to-r from-[#38BDF8] to-[#00E5FF] shadow-[0_0_14px_rgba(0,229,255,0.45)]',
+          bar: 'bg-[#38BDF8]',
           text: 'text-[#38BDF8]',
           border: 'border-[#38BDF8]/25',
           badge: 'SAFE BUFFER',
@@ -218,20 +218,20 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
   const maxMeterTone =
     maxUsagePct >= 85
       ? {
-          bar: 'bg-gradient-to-r from-rose-500 to-red-400 shadow-[0_0_16px_rgba(244,63,94,0.6)]',
+          bar: 'bg-rose-500',
           text: 'text-rose-400',
           border: 'border-rose-500/45',
           badge: 'CRITICAL RISK',
         }
       : maxUsagePct >= 60
       ? {
-          bar: 'bg-gradient-to-r from-amber-500 to-yellow-400 shadow-[0_0_14px_rgba(245,158,11,0.5)]',
+          bar: 'bg-amber-400',
           text: 'text-amber-300',
           border: 'border-amber-500/45',
           badge: 'WARNING ZONE',
         }
       : {
-          bar: 'bg-gradient-to-r from-[#38BDF8] to-[#00E5FF] shadow-[0_0_14px_rgba(0,229,255,0.45)]',
+          bar: 'bg-[#38BDF8]',
           text: 'text-[#38BDF8]',
           border: 'border-[#38BDF8]/25',
           badge: 'SAFE BUFFER',
@@ -241,31 +241,32 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
     breachState.effectiveStatus === 'HARD_BREACH'
       ? {
           label: 'HARD BREACH',
-          classes: 'bg-rose-950/90 text-rose-300 border-rose-500/60 shadow-[0_0_16px_rgba(244,63,94,0.25)]',
+          classes: 'bg-rose-950/90 text-rose-300 border-rose-500/60',
           icon: <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />,
         }
       : breachState.effectiveStatus === 'SOFT_BREACH'
       ? {
           label: 'SOFT BREACH',
-          classes: 'bg-amber-950/90 text-amber-300 border-amber-500/60 shadow-[0_0_16px_rgba(245,158,11,0.25)]',
+          classes: 'bg-amber-950/90 text-amber-300 border-amber-500/60',
           icon: <Clock className="w-3.5 h-3.5 text-amber-400" />,
         }
       : breachState.effectiveStatus === 'PASSED'
       ? {
           label: 'PASSED',
-          classes: 'bg-emerald-950/90 text-emerald-300 border-emerald-500/60 shadow-[0_0_16px_rgba(16,185,129,0.25)]',
+          classes: 'bg-emerald-950/90 text-emerald-300 border-emerald-500/60',
           icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />,
         }
       : {
           label: 'ACTIVE',
-          classes: 'bg-[#082F49]/80 text-[#00E5FF] border-[#38BDF8]/60 shadow-[0_0_16px_rgba(56,189,248,0.25)]',
-          icon: <Activity className="w-3.5 h-3.5 text-[#00E5FF]" />,
+          classes: 'bg-sky-500/15 text-sky-300 border-sky-400/40',
+          icon: <Activity className="w-3.5 h-3.5 text-sky-300" />,
         };
 
-  const minDays = Math.max(1, wallet.min_profitable_days || 5);
-  const completedDays = Math.max(0, Math.min(minDays, wallet.completed_profitable_days || 0));
+  const minDays = Math.max(0, wallet.min_profitable_days || 0);
+  const completedDays = Math.max(0, wallet.completed_profitable_days || 0);
   const dailyThresholdDollars = Number(((wallet.initial_balance * 1) / 100).toFixed(2));
-  const maxRisk5PctDollars = Number(((wallet.current_balance * 5) / 100).toFixed(2));
+  const maxRiskPct = Number(wallet.max_risk_per_trade_percent || 2);
+  const maxRisk2PctDollars = Number(((wallet.current_balance * maxRiskPct) / 100).toFixed(2));
 
   return (
     <div
@@ -278,12 +279,11 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
       }}
       className="fixed inset-0 z-[120] flex items-center justify-center p-2.5 sm:p-5 bg-black/85 backdrop-blur-md overflow-y-auto"
     >
-      <div className="relative w-full max-w-4xl rounded-3xl bg-[#06090F] border border-[#38BDF8]/40 shadow-[0_0_60px_rgba(0,229,255,0.14)] overflow-hidden my-auto max-h-[94vh] flex flex-col">
-        {/* Top Ice-Blue Accent Glow Strip */}
-        <div className="h-1 w-full bg-gradient-to-r from-[#0284C7] via-[#00E5FF] to-[#38BDF8]" />
+      <div className="relative w-full max-w-4xl rounded-3xl bg-[#0B0D10] border border-white/[0.12] shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col">
+        <div className="h-1 w-full bg-[#38BDF8]" />
 
         {/* Modal Header + Account Overview */}
-        <div className="px-4 py-4 sm:px-6 sm:py-4.5 bg-[#0B111A] border-b border-[#38BDF8]/20 flex flex-col gap-3">
+        <div className="px-4 py-4 sm:px-6 sm:py-4.5 bg-[#11141A] border-b border-white/[0.08] flex flex-col gap-3">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 mb-1.5">
@@ -346,7 +346,7 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
 
           {/* Overview Metric Bar */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="p-3.5 rounded-2xl bg-[#06090F] border border-[#38BDF8]/20">
+            <div className="p-3.5 rounded-2xl bg-[#171B23] border border-[#38BDF8]/20">
               <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">
                 Current Balance vs Initial
               </span>
@@ -360,7 +360,7 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
               </div>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-[#06090F] border border-[#38BDF8]/20">
+            <div className="p-3.5 rounded-2xl bg-[#171B23] border border-[#38BDF8]/20">
               <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">
                 Live Equity
               </span>
@@ -378,7 +378,7 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
               </div>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-[#06090F] border border-[#38BDF8]/20">
+            <div className="p-3.5 rounded-2xl bg-[#171B23] border border-[#38BDF8]/20">
               <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">
                 Account Status
               </span>
@@ -431,7 +431,7 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
           {/* 1. Profit Target Tracker */}
           <section
             data-testid="analytics-profit-target-card"
-            className="p-4 rounded-2xl bg-[#0B111A] border border-[#38BDF8]/30 shadow-[0_0_24px_rgba(56,189,248,0.06)]"
+            className="p-4 rounded-2xl bg-[#11141A] border border-white/[0.08]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
               <div className="flex items-center gap-2">
@@ -444,8 +444,8 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
                   </h3>
                   <p className="text-xs text-slate-400">
                     {wallet.profit_target_percent > 0 && !wallet.is_real_funded
-                      ? `Target: ${wallet.profit_target_percent}% (${formatMoney(wallet.profit_target_amount)}) + 5 Days (≥1%/day)`
-                      : 'Real Funded Account — Live Profit Generation (Weekly Payouts • 7-Day 1st Wait)'}
+                      ? `Target: ${wallet.profit_target_percent}% (${formatMoney(wallet.profit_target_amount)})`
+                      : 'Direct Live Funded — No Profit Target (Weekly Payouts Every 7 Days • +30% Daily Add-On)'}
                   </p>
                 </div>
               </div>
@@ -464,9 +464,9 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
               </div>
             </div>
 
-            <div className="w-full h-3 rounded-full bg-[#06090F] border border-[#38BDF8]/25 overflow-hidden">
+            <div className="w-full h-3 rounded-full bg-[#171B23] border border-[#38BDF8]/25 overflow-hidden">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#0284C7] via-[#38BDF8] to-[#00E5FF] shadow-[0_0_16px_rgba(0,229,255,0.65)] transition-all duration-500"
+                className="h-full rounded-full bg-sky-400 transition-all duration-500"
                 style={{
                   width: `${Math.max(0, Math.min(100, profitTargetPct))}%`,
                 }}
@@ -494,11 +494,11 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
             {wallet.daily_drawdown_limit_percent > 0 ? (
               <section
                 data-testid="analytics-daily-drawdown-card"
-                className={`p-5 rounded-2xl bg-[#0B111A] border ${dailyMeterTone.border}`}
+                className={`p-5 rounded-2xl bg-[#11141A] border ${dailyMeterTone.border}`}
               >
                 <div className="flex items-start justify-between gap-2 mb-3">
                   <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-xl bg-[#06090F] border border-[#38BDF8]/30 flex items-center justify-center">
+                    <div className="w-8 h-8 rounded-xl bg-[#171B23] border border-[#38BDF8]/30 flex items-center justify-center">
                       <TrendingDown className={`w-4 h-4 ${dailyMeterTone.text}`} />
                     </div>
                     <div>
@@ -509,7 +509,7 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
                     </div>
                   </div>
                   <span
-                    className={`text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#06090F] border border-white/10 font-mono ${dailyMeterTone.text}`}
+                    className={`text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#171B23] border border-white/10 font-mono ${dailyMeterTone.text}`}
                   >
                     {dailyMeterTone.badge}
                   </span>
@@ -524,7 +524,7 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
                   </span>
                 </div>
 
-                <div className="w-full h-2.5 rounded-full bg-[#06090F] border border-white/10 overflow-hidden">
+                <div className="w-full h-2.5 rounded-full bg-[#171B23] border border-white/10 overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-500 ${dailyMeterTone.bar}`}
                     style={{ width: `${dailyUsagePct}%` }}
@@ -546,30 +546,30 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
             ) : (
               <section
                 data-testid="analytics-daily-drawdown-card"
-                className="p-5 rounded-2xl bg-[#0B111A] border border-[#38BDF8]/30 flex flex-col justify-between"
+                className="p-5 rounded-2xl bg-[#11141A] border border-[#38BDF8]/30 flex flex-col justify-between"
               >
                 <div className="flex items-start justify-between gap-2 mb-3">
                   <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-xl bg-[#06090F] border border-[#38BDF8]/30 flex items-center justify-center">
+                    <div className="w-8 h-8 rounded-xl bg-[#171B23] border border-[#38BDF8]/30 flex items-center justify-center">
                       <ShieldCheck className="w-4 h-4 text-[#00E5FF]" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-black text-white">Overall Loss Structure</h3>
+                      <h3 className="text-sm font-black text-white">Max Loss Structure</h3>
                       <span className="text-[11px] text-slate-400 font-mono">
-                        No Separate Daily-Only Cap
+                        No Profit Target • No Min Days
                       </span>
                     </div>
                   </div>
-                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#06090F] border border-[#38BDF8]/30 font-mono text-[#00E5FF]">
-                    UNIFIED 10%
+                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#171B23] border border-[#38BDF8]/30 font-mono text-[#00E5FF]">
+                    LIMIT {wallet.max_drawdown_limit_percent || 12}%
                   </span>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed mb-3">
-                  Governed strictly by a <strong className="text-white">10% Max Overall Account Loss</strong> limit. Reaching 10% total drawdown triggers an immediate <strong className="text-rose-300">HARD_BREACH</strong>.
+                  Governed strictly by a <strong className="text-white">{wallet.max_drawdown_limit_percent || 12}% Max Loss Limit</strong>. Reaching {wallet.max_drawdown_limit_percent || 12}% total drawdown triggers an immediate <strong className="text-rose-300">HARD_BREACH</strong>.
                 </p>
                 <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400 pt-2 border-t border-white/10">
-                  <span>5% Max Single / Combined Risk:</span>
-                  <strong className="text-[#00E5FF]">{formatMoney(maxRisk5PctDollars)}</strong>
+                  <span>{maxRiskPct}% Max Risk &amp; Open Position:</span>
+                  <strong className="text-[#00E5FF]">{formatMoney(maxRisk2PctDollars)}</strong>
                 </div>
               </section>
             )}
@@ -577,11 +577,11 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
             {/* Max Drawdown Limit */}
             <section
               data-testid="analytics-max-drawdown-card"
-              className={`p-5 rounded-2xl bg-[#0B111A] border ${maxMeterTone.border}`}
+              className={`p-5 rounded-2xl bg-[#11141A] border ${maxMeterTone.border}`}
             >
               <div className="flex items-start justify-between gap-2 mb-3">
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-[#06090F] border border-[#38BDF8]/30 flex items-center justify-center">
+                  <div className="w-8 h-8 rounded-xl bg-[#171B23] border border-[#38BDF8]/30 flex items-center justify-center">
                     <ShieldAlert className={`w-4 h-4 ${maxMeterTone.text}`} />
                   </div>
                   <div>
@@ -592,7 +592,7 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
                   </div>
                 </div>
                 <span
-                  className={`text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#06090F] border border-white/10 font-mono ${maxMeterTone.text}`}
+                  className={`text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#171B23] border border-white/10 font-mono ${maxMeterTone.text}`}
                 >
                   {maxMeterTone.badge}
                 </span>
@@ -607,7 +607,7 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
                 </span>
               </div>
 
-              <div className="w-full h-2.5 rounded-full bg-[#06090F] border border-white/10 overflow-hidden">
+              <div className="w-full h-2.5 rounded-full bg-[#171B23] border border-white/10 overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all duration-500 ${maxMeterTone.bar}`}
                   style={{ width: `${maxUsagePct}%` }}
@@ -628,10 +628,10 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
             </section>
           </div>
 
-          {/* 3. Minimum Profitable Trading Days Tracker */}
+          {/* 3. Minimum Trading Days Status */}
           <section
             data-testid="analytics-profitable-days-card"
-            className="p-5 rounded-2xl bg-[#0B111A] border border-[#38BDF8]/25"
+            className="p-5 rounded-2xl bg-[#11141A] border border-[#38BDF8]/25"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div className="flex items-center gap-2">
@@ -640,50 +640,54 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
                 </div>
                 <div>
                   <h3 className="text-sm font-black text-white">
-                    Minimum Profitable Trading Days
+                    Minimum Trading Days
                   </h3>
                   <p className="text-xs text-slate-300">
-                    A trading day counts only when net daily profit reaches at least 1% of initial balance.
+                    {minDays > 0
+                      ? 'A trading day counts when net daily profit reaches at least 1% of initial balance.'
+                      : 'Direct Live Funded accounts have no minimum trading days requirement.'}
                   </p>
                 </div>
               </div>
 
-              <div className="px-3 py-1 rounded-xl bg-[#06090F] border border-[#38BDF8]/35 font-mono tabular-nums text-xs font-black text-[#00E5FF]">
-                {completedDays} / {minDays} Days Completed
+              <div className="px-3 py-1 rounded-xl bg-[#171B23] border border-[#38BDF8]/35 font-mono tabular-nums text-xs font-black text-[#00E5FF]">
+                {minDays > 0 ? `${Math.min(minDays, completedDays)} / ${minDays} Days Completed` : 'None Required'}
               </div>
             </div>
 
-            <div className="grid grid-cols-5 gap-2 sm:gap-3 mt-4">
-              {Array.from({ length: minDays }).map((_, idx) => {
-                const isDone = idx < completedDays;
-                return (
-                  <div
-                    key={idx}
-                    className={`p-2.5 rounded-xl border text-center transition-all font-mono ${
-                      isDone
-                        ? 'bg-[#38BDF8]/15 border-[#00E5FF]/60 text-[#00E5FF] shadow-[0_0_14px_rgba(0,229,255,0.2)]'
-                        : 'bg-[#06090F] border-white/10 text-slate-500'
-                    }`}
-                  >
-                    <div className="flex items-center justify-center mb-1">
-                      {isDone ? (
-                        <CheckCircle2 className="w-4 h-4 text-[#00E5FF]" />
-                      ) : (
-                        <div className="w-4 h-4 rounded-full border border-slate-600" />
-                      )}
+            {minDays > 0 && (
+              <div className="grid grid-cols-5 gap-2 sm:gap-3 mt-4">
+                {Array.from({ length: minDays }).map((_, idx) => {
+                  const isDone = idx < completedDays;
+                  return (
+                    <div
+                      key={idx}
+                      className={`p-2.5 rounded-xl border text-center transition-all font-mono ${
+                        isDone
+                          ? 'bg-sky-500/15 border-sky-400/45 text-sky-300'
+                          : 'bg-[#171B23] border-white/10 text-slate-500'
+                      }`}
+                    >
+                      <div className="flex items-center justify-center mb-1">
+                        {isDone ? (
+                          <CheckCircle2 className="w-4 h-4 text-[#00E5FF]" />
+                        ) : (
+                          <div className="w-4 h-4 rounded-full border border-slate-600" />
+                        )}
+                      </div>
+                      <span className="text-[10px] font-bold uppercase block">
+                        Day {idx + 1}
+                      </span>
                     </div>
-                    <span className="text-[10px] font-bold uppercase block">
-                      Day {idx + 1}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400">
               <span>
-                Daily Qualifying Profit Threshold (1%):{' '}
-                <strong className="text-white">{formatMoney(dailyThresholdDollars)}</strong>
+                Reward Split:{' '}
+                <strong className="text-emerald-400">90% Trader Split</strong>
               </span>
               <span>
                 Today&apos;s Net Profit:{' '}
@@ -705,7 +709,7 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
           {/* 4. Strict Trading Rules Checklist (Immediate HARD_BREACH on Violation) */}
           <section
             data-testid="analytics-rules-checklist-card"
-            className="p-5 rounded-2xl bg-[#0B111A] border border-[#38BDF8]/25"
+            className="p-5 rounded-2xl bg-[#11141A] border border-[#38BDF8]/25"
           >
             <div className="flex items-center gap-2 mb-3">
               <div className="w-8 h-8 rounded-xl bg-[#38BDF8]/15 border border-[#38BDF8]/40 flex items-center justify-center">
@@ -720,46 +724,46 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="p-3.5 rounded-xl bg-[#06090F] border border-[#38BDF8]/25 flex items-center justify-between gap-3">
+              <div className="p-3.5 rounded-xl bg-[#171B23] border border-[#38BDF8]/25 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <TrendingUp className="w-4 h-4 text-[#38BDF8] shrink-0" />
                   <div>
-                    <div className="text-xs font-bold text-white">Max Single-Trade Risk</div>
-                    <div className="text-[11px] text-slate-400">5% of current balance (Hard Breach)</div>
+                    <div className="text-xs font-bold text-white">Max Risk</div>
+                    <div className="text-[11px] text-slate-400">{maxRiskPct}% of capital (Hard Breach)</div>
                   </div>
                 </div>
                 <span className="font-mono tabular-nums text-xs font-black text-[#00E5FF] whitespace-nowrap">
-                  5% ({formatMoney(maxRisk5PctDollars)})
+                  {maxRiskPct}% ({formatMoney(maxRisk2PctDollars)})
                 </span>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-[#06090F] border border-[#38BDF8]/25 flex items-center justify-between gap-3">
+              <div className="p-3.5 rounded-xl bg-[#171B23] border border-[#38BDF8]/25 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <ShieldAlert className="w-4 h-4 text-[#38BDF8] shrink-0" />
                   <div>
-                    <div className="text-xs font-bold text-white">Max Combined Open Risk</div>
-                    <div className="text-[11px] text-slate-400">5% aggregate across all open trades</div>
+                    <div className="text-xs font-bold text-white">Max Open Position</div>
+                    <div className="text-[11px] text-slate-400">{maxRiskPct}% of capital aggregate cap</div>
                   </div>
                 </div>
                 <span className="font-mono tabular-nums text-xs font-black text-[#00E5FF] whitespace-nowrap">
-                  5% Total
+                  {maxRiskPct}% Total
                 </span>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-[#06090F] border border-[#38BDF8]/25 flex items-center justify-between gap-3">
+              <div className="p-3.5 rounded-xl bg-[#171B23] border border-[#38BDF8]/25 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <Activity className="w-4 h-4 text-[#38BDF8] shrink-0" />
                   <div>
-                    <div className="text-xs font-bold text-white">Open Trades Per Currency Pair</div>
-                    <div className="text-[11px] text-slate-400">Multiple trades allowed only on different pairs</div>
+                    <div className="text-xs font-bold text-white">Same-Asset Trade Limit</div>
+                    <div className="text-[11px] text-slate-400">2nd concurrent trade breaches account</div>
                   </div>
                 </div>
                 <span className="font-mono tabular-nums text-xs font-black text-[#00E5FF] whitespace-nowrap">
-                  Max 1 / Pair
+                  Max 1 / Asset
                 </span>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-[#06090F] border border-rose-500/30 flex items-center justify-between gap-3">
+              <div className="p-3.5 rounded-xl bg-[#171B23] border border-rose-500/30 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <Lock className="w-4 h-4 text-rose-400 shrink-0" />
                   <div>
@@ -772,7 +776,7 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
                 </span>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-[#06090F] border border-[#38BDF8]/25 flex items-center justify-between gap-3">
+              <div className="p-3.5 rounded-xl bg-[#171B23] border border-[#38BDF8]/25 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <Clock className="w-4 h-4 text-[#38BDF8] shrink-0" />
                   <div>
@@ -785,12 +789,12 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
                 </span>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-[#06090F] border border-[#38BDF8]/25 flex items-center justify-between gap-3">
+              <div className="p-3.5 rounded-xl bg-[#171B23] border border-[#38BDF8]/25 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <Calendar className="w-4 h-4 text-[#38BDF8] shrink-0" />
                   <div>
                     <div className="text-xs font-bold text-white">Withdrawal Schedule</div>
-                    <div className="text-[11px] text-slate-400">7-day 1st wait • Weekly (+15% Daily)</div>
+                    <div className="text-[11px] text-slate-400">Weekly (Every 7d) • +30% Daily Add-On</div>
                   </div>
                 </div>
                 <span className="font-mono tabular-nums text-xs font-black text-emerald-300 whitespace-nowrap">

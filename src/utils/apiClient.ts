@@ -496,29 +496,7 @@ export async function apiPurchaseAccount(params: {
       targetUuid = authUserUuid;
     }
 
-    // 1. Always log the deposit & purchase attempt as 'pending' in Supabase (`crypto_deposits`, `user_purchases`)
-    const { fullPayload, corePayload } = buildSupabaseUserPurchasePayload({
-      userId: targetUuid,
-      packageId: packageSku,
-      packageName,
-      packageSku,
-      amount: params.price,
-      packageAmount: params.price,
-      accountType: params.accountType || 'challenge',
-      status: 'pending',
-      txHash: cleanTxHash || null,
-    });
-
-    const cryptoRow = buildSupabaseCryptoDepositRow({
-      userId: targetUuid,
-      amount: params.price,
-      packageName,
-      sku: packageSku,
-      accountType: params.accountType || 'challenge',
-      status: 'pending',
-      txHash: cleanTxHash || undefined,
-    });
-
+    // 1. Always log the deposit & purchase attempt as 'pending' in Supabase (`crypto_deposits`)
     const cryptoCoreRow = buildSupabaseCryptoDepositCoreRow({
       userId: targetUuid,
       amount: params.price,
@@ -530,11 +508,6 @@ export async function apiPurchaseAccount(params: {
 
     let insertedDepositId: string | undefined;
     if (authUserUuid) {
-      await supabase
-        .from('user_purchases')
-        .insert(corePayload)
-        .then(undefined, () => {});
-
       try {
         const { data: depData } = await supabase
           .from('crypto_deposits')
@@ -592,7 +565,7 @@ export async function apiPurchaseAccount(params: {
     // 3. If payment is NOT confirmed on the blockchain / gateway, keep order in 'pending' and DO NOT provision account!
     if (!isVerifiedOnChain) {
       const pendingDepositRecord = {
-        ...(backendRes?.deposit || cryptoRow),
+        ...(backendRes?.deposit || cryptoCoreRow),
         id:
           backendRes?.deposit?.id ||
           insertedDepositId ||
@@ -608,7 +581,7 @@ export async function apiPurchaseAccount(params: {
         status: 'pending',
         account: null,
         purchase: {
-          ...fullPayload,
+          ...cryptoCoreRow,
           id: pendingDepositRecord.id,
           status: 'pending',
           created_at: new Date(nowMs).toISOString(),
@@ -806,8 +779,8 @@ export async function apiPurchaseAccount(params: {
       status: 'completed',
       message: 'Blockchain payment confirmed! Your funded trading account has been provisioned.',
       account: fullTradingAccount,
-      purchase: { ...fullPayload, status: 'active' },
-      deposit: { ...cryptoRow, status: 'completed' },
+      purchase: { ...cryptoCoreRow, status: 'active' },
+      deposit: { ...cryptoCoreRow, status: 'completed' },
     };
   } catch (fbErr: any) {
     return { ok: false, error: fbErr?.message || 'Failed to record purchase.' };
@@ -896,10 +869,10 @@ export async function apiPurchaseChallengeFromSelfCapital(params: {
         .then(undefined, () => {});
     }
 
-    // 2. Insert completed purchase record in user_purchases
+    // 2. Build completed purchase payload
     const nowIso = new Date().toISOString();
     const txRef = `SELF_CAPITAL_${Date.now()}`;
-    const { fullPayload, corePayload } = buildSupabaseUserPurchasePayload({
+    const { fullPayload } = buildSupabaseUserPurchasePayload({
       userId: targetUuid,
       packageId: packageSku,
       packageName,
@@ -910,11 +883,6 @@ export async function apiPurchaseChallengeFromSelfCapital(params: {
       txHash: txRef,
       status: 'active',
     });
-
-    await supabase
-      .from('user_purchases')
-      .insert(corePayload)
-      .then(undefined, () => {});
 
     // 3. Record affiliate purchase & 3-tier commissions
     recordAffiliateUserPurchase({
@@ -971,7 +939,7 @@ export async function apiGetUserPurchases(params?: { userId?: string; email?: st
     });
 
     const { data, error } = await supabase
-      .from('user_purchases')
+      .from('funded_accounts')
       .select('*')
       .eq('user_id', targetUuid)
       .order('created_at', { ascending: false });
@@ -979,9 +947,27 @@ export async function apiGetUserPurchases(params?: { userId?: string; email?: st
       return { ok: false, purchases: [], error: error.message };
     }
     const nowMs = Date.now();
-    const evaluated = (data || []).map((row: any) =>
-      evaluateDepositStatusWithExpiry(row, nowMs, DEPOSIT_EXPIRY_MS)
-    );
+    const evaluated = (data || []).map((row: any) => {
+      const sizeNum = Number(row.account_size || 5000);
+      const sizeK = sizeNum >= 1000 ? `${Math.round(sizeNum / 1000)}K` : String(sizeNum);
+      return evaluateDepositStatusWithExpiry(
+        {
+          id: row.id,
+          user_id: row.user_id,
+          account_id: row.id,
+          package_id: `FC-${sizeK}`,
+          package_name: `Funded Challenge ($${sizeNum.toLocaleString('en-US')})`,
+          package_sku: `FC-${sizeK}`,
+          amount: Number(row.paid_amount || 0),
+          package_amount: sizeNum,
+          account_type: 'challenge',
+          status: 'completed',
+          created_at: row.created_at,
+        },
+        nowMs,
+        DEPOSIT_EXPIRY_MS
+      );
+    });
     return { ok: true, purchases: evaluated };
   } catch (e: any) {
     return { ok: false, purchases: [], error: e?.message || 'Failed to fetch purchases' };
@@ -1013,7 +999,7 @@ export async function apiRecordUserPurchase(params: {
       targetUuid = toValidUuid(effectiveUserId);
     }
 
-    const { fullPayload, corePayload } = buildSupabaseUserPurchasePayload({
+    const { fullPayload } = buildSupabaseUserPurchasePayload({
       userId: targetUuid,
       packageId: params.packageId,
       packageName: params.packageName,
@@ -1025,23 +1011,7 @@ export async function apiRecordUserPurchase(params: {
       txHash: params.txHash || null,
     });
 
-    const { data, error } = await supabase
-      .from('user_purchases')
-      .insert(fullPayload)
-      .select('*')
-      .maybeSingle();
-    if (error) {
-      const { data: fallbackData, error: fallbackErr } = await supabase
-        .from('user_purchases')
-        .insert(corePayload)
-        .select('*')
-        .maybeSingle();
-      if (fallbackErr) {
-        return { ok: false, error: fallbackErr.message };
-      }
-      return { ok: true, purchase: fallbackData || fullPayload };
-    }
-    return { ok: true, purchase: data || fullPayload };
+    return { ok: true, purchase: fullPayload };
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Failed to record purchase' };
   }
@@ -1301,14 +1271,6 @@ export async function apiVerifyCryptoDeposits(params?: { userId?: string; email?
                 .select('*')
                 .maybeSingle();
               provisionedAccount = accData || supaAccountPayload;
-            } catch {}
-
-            try {
-              await supabase
-                .from('user_purchases')
-                .update({ status: 'active' })
-                .eq('user_id', row.user_id || targetUuid)
-                .eq('status', 'pending');
             } catch {}
           }
 

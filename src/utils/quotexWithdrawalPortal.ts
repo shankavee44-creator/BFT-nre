@@ -70,9 +70,9 @@ export const QUOTEX_WITHDRAWAL_FAQS: QuotexFaqItem[] = [
   },
   {
     id: 'q-faq-4',
-    question: 'What are the withdrawal fee and first withdrawal waiting period rules?',
+    question: 'What are the withdrawal fee and withdrawal schedule rules?',
     answer:
-      'A 10% Withdrawal Fee is clearly displayed and deducted on funded payout requests. A mandatory 7-day waiting period applies for the very first withdrawal on funded accounts. Standard withdrawals are allowed once per week (WEEKLY), and traders who opt for the Daily Withdrawal Add-On (+15%) unlock daily payouts after the initial 7-day waiting period.',
+      'A 10% Withdrawal Fee is clearly displayed and deducted on funded payout requests. Standard withdrawals operate on a Weekly schedule (every 7 days starting from purchase/activation), and traders who opt for the Daily Withdrawal Add-On (+30% of account purchase price) unlock daily payouts immediately.',
   },
   {
     id: 'q-faq-5',

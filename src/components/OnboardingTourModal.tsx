@@ -41,12 +41,12 @@ interface SpotlightRect {
 }
 
 const STEP_ICONS: Record<OnboardingStepId, React.ReactNode> = {
-  welcome: <Compass className="w-5 h-5 text-[#0066ff]" />,
-  terminal: <TrendingUp className="w-5 h-5 text-[#00e676]" />,
-  leaderboard: <Trophy className="w-5 h-5 text-[#ff8800]" />,
-  deposits: <CreditCard className="w-5 h-5 text-[#00e676]" />,
-  copy_trading: <Users className="w-5 h-5 text-[#0066ff]" />,
-  security_kyc: <ShieldCheck className="w-5 h-5 text-[#ff8800]" />,
+  welcome: <Compass className="w-5 h-5 text-sky-300" />,
+  terminal: <TrendingUp className="w-5 h-5 text-[#22C55E]" />,
+  leaderboard: <Trophy className="w-5 h-5 text-sky-300" />,
+  deposits: <CreditCard className="w-5 h-5 text-[#22C55E]" />,
+  copy_trading: <Users className="w-5 h-5 text-sky-300" />,
+  security_kyc: <ShieldCheck className="w-5 h-5 text-[#22C55E]" />,
 };
 
 export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
@@ -268,9 +268,9 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
             width: `${spotlightRect.width}px`,
             height: `${spotlightRect.height}px`,
           }}
-          className="rounded-xl border-2 border-[#0066ff] bg-[#0066ff]/10 shadow-[0_0_24px_rgba(0,102,255,0.5)] pointer-events-none transition-all duration-200 z-[121]"
+          className="rounded-xl border-2 border-sky-400 bg-sky-400/10 pointer-events-none transition-all duration-200 z-[121]"
         >
-          <span className="absolute -top-6 left-0 px-2 py-0.5 rounded bg-[#0066ff] text-white text-[10px] font-mono font-bold tracking-wider whitespace-nowrap shadow-md">
+          <span className="absolute -top-6 left-0 px-2 py-0.5 rounded bg-sky-400 text-slate-950 text-[10px] font-mono font-bold tracking-wider whitespace-nowrap shadow-md">
             Step {currentStep.stepNumber} Focus
           </span>
         </div>
@@ -283,14 +283,14 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
         aria-labelledby="onboarding-tour-step-title"
         data-testid="onboarding-tour-dialog"
         style={hasAnchoredPosition ? desktopPositionStyle : undefined}
-        className={`relative z-[122] w-full max-w-[460px] rounded-2xl bg-[#111827] border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.85)] p-5 sm:p-6 text-white font-sans transition-all duration-200`}
+        className={`relative z-[122] w-full max-w-[460px] rounded-2xl bg-[#11141A] border border-white/[0.12] shadow-2xl p-5 sm:p-6 text-white font-sans transition-all duration-200`}
       >
         {/* Top Header: Step Progress & Prominent Skip Tour Button */}
-        <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-white/10">
+        <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08]">
           <div className="flex items-center gap-2">
             <span
               data-testid="onboarding-step-counter"
-              className="text-xs font-mono font-bold text-[#0066ff] tabular-nums"
+              className="text-xs font-mono font-bold text-sky-300 tabular-nums"
             >
               Step {currentStep.stepNumber} of {ONBOARDING_TOUR_STEPS.length}
             </span>
@@ -406,7 +406,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                   soundEngine.playUiClick();
                   onOpenLeaderboard();
                 }}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#ff8800] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:underline cursor-pointer"
               >
                 <span>Preview Top 15 Leaderboard</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -421,7 +421,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                   soundEngine.playUiClick();
                   onOpenDepositModal();
                 }}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#00e676] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#22C55E] hover:underline cursor-pointer"
               >
                 <span>Preview NOWPayments Deposit Modal</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -436,7 +436,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                   soundEngine.playUiClick();
                   onOpenCopyTrading();
                 }}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#0066ff] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:underline cursor-pointer"
               >
                 <span>Open Copy Trading Hub</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -458,7 +458,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                     })
                   );
                 }}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#ff8800] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:underline cursor-pointer"
               >
                 <span>Open Security &amp; 2FA Settings</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />

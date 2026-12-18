@@ -109,22 +109,22 @@ export const LiveFundedDashboardView: React.FC<LiveFundedDashboardViewProps> = (
     return (
       <div
         data-testid="live-funded-empty-state"
-        className="rounded-3xl bg-[#06090F] border border-[#38BDF8]/30 p-8 sm:p-12 text-center space-y-5 shadow-[0_0_50px_rgba(56,189,248,0.08)]"
+        className="rounded-3xl bg-[#11141A] border border-white/[0.08] p-8 sm:p-12 text-center space-y-5 shadow-2xl"
       >
-        <div className="w-14 h-14 rounded-2xl bg-[#0B111A] border border-[#38BDF8]/40 flex items-center justify-center mx-auto">
-          <Wallet className="w-7 h-7 text-[#38BDF8]" />
+        <div className="w-14 h-14 rounded-2xl bg-[#171B23] border border-white/[0.1] flex items-center justify-center mx-auto">
+          <Wallet className="w-7 h-7 text-sky-300" />
         </div>
         <div className="space-y-2 max-w-lg mx-auto">
-          <div className="text-[11px] font-mono font-bold uppercase tracking-widest text-[#38BDF8]">
+          <div className="text-[11px] font-mono font-bold uppercase tracking-widest text-sky-300">
             BFT Live Funded Portal
           </div>
           <h3 className="text-xl sm:text-2xl font-black text-white">
             No Funded Account Provisioned Yet
           </h3>
           <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-            Pass a Unified Funded Challenge (30% profit target &amp; 5 qualifying ≥1% trading days, 10%
-            max overall loss) to auto-unlock your Purple Real Funded trading account, Passed
-            Certificate, and 90% net profit withdrawals (funded principal locked, 7-day first wait).
+            Activate a Direct Live Funded account ($5,000 – $200,000) with no evaluation challenge,
+            no profit target, no minimum trading days, a 12% max loss limit, 2% max risk/open
+            position, and a 90% reward split (weekly payouts every 7 days or daily with +30% add-on).
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
@@ -135,7 +135,7 @@ export const LiveFundedDashboardView: React.FC<LiveFundedDashboardViewProps> = (
               soundEngine.playUiClick();
               onOpenChallengeModal();
             }}
-            className="px-5 py-3 min-h-[44px] rounded-xl bg-gradient-to-r from-[#38BDF8] to-[#00E5FF] text-[#06090F] font-black text-xs font-mono uppercase tracking-wider flex items-center gap-2 whitespace-nowrap cursor-pointer"
+            className="px-5 py-3 min-h-[44px] rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-slate-950 font-black text-xs font-mono uppercase tracking-wider flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors"
           >
             <span>Activate Funded Account</span>
             <ArrowRight className="w-4 h-4" />
@@ -176,13 +176,13 @@ export const LiveFundedDashboardView: React.FC<LiveFundedDashboardViewProps> = (
   return (
     <div
       data-testid="live-funded-dashboard-view"
-      className="space-y-6 rounded-3xl bg-[#06090F] border border-[#38BDF8]/35 p-5 sm:p-7 shadow-[0_0_60px_rgba(56,189,248,0.1)]"
+      className="space-y-6 rounded-3xl bg-[#11141A] border border-white/[0.08] p-5 sm:p-7 shadow-2xl"
     >
       {/* Header + Account Switcher */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-[#38BDF8]/20">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-white/[0.08]">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#0B111A] border border-[#38BDF8]/35 text-[#38BDF8] text-[10.5px] font-mono font-bold uppercase tracking-wider mb-2">
-            <Activity className="w-3.5 h-3.5 text-[#00E5FF]" />
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#171B23] border border-white/[0.08] text-sky-300 text-[10.5px] font-mono font-bold uppercase tracking-wider mb-2">
+            <Activity className="w-3.5 h-3.5 text-sky-300" />
             <span>Supabase Real-Time Funded Cockpit</span>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -212,7 +212,7 @@ export const LiveFundedDashboardView: React.FC<LiveFundedDashboardViewProps> = (
                   : isSoftBreach
                   ? 'bg-amber-950/90 text-amber-300 border-amber-500/60'
                   : isRealFunded
-                  ? 'bg-purple-500/20 text-purple-300 border-purple-500/60 shadow-[0_0_16px_rgba(168,85,247,0.22)]'
+                  ? 'bg-purple-500/20 text-purple-300 border-purple-500/50'
                   : isPassedChallenge
                   ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/50'
                   : 'bg-red-500/20 text-red-400 border-red-500/50'
@@ -368,16 +368,20 @@ export const LiveFundedDashboardView: React.FC<LiveFundedDashboardViewProps> = (
 
         <div className="p-4 sm:p-5 rounded-2xl bg-[#0B111A] border border-[#38BDF8]/30">
           <div className="text-[10.5px] uppercase tracking-wider text-slate-400">
-            1% Qualifying Days
+            Min Trading Days
           </div>
           <div
             data-testid="live-funded-profitable-days"
             className="text-xl sm:text-2xl font-black text-emerald-400 mt-1.5 tabular-nums"
           >
-            {metrics.completedProfitableDays} / {metrics.minProfitableDays} Days
+            {metrics.minProfitableDays > 0
+              ? `${metrics.completedProfitableDays} / ${metrics.minProfitableDays} Days`
+              : 'None'}
           </div>
           <div className="text-[11px] text-slate-400 mt-2 tabular-nums">
-            ≥ ${metrics.qualifyingDayThresholdUsd.toFixed(0)} daily net profit (1%)
+            {metrics.minProfitableDays > 0
+              ? `≥ $${metrics.qualifyingDayThresholdUsd.toFixed(0)} daily net profit`
+              : 'Direct Live Funded • No Profit Target'}
           </div>
         </div>
       </div>
@@ -438,11 +442,10 @@ export const LiveFundedDashboardView: React.FC<LiveFundedDashboardViewProps> = (
               </span>
             </div>
             <div className="text-sm font-black text-white tabular-nums">
-              Max 5% Single / Combined Open Risk (≤ ${(metrics.currentBalance * 0.05).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+              Max 2% Risk &amp; Open Position (≤ ${(metrics.currentBalance * 0.02).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
             </div>
             <div className="text-[11px] text-slate-400 leading-relaxed">
-              No separate daily-only cap (governed by 10% Max Overall Loss). Max 1 open trade per
-              currency pair · No Martingale · No Hedging. Weekly payouts (7-day first wait).
+              12% Max Loss Limit • Max 1 open trade per asset (2nd concurrent trade permanently breaches) · Weekly payouts every 7 days (+30% for Daily).
             </div>
           </div>
         )}
@@ -519,7 +522,7 @@ export const LiveFundedDashboardView: React.FC<LiveFundedDashboardViewProps> = (
               onSelectAccount(selectedAccount.id);
               onOpenTerminal(selectedAccount.id);
             }}
-            className="flex-1 min-w-[170px] py-3 px-5 min-h-[46px] rounded-xl bg-gradient-to-r from-[#38BDF8] to-[#00E5FF] hover:brightness-110 text-[#06090F] font-mono text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(56,189,248,0.25)] transition-all whitespace-nowrap cursor-pointer"
+            className="flex-1 min-w-[170px] py-3 px-5 min-h-[46px] rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-slate-950 font-mono text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
           >
             <span>Launch Terminal</span>
             <ArrowRight className="w-4 h-4 stroke-[2.5] shrink-0" />
@@ -533,9 +536,9 @@ export const LiveFundedDashboardView: React.FC<LiveFundedDashboardViewProps> = (
             soundEngine.playUiClick();
             onOpenAnalytics(selectedAccount);
           }}
-          className="px-5 py-3 min-h-[46px] rounded-xl bg-[#0B111A] hover:bg-[#082F49]/80 border border-[#38BDF8]/45 hover:border-[#00E5FF] text-[#38BDF8] hover:text-white font-mono text-xs font-black flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="px-5 py-3 min-h-[46px] rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.1] hover:border-sky-400/50 text-sky-300 hover:text-white font-mono text-xs font-black flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <BarChart3 className="w-4 h-4 text-[#00E5FF] shrink-0" />
+          <BarChart3 className="w-4 h-4 text-sky-300 shrink-0" />
           <span>Analytics</span>
         </button>
 

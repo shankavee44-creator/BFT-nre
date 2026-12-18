@@ -59,7 +59,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
       <nav
         data-testid="quotex-mobile-nav"
         style={{ willChange: 'transform', transform: 'translateZ(0)' }}
-        className="md:hidden h-[48px] shrink-0 z-40 bg-[#0a0a0a] border-t border-white/10 py-0.5 px-1 flex items-center justify-around select-none safe-area-pb max-w-[100vw] overflow-x-hidden w-full hw-accelerate gpu-accelerated mobile-trading-controls"
+        className="md:hidden h-[48px] shrink-0 z-40 bg-[#0B0D10] border-t border-white/[0.08] py-0.5 px-1 flex items-center justify-around select-none safe-area-pb max-w-[100vw] overflow-x-hidden w-full hw-accelerate gpu-accelerated mobile-trading-controls"
       >
         {/* Chart Button */}
         <button
@@ -71,8 +71,8 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
           }}
           className={`flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 transition-colors cursor-pointer ${
             activeTab === 'chart'
-              ? 'text-[#ff8800]'
-              : 'text-[#848e9c] hover:text-[#d1d4dc]'
+              ? 'text-[#22C55E]'
+              : 'text-[#9BA3AF] hover:text-white'
           }`}
         >
           <LineChart className="w-5 h-5 mb-0.5" />
@@ -91,14 +91,14 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
             }}
             className={`flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 relative transition-colors cursor-pointer ${
               activeTab === 'chat'
-                ? 'text-cyan-400'
-                : 'text-[#848e9c] hover:text-[#d1d4dc]'
+                ? 'text-[#22C55E]'
+                : 'text-[#9BA3AF] hover:text-white'
             }`}
           >
             <div className="relative">
               <MessageSquare className="w-5 h-5 mb-0.5" />
               {unreadChatCount > 0 && (
-                <span className="absolute -top-1 -right-2 bg-cyan-400 text-black text-[8px] font-black px-1 rounded-full min-w-[13px] text-center leading-3">
+                <span className="absolute -top-1 -right-2 bg-sky-400 text-black text-[8px] font-black px-1 rounded-full min-w-[13px] text-center leading-3">
                   {unreadChatCount > 9 ? '9+' : unreadChatCount}
                 </span>
               )}
@@ -116,13 +116,13 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
             }}
             className={`flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 relative transition-colors cursor-pointer ${
               activeTab === 'chat'
-                ? 'text-[#ff8800]'
-                : 'text-[#848e9c] hover:text-[#d1d4dc]'
+                ? 'text-[#22C55E]'
+                : 'text-[#9BA3AF] hover:text-white'
             }`}
           >
             <div className="relative">
               <MessageSquare className="w-5 h-5 mb-0.5" />
-              <span className="absolute -top-1 -right-2 bg-[#00e676] text-black text-[8px] font-black px-1 rounded-full min-w-[13px] text-center leading-3">
+              <span className="absolute -top-1 -right-2 bg-[#22C55E] text-black text-[8px] font-black px-1 rounded-full min-w-[13px] text-center leading-3">
                 1
               </span>
             </div>
@@ -141,8 +141,8 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
           }}
           className={`flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 transition-colors cursor-pointer ${
             activeTab === 'hub'
-              ? 'text-[#ff8800]'
-              : 'text-[#848e9c] hover:text-[#d1d4dc]'
+              ? 'text-[#22C55E]'
+              : 'text-[#9BA3AF] hover:text-white'
           }`}
         >
           <User className="w-5 h-5 mb-0.5" />
@@ -157,11 +157,11 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
             onOpenLeaderboard();
             soundEngine.playUiClick();
           }}
-          className="flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 relative text-[#848e9c] hover:text-[#d1d4dc] transition-colors cursor-pointer"
+          className="flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 relative text-[#9BA3AF] hover:text-white transition-colors cursor-pointer"
         >
           <div className="relative">
             <Trophy className="w-5 h-5 mb-0.5" />
-            <span className="absolute -top-1 -right-2.5 bg-[#ff8800] text-black text-[8px] font-black px-1 rounded-full min-w-[14px] text-center leading-3">
+            <span className="absolute -top-1 -right-2.5 bg-sky-400 text-slate-950 text-[8px] font-black px-1 rounded-full min-w-[14px] text-center leading-3">
               20
             </span>
           </div>
@@ -179,14 +179,14 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
           }}
           className={`flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 relative transition-colors cursor-pointer ${
             activeTab === 'signals'
-              ? 'text-[#ff8800]'
-              : 'text-[#848e9c] hover:text-[#d1d4dc]'
+              ? 'text-[#22C55E]'
+              : 'text-[#9BA3AF] hover:text-white'
           }`}
         >
           <div className="relative">
             <Zap className="w-5 h-5 mb-0.5" />
             {signalsCount > 0 && (
-              <span className="absolute -top-1 -right-2 bg-[#ff8800] text-black text-[9px] font-black px-1 rounded-full min-w-[14px] text-center leading-3">
+              <span className="absolute -top-1 -right-2 bg-[#22C55E] text-slate-950 text-[9px] font-black px-1 rounded-full min-w-[14px] text-center leading-3">
                 {signalsCount}
               </span>
             )}
@@ -202,7 +202,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
             setIsMoreMenuOpen(true);
             soundEngine.playUiClick();
           }}
-          className="flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 text-[#848e9c] hover:text-[#d1d4dc] transition-colors cursor-pointer"
+          className="flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 text-[#9BA3AF] hover:text-white transition-colors cursor-pointer"
         >
           <MoreHorizontal className="w-5 h-5 mb-0.5" />
           <span className="text-[10px] font-medium tracking-tight">More</span>
@@ -218,13 +218,13 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
         >
           <div
             data-testid="mobile-more-sheet"
-            className="bg-[#12151d] border-t border-[#232733] rounded-t-2xl p-4 shadow-2xl max-h-[80vh] overflow-y-auto"
+            className="bg-[#11141A] border-t border-white/[0.1] rounded-t-2xl p-4 shadow-2xl max-h-[80vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Sheet Handle */}
-            <div className="w-10 h-1 bg-[#2a2e39] rounded-full mx-auto mb-3" />
+            <div className="w-10 h-1 bg-white/15 rounded-full mx-auto mb-3" />
 
-            <div className="flex items-center justify-between pb-3 border-b border-[#1e222d] mb-3">
+            <div className="flex items-center justify-between pb-3 border-b border-white/[0.08] mb-3">
               <div className="flex items-center gap-2">
                 <BftLogo
                   imgClassName="h-7 w-auto"
@@ -232,12 +232,12 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
                   alt="BFT Bull Logo"
                 />
                 <span className="text-sm font-bold text-white tracking-wide">Terminal Controls & Tools</span>
-                <span className="text-[10px] bg-[#ff8800]/20 text-[#ff8800] px-2 py-0.5 rounded font-mono font-semibold">BFT OTC</span>
+                <span className="text-[10px] bg-sky-500/15 text-sky-300 border border-sky-400/25 px-2 py-0.5 rounded font-mono font-semibold">BFT OTC</span>
               </div>
               <button
                 type="button"
                 onClick={() => setIsMoreMenuOpen(false)}
-                className="text-[#848e9c] hover:text-white p-1 rounded-lg"
+                className="text-[#9BA3AF] hover:text-white p-1 rounded-lg"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -253,12 +253,12 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
                   onOpenLeaderboard();
                   soundEngine.playUiClick();
                 }}
-                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#181b24] hover:bg-[#1f2430] border border-[#232733] text-left transition-colors"
+                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors"
               >
-                <Trophy className="w-4 h-4 text-[#ff8800] shrink-0" />
+                <Trophy className="w-4 h-4 text-sky-300 shrink-0" />
                 <div>
                   <div className="font-semibold text-white">Leaderboard</div>
-                  <div className="text-[10px] text-[#848e9c]">Top payouts & rank</div>
+                  <div className="text-[10px] text-[#9BA3AF]">Top payouts & rank</div>
                 </div>
               </button>
 
@@ -271,18 +271,18 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
                   onOpenCopyTrading();
                   soundEngine.playUiClick();
                 }}
-                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#181b24] hover:bg-[#1f2430] border border-[#232733] text-left transition-colors relative group"
+                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors relative group"
               >
                 <div className="relative">
-                  <Users className="w-4 h-4 text-[#ff8800] shrink-0" />
-                  <span className="absolute -top-1 -right-1 w-1.5 h-1.5 bg-[#00F5A0] rounded-full animate-pulse shadow-[0_0_5px_#00F5A0]" />
+                  <Users className="w-4 h-4 text-sky-300 shrink-0" />
+                  <span className="absolute -top-1 -right-1 w-1.5 h-1.5 bg-[#22C55E] rounded-full" />
                 </div>
                 <div>
                   <div className="flex items-center gap-1.5">
                     <span className="font-semibold text-white">Copy Trading</span>
-                    <span className="text-[7px] font-black bg-[#00F5A0]/10 text-[#00F5A0] px-1 py-0.5 rounded border border-[#00F5A0]/20 uppercase">Live</span>
+                    <span className="text-[7px] font-black bg-[#22C55E]/15 text-[#22C55E] px-1 py-0.5 rounded border border-[#22C55E]/25 uppercase">Live</span>
                   </div>
-                  <div className="text-[10px] text-[#848e9c]">Institutional Mirror</div>
+                  <div className="text-[10px] text-[#9BA3AF]">Institutional Mirror</div>
                 </div>
               </button>
 
@@ -295,12 +295,12 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
                   onOpenRules();
                   soundEngine.playUiClick();
                 }}
-                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#181b24] hover:bg-[#1f2430] border border-[#232733] text-left transition-colors"
+                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors"
               >
-                <BookOpen className="w-4 h-4 text-[#ff8800] shrink-0" />
+                <BookOpen className="w-4 h-4 text-sky-300 shrink-0" />
                 <div>
                   <div className="font-semibold text-white">Trading Rules</div>
-                  <div className="text-[10px] text-[#848e9c]">Drawdowns & limits</div>
+                  <div className="text-[10px] text-[#9BA3AF]">Drawdowns & limits</div>
                 </div>
               </button>
 
@@ -313,12 +313,12 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
                   onResetChartPan();
                   soundEngine.playUiClick();
                 }}
-                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#181b24] hover:bg-[#1f2430] border border-[#232733] text-left transition-colors"
+                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors"
               >
-                <Target className="w-4 h-4 text-emerald-400 shrink-0" />
+                <Target className="w-4 h-4 text-[#22C55E] shrink-0" />
                 <div>
                   <div className="font-semibold text-white">Reset Chart</div>
-                  <div className="text-[10px] text-[#848e9c]">Snap to latest tick</div>
+                  <div className="text-[10px] text-[#9BA3AF]">Snap to latest tick</div>
                 </div>
               </button>
 
@@ -330,30 +330,30 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
                   onToggleSound();
                   soundEngine.playUiClick();
                 }}
-                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#181b24] hover:bg-[#1f2430] border border-[#232733] text-left transition-colors"
+                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors"
               >
                 {isSoundMuted ? (
                   <VolumeX className="w-4 h-4 text-red-400 shrink-0" />
                 ) : (
-                  <Volume2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <Volume2 className="w-4 h-4 text-[#22C55E] shrink-0" />
                 )}
                 <div>
                   <div className="font-semibold text-white">
                     Sound: {isSoundMuted ? 'Muted' : 'Active'}
                   </div>
-                  <div className="text-[10px] text-[#848e9c]">Toggle FX audio</div>
+                  <div className="text-[10px] text-[#9BA3AF]">Toggle FX audio</div>
                 </div>
               </button>
             </div>
 
             {/* Quick System Status & Institutional badge */}
-            <div className="mt-3 p-3 rounded-xl bg-[#0f1117] border border-[#1e222d] flex items-center justify-between text-[11px]">
-              <div className="flex items-center gap-2 text-[#848e9c]">
-                <Shield className="w-3.5 h-3.5 text-[#ff8800]" />
+            <div className="mt-3 p-3 rounded-xl bg-[#0B0D10] border border-white/[0.08] flex items-center justify-between text-[11px]">
+              <div className="flex items-center gap-2 text-[#9BA3AF]">
+                <Shield className="w-3.5 h-3.5 text-sky-300" />
                 <span>BFT Ultra-Low Latency Engine</span>
               </div>
-              <span className="text-emerald-400 font-mono font-semibold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping inline-block" />
+              <span className="text-[#22C55E] font-mono font-semibold flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] inline-block" />
                 Live 60fps
               </span>
             </div>
@@ -366,9 +366,9 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
                 setIsMoreMenuOpen(false);
                 onNavigateToHub();
               }}
-              className="mt-3 w-full py-2.5 px-4 rounded-xl bg-[#232733] hover:bg-[#2b3040] text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors"
+              className="mt-3 w-full py-2.5 px-4 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors"
             >
-              <ExternalLink className="w-3.5 h-3.5 text-[#848e9c]" />
+              <ExternalLink className="w-3.5 h-3.5 text-[#9BA3AF]" />
               Return to Trader Portal & Dashboard
             </button>
           </div>

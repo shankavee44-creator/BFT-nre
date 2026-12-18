@@ -151,18 +151,18 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
   return (
     <div
       data-testid="quotex-compact-trade-panel"
-      className={`flex flex-col w-full h-full bg-[#181f2c] text-slate-200 select-none font-sans border border-[#242b3b] rounded-lg overflow-hidden shadow-lg ${className}`}
+      className={`flex flex-col w-full h-full bg-[#0B0D10] text-[#F5F7FA] select-none font-sans border border-white/[0.08] rounded-lg overflow-hidden shadow-lg ${className}`}
     >
       {/* 1. Header Tabs ("Trades (X)" vs "Clock (Y)") matching Quotex image */}
-      <div className="flex items-center bg-[#131722] border-b border-[#242b3b] text-[11px] font-mono shrink-0">
+      <div className="flex items-center bg-[#11141A] border-b border-white/[0.08] text-[11px] font-mono shrink-0">
         <button
           type="button"
           data-testid="right-tab-trades"
           onClick={() => handleSelectTab('trades')}
           className={`flex-1 py-2 px-3 font-bold flex items-center justify-center gap-1.5 cursor-pointer relative transition-colors ${
             activeTab === 'trades'
-              ? 'bg-[#1b2231] text-white font-extrabold border-b-2 border-[#0088ff]'
-              : 'text-slate-400 hover:text-white hover:bg-[#151c28]'
+              ? 'bg-[#171B23] text-white font-extrabold border-b-2 border-[#22C55E]'
+              : 'text-[#9BA3AF] hover:text-white hover:bg-[#171B23]/60'
           }`}
         >
           <span className="tracking-tight">Trades</span>
@@ -170,8 +170,8 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
             data-testid="active-trades-count-pill"
             className={`px-1.5 py-0.2 rounded-full text-[9px] font-black font-mono ${
               activeTrades.length > 0
-                ? 'bg-[#00c853] text-slate-950 animate-pulse'
-                : 'bg-[#222938] text-slate-400'
+                ? 'bg-[#22C55E] text-[#07080A]'
+                : 'bg-[#171B23] text-[#9BA3AF]'
             }`}
           >
             {activeTrades.length}
@@ -184,8 +184,8 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
           onClick={() => handleSelectTab('history')}
           className={`flex-1 py-2 px-3 font-bold flex items-center justify-center gap-1.5 cursor-pointer relative transition-colors ${
             activeTab === 'history'
-              ? 'bg-[#1b2231] text-white font-extrabold border-b-2 border-[#0088ff]'
-              : 'text-slate-400 hover:text-white hover:bg-[#151c28]'
+              ? 'bg-[#171B23] text-white font-extrabold border-b-2 border-[#22C55E]'
+              : 'text-[#9BA3AF] hover:text-white hover:bg-[#171B23]/60'
           }`}
         >
           <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -323,7 +323,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                         </div>
                         <div className="flex items-center justify-between">
                           <span>Payout Rate:</span>
-                          <span className="text-amber-400 font-bold">
+                          <span className="text-[#22C55E] font-bold">
                             {t.payoutPercentage || 85}%
                           </span>
                         </div>
@@ -335,9 +335,9 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                               soundEngine.playUiClick();
                               onDoubleUp(t);
                             }}
-                            className="w-full mt-1.5 py-1 px-2 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-[10px] flex items-center justify-center gap-1 cursor-pointer border border-white/15"
+                            className="w-full mt-1.5 py-1 px-2 rounded bg-white/[0.08] hover:bg-white/[0.15] text-white font-bold text-[10px] flex items-center justify-center gap-1 cursor-pointer border border-white/[0.1]"
                           >
-                            <Repeat className="w-3 h-3 text-[#ff8800]" />
+                            <Repeat className="w-3 h-3 text-[#22C55E]" />
                             <span>Repeat Trade (x2)</span>
                           </button>
                         )}
@@ -459,7 +459,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                                   isWin
                                     ? 'text-[#00c853]'
                                     : isTie
-                                    ? 'text-amber-400'
+                                    ? 'text-[#9BA3AF]'
                                     : 'text-[#ff334b]'
                                 }`}
                               >
@@ -472,7 +472,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                           {isExpanded && (
                             <div
                               data-testid={`history-trade-details-${t.id}`}
-                              className="mt-2 pt-2 border-t border-[#232838] bg-[#121622] rounded-lg p-2.5 text-[10px] font-mono space-y-1.5 text-slate-400"
+                              className="mt-2 pt-2 border-t border-white/[0.08] bg-[#11141A] rounded-lg p-2.5 text-[10px] font-mono space-y-1.5 text-[#9BA3AF]"
                             >
                               <div className="flex items-center justify-between">
                                 <span>Strike (Entry):</span>
@@ -487,7 +487,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                                     isWin
                                       ? 'text-[#00c853]'
                                       : isTie
-                                      ? 'text-amber-400'
+                                      ? 'text-[#9BA3AF]'
                                       : 'text-[#ff334b]'
                                   }`}
                                 >
@@ -496,7 +496,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                               </div>
                               <div className="flex items-center justify-between">
                                 <span>Payout Rate:</span>
-                                <span className="text-amber-400 font-bold">{payoutRate}%</span>
+                                <span className="text-[#22C55E] font-bold">{payoutRate}%</span>
                               </div>
                               <div className="flex items-center justify-between">
                                 <span>Outcome:</span>
@@ -505,7 +505,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                                     isWin
                                       ? 'bg-emerald-500/20 text-[#00c853] border border-emerald-500/40'
                                       : isTie
-                                      ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
+                                      ? 'bg-white/10 text-[#F5F7FA] border border-white/20'
                                       : 'bg-rose-500/20 text-[#ff334b] border border-rose-500/40'
                                   }`}
                                 >
@@ -541,9 +541,9 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                                       soundEngine.playUiClick();
                                       onDoubleUp(t);
                                     }}
-                                    className="flex-1 py-1 px-2 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-[10px] flex items-center justify-center gap-1 cursor-pointer border border-white/15"
+                                    className="flex-1 py-1 px-2 rounded bg-white/[0.08] hover:bg-white/[0.15] text-white font-bold text-[10px] flex items-center justify-center gap-1 cursor-pointer border border-white/[0.1]"
                                   >
-                                    <Repeat className="w-3 h-3 text-[#ff8800]" />
+                                    <Repeat className="w-3 h-3 text-[#22C55E]" />
                                     <span>Repeat (x2)</span>
                                   </button>
                                 )}
@@ -555,7 +555,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                                       soundEngine.playUiClick();
                                       onSelectTradeForChart(t);
                                     }}
-                                    className="flex-1 py-1 px-2 rounded bg-[#0088ff]/20 hover:bg-[#0088ff]/30 text-[#0088ff] font-bold text-[10px] flex items-center justify-center gap-1 cursor-pointer border border-[#0088ff]/40"
+                                    className="flex-1 py-1 px-2 rounded bg-[#22C55E]/15 hover:bg-[#22C55E]/25 text-[#22C55E] font-bold text-[10px] flex items-center justify-center gap-1 cursor-pointer border border-[#22C55E]/30"
                                   >
                                     <Crosshair className="w-3 h-3" />
                                     <span>On Chart</span>

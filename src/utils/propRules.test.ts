@@ -44,48 +44,48 @@ import {
 } from './propRules';
 import { TradingAccount, WithdrawalRequest, BinaryTrade } from '../types';
 
-test('packages catalog contains exact 6 unified Funded Challenge packages and criteria', () => {
+test('packages catalog contains exact 6 Direct Live Funded packages and criteria', () => {
   assert.equal(PACKAGES.length, 6);
   const expected: Array<[number, number]> = [
-    [5000, 49],
-    [10000, 89],
-    [25000, 199],
-    [50000, 329],
-    [100000, 549],
-    [200000, 1199],
+    [5000, 139],
+    [10000, 179],
+    [25000, 399],
+    [50000, 1199],
+    [100000, 2599],
+    [200000, 4499],
   ];
   for (const [size, price] of expected) {
     const pkg = PACKAGES.find((p) => p.size === size);
     assert.ok(pkg, `Missing package for $${size}`);
     assert.equal(pkg.tier, 'funded-challenge');
     assert.equal(pkg.price, price);
-    assert.equal(pkg.profitTarget, 30);
+    assert.equal(pkg.profitTarget, 0);
     assert.equal(pkg.maxDailyDrawdown, 0);
-    assert.equal(pkg.maxOverallLoss, 10);
-    assert.equal(pkg.maxRiskPerTradePercent, 5);
-    assert.equal(pkg.profitDaysRequirement, 5);
-    assert.equal(pkg.minProfitableDayPercent, 1);
+    assert.equal(pkg.maxOverallLoss, 12);
+    assert.equal(pkg.maxRiskPerTradePercent, 2);
+    assert.equal(pkg.profitDaysRequirement, 0);
+    assert.equal(pkg.minProfitableDayPercent, 0);
     assert.equal(pkg.withdrawalFrequency, 'WEEKLY');
   }
 });
 
-test('pricing calculator supports exact standard prices (NONE), only the 40% bonus code, rejects 20% codes, and reverts to standard pricing when cleared/invalid', () => {
+test('pricing calculator supports exact standard prices (NONE), only the 40% bonus code, +30% daily withdrawal add-on, rejects 20% codes, and reverts when cleared/invalid', () => {
   // Verify PROMO_CODES contains ONLY 40% codes and no 20% codes
   assert.equal(Object.values(PROMO_CODES).every((c) => c.discountPercent === 40), true);
   assert.equal('SPOOKY20' in PROMO_CODES, false);
   assert.equal('BFT20' in PROMO_CODES, false);
 
   // Exact standard price with no promo
-  const std49 = calculateDiscountedPrice(49, 'NONE');
-  assert.equal(std49.discountedBasePrice, 49);
-  assert.equal(std49.finalTotal, 49);
-  assert.equal(std49.promoDiscountPercent, 0);
-  assert.equal(std49.promoCode, 'NONE');
+  const std139 = calculateDiscountedPrice(139, 'NONE');
+  assert.equal(std139.discountedBasePrice, 139);
+  assert.equal(std139.finalTotal, 139);
+  assert.equal(std139.promoDiscountPercent, 0);
+  assert.equal(std139.promoCode, 'NONE');
 
-  // Standard $100 + 15% Daily Withdrawals Add-On -> $115
+  // Standard $100 + 30% Daily Withdrawals Add-On -> $130
   const stdDaily = calculateDiscountedPrice(100, 'NONE', true);
-  assert.equal(stdDaily.dailyAddonAmount, 15);
-  assert.equal(stdDaily.finalTotal, 115);
+  assert.equal(stdDaily.dailyAddonAmount, 30);
+  assert.equal(stdDaily.finalTotal, 130);
 
   // Base $100 with SPOOKY40 (40% OFF) -> $60
   const p40 = calculateDiscountedPrice(100, 'SPOOKY40');
@@ -100,10 +100,10 @@ test('pricing calculator supports exact standard prices (NONE), only the 40% bon
   assert.equal(v20.code, 'NONE');
   assert.equal(v20.discountPercent, 0);
 
-  const p20 = calculateDiscountedPrice(89, 'SPOOKY20');
+  const p20 = calculateDiscountedPrice(179, 'SPOOKY20');
   assert.equal(p20.promoDiscountPercent, 0);
-  assert.equal(p20.discountedBasePrice, 89);
-  assert.equal(p20.finalTotal, 89);
+  assert.equal(p20.discountedBasePrice, 179);
+  assert.equal(p20.finalTotal, 179);
   assert.equal(p20.promoCode, 'NONE');
 
   // Cleared or empty code reverts immediately to standard base price
@@ -112,17 +112,17 @@ test('pricing calculator supports exact standard prices (NONE), only the 40% bon
   assert.equal(vCleared.isCleared, true);
   assert.equal(vCleared.code, 'NONE');
 
-  // Base $100 with SPOOKY40 ($60) + 15% Daily Withdrawals Add-on (+$9) = $69
+  // Base $100 with SPOOKY40 ($60) + 30% Daily Withdrawals Add-on (+$18) = $78
   const pWithAddon = calculateDiscountedPrice(100, 'SPOOKY40', { dailyWithdrawalsAddon: true });
-  assert.equal(pWithAddon.dailyAddonAmount, 9);
-  assert.equal(pWithAddon.finalTotal, 69);
+  assert.equal(pWithAddon.dailyAddonAmount, 18);
+  assert.equal(pWithAddon.finalTotal, 78);
 });
 
-test('withdrawal breakdown deducts 10% withdrawal fee and upgrades split from 80% to 90% after 3 months', () => {
-  // Month 1: 80% split, $500 requested -> $50 fee (10%) -> $450 net received
+test('withdrawal breakdown applies 90% reward split from Month 1 and 10% withdrawal fee', () => {
+  // Month 1+: 90% reward split, $500 requested -> $50 fee (10%) -> $450 net received
   const m1 = calculateWithdrawalBreakdown(500, 1);
-  assert.equal(m1.profitSplitPercent, 80);
-  assert.equal(m1.scalingPlanActive, false);
+  assert.equal(m1.profitSplitPercent, 90);
+  assert.equal(m1.scalingPlanActive, true);
   assert.equal(m1.withdrawalFeeAmount, 50);
   assert.equal(m1.netPayoutToReceive, 450);
   assert.equal(m1.affiliateWithdrawalBonus8Percent, 40);
@@ -135,47 +135,49 @@ test('withdrawal breakdown deducts 10% withdrawal fee and upgrades split from 80
   assert.equal(m3.netPayoutToReceive, 450);
 });
 
-test('5% max risk per trade validation detects hard breach violations', () => {
-  // $10,000 capital -> 5% max risk is $500
-  const okTrade = checkMaxRiskPerTradeViolation(300, 10000, 5);
+test('2% max risk per trade validation detects hard breach violations', () => {
+  // $10,000 capital -> 2% max risk is $200
+  const okTrade = checkMaxRiskPerTradeViolation(150, 10000);
   assert.equal(okTrade.violated, false);
-  assert.equal(okTrade.maxAllowedStake, 500);
+  assert.equal(okTrade.maxAllowedStake, 200);
 
-  const breachTrade = checkMaxRiskPerTradeViolation(600, 10000, 5);
+  const breachTrade = checkMaxRiskPerTradeViolation(250, 10000);
   assert.equal(breachTrade.violated, true);
-  assert.equal(breachTrade.stakePercent, 6);
+  assert.equal(breachTrade.stakePercent, 2.5);
 });
 
 test('evaluateFundedTradeRiskRules triggers immediate HARD_BREACH on all 5 strict funded risk rules and exempts Self-Capital/Demo', () => {
-  const fundedChallenge: TradingAccount = {
-    id: 'BFT-FC-10K',
-    loginId: 'BFT-FC-10K',
+  const fundedAccount: TradingAccount = {
+    id: 'BFT-DLF-10K',
+    loginId: 'BFT-DLF-10K',
     passwordHash: 'pass',
     tier: 'funded-challenge',
     accountType: 'funded_challenge',
-    tierName: 'Funded Challenge',
+    tierName: 'Direct Live Funded',
     size: 10000,
     initialBalance: 10000,
     currentBalance: 10000,
     startingDayEquity: 10000,
     equity: 10000,
     dailyLossLimitPercent: 0,
-    maxOverallLossPercent: 10,
-    profitTargetPercent: 30,
-    maxRiskPerTradePercent: 5,
+    maxOverallLossPercent: 12,
+    profitTargetPercent: 0,
+    maxRiskPerTradePercent: 2,
     status: 'active',
     createdDate: '2026-11-01',
     lastActiveDate: '2026-11-10',
-    phase: 'phase_1',
+    phase: 'funded',
+    isRealFunded: true,
+    is_real_funded: true,
     tradingDaysCompleted: 2,
     tradesCount: 4,
     winRate: 75,
   };
 
-  // 1. Single trade <= 5% ($500) allowed
+  // 1. Single trade <= 2% ($200) allowed
   const okSingle = evaluateFundedTradeRiskRules({
-    account: fundedChallenge,
-    stake: 500,
+    account: fundedAccount,
+    stake: 200,
     assetSymbol: 'EUR/USD',
     direction: 'CALL',
     activeTrades: [],
@@ -183,10 +185,10 @@ test('evaluateFundedTradeRiskRules triggers immediate HARD_BREACH on all 5 stric
   });
   assert.equal(okSingle.violated, false);
 
-  // 2. Single trade > 5% of current wallet balance ($501 on $10,000) -> HARD_BREACH
+  // 2. Single trade > 2% of current wallet balance ($201 on $10,000) -> HARD_BREACH
   const badSingle = evaluateFundedTradeRiskRules({
-    account: fundedChallenge,
-    stake: 501,
+    account: fundedAccount,
+    stake: 201,
     assetSymbol: 'EUR/USD',
     direction: 'CALL',
     activeTrades: [],
@@ -196,10 +198,10 @@ test('evaluateFundedTradeRiskRules triggers immediate HARD_BREACH on all 5 stric
   assert.equal(badSingle.code, 'SINGLE_TRADE_RISK_EXCEEDED');
   assert.equal(badSingle.triggerHardBreach, true);
 
-  // Uses current wallet balance (e.g., after drawdown to $9,200, 5% is $460 so $470 breaches)
+  // Uses current wallet balance (e.g., after drawdown to $9,200, 2% is $184 so $190 breaches)
   const badCurrentBalance = evaluateFundedTradeRiskRules({
-    account: { ...fundedChallenge, currentBalance: 9200, equity: 9200 },
-    stake: 470,
+    account: { ...fundedAccount, currentBalance: 9200, equity: 9200 },
+    stake: 190,
     assetSymbol: 'EUR/USD',
     direction: 'CALL',
     activeTrades: [],
@@ -211,24 +213,24 @@ test('evaluateFundedTradeRiskRules triggers immediate HARD_BREACH on all 5 stric
 
   const openEurCall: BinaryTrade = {
     id: 't-open-eur',
-    accountId: 'BFT-FC-10K',
+    accountId: 'BFT-DLF-10K',
     asset: 'EUR/USD',
     direction: 'CALL',
     strikePrice: 1.085,
     currentPrice: 1.086,
-    investment: 300,
+    investment: 120,
     payoutPercentage: 88,
-    potentialPayout: 264,
+    potentialPayout: 105.6,
     startTime: 1000,
     durationSeconds: 60,
     endTime: 61000,
     status: 'active',
   };
 
-  // 3. Second open trade on DIFFERENT pair within combined 5% ($300 + $200 = $500 = 5% of $10,000) -> ALLOWED
+  // 3. Second open trade on DIFFERENT pair within combined 2% ($120 + $80 = $200 = 2% of $10,000) -> ALLOWED
   const okDiffPair = evaluateFundedTradeRiskRules({
-    account: { ...fundedChallenge, currentBalance: 9700 }, // $300 already deducted
-    stake: 200,
+    account: { ...fundedAccount, currentBalance: 9880 }, // $120 already deducted
+    stake: 80,
     assetSymbol: 'GBP/USD',
     direction: 'PUT',
     activeTrades: [openEurCall],
@@ -237,10 +239,10 @@ test('evaluateFundedTradeRiskRules triggers immediate HARD_BREACH on all 5 stric
   });
   assert.equal(okDiffPair.violated, false);
 
-  // 4. Combined open risk across DIFFERENT pairs exceeding 5% ($300 + $250 = $550 = 5.5%) -> HARD_BREACH
+  // 4. Combined open position risk across DIFFERENT pairs exceeding 2% ($120 + $100 = $220 = 2.2%) -> HARD_BREACH
   const badCombined = evaluateFundedTradeRiskRules({
-    account: { ...fundedChallenge, currentBalance: 9700 },
-    stake: 250,
+    account: { ...fundedAccount, currentBalance: 9880 },
+    stake: 100,
     assetSymbol: 'GBP/USD',
     direction: 'CALL',
     activeTrades: [openEurCall],
@@ -253,8 +255,8 @@ test('evaluateFundedTradeRiskRules triggers immediate HARD_BREACH on all 5 stric
 
   // 5. Second open trade on SAME currency pair (same direction CALL) -> HARD_BREACH
   const badSamePair = evaluateFundedTradeRiskRules({
-    account: { ...fundedChallenge, currentBalance: 9700 },
-    stake: 100,
+    account: { ...fundedAccount, currentBalance: 9880 },
+    stake: 50,
     assetSymbol: 'EUR/USD',
     direction: 'CALL',
     activeTrades: [openEurCall],
@@ -267,8 +269,8 @@ test('evaluateFundedTradeRiskRules triggers immediate HARD_BREACH on all 5 stric
 
   // 6. Hedging (opposing PUT on EUR/USD while CALL is open) -> HARD_BREACH
   const badHedge = evaluateFundedTradeRiskRules({
-    account: { ...fundedChallenge, currentBalance: 9700 },
-    stake: 100,
+    account: { ...fundedAccount, currentBalance: 9880 },
+    stake: 50,
     assetSymbol: 'EUR/USD',
     direction: 'PUT',
     activeTrades: [openEurCall],
@@ -287,7 +289,7 @@ test('evaluateFundedTradeRiskRules triggers immediate HARD_BREACH on all 5 stric
     status: 'lost',
   };
   const badMartingale = evaluateFundedTradeRiskRules({
-    account: fundedChallenge,
+    account: fundedAccount,
     stake: 200,
     assetSymbol: 'GBP/USD',
     direction: 'CALL',
@@ -345,12 +347,12 @@ test('advanceChallengeAccountPhase marks challenge PASSED and provisions Real Fu
   assert.equal(res.deployedAccount.size, 50000);
   assert.equal(res.deployedAccount.initialBalance, 50000);
   assert.equal(res.deployedAccount.currentBalance, 50000);
-  assert.equal(res.deployedAccount.maxOverallLossPercent, 10);
+  assert.equal(res.deployedAccount.maxOverallLossPercent, 12);
   assert.equal(res.deployedAccount.dailyLossLimitPercent, 0);
   assert.equal(getAccountStatusBadgeLabel(res.deployedAccount), 'REAL FUNDED');
 });
 
-test('withdrawal validation requires strict minimum $250 profit threshold and enforces 7-day first withdrawal lock with Weekly standard / Daily +15% cycle', () => {
+test('withdrawal validation requires strict minimum $250 profit threshold and enforces 7-day first withdrawal lock with Weekly standard / Daily +30% cycle', () => {
   assert.equal(MIN_WITHDRAWAL_PROFIT, 250);
   assert.equal(FIRST_WITHDRAWAL_WAITING_DAYS, 7);
   assert.equal(STANDARD_WITHDRAWAL_FREQUENCY, 'WEEKLY');
@@ -721,51 +723,38 @@ test('Personal Live account bypasses prop drawdown locks and allows 100% capital
   assert.equal(breakdown.netPayoutToReceive, 388);
 });
 
-test('dynamic account limits and normalization for unified funded_challenge and legacy tiers', () => {
+test('dynamic account limits and normalization for Direct Live Funded and legacy tiers', () => {
   assert.equal(normalizeChallengeAccountType('funded-challenge'), 'funded_challenge');
   assert.equal(normalizeChallengeAccountType('funded_challenge'), 'funded_challenge');
   assert.equal(normalizeChallengeAccountType('one-step'), 'one_step');
   assert.equal(normalizeChallengeAccountType('two-step'), 'two_step');
   assert.equal(normalizeChallengeAccountType('instant'), 'instant');
 
-  // Unified Funded Challenge limits: 30% Profit Target, 0% Daily Cap, 10% Max Overall Loss, 5 days >=1%
-  const fcLimits = getDynamicAccountLimits('funded_challenge', 'phase_1');
+  // Direct Live Funded limits: 0% Profit Target, 0% Daily Cap, 12% Max Loss, 2% Max Risk/Open Pos, 0 min trading days
+  const fcLimits = getDynamicAccountLimits('funded_challenge', 'funded');
   assert.equal(fcLimits.accountType, 'funded_challenge');
-  assert.equal(fcLimits.profitTargetPercent, 30);
+  assert.equal(fcLimits.profitTargetPercent, 0);
   assert.equal(fcLimits.dailyLossLimitPercent, 0);
-  assert.equal(fcLimits.maxOverallLossPercent, 10);
-  assert.equal(fcLimits.maxRiskPerTradePercent, 5);
-  assert.equal(fcLimits.minProfitableDays, 5);
-  assert.equal(fcLimits.minProfitableDayPercent, 1);
-  assert.equal(fcLimits.initialPhase, 'phase_1');
+  assert.equal(fcLimits.maxOverallLossPercent, 12);
+  assert.equal(fcLimits.maxRiskPerTradePercent, 2);
+  assert.equal(fcLimits.minProfitableDays, 0);
+  assert.equal(fcLimits.minProfitableDayPercent, 0);
+  assert.equal(fcLimits.initialPhase, 'funded');
 
-  // Challenge target requires BOTH 30% profit AND 5 qualifying days
-  const notEnoughDays = getChallengeProfitTarget(
+  // Direct Live Funded accounts have no profit target or minimum trading days requirement
+  const liveFundedTarget = getChallengeProfitTarget(
     {
       accountType: 'funded_challenge',
-      phase: 'phase_1',
+      phase: 'funded',
+      isRealFunded: true,
       initialBalance: 10000,
-      currentBalance: 13500, // 35% profit
-      tradingDaysCompleted: 4, // Only 4 qualifying days
+      currentBalance: 13500,
+      tradingDaysCompleted: 1,
     } as any
   );
-  assert.equal(notEnoughDays.targetAmount, 3000);
-  assert.equal(notEnoughDays.isProfitTargetMet, true);
-  assert.equal(notEnoughDays.isMinDaysMet, false);
-  assert.equal(notEnoughDays.isTargetMet, false);
-
-  const bothMet = getChallengeProfitTarget(
-    {
-      accountType: 'funded_challenge',
-      phase: 'phase_1',
-      initialBalance: 10000,
-      currentBalance: 13000, // 30% profit
-      tradingDaysCompleted: 5, // 5 qualifying days
-    } as any
-  );
-  assert.equal(bothMet.isProfitTargetMet, true);
-  assert.equal(bothMet.isMinDaysMet, true);
-  assert.equal(bothMet.isTargetMet, true);
+  assert.equal(liveFundedTarget.isChallenge, false);
+  assert.equal(liveFundedTarget.targetAmount, 0);
+  assert.equal(liveFundedTarget.minProfitableDays, 0);
 });
 
 test('unified challenge graduation transitions directly from challenge to Real Funded account with exact package balance', () => {
@@ -868,7 +857,7 @@ test('anti-breach sanitization prevents false auto-breaches on zero or uninitial
   assert.equal(sanitizedInstant.startingDayEquity, 50000);
   assert.equal(sanitizedInstant.status, 'active');
   assert.equal(sanitizedInstant.dailyLossLimitPercent, 0);
-  assert.equal(sanitizedInstant.maxOverallLossPercent, 10);
+  assert.equal(sanitizedInstant.maxOverallLossPercent, 12);
   assert.equal(sanitizedInstant.profitTargetPercent, 0);
 });
 
@@ -985,25 +974,28 @@ test('Soft Breach auto-liquidation closes active floating trades, realizes PnL, 
   assert.equal(nextDayMetrics.hardBreachFloor, 4250);
 });
 
-test('Zero-Tolerance Execution blocks trades exceeding remaining drawdown buffer or 5% max risk per trade', () => {
-  // $5,000 1-Step account currently at $4,500 (so $250 remaining overall drawdown buffer before Hard Breach at $4,250)
+test('Zero-Tolerance Execution blocks trades exceeding remaining drawdown buffer or 2% max risk per trade', () => {
+  // $5,000 Direct Live Funded account currently at $4,500 (so $100 remaining overall drawdown buffer before 12% Hard Breach at $4,400)
   const accAt4500: TradingAccount = {
-    id: 'ACC-5K-NEXTDAY',
+    id: 'ACC-5K-DLF',
     loginId: 'BFT-5002',
     passwordHash: 'pass',
-    tier: 'one-step',
-    accountType: 'one_step',
-    tierName: 'One-Step Challenge',
+    tier: 'funded-challenge',
+    accountType: 'funded_challenge',
+    tierName: 'Direct Live Funded',
     size: 5000,
     initialBalance: 5000,
     startingDayEquity: 4500,
     currentBalance: 4500,
     equity: 4500,
-    dailyLossLimitPercent: 10,
-    maxOverallLossPercent: 15,
-    profitTargetPercent: 30,
+    dailyLossLimitPercent: 0,
+    maxOverallLossPercent: 12,
+    maxRiskPerTradePercent: 2,
+    profitTargetPercent: 0,
     status: 'active',
-    phase: 'phase_1',
+    phase: 'funded',
+    isRealFunded: true,
+    is_real_funded: true,
     tradingDaysCompleted: 2,
     tradesCount: 5,
     winRate: 40,
@@ -1011,23 +1003,23 @@ test('Zero-Tolerance Execution blocks trades exceeding remaining drawdown buffer
     lastActiveDate: '2026-10-26',
   };
 
-  // Placing a $200 trade is within the $250 remaining overall buffer and 5% max risk ($250) -> ALLOWED
-  const ok200 = validateZeroToleranceTradeExecution({ account: accAt4500, stake: 200 });
-  assert.equal(ok200.allowed, true);
+  // Placing an $80 trade is within the $100 remaining overall buffer and 2% max risk ($90 of $4,500) -> ALLOWED
+  const ok80 = validateZeroToleranceTradeExecution({ account: accAt4500, stake: 80 });
+  assert.equal(ok80.allowed, true);
 
-  // Placing a $300 trade exceeds 5% max risk ($250) -> BLOCKED
-  const blockedRisk = validateZeroToleranceTradeExecution({ account: accAt4500, stake: 300 });
+  // Placing a $100 trade exceeds 2% max risk ($90 of $4,500) -> BLOCKED
+  const blockedRisk = validateZeroToleranceTradeExecution({ account: accAt4500, stake: 100 });
   assert.equal(blockedRisk.allowed, false);
   assert.equal(blockedRisk.code, 'MAX_RISK_PER_TRADE_EXCEEDED');
 
-  // Suppose balance drops to $4,350 ($150 remaining overall buffer before $4,250 Hard Breach)
-  const accAt4350: TradingAccount = {
+  // Suppose balance drops to $4,450 ($50 remaining overall buffer before $4,400 Hard Breach)
+  const accAt4450: TradingAccount = {
     ...accAt4500,
-    currentBalance: 4350,
-    equity: 4350,
+    currentBalance: 4450,
+    equity: 4450,
   };
-  // Placing a $200 trade is <= $250 (5% max risk), but exceeds the $150 remaining overall drawdown buffer -> BLOCKED!
-  const blockedOverall = validateZeroToleranceTradeExecution({ account: accAt4350, stake: 200 });
+  // Placing an $80 trade is <= $89 (2% max risk), but exceeds the $50 remaining overall drawdown buffer -> BLOCKED!
+  const blockedOverall = validateZeroToleranceTradeExecution({ account: accAt4450, stake: 80 });
   assert.equal(blockedOverall.allowed, false);
   assert.equal(blockedOverall.code, 'OVERALL_DRAWDOWN_BUFFER_EXCEEDED');
 
@@ -1078,9 +1070,9 @@ test('evaluateRealtimeTradingEngine triggers instant soft_breached, hard_breache
     status: 'active',
   };
 
-  // 1. Unified 10% max overall loss ($500 on $5,000): live equity = $4,400 ($600 loss = 12% >= 10%) -> immediate hard_breached
+  // 1. Unified 12% max loss ($600 on $5,000): live equity = $4,400 ($600 loss = 12% >= 12%) -> immediate hard_breached
   const hardFromUnified = evaluateRealtimeTradingEngine({
-    account: { ...base5k, tier: 'funded-challenge', accountType: 'funded_challenge', dailyLossLimitPercent: 0, maxOverallLossPercent: 10 },
+    account: { ...base5k, tier: 'funded-challenge', accountType: 'funded_challenge', dailyLossLimitPercent: 0, maxOverallLossPercent: 12 },
     activeTrades: [losingTrade],
     getLivePrice: () => 94800,
     nowMs: 50000,
@@ -1091,35 +1083,26 @@ test('evaluateRealtimeTradingEngine triggers instant soft_breached, hard_breache
   assert.equal(hardFromUnified.liquidatedTrades.length, 1);
   assert.equal(hardFromUnified.liquidatedTrades[0].status, 'lost');
 
-  // 2. Single-day 8% loss ($400 on $5,000) stays ACTIVE because there is no separate daily-only cap (only 10% max overall loss)
-  const underTenEval = evaluateRealtimeTradingEngine({
-    account: { ...base5k, tier: 'funded-challenge', accountType: 'funded_challenge', dailyLossLimitPercent: 0, maxOverallLossPercent: 10, currentBalance: 4600, equity: 4600 },
+  // 2. 10% loss ($500 on $5,000 -> equity $4,500) stays ACTIVE under the 12% max loss limit
+  const underTwelveEval = evaluateRealtimeTradingEngine({
+    account: { ...base5k, tier: 'funded-challenge', accountType: 'funded_challenge', dailyLossLimitPercent: 0, maxOverallLossPercent: 12, currentBalance: 4500, equity: 4500 },
     activeTrades: [losingTrade],
     getLivePrice: () => 94800,
     nowMs: 50000,
   });
-  assert.equal(underTenEval.action, 'none');
-  assert.equal(underTenEval.updatedAccount.status, 'active');
+  assert.equal(underTwelveEval.action, 'none');
+  assert.equal(underTwelveEval.updatedAccount.status, 'active');
 
-  // 3a. 30% profit with only 4 qualifying days does NOT pass yet
-  const fourDaysEval = evaluateRealtimeTradingEngine({
-    account: { ...base5k, currentBalance: 6550, equity: 6550, tradingDaysCompleted: 4 },
+  // 3. Direct Live Funded has NO profit target or min trading days -> profits stay active without target_reached lock
+  const noTargetEval = evaluateRealtimeTradingEngine({
+    account: { ...base5k, tier: 'funded-challenge', accountType: 'funded_challenge', phase: 'funded', isRealFunded: true, currentBalance: 6550, equity: 6550, tradingDaysCompleted: 1 },
     activeTrades: [],
     getLivePrice: () => 95000,
     nowMs: 50000,
   });
-  assert.equal(fourDaysEval.action, 'none');
-
-  // 3b. Target reached: $5,000 + 30% ($1,500) = $6,500 balance AND 5 qualifying days -> instant passed
-  const passedEval = evaluateRealtimeTradingEngine({
-    account: { ...base5k, currentBalance: 6550, equity: 6550, tradingDaysCompleted: 5 },
-    activeTrades: [],
-    getLivePrice: () => 95000,
-    nowMs: 50000,
-  });
-  assert.equal(passedEval.action, 'target_reached');
-  assert.equal(passedEval.databaseStatus, 'passed');
-  assert.equal(passedEval.updatedAccount.status, 'passed');
+  assert.equal(noTargetEval.action, 'none');
+  assert.equal(noTargetEval.databaseStatus, 'active');
+  assert.equal(noTargetEval.updatedAccount.status, 'active');
 
   // 4. Instant Funded ($50K) newly purchased account has 0 trades and full balance -> active (no false breach)
   const instant50k: TradingAccount = {
@@ -1190,22 +1173,25 @@ test('custom duration helpers (5s to 4h), Funded <30s restriction vs Self-Capita
 
   // 2. Rule 1: Funded Account blocks < 30s, Self-Capital Account allows 5s–29s
   const fundedAcc: TradingAccount = {
-    id: 'ACC-FUNDED-100K',
-    loginId: 'BFT-100K',
+    id: 'ACC-FUNDED-300K',
+    loginId: 'BFT-300K',
     passwordHash: 'pass',
-    tier: 'instant',
-    accountType: 'instant',
-    tierName: 'Instant Funded',
-    size: 100000,
-    initialBalance: 100000,
-    startingDayEquity: 100000,
-    currentBalance: 100000,
-    equity: 100000,
-    dailyLossLimitPercent: 6,
+    tier: 'funded-challenge',
+    accountType: 'funded_challenge',
+    tierName: 'Direct Live Funded',
+    size: 300000,
+    initialBalance: 300000,
+    startingDayEquity: 300000,
+    currentBalance: 300000,
+    equity: 300000,
+    dailyLossLimitPercent: 0,
     maxOverallLossPercent: 12,
+    maxRiskPerTradePercent: 2,
     profitTargetPercent: 0,
     status: 'active',
     phase: 'funded',
+    isRealFunded: true,
+    is_real_funded: true,
     tradingDaysCompleted: 1,
     tradesCount: 2,
     winRate: 50,
@@ -1457,8 +1443,8 @@ test('executeSelfCapitalChallengePurchase blocks purchase with Insufficient Acco
     resolveAvailableSelfCapitalBalance,
   } = await import('./propRules');
 
-  const pkg10k = PACKAGES.find((p) => p.size === 10000)!; // $89
-  assert.equal(pkg10k.price, 89);
+  const pkg10k = PACKAGES.find((p) => p.size === 10000)!; // $179
+  assert.equal(pkg10k.price, 179);
 
   // Resolve available balance when profile has $30
   const available = resolveAvailableSelfCapitalBalance({ selfBalance: 30, isLoggedIn: true }, []);
@@ -1475,21 +1461,21 @@ test('executeSelfCapitalChallengePurchase blocks purchase with Insufficient Acco
   if (!res.ok) {
     assert.equal(res.code, 'INSUFFICIENT_ACCOUNT_BALANCE');
     assert.equal(res.error, 'Insufficient Account Balance');
-    assert.equal(res.requiredAmount, 89);
+    assert.equal(res.requiredAmount, 179);
     assert.equal(res.availableBalance, 30);
-    assert.equal(res.shortfallAmount, 59);
+    assert.equal(res.shortfallAmount, 149);
     assert.match(res.message, /Insufficient Account Balance/);
   }
 });
 
-test('executeSelfCapitalChallengePurchase deducts exact package price from Self Capital and activates Challenge account immediately when balance >= price', async () => {
+test('executeSelfCapitalChallengePurchase deducts exact package price from Self Capital and activates Direct Live Funded account immediately when balance >= price', async () => {
   const {
     executeSelfCapitalChallengePurchase,
     getAccountBadgeDisplayText,
     isChallengeBadgeAccount,
   } = await import('./propRules');
 
-  const pkg10k = PACKAGES.find((p) => p.size === 10000)!; // $89
+  const pkg10k = PACKAGES.find((p) => p.size === 10000)!; // $179
   const res = executeSelfCapitalChallengePurchase({
     pkg: pkg10k,
     selfCapitalBalance: 250,
@@ -1500,19 +1486,24 @@ test('executeSelfCapitalChallengePurchase deducts exact package price from Self 
   assert.equal(res.ok, true);
   if (res.ok) {
     assert.equal(res.code, 'CHALLENGE_ACTIVATED');
-    assert.equal(res.deductedAmount, 89);
+    assert.equal(res.deductedAmount, 179);
     assert.equal(res.previousSelfCapital, 250);
-    assert.equal(res.remainingSelfCapital, 161);
+    assert.equal(res.remainingSelfCapital, 71);
     assert.equal(res.account.size, 10000);
     assert.equal(res.account.currentBalance, 10000);
     assert.equal(res.account.status, 'active');
-    assert.equal(res.account.account_tier, 'CHALLENGE');
-    assert.equal(res.account.badge_color, 'red');
-    assert.equal(res.account.profitTargetPercent, 30);
-    assert.equal(res.account.maxOverallLossPercent, 10);
-    assert.equal(res.account.minTradingDaysRequired, 5);
-    assert.equal(isChallengeBadgeAccount(res.account), true);
-    assert.equal(getAccountBadgeDisplayText(res.account), 'Challenge');
+    assert.equal(res.account.phase, 'funded');
+    assert.equal(res.account.isRealFunded, true);
+    assert.equal(res.account.is_real_funded, true);
+    assert.equal(res.account.account_tier, 'REAL_FUNDED');
+    assert.equal(res.account.badge_color, 'purple');
+    assert.equal(res.account.profitTargetPercent, 0);
+    assert.equal(res.account.maxOverallLossPercent, 12);
+    assert.equal(res.account.maxRiskPerTradePercent, 2);
+    assert.equal(res.account.minTradingDaysRequired, 0);
+    assert.equal(res.account.profit_split_percent, 90);
+    assert.equal(isChallengeBadgeAccount(res.account), false);
+    assert.equal(getAccountBadgeDisplayText(res.account), 'REAL FUNDED');
   }
 });
 

@@ -448,19 +448,8 @@ export function buildPackageSku(params: {
   if (params.accountType === 'self_funded') {
     return `BFT-SELF-${cleanAmount}`;
   }
-  const tierNorm = String(params.tier || 'funded-challenge').toLowerCase();
-  const tierCode =
-    tierNorm === 'funded-challenge' || tierNorm === 'funded_challenge'
-      ? 'FC'
-      : tierNorm === 'one-step' || tierNorm === 'one_step'
-      ? '1S'
-      : tierNorm === 'two-step' || tierNorm === 'two_step'
-      ? '2S'
-      : tierNorm === 'instant'
-      ? 'INF'
-      : 'FC';
   const sizeLabel = cleanAmount >= 1000 ? `${cleanAmount / 1000}K` : String(cleanAmount);
-  return `BFT-${tierCode}-${sizeLabel}`;
+  return `BFT-FC-${sizeLabel}`;
 }
 
 export function buildCryptoDepositPayload(input: CryptoDepositRecordInput) {
@@ -571,10 +560,9 @@ export interface NormalizedPurchaseRecord {
 }
 
 /**
- * Pure helper: builds both the full Supabase `user_purchases` insert payload
+ * Pure helper: builds both the full purchase record payload
  * (including `user_id`, `package_id`, `amount`, `status`, `package_name`, `package_sku`, `package_amount`)
- * and the minimal fallback payload (`user_id`, `package_name`, `package_amount`) in case optional columns
- * have not yet been migrated on the remote database.
+ * and the minimal fallback payload (`user_id`, `package_name`, `package_amount`).
  */
 export function buildSupabaseUserPurchasePayload(input: UserPurchaseRecordInput) {
   const cleanAmount = Number(Math.max(0.01, Number(input.amount || input.packageAmount || 0)).toFixed(2));
@@ -618,7 +606,7 @@ export function buildSupabaseUserPurchasePayload(input: UserPurchaseRecordInput)
 }
 
 /**
- * Pure helper: normalizes a raw row from `user_purchases`, `crypto_deposits`, or `/api/purchases`
+ * Pure helper: normalizes a raw row from `funded_accounts`, `crypto_deposits`, or `/api/purchases`
  * into a unified `NormalizedPurchaseRecord` for real-time UI rendering.
  * Also applies the 1-hour expiry rule: any `pending` record older than 60 minutes is normalized to `failed`
  * (except Bank Transfer deposits which remain pending until Admin approval).
@@ -735,7 +723,7 @@ export function mergeRealtimePurchase(
     return updated.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   }
 
-  // Deduplicate optimistic or cross-table (user_purchases vs crypto_deposits) mirrors for the same order,
+  // Deduplicate optimistic or cross-table (funded_accounts vs crypto_deposits) mirrors for the same order,
   // while preserving legitimate multiple purchases of the same SKU/amount made by the same trader.
   const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const mappedTs = Date.parse(mapped.created_at) || Date.now();
@@ -1137,7 +1125,7 @@ export function verifyGatewayOrBlockchainPayment(params: {
 
 /**
  * Parses challenge package parameters (tier, size, tierName) from a crypto_deposits row's
- * SKU (e.g. BFT-1S-10K, BFT-2S-25K, BFT-INF-50K) and package_name.
+ * SKU (e.g. BFT-FC-10K) and package_name.
  */
 export function parseChallengePackageFromDeposit(deposit: {
   sku?: string | null;
@@ -1145,7 +1133,7 @@ export function parseChallengePackageFromDeposit(deposit: {
   package_name?: string | null;
   amount?: number;
 }): {
-  tier: 'one-step' | 'two-step' | 'instant';
+  tier: 'funded-challenge';
   size: number;
   tierName: string;
 } {
@@ -1154,29 +1142,10 @@ export function parseChallengePackageFromDeposit(deposit: {
     .toUpperCase();
   const rawName = String(deposit.package_name || '').trim();
 
-  let tier: 'one-step' | 'two-step' | 'instant' = 'two-step';
-  if (
-    rawSku.includes('-1S-') ||
-    rawSku.includes('1STEP') ||
-    /one[-\s]?step|1[-\s]?step/i.test(rawName)
-  ) {
-    tier = 'one-step';
-  } else if (
-    rawSku.includes('-INF-') ||
-    rawSku.includes('INSTANT') ||
-    /instant/i.test(rawName)
-  ) {
-    tier = 'instant';
-  } else if (
-    rawSku.includes('-2S-') ||
-    rawSku.includes('2STEP') ||
-    /two[-\s]?step|2[-\s]?step/i.test(rawName)
-  ) {
-    tier = 'two-step';
-  }
+  const tier: 'funded-challenge' = 'funded-challenge';
 
   let size = 0;
-  // Extract size from SKU e.g. BFT-1S-10K -> 10000, BFT-2S-25K -> 25000, BFT-INF-100K -> 100000
+  // Extract size from SKU e.g. BFT-FC-10K -> 10000
   const skuKMatch = rawSku.match(/-(\d+(?:\.\d+)?)K\b/i);
   if (skuKMatch) {
     size = Math.round(Number(skuKMatch[1]) * 1000);
@@ -1187,7 +1156,7 @@ export function parseChallengePackageFromDeposit(deposit: {
     }
   }
 
-  // Fallback: extract size from package_name e.g. "One-Step Challenge ($10,000)" or "$25,000"
+  // Fallback: extract size from package_name e.g. "Funded Challenge ($10,000)" or "$25,000"
   if (!size && rawName) {
     const dollarMatch = rawName.match(/\$\s*([\d,]+(?:\.\d+)?)/);
     if (dollarMatch) {
@@ -1204,23 +1173,18 @@ export function parseChallengePackageFromDeposit(deposit: {
     }
   }
 
-  // Fallback: infer standard evaluation size from deposit price if size still 0
+  // Fallback: infer standard account size from deposit price if size still 0
   if (!size) {
     const amt = Number(deposit.amount || 0);
-    if (amt >= 400) size = 100000;
-    else if (amt >= 200) size = 50000;
-    else if (amt >= 120) size = 25000;
-    else if (amt >= 50) size = 10000;
+    if (amt >= 4000) size = 200000;
+    else if (amt >= 2000) size = 100000;
+    else if (amt >= 900) size = 50000;
+    else if (amt >= 350) size = 25000;
+    else if (amt >= 165) size = 10000;
     else size = 5000;
   }
 
-  const defaultTierLabel =
-    tier === 'one-step'
-      ? '1-Step Blitz'
-      : tier === 'instant'
-      ? 'Instant Funding'
-      : '2-Step Pro';
-  const tierName = rawName || `${defaultTierLabel} ($${size.toLocaleString()})`;
+  const tierName = rawName || `Direct Live Funded ($${size.toLocaleString()})`;
 
   return { tier, size, tierName };
 }

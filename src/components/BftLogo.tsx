@@ -60,7 +60,7 @@ export const BftLogo: React.FC<BftLogoProps> = ({
             setImgSrc(BFT_BULL_LOGO_SVG_SRC);
           }
         }}
-        className={`${resolvedSizeClass} aspect-square object-contain drop-shadow-[0_2px_10px_rgba(255,136,0,0.28)] block shrink-0 transition-transform duration-200`}
+        className={`${resolvedSizeClass} aspect-square object-contain block shrink-0 transition-transform duration-200`}
       />
     </span>
   );

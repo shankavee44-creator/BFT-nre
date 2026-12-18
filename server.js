@@ -1075,7 +1075,7 @@ var require_version = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.version = void 0;
-    exports.version = "2.119.2";
+    exports.version = "2.120.1";
   }
 });
 
@@ -4301,9 +4301,9 @@ var require_RealtimeChannel = __commonJS({
           }
         } else {
           return new Promise((resolve) => {
-            var _a2, _b2, _c;
-            const push = this.channelAdapter.push(args.type, args, opts.timeout || this.timeout);
-            if (args.type === "broadcast" && !((_c = (_b2 = (_a2 = this.params) === null || _a2 === void 0 ? void 0 : _a2.config) === null || _b2 === void 0 ? void 0 : _b2.broadcast) === null || _c === void 0 ? void 0 : _c.ack)) {
+            var _a2, _b2, _c, _d;
+            const push = this.channelAdapter.push(args.type, args, (_a2 = opts.timeout) !== null && _a2 !== void 0 ? _a2 : this.timeout);
+            if (args.type === "broadcast" && !((_d = (_c = (_b2 = this.params) === null || _b2 === void 0 ? void 0 : _b2.config) === null || _c === void 0 ? void 0 : _c.broadcast) === null || _d === void 0 ? void 0 : _d.ack)) {
               resolve("ok");
             }
             push.receive("ok", () => resolve("ok"));
@@ -5347,7 +5347,7 @@ var require_version2 = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.version = void 0;
-    exports.version = "2.119.2";
+    exports.version = "2.120.1";
   }
 });
 
@@ -5876,10 +5876,17 @@ var require_helpers = __commonJS({
           throw new errors_1.AuthInvalidJwtError("JWT not in base64url format");
         }
       }
+      let header;
+      let payload;
+      try {
+        header = JSON.parse((0, base64url_1.stringFromBase64URL)(parts[0]));
+        payload = JSON.parse((0, base64url_1.stringFromBase64URL)(parts[1]));
+      } catch (_a) {
+        throw new errors_1.AuthInvalidJwtError("JWT header or payload is not valid JSON");
+      }
       const data = {
-        // using base64url lib
-        header: JSON.parse((0, base64url_1.stringFromBase64URL)(parts[0])),
-        payload: JSON.parse((0, base64url_1.stringFromBase64URL)(parts[1])),
+        header,
+        payload,
         signature: (0, base64url_1.base64UrlToUint8Array)(parts[2]),
         raw: {
           header: parts[0],
@@ -6893,7 +6900,7 @@ var require_GoTrueAdminApi = __commonJS({
        *
        * @remarks
        * **Important:** This is a server-side operation and does **not** trigger client-side
-       * `onAuthStateChange` listeners. The admin API has no connection to client state.
+       * [`onAuthStateChange`](/docs/reference/javascript/auth-onauthstatechange) listeners. The admin API has no connection to client state.
        *
        * To sync changes to the client after calling this method:
        * 1. On the client, call `supabase.auth.refreshSession()` to fetch the updated user data
@@ -7139,7 +7146,7 @@ var require_GoTrueAdminApi = __commonJS({
       }
       /**
        * Lists all OAuth clients with optional pagination.
-       * Only relevant when the OAuth 2.1 server is enabled in Supabase Auth.
+       * Only relevant when the [OAuth 2.1 server](/docs/guides/auth/oauth-server) is enabled in Supabase Auth.
        *
        * This function should only be called on a server. Never expose your `service_role` key in the browser.
        */
@@ -7179,7 +7186,7 @@ var require_GoTrueAdminApi = __commonJS({
       }
       /**
        * Creates a new OAuth client.
-       * Only relevant when the OAuth 2.1 server is enabled in Supabase Auth.
+       * Only relevant when the [OAuth 2.1 server](/docs/guides/auth/oauth-server) is enabled in Supabase Auth.
        *
        * This function should only be called on a server. Never expose your `service_role` key in the browser.
        */
@@ -7201,7 +7208,7 @@ var require_GoTrueAdminApi = __commonJS({
       }
       /**
        * Gets details of a specific OAuth client.
-       * Only relevant when the OAuth 2.1 server is enabled in Supabase Auth.
+       * Only relevant when the [OAuth 2.1 server](/docs/guides/auth/oauth-server) is enabled in Supabase Auth.
        *
        * This function should only be called on a server. Never expose your `service_role` key in the browser.
        */
@@ -7222,7 +7229,7 @@ var require_GoTrueAdminApi = __commonJS({
       }
       /**
        * Updates an existing OAuth client.
-       * Only relevant when the OAuth 2.1 server is enabled in Supabase Auth.
+       * Only relevant when the [OAuth 2.1 server](/docs/guides/auth/oauth-server) is enabled in Supabase Auth.
        *
        * This function should only be called on a server. Never expose your `service_role` key in the browser.
        */
@@ -7244,7 +7251,7 @@ var require_GoTrueAdminApi = __commonJS({
       }
       /**
        * Deletes an OAuth client.
-       * Only relevant when the OAuth 2.1 server is enabled in Supabase Auth.
+       * Only relevant when the [OAuth 2.1 server](/docs/guides/auth/oauth-server) is enabled in Supabase Auth.
        *
        * This function should only be called on a server. Never expose your `service_role` key in the browser.
        */
@@ -7264,7 +7271,7 @@ var require_GoTrueAdminApi = __commonJS({
       }
       /**
        * Regenerates the secret for an OAuth client.
-       * Only relevant when the OAuth 2.1 server is enabled in Supabase Auth.
+       * Only relevant when the [OAuth 2.1 server](/docs/guides/auth/oauth-server) is enabled in Supabase Auth.
        *
        * This function should only be called on a server. Never expose your `service_role` key in the browser.
        */
@@ -8742,7 +8749,7 @@ var require_GoTrueClient = __commonJS({
        *
        * **Most callers do not need to invoke this directly.** The client calls it
        * automatically during construction, and to react to sign-in events (including
-       * post-redirect events) you should subscribe to `onAuthStateChange` rather
+       * post-redirect events) you should subscribe to [`onAuthStateChange`](/docs/reference/javascript/auth-onauthstatechange) rather
        * than awaiting `initialize()`.
        *
        * You only need to call it manually when you have opted out of the automatic
@@ -8939,7 +8946,7 @@ var require_GoTrueClient = __commonJS({
        *
        * Be aware that if a user account exists in the system you may get back an
        * error message that attempts to hide this information from the user.
-       * This method has support for PKCE via email signups. The PKCE flow cannot be used when autoconfirm is enabled.
+       * This method has support for [PKCE](/docs/guides/auth/sessions/pkce-flow) via email signups. The PKCE flow cannot be used when autoconfirm is enabled.
        *
        * @returns A logged-in session if the server has "autoconfirm" ON
        * @returns A user if the server has "autoconfirm" OFF
@@ -9357,7 +9364,7 @@ var require_GoTrueClient = __commonJS({
       }
       /**
        * Log in an existing user via a third-party provider.
-       * This method supports the PKCE flow.
+       * This method supports the [PKCE flow](/docs/guides/auth/sessions/pkce-flow).
        *
        * @category Auth
        *
@@ -9401,7 +9408,7 @@ var require_GoTrueClient = __commonJS({
        * @exampleDescription Sign in with scopes and access provider tokens
        * If you need additional access from an OAuth provider, in order to access provider specific APIs in the name of the user, you can do this by passing in the scopes the user should authorize for your application. Note that the `scopes` option takes in **a space-separated list** of scopes.
        *
-       * Because OAuth sign-in often includes redirects, you should register an `onAuthStateChange` callback immediately after you create the Supabase client. This callback will listen for the presence of `provider_token` and `provider_refresh_token` properties on the `session` object and store them in local storage. The client library will emit these values **only once** immediately after the user signs in. You can then access them by looking them up in local storage, or send them to your backend servers for further processing.
+       * Because OAuth sign-in often includes redirects, you should register an [`onAuthStateChange`](/docs/reference/javascript/auth-onauthstatechange) callback immediately after you create the Supabase client. This callback will listen for the presence of `provider_token` and `provider_refresh_token` properties on the `session` object and store them in local storage. The client library will emit these values **only once** immediately after the user signs in. You can then access them by looking them up in local storage, or send them to your backend servers for further processing.
        *
        * Finally, make sure you remove them from local storage on the `SIGNED_OUT` event. If the OAuth provider supports token revocation, make sure you call those APIs either from the frontend or schedule them to be called on the backend.
        *
@@ -9445,7 +9452,7 @@ var require_GoTrueClient = __commonJS({
         });
       }
       /**
-       * Log in an existing user by exchanging an Auth Code issued during the PKCE flow.
+       * Log in an existing user by exchanging an Auth Code issued during the [PKCE flow](/docs/guides/auth/sessions/pkce-flow).
        *
        * @category Auth
        *
@@ -9894,7 +9901,7 @@ var require_GoTrueClient = __commonJS({
               ...((_h = options === null || options === void 0 ? void 0 : options.signInWithSolana) === null || _h === void 0 ? void 0 : _h.nonce) ? [`Nonce: ${options.signInWithSolana.nonce}`] : [],
               ...((_j = options === null || options === void 0 ? void 0 : options.signInWithSolana) === null || _j === void 0 ? void 0 : _j.requestId) ? [`Request ID: ${options.signInWithSolana.requestId}`] : [],
               ...((_l = (_k = options === null || options === void 0 ? void 0 : options.signInWithSolana) === null || _k === void 0 ? void 0 : _k.resources) === null || _l === void 0 ? void 0 : _l.length) ? [
-                "Resources",
+                "Resources:",
                 ...options.signInWithSolana.resources.map((resource) => `- ${resource}`)
               ] : []
             ].join("\n");
@@ -11948,7 +11955,7 @@ var require_GoTrueClient = __commonJS({
         });
       }
       /**
-       * Sends a password reset request to an email address. This method supports the PKCE flow.
+       * Sends a password reset request to an email address. This method supports the [PKCE flow](/docs/guides/auth/sessions/pkce-flow).
        *
        * @param email The email address of the user.
        * @param options.redirectTo The URL to send the user to after they click the password reset link.
@@ -13293,7 +13300,7 @@ var require_GoTrueClient = __commonJS({
       }
       /**
        * Retrieves details about an OAuth authorization request.
-       * Only relevant when the OAuth 2.1 server is enabled in Supabase Auth.
+       * Only relevant when the [OAuth 2.1 server](/docs/guides/auth/oauth-server) is enabled in Supabase Auth.
        *
        * Returns authorization details including client info, scopes, and user information.
        * If the response includes only a redirect_url field, it means consent was already given - the caller
@@ -13324,7 +13331,7 @@ var require_GoTrueClient = __commonJS({
       }
       /**
        * Approves an OAuth authorization request.
-       * Only relevant when the OAuth 2.1 server is enabled in Supabase Auth.
+       * Only relevant when the [OAuth 2.1 server](/docs/guides/auth/oauth-server) is enabled in Supabase Auth.
        */
       async _approveAuthorization(authorizationId, options) {
         try {
@@ -13358,7 +13365,7 @@ var require_GoTrueClient = __commonJS({
       }
       /**
        * Denies an OAuth authorization request.
-       * Only relevant when the OAuth 2.1 server is enabled in Supabase Auth.
+       * Only relevant when the [OAuth 2.1 server](/docs/guides/auth/oauth-server) is enabled in Supabase Auth.
        */
       async _denyAuthorization(authorizationId, options) {
         try {
@@ -13392,7 +13399,7 @@ var require_GoTrueClient = __commonJS({
       }
       /**
        * Lists all OAuth grants that the authenticated user has authorized.
-       * Only relevant when the OAuth 2.1 server is enabled in Supabase Auth.
+       * Only relevant when the [OAuth 2.1 server](/docs/guides/auth/oauth-server) is enabled in Supabase Auth.
        */
       async _listOAuthGrants() {
         try {
@@ -13419,7 +13426,7 @@ var require_GoTrueClient = __commonJS({
       }
       /**
        * Revokes a user's OAuth grant for a specific client.
-       * Only relevant when the OAuth 2.1 server is enabled in Supabase Auth.
+       * Only relevant when the [OAuth 2.1 server](/docs/guides/auth/oauth-server) is enabled in Supabase Auth.
        */
       async _revokeOAuthGrant(options) {
         try {
@@ -39018,10 +39025,8 @@ function buildPackageSku(params) {
   if (params.accountType === "self_funded") {
     return `BFT-SELF-${cleanAmount}`;
   }
-  const tierNorm = String(params.tier || "funded-challenge").toLowerCase();
-  const tierCode = tierNorm === "funded-challenge" || tierNorm === "funded_challenge" ? "FC" : tierNorm === "one-step" || tierNorm === "one_step" ? "1S" : tierNorm === "two-step" || tierNorm === "two_step" ? "2S" : tierNorm === "instant" ? "INF" : "FC";
   const sizeLabel = cleanAmount >= 1e3 ? `${cleanAmount / 1e3}K` : String(cleanAmount);
-  return `BFT-${tierCode}-${sizeLabel}`;
+  return `BFT-FC-${sizeLabel}`;
 }
 function buildCryptoDepositPayload(input) {
   const exactAmount = Number(Number(input.amount || 0).toFixed(2));
@@ -39445,14 +39450,7 @@ function verifyGatewayOrBlockchainPayment(params) {
 function parseChallengePackageFromDeposit(deposit) {
   const rawSku = String(deposit.package_sku || deposit.sku || "").trim().toUpperCase();
   const rawName = String(deposit.package_name || "").trim();
-  let tier = "two-step";
-  if (rawSku.includes("-1S-") || rawSku.includes("1STEP") || /one[-\s]?step|1[-\s]?step/i.test(rawName)) {
-    tier = "one-step";
-  } else if (rawSku.includes("-INF-") || rawSku.includes("INSTANT") || /instant/i.test(rawName)) {
-    tier = "instant";
-  } else if (rawSku.includes("-2S-") || rawSku.includes("2STEP") || /two[-\s]?step|2[-\s]?step/i.test(rawName)) {
-    tier = "two-step";
-  }
+  const tier = "funded-challenge";
   let size = 0;
   const skuKMatch = rawSku.match(/-(\d+(?:\.\d+)?)K\b/i);
   if (skuKMatch) {
@@ -39480,14 +39478,14 @@ function parseChallengePackageFromDeposit(deposit) {
   }
   if (!size) {
     const amt = Number(deposit.amount || 0);
-    if (amt >= 400) size = 1e5;
-    else if (amt >= 200) size = 5e4;
-    else if (amt >= 120) size = 25e3;
-    else if (amt >= 50) size = 1e4;
+    if (amt >= 4e3) size = 2e5;
+    else if (amt >= 2e3) size = 1e5;
+    else if (amt >= 900) size = 5e4;
+    else if (amt >= 350) size = 25e3;
+    else if (amt >= 165) size = 1e4;
     else size = 5e3;
   }
-  const defaultTierLabel = tier === "one-step" ? "1-Step Blitz" : tier === "instant" ? "Instant Funding" : "2-Step Pro";
-  const tierName = rawName || `${defaultTierLabel} ($${size.toLocaleString()})`;
+  const tierName = rawName || `Direct Live Funded ($${size.toLocaleString()})`;
   return { tier, size, tierName };
 }
 async function fetchTronGridTrc20Transfers(options) {
@@ -39544,29 +39542,11 @@ async function fetchTronGridTrc20Transfers(options) {
 }
 
 // src/utils/propRules.ts
-var MAX_RISK_PER_TRADE_PERCENT = 5;
-var CHALLENGE_PROFIT_TARGET_PERCENT = 30;
-var CHALLENGE_MAX_OVERALL_LOSS_PERCENT = 10;
-var MIN_PROFITABLE_DAYS = 5;
-var MIN_PROFITABLE_DAY_PERCENT = 1;
-var REAL_FUNDED_PROFIT_SPLIT_PERCENT = 90;
-function isPersonalLiveAccount(account) {
-  if (!account) return false;
-  const rawType = String(account.accountType || account.account_type || "").toLowerCase();
-  return account.tier === "personal" || account.accountCategory === "personal_live" || account.phase === "personal_live" || rawType === "self_funded" || rawType === "personal" || rawType === "self-capital";
-}
-function isDemoAccount(account) {
-  if (!account) return false;
-  return account.tier === "demo" || account.accountCategory === "demo" || account.phase === "demo" || Boolean(account.id && typeof account.id === "string" && account.id.startsWith("BFT-DEMO"));
-}
-function isRealFundedAccount(account) {
-  if (!account) return false;
-  if (isPersonalLiveAccount(account) || isDemoAccount(account)) return false;
-  if (account.account_tier === "REAL_FUNDED") return true;
-  return Boolean(
-    account.isRealFunded || account.is_real_funded || account.phase === "funded" || account.tier === "instant"
-  );
-}
+var MAX_RISK_PER_TRADE_PERCENT = 2;
+var CHALLENGE_PROFIT_TARGET_PERCENT = 0;
+var CHALLENGE_MAX_OVERALL_LOSS_PERCENT = 12;
+var MIN_PROFITABLE_DAYS = 0;
+var MIN_PROFITABLE_DAY_PERCENT = 0;
 function normalizeChallengeAccountType(input) {
   if (!input) return "funded_challenge";
   const clean = String(input).toLowerCase().trim().replace(/[^a-z0-9_]/g, "_");
@@ -39601,16 +39581,7 @@ function getDynamicAccountLimits(accountTypeOrTier, phase, overrides) {
   let minProfitableDays = MIN_PROFITABLE_DAYS;
   let minProfitableDayPercent = MIN_PROFITABLE_DAY_PERCENT;
   let initialPhase = "phase_1";
-  if (accountType === "funded_challenge" || accountType === "one_step" || accountType === "two_step") {
-    defaultDaily = 0;
-    defaultMax = CHALLENGE_MAX_OVERALL_LOSS_PERCENT;
-    defaultTarget = currentPhase === "funded" ? 0 : CHALLENGE_PROFIT_TARGET_PERCENT;
-    step2Target = 0;
-    maxRiskPerTradePercent = MAX_RISK_PER_TRADE_PERCENT;
-    minProfitableDays = currentPhase === "funded" ? 0 : MIN_PROFITABLE_DAYS;
-    minProfitableDayPercent = currentPhase === "funded" ? 0 : MIN_PROFITABLE_DAY_PERCENT;
-    initialPhase = "phase_1";
-  } else if (accountType === "instant") {
+  if (accountType === "funded_challenge" || accountType === "one_step" || accountType === "two_step" || accountType === "instant") {
     defaultDaily = 0;
     defaultMax = CHALLENGE_MAX_OVERALL_LOSS_PERCENT;
     defaultTarget = 0;
@@ -40274,6 +40245,19 @@ ${cause.stack}`;
     return this;
   }
 };
+function preferenceKey(preference) {
+  const separator = preference.indexOf("=");
+  return separator === -1 ? null : preference.slice(0, separator);
+}
+function splitPreferences(value) {
+  return (value !== null && value !== void 0 ? value : "").split(",").map((preference) => preference.trim()).filter((preference) => preference !== "");
+}
+function applyPreferences(headers, preferences) {
+  if (preferences.length === 0) return;
+  const keys = new Set(preferences.map(preferenceKey));
+  const kept = splitPreferences(headers.get("Prefer")).filter((preference) => !keys.has(preferenceKey(preference)));
+  headers.set("Prefer", [...kept, ...preferences].join(", "));
+}
 var PostgrestTransformBuilder = class extends PostgrestBuilder {
   throwOnError() {
     return super.throwOnError();
@@ -41028,11 +41012,14 @@ var PostgrestTransformBuilder = class extends PostgrestBuilder {
   *
   * This affects only the single request it is chained to. The JS caller has no
   * handle on the transaction: supabase-js does not group multiple queries into
-  * one transaction. For multi-statement transactional logic, use a database
-  * function (`supabase.rpc(...)`).
+  * one transaction. For multi-statement transactional logic, use a
+  * [database function](/docs/guides/database/functions) (`supabase.rpc(...)`).
   *
-  * Sets the `Prefer: tx=rollback` header. See PostgREST's docs on transaction
-  * preferences for the underlying mechanism.
+  * Sets the `Prefer: tx=rollback` header, replacing any earlier `tx`
+  * preference, including one from the client headers. PostgREST reads the
+  * first value of a repeated preference, so a client `tx=commit` would
+  * otherwise win and the work would be saved. See PostgREST's docs on
+  * transaction preferences for the underlying mechanism.
   *
   * @category Database
   * @subcategory Using modifiers
@@ -41048,7 +41035,7 @@ var PostgrestTransformBuilder = class extends PostgrestBuilder {
   * ```
   */
   rollback() {
-    this.headers.append("Prefer", "tx=rollback");
+    applyPreferences(this.headers, ["tx=rollback"]);
     return this;
   }
   /**
@@ -41096,6 +41083,9 @@ var PostgrestTransformBuilder = class extends PostgrestBuilder {
   /**
   * Set the maximum number of rows that can be affected by the query.
   * Only available in PostgREST v13+ and only works with PATCH and DELETE methods.
+  * Sets `Prefer: handling=strict` together with the limit, and replaces any earlier
+  * `handling` or `max-affected` preference, including one from the client headers.
+  * With strict handling, PostgREST rejects unknown preferences (PGRST122).
   *
   * @param rows - The maximum number of rows that can be affected
   *
@@ -41103,8 +41093,7 @@ var PostgrestTransformBuilder = class extends PostgrestBuilder {
   * @subcategory Using modifiers
   */
   maxAffected(rows) {
-    this.headers.append("Prefer", "handling=strict");
-    this.headers.append("Prefer", `max-affected=${rows}`);
+    applyPreferences(this.headers, ["handling=strict", `max-affected=${rows}`]);
     return this;
   }
 };
@@ -43429,6 +43418,12 @@ var PostgrestClient = class PostgrestClient2 {
   /**
   * Perform a function call.
   *
+  * Keeps the `Prefer` header set on the client. A `count` option, and the
+  * `return=minimal` that a `head` call with object arguments needs, replace any
+  * earlier `count` or `return` preference, including one from the client
+  * headers. Every other client preference, such as `timezone=` or `tx=`, is
+  * left alone.
+  *
   * @param fn - The function name to call
   * @param args - The arguments to pass to the function call
   * @param options - Named parameters
@@ -43611,8 +43606,10 @@ var PostgrestClient = class PostgrestClient2 {
       body = args;
     }
     const headers = new Headers(this.headers);
-    if (_hasObjectArg) headers.set("Prefer", count ? `count=${count},return=minimal` : "return=minimal");
-    else if (count) headers.set("Prefer", `count=${count}`);
+    const preferences = [];
+    if (count) preferences.push(`count=${count}`);
+    if (_hasObjectArg) preferences.push("return=minimal");
+    applyPreferences(headers, preferences);
     return new PostgrestFilterBuilder({
       method,
       url,
@@ -45611,7 +45608,7 @@ var StorageFileApi = class extends BaseApiClient {
     return query;
   }
 };
-var version = "2.119.2";
+var version = "2.120.1";
 var DEFAULT_HEADERS = { "X-Client-Info": `storage-js/${version}` };
 var StorageBucketApi = class extends BaseApiClient {
   constructor(url, headers = {}, fetch$1, opts) {
@@ -47172,7 +47169,7 @@ var StorageClient = class extends StorageBucketApi {
 var import_auth_js = __toESM(require_main3(), 1);
 __reExport(dist_exports, __toESM(require_main2(), 1));
 __reExport(dist_exports, __toESM(require_main3(), 1));
-var version2 = "2.119.2";
+var version2 = "2.120.1";
 function _typeof3(o) {
   "@babel/helpers - typeof";
   return _typeof3 = "function" == typeof Symbol && "symbol" == typeof Symbol.iterator ? function(o$1) {
@@ -47243,10 +47240,14 @@ function detectElectronFromUserAgent(userAgent) {
     frameworkVersion: electronVersion
   } : {};
 }
+function isCloudflareWorkers(globals = globalThis) {
+  var _globals$navigator;
+  return ((_globals$navigator = globals.navigator) === null || _globals$navigator === void 0 ? void 0 : _globals$navigator.userAgent) === "Cloudflare-Workers";
+}
 function detectClientEnvironment(globals = globalThis) {
-  var _globals$navigator, _globals$navigator2, _globals$process, _asString, _globals$process2;
-  const userAgent = asString((_globals$navigator = globals.navigator) === null || _globals$navigator === void 0 ? void 0 : _globals$navigator.userAgent);
-  if (userAgent === "Cloudflare-Workers") return { platform: "cloudflare-workers" };
+  var _globals$navigator2, _globals$navigator3, _globals$process, _asString, _globals$process2;
+  const userAgent = asString((_globals$navigator2 = globals.navigator) === null || _globals$navigator2 === void 0 ? void 0 : _globals$navigator2.userAgent);
+  if (isCloudflareWorkers(globals)) return { platform: "cloudflare-workers" };
   if (typeof globals.Deno !== "undefined") {
     var _globals$Deno$version;
     return _objectSpread23(_objectSpread23({}, detectDenoPlatform(globals)), {}, {
@@ -47259,7 +47260,7 @@ function detectClientEnvironment(globals = globalThis) {
     runtimeVersion: asString(globals.Bun.version)
   };
   if (typeof globals.EdgeRuntime === "string") return { platform: "vercel-edge-runtime" };
-  if (((_globals$navigator2 = globals.navigator) === null || _globals$navigator2 === void 0 ? void 0 : _globals$navigator2.product) === "ReactNative") return { framework: "react-native" };
+  if (((_globals$navigator3 = globals.navigator) === null || _globals$navigator3 === void 0 ? void 0 : _globals$navigator3.product) === "ReactNative") return { framework: "react-native" };
   if (typeof globals.document !== "undefined" || typeof globals.WorkerGlobalScope !== "undefined") return _objectSpread23({ platform: "browser" }, detectElectronFromUserAgent(userAgent));
   const processVersions = (_globals$process = globals.process) === null || _globals$process === void 0 ? void 0 : _globals$process["versions"];
   const electronVersion = asString(processVersions === null || processVersions === void 0 ? void 0 : processVersions["electron"]);
@@ -47281,7 +47282,8 @@ function formatClientEnvironment(environment) {
     ["framework-version", environment.frameworkVersion]
   ].filter(([, value]) => value).map(([key, value]) => `${key}=${value}`);
 }
-var DEFAULT_HEADERS2 = { "X-Client-Info": [`supabase-js/${version2}`, ...formatClientEnvironment(detectClientEnvironment())].join("; ") };
+var CLIENT_INFO_HEADER = "X-Client-Info";
+var DEFAULT_HEADERS2 = { [CLIENT_INFO_HEADER]: [`supabase-js/${version2}`, ...formatClientEnvironment(detectClientEnvironment())].join("; ") };
 var DEFAULT_GLOBAL_OPTIONS = { headers: DEFAULT_HEADERS2 };
 var DEFAULT_DB_OPTIONS = { schema: "public" };
 var DEFAULT_AUTH_OPTIONS = {
@@ -47356,8 +47358,14 @@ function getDefaultPropagationTargets(supabaseUrl) {
   return targets;
 }
 var resolveFetch2 = (customFetch) => {
-  if (customFetch) return (...args) => customFetch(...args);
-  return (...args) => fetch(...args);
+  const baseFetch = customFetch !== null && customFetch !== void 0 ? customFetch : ((...args) => fetch(...args));
+  if (!isCloudflareWorkers()) return (...args) => baseFetch(...args);
+  return (input, init) => {
+    var _init$headers;
+    const headers = new Headers((_init$headers = init === null || init === void 0 ? void 0 : init.headers) !== null && _init$headers !== void 0 ? _init$headers : input instanceof Request ? input.headers : void 0);
+    if (!headers.has("Accept-Encoding")) headers.set("Accept-Encoding", "gzip");
+    return baseFetch(input, _objectSpread23(_objectSpread23({}, init), {}, { headers }));
+  };
 };
 var resolveHeadersConstructor = () => {
   return Headers;
@@ -47440,8 +47448,55 @@ function checkTopLevelSchemaOption(options) {
   warnedTopLevelSchema = true;
   console.warn(`@supabase/supabase-js: The "schema" option must be nested under "db", e.g. createClient(url, key, { db: { schema: 'myschema' } }). A top-level "schema" is ignored and queries go to the default schema.`);
 }
+var isClientInfoHeader = (name) => name.toLowerCase() === CLIENT_INFO_HEADER.toLowerCase();
+var RESERVED_CLIENT_INFO_KEYS = /* @__PURE__ */ new Set([
+  "platform",
+  "platform-version",
+  "platform-architecture",
+  "runtime",
+  "runtime-version",
+  "framework",
+  "framework-version",
+  "features"
+]);
+function encodeClientInfoValue(value) {
+  return value.replace(/[^\x20-\x7e]|[;%]/gu, (char) => {
+    return Array.from(new TextEncoder().encode(char), (byte) => {
+      return "%" + byte.toString(16).toUpperCase().padStart(2, "0");
+    }).join("");
+  });
+}
+function clientInfoKeys(header) {
+  const keys = /* @__PURE__ */ new Set();
+  for (const segment of header.split(";").slice(1)) {
+    const key = segment.split("=")[0].trim().toLowerCase();
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+function appendClientInfo(headers, callerHeaders, clientInfo) {
+  var _ref, _ref2;
+  const entries = Object.entries(clientInfo);
+  if (entries.length === 0) return headers;
+  const callerName = Object.keys(callerHeaders !== null && callerHeaders !== void 0 ? callerHeaders : {}).reverse().find(isClientInfoHeader);
+  const defaultName = Object.keys(headers).reverse().find(isClientInfoHeader);
+  let value = String((_ref = (_ref2 = callerName !== void 0 ? callerHeaders === null || callerHeaders === void 0 ? void 0 : callerHeaders[callerName] : void 0) !== null && _ref2 !== void 0 ? _ref2 : defaultName !== void 0 ? headers[defaultName] : void 0) !== null && _ref !== void 0 ? _ref : "");
+  const seen = clientInfoKeys(value);
+  for (const [key, raw] of entries) {
+    if (!/^[A-Za-z0-9_-]+$/.test(key)) throw new Error(`Invalid global.clientInfo key "${key}": expected only letters, numbers, underscores or hyphens.`);
+    if (RESERVED_CLIENT_INFO_KEYS.has(key.toLowerCase())) throw new Error(`Invalid global.clientInfo key "${key}": this parameter is reserved by the SDK.`);
+    if (seen.has(key.toLowerCase())) throw new Error(`Invalid global.clientInfo key "${key}": the X-Client-Info header already has this parameter.`);
+    if (typeof raw !== "string" || raw.trim() === "") throw new Error(`Invalid global.clientInfo value for "${key}": must be a non-empty string.`);
+    seen.add(key.toLowerCase());
+    value += `; ${key}=${encodeClientInfoValue(raw.trim())}`;
+  }
+  const result = {};
+  for (const [name, headerValue] of Object.entries(headers)) if (!isClientInfoHeader(name)) result[name] = headerValue;
+  result[CLIENT_INFO_HEADER] = value;
+  return result;
+}
 function applySettingDefaults(options, defaults) {
-  var _DEFAULT_GLOBAL_OPTIO, _globalOptions$header, _ref, _tracePropagationOpti, _ref2, _tracePropagationOpti2;
+  var _DEFAULT_GLOBAL_OPTIO, _globalOptions$header, _globalOptions$client, _ref3, _tracePropagationOpti, _ref4, _tracePropagationOpti2;
   const { db: dbOptions, auth: authOptions, realtime: realtimeOptions, global: globalOptions } = options;
   const { db: DEFAULT_DB_OPTIONS$1, auth: DEFAULT_AUTH_OPTIONS$1, realtime: DEFAULT_REALTIME_OPTIONS$1, global: DEFAULT_GLOBAL_OPTIONS$1 } = defaults;
   const tracePropagationOptions = normalizeTracePropagation(options.tracePropagation);
@@ -47451,10 +47506,10 @@ function applySettingDefaults(options, defaults) {
     auth: _objectSpread23(_objectSpread23({}, DEFAULT_AUTH_OPTIONS$1), authOptions),
     realtime: _objectSpread23(_objectSpread23({}, DEFAULT_REALTIME_OPTIONS$1), realtimeOptions),
     storage: {},
-    global: _objectSpread23(_objectSpread23(_objectSpread23({}, DEFAULT_GLOBAL_OPTIONS$1), globalOptions), {}, { headers: _objectSpread23(_objectSpread23({}, (_DEFAULT_GLOBAL_OPTIO = DEFAULT_GLOBAL_OPTIONS$1 === null || DEFAULT_GLOBAL_OPTIONS$1 === void 0 ? void 0 : DEFAULT_GLOBAL_OPTIONS$1.headers) !== null && _DEFAULT_GLOBAL_OPTIO !== void 0 ? _DEFAULT_GLOBAL_OPTIO : {}), (_globalOptions$header = globalOptions === null || globalOptions === void 0 ? void 0 : globalOptions.headers) !== null && _globalOptions$header !== void 0 ? _globalOptions$header : {}) }),
+    global: _objectSpread23(_objectSpread23(_objectSpread23({}, DEFAULT_GLOBAL_OPTIONS$1), globalOptions), {}, { headers: appendClientInfo(_objectSpread23(_objectSpread23({}, (_DEFAULT_GLOBAL_OPTIO = DEFAULT_GLOBAL_OPTIONS$1 === null || DEFAULT_GLOBAL_OPTIONS$1 === void 0 ? void 0 : DEFAULT_GLOBAL_OPTIONS$1.headers) !== null && _DEFAULT_GLOBAL_OPTIO !== void 0 ? _DEFAULT_GLOBAL_OPTIO : {}), (_globalOptions$header = globalOptions === null || globalOptions === void 0 ? void 0 : globalOptions.headers) !== null && _globalOptions$header !== void 0 ? _globalOptions$header : {}), globalOptions === null || globalOptions === void 0 ? void 0 : globalOptions.headers, (_globalOptions$client = globalOptions === null || globalOptions === void 0 ? void 0 : globalOptions.clientInfo) !== null && _globalOptions$client !== void 0 ? _globalOptions$client : {}) }),
     tracePropagation: {
-      enabled: (_ref = (_tracePropagationOpti = tracePropagationOptions === null || tracePropagationOptions === void 0 ? void 0 : tracePropagationOptions.enabled) !== null && _tracePropagationOpti !== void 0 ? _tracePropagationOpti : DEFAULT_TRACE_PROPAGATION_OPTIONS$1 === null || DEFAULT_TRACE_PROPAGATION_OPTIONS$1 === void 0 ? void 0 : DEFAULT_TRACE_PROPAGATION_OPTIONS$1.enabled) !== null && _ref !== void 0 ? _ref : false,
-      respectSamplingDecision: (_ref2 = (_tracePropagationOpti2 = tracePropagationOptions === null || tracePropagationOptions === void 0 ? void 0 : tracePropagationOptions.respectSamplingDecision) !== null && _tracePropagationOpti2 !== void 0 ? _tracePropagationOpti2 : DEFAULT_TRACE_PROPAGATION_OPTIONS$1 === null || DEFAULT_TRACE_PROPAGATION_OPTIONS$1 === void 0 ? void 0 : DEFAULT_TRACE_PROPAGATION_OPTIONS$1.respectSamplingDecision) !== null && _ref2 !== void 0 ? _ref2 : true
+      enabled: (_ref3 = (_tracePropagationOpti = tracePropagationOptions === null || tracePropagationOptions === void 0 ? void 0 : tracePropagationOptions.enabled) !== null && _tracePropagationOpti !== void 0 ? _tracePropagationOpti : DEFAULT_TRACE_PROPAGATION_OPTIONS$1 === null || DEFAULT_TRACE_PROPAGATION_OPTIONS$1 === void 0 ? void 0 : DEFAULT_TRACE_PROPAGATION_OPTIONS$1.enabled) !== null && _ref3 !== void 0 ? _ref3 : false,
+      respectSamplingDecision: (_ref4 = (_tracePropagationOpti2 = tracePropagationOptions === null || tracePropagationOptions === void 0 ? void 0 : tracePropagationOptions.respectSamplingDecision) !== null && _tracePropagationOpti2 !== void 0 ? _tracePropagationOpti2 : DEFAULT_TRACE_PROPAGATION_OPTIONS$1 === null || DEFAULT_TRACE_PROPAGATION_OPTIONS$1 === void 0 ? void 0 : DEFAULT_TRACE_PROPAGATION_OPTIONS$1.respectSamplingDecision) !== null && _ref4 !== void 0 ? _ref4 : true
     },
     accessToken: async () => ""
   };
@@ -47494,6 +47549,7 @@ var SupabaseClient = class {
   * - `storage` — Options passed along to the storage-js constructor.
   * - `global.fetch` — A custom fetch implementation.
   * - `global.headers` — Any additional headers to send with each network request.
+  * - `global.clientInfo` — Extra `key=value` parameters appended to the `X-Client-Info` header, for libraries built on supabase-js.
   *
   * @example Creating a client
   * ```js
@@ -47719,7 +47775,7 @@ var SupabaseClient = class {
     this.headers = (_settings$global$head = settings.global.headers) !== null && _settings$global$head !== void 0 ? _settings$global$head : {};
     if (!settings.accessToken) {
       var _settings$auth;
-      this.auth = this._initSupabaseAuthClient((_settings$auth = settings.auth) !== null && _settings$auth !== void 0 ? _settings$auth : {}, this.headers, settings.global.fetch);
+      this.auth = this._initSupabaseAuthClient((_settings$auth = settings.auth) !== null && _settings$auth !== void 0 ? _settings$auth : {}, this.headers, resolveFetch2(settings.global.fetch));
     } else {
       this.accessToken = settings.accessToken;
       this.auth = new Proxy({}, { get: (_, prop) => {
@@ -48020,203 +48076,24 @@ var supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   }
 });
 
-// src/utils/fundedWalletAnalytics.ts
-var DEFAULT_SOFT_BREACH_COOLDOWN_MS = 15 * 60 * 1e3;
-var unsupportedWalletColumns = /* @__PURE__ */ new Set();
+// src/utils/fundedAccountsSync.ts
 function round2(n) {
-  if (!Number.isFinite(n)) return 0;
-  return Number(n.toFixed(2));
+  return Number((Number.isFinite(n) ? n : 0).toFixed(2));
 }
-function getUtcDateKey(ms = Date.now()) {
-  return new Date(ms).toISOString().split("T")[0];
-}
-function normalizeFundedWalletStatus(rawStatus, breachType) {
-  const clean = String(rawStatus || "").trim().toUpperCase();
-  if (clean === "HARD_BREACH" || clean === "HARD_BREACHED" || clean === "HARD-BREACHED" || clean === "FAILED" || clean === "BREACHED") {
-    return "HARD_BREACH";
-  }
-  if (clean === "SOFT_BREACH" || clean === "SOFT_BREACHED" || clean === "SOFT-BREACHED") {
-    return "SOFT_BREACH";
-  }
-  if (clean === "PASSED" || clean === "PASSED_PHASE_1") {
-    return "PASSED";
-  }
-  if (breachType === "hard") return "HARD_BREACH";
-  if (breachType === "soft") return "SOFT_BREACH";
-  return "ACTIVE";
-}
-function resolveChallengeTypeLabel(account) {
-  if (account.tierName && account.tierName.trim()) {
-    return account.tierName.trim();
-  }
-  if (account.isRealFunded || account.is_real_funded || account.phase === "funded") {
-    return "Real Funded Account";
-  }
-  const norm = normalizeChallengeAccountType(account.accountType || account.tier);
-  if (norm === "funded_challenge") return "Funded Challenge";
-  return "Funded Challenge";
-}
-function buildInitialFundedWalletFromAccount(account, userId, existing, nowMs = Date.now()) {
-  const limits = getDynamicAccountLimits(
-    account.accountType || account.tier,
-    account.phase || account.challengePhase,
-    {
-      dailyDrawdown: account.dailyLossLimitPercent,
-      maxDrawdown: account.maxOverallLossPercent,
-      profitTarget: account.profitTargetPercent
-    }
-  );
-  const initialBalance = round2(
-    Math.max(0, Number(existing?.initial_balance ?? (account.initialBalance || account.size || account.currentBalance || 0)))
-  );
-  const currentBalance = round2(
-    Math.max(0, Number(account.currentBalance ?? existing?.current_balance ?? initialBalance))
-  );
-  const currentEquity = round2(
-    Math.max(0, Number(account.equity ?? existing?.current_equity ?? currentBalance))
-  );
-  const profitTargetPercent = round2(
-    Number(existing?.profit_target_percent ?? account.profitTargetPercent ?? limits.profitTargetPercent ?? 0)
-  );
-  const profitTargetAmount = round2(
-    Number(
-      existing?.profit_target_amount ?? (profitTargetPercent > 0 ? initialBalance * profitTargetPercent / 100 : 0)
-    )
-  );
-  const dailyDrawdownLimitPercent = round2(
-    Number(existing?.daily_drawdown_limit_percent ?? account.dailyLossLimitPercent ?? limits.dailyLossLimitPercent ?? 0)
-  );
-  const dailyDrawdownLimitAmount = round2(
-    Number(
-      existing?.daily_drawdown_limit_amount ?? (dailyDrawdownLimitPercent > 0 ? initialBalance * dailyDrawdownLimitPercent / 100 : 0)
-    )
-  );
-  const maxDrawdownLimitPercent = round2(
-    Number(existing?.max_drawdown_limit_percent ?? account.maxOverallLossPercent ?? limits.maxOverallLossPercent ?? 0)
-  );
-  const maxDrawdownLimitAmount = round2(
-    Number(
-      existing?.max_drawdown_limit_amount ?? (maxDrawdownLimitPercent > 0 ? initialBalance * maxDrawdownLimitPercent / 100 : 0)
-    )
-  );
-  const startingDayBalance = round2(
-    Number(existing?.starting_day_balance ?? (account.startingDayEquity || currentBalance || initialBalance))
-  );
-  const currentProfitAmount = round2(
-    existing?.current_profit_amount !== void 0 ? Number(existing.current_profit_amount) : currentBalance - initialBalance
-  );
-  const currentDailyDrawdown = round2(
-    existing?.current_daily_drawdown !== void 0 ? Number(existing.current_daily_drawdown) : Math.max(0, startingDayBalance - Math.min(currentBalance, currentEquity))
-  );
-  const currentMaxDrawdown = round2(
-    existing?.current_max_drawdown !== void 0 ? Number(existing.current_max_drawdown) : Math.max(0, initialBalance - Math.min(currentBalance, currentEquity))
-  );
-  const minProfitableDays = Math.max(
-    1,
-    Math.round(Number(existing?.min_profitable_days ?? (limits.minProfitableDays > 0 ? limits.minProfitableDays : 5)))
-  );
-  const completedProfitableDays = Math.max(
-    0,
-    Math.round(Number(existing?.completed_profitable_days ?? account.tradingDaysCompleted ?? 0))
-  );
-  const accountStatus = existing?.account_status ? normalizeFundedWalletStatus(existing.account_status) : normalizeFundedWalletStatus(account.status, account.breachType);
-  const softBreachUntil = existing?.soft_breach_until ?? (accountStatus === "SOFT_BREACH" && account.softBreachResetTime ? new Date(account.softBreachResetTime).toISOString() : null);
-  const breachReason = existing?.breach_reason ?? (accountStatus === "HARD_BREACH" || accountStatus === "SOFT_BREACH" ? account.breachReason || null : null);
-  const nowIso = new Date(nowMs).toISOString();
-  const todayKey = getUtcDateKey(nowMs);
-  const isRealFunded = Boolean(
-    existing?.is_real_funded ?? isRealFundedAccount(account)
-  );
-  const accountTier = isRealFunded ? "REAL_FUNDED" : "CHALLENGE";
-  const badgeColor = isRealFunded ? "purple" : "red";
-  const certificateUnlocked = Boolean(
-    existing?.certificate_unlocked || account.certificate_unlocked || accountStatus === "PASSED" || isRealFunded && Boolean(account.certificateId)
-  );
-  const certificateId = existing?.certificate_id || account.certificateId || (certificateUnlocked ? `BFT-CERT-${account.id}` : null);
-  const passedAt = existing?.passed_at || account.passed_at || account.passedAt || (accountStatus === "PASSED" ? nowIso : null);
+function buildFundedAccountInsertPayload(params) {
+  const size = round2(Math.max(0, Number(params.accountSize) || 0));
+  const paid = round2(Math.max(0, Number(params.paidAmount) || 0));
   return {
-    id: String(existing?.id || account.supabaseAccountId || account.id),
-    account_id: String(existing?.account_id || account.id),
-    user_id: String(existing?.user_id || userId || account.ownerId || "usr_bft_001"),
-    challenge_type: String(existing?.challenge_type || resolveChallengeTypeLabel(account)),
-    account_tier: existing?.account_tier || accountTier,
-    badge_color: existing?.badge_color || badgeColor,
-    is_real_funded: isRealFunded,
-    principal_locked: isRealFunded ? true : Boolean(existing?.principal_locked ?? false),
-    profit_split_percent: isRealFunded ? Number(existing?.profit_split_percent ?? account.profit_split_percent ?? REAL_FUNDED_PROFIT_SPLIT_PERCENT) : Number(existing?.profit_split_percent ?? 80),
-    certificate_unlocked: certificateUnlocked,
-    certificate_id: certificateId,
-    passed_at: passedAt,
-    account_status: accountStatus,
-    soft_breach_until: softBreachUntil,
-    breach_reason: breachReason,
-    initial_balance: initialBalance,
-    current_balance: currentBalance,
-    current_equity: currentEquity,
-    current_profit_amount: currentProfitAmount,
-    profit_target_amount: profitTargetAmount,
-    profit_target_percent: profitTargetPercent,
-    current_daily_drawdown: currentDailyDrawdown,
-    daily_drawdown_limit_amount: dailyDrawdownLimitAmount,
-    daily_drawdown_limit_percent: dailyDrawdownLimitPercent,
-    current_max_drawdown: currentMaxDrawdown,
-    max_drawdown_limit_amount: maxDrawdownLimitAmount,
-    max_drawdown_limit_percent: maxDrawdownLimitPercent,
-    completed_profitable_days: completedProfitableDays,
-    min_profitable_days: minProfitableDays,
-    daily_net_profit: round2(Number(existing?.daily_net_profit ?? 0)),
-    daily_profit_date: existing?.daily_profit_date ?? todayKey,
-    last_profitable_day_date: existing?.last_profitable_day_date ?? null,
-    starting_day_balance: startingDayBalance > 0 ? startingDayBalance : initialBalance,
-    updated_at: existing?.updated_at || nowIso,
-    created_at: existing?.created_at || nowIso
+    user_id: String(params.userId).trim(),
+    account_size: size,
+    paid_amount: paid,
+    current_balance: size,
+    status: params.status && params.status.trim() ? params.status.trim() : "Real Funded",
+    profit_target_pct: Number.isFinite(Number(params.profitTargetPct)) ? Number(params.profitTargetPct) : 0,
+    max_loss_pct: Number.isFinite(Number(params.maxLossPct)) ? Number(params.maxLossPct) : 12,
+    min_trading_days: Number.isFinite(Number(params.minTradingDays)) ? Number(params.minTradingDays) : 0,
+    profit_split_pct: Number.isFinite(Number(params.profitSplitPct)) ? Number(params.profitSplitPct) : 90
   };
-}
-function buildSupabaseWalletPayload(wallet, extraUnsupportedColumns) {
-  const full = {
-    account_id: wallet.account_id,
-    user_id: wallet.user_id,
-    challenge_type: wallet.challenge_type,
-    account_tier: wallet.account_tier || (wallet.is_real_funded ? "REAL_FUNDED" : "CHALLENGE"),
-    badge_color: wallet.badge_color || (wallet.is_real_funded ? "purple" : "red"),
-    is_real_funded: Boolean(wallet.is_real_funded),
-    principal_locked: Boolean(wallet.principal_locked ?? wallet.is_real_funded),
-    profit_split_percent: Number(
-      wallet.profit_split_percent ?? (wallet.is_real_funded ? REAL_FUNDED_PROFIT_SPLIT_PERCENT : 80)
-    ),
-    certificate_unlocked: Boolean(wallet.certificate_unlocked || wallet.account_status === "PASSED"),
-    passed_at: wallet.passed_at ?? null,
-    account_status: wallet.account_status,
-    soft_breach_until: wallet.soft_breach_until,
-    breach_reason: wallet.breach_reason,
-    initial_balance: wallet.initial_balance,
-    current_balance: wallet.current_balance,
-    current_equity: wallet.current_equity,
-    current_profit_amount: wallet.current_profit_amount,
-    profit_target_amount: wallet.profit_target_amount,
-    profit_target_percent: wallet.profit_target_percent,
-    current_daily_drawdown: wallet.current_daily_drawdown,
-    daily_drawdown_limit_amount: wallet.daily_drawdown_limit_amount,
-    daily_drawdown_limit_percent: wallet.daily_drawdown_limit_percent,
-    current_max_drawdown: wallet.current_max_drawdown,
-    max_drawdown_limit_amount: wallet.max_drawdown_limit_amount,
-    max_drawdown_limit_percent: wallet.max_drawdown_limit_percent,
-    completed_profitable_days: wallet.completed_profitable_days,
-    updated_at: wallet.updated_at || (/* @__PURE__ */ new Date()).toISOString(),
-    created_at: wallet.created_at || (/* @__PURE__ */ new Date()).toISOString()
-  };
-  if (wallet.certificate_id) {
-    full.certificate_id = wallet.certificate_id;
-  }
-  for (const col of Array.from(unsupportedWalletColumns)) {
-    delete full[col];
-  }
-  if (extraUnsupportedColumns) {
-    for (const col of extraUnsupportedColumns) {
-      delete full[col];
-    }
-  }
-  return full;
 }
 
 // src/utils/affiliateEngine.ts
@@ -49111,15 +48988,15 @@ function createAccount(params) {
   const now = Date.now();
   const nowIso = new Date(now).toISOString().split("T")[0];
   const newAccountId = `BFT-${Math.floor(1e4 + Math.random() * 89999)}`;
-  const limits = getDynamicAccountLimits(params.tier, params.tier === "instant" ? "funded" : "phase_1");
+  const limits = getDynamicAccountLimits(params.tier, "funded");
   db.prepare(`
     INSERT INTO accounts (
       id, user_id, tier, tier_name, size, initial_balance, current_balance, starting_day_equity, equity,
       daily_loss_limit_percent, max_overall_loss_percent, max_risk_per_trade_percent, status, phase,
       trading_days_completed, trades_count, win_rate, daily_withdrawals_unlocked, first_withdrawal_completed,
       created_date, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 5, 'active', ?, 0, 0, 0, ?, 0, ?, ?, ?)
-  `).run(newAccountId, params.userId, limits.tier, params.tierName, params.size, params.size, params.size, params.size, params.size, limits.dailyLossLimitPercent, limits.maxOverallLossPercent, limits.initialPhase, params.dailyWithdrawalsUnlocked ? 1 : 0, nowIso, now, now);
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, 0, 0, 0, ?, 0, ?, ?, ?)
+  `).run(newAccountId, params.userId, limits.tier, params.tierName || "Direct Live Funded", params.size, params.size, params.size, params.size, params.size, limits.dailyLossLimitPercent, limits.maxOverallLossPercent, limits.maxRiskPerTradePercent || 2, limits.initialPhase, params.dailyWithdrawalsUnlocked ? 1 : 0, nowIso, now, now);
   return getAccountById(newAccountId);
 }
 __name(createAccount, "createAccount");
@@ -49360,17 +49237,35 @@ function processWithdrawalRequest(params) {
     `).run(withdrawalId2, params.userId, params.accountId, params.requestedAmount, availableBalance, availableBalance, feeAmount2, netPayout2, params.walletAddress, params.network, params.paymentMethod, refNumber2, refNumber2, now2);
     const updatedAccount2 = getAccountById(account.id);
     const withdrawalRecord2 = db.prepare("SELECT * FROM withdrawals WHERE id = ?").get(withdrawalId2);
-    return { ok: true, withdrawal: withdrawalRecord2, updatedAccount: updatedAccount2, breakdown: { requestedAmount: params.requestedAmount, netProfit: availableBalance, maxAllowed80Percent: availableBalance, profitShareRate: 1, feeAmount: feeAmount2, netPayout: netPayout2, isPersonalLive: true } };
+    return { ok: true, withdrawal: withdrawalRecord2, updatedAccount: updatedAccount2, breakdown: { requestedAmount: params.requestedAmount, netProfit: availableBalance, maxAllowed80Percent: availableBalance, maxAllowed90Percent: availableBalance, profitShareRate: 1, feeAmount: feeAmount2, netPayout: netPayout2, isPersonalLive: true } };
   }
-  const isLiveFunded = account.tier === "instant" || account.phase === "funded";
+  const isLiveFunded = account.tier !== "demo" && account.tier !== "personal";
   if (!isLiveFunded) {
-    throw new Error("Withdrawals are locked during the Challenge Phase. Trade to hit your profit target first to pass the challenge, earn your Completion Certificate, and unlock your Live Funded Account.");
+    throw new Error("Account is not eligible for funded withdrawals.");
   }
   if (account.status !== "active") {
     throw new Error("Account is not active.");
   }
-  if (account.first_withdrawal_completed === 0 && account.trading_days_completed < 14) {
-    throw new Error(`First withdrawal requires a mandatory 14-day account holding period (${14 - account.trading_days_completed} days remaining).`);
+  const hasDailyAddon = Boolean(account.daily_withdrawals_unlocked || account.dailyWithdrawalsUnlocked);
+  const lastFundedWd = db.prepare("SELECT MAX(requested_at) as last_req FROM withdrawals WHERE account_id = ? AND status NOT IN ('cancelled', 'rejected')").get(account.id);
+  const lastReqMs = Number(lastFundedWd?.last_req || 0);
+  const nowCheckMs = Date.now();
+  if (hasDailyAddon) {
+    if (lastReqMs > 0 && nowCheckMs - lastReqMs < 864e5) {
+      const hrsLeft = Math.max(1, Math.ceil(24 - (nowCheckMs - lastReqMs) / 36e5));
+      throw new Error(`Daily Withdrawal Add-On active: Next payout unlocks in ${hrsLeft} hour(s).`);
+    }
+  } else {
+    const createdBaseMs = Number(account.created_at || Date.parse(account.created_date || "") || nowCheckMs);
+    const elapsedSinceCreationDays = Math.max(Math.floor((nowCheckMs - createdBaseMs) / 864e5), Number(account.trading_days_completed || 0));
+    if (lastReqMs > 0) {
+      const daysSinceLast = Math.floor((nowCheckMs - lastReqMs) / 864e5);
+      if (daysSinceLast < 7) {
+        throw new Error(`Weekly Withdrawal Schedule: Standard payouts are available every 7 days (${7 - daysSinceLast} day(s) remaining).`);
+      }
+    } else if (account.first_withdrawal_completed === 0 && elapsedSinceCreationDays < 7) {
+      throw new Error(`Weekly Withdrawal Schedule: Withdrawals unlock every 7 days starting from purchase/activation (${7 - elapsedSinceCreationDays} day(s) remaining).`);
+    }
   }
   const netProfit = Math.max(0, Number((account.current_balance - account.initial_balance).toFixed(2)));
   if (netProfit < 250) {
@@ -49382,9 +49277,9 @@ function processWithdrawalRequest(params) {
   if (params.requestedAmount > netProfit) {
     throw new Error(`Cannot withdraw more than total accumulated profit ($${netProfit.toFixed(2)}). Initial funded balance cannot be withdrawn directly.`);
   }
-  const maxAllowed80Percent = Number((netProfit * 0.8).toFixed(2));
-  if (params.requestedAmount > maxAllowed80Percent) {
-    throw new Error(`Withdrawal exceeds the 80% profit payout ceiling. Maximum allowable withdrawal is $${maxAllowed80Percent.toFixed(2)} (80% of $${netProfit.toFixed(2)} net generated profit).`);
+  const maxAllowed90Percent = Number((netProfit * 0.9).toFixed(2));
+  if (params.requestedAmount > maxAllowed90Percent) {
+    throw new Error(`Withdrawal exceeds the 90% reward split limit. Maximum allowable withdrawal is $${maxAllowed90Percent.toFixed(2)} (90% of $${netProfit.toFixed(2)} net generated profit).`);
   }
   const feeAmount = Number((params.requestedAmount * 0.1).toFixed(2));
   const netPayout = Number((params.requestedAmount - feeAmount).toFixed(2));
@@ -49395,8 +49290,8 @@ function processWithdrawalRequest(params) {
     INSERT INTO withdrawals (
       id, user_id, account_id, gross_amount, net_profit, max_allowed_profit, profit_share_rate, fee_amount, net_payout,
       wallet_address, network, payment_method, status, reference_number, tx_hash, requested_at, processed_at
-    ) VALUES (?, ?, ?, ?, ?, ?, 0.80, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, NULL)
-  `).run(withdrawalId, params.userId, params.accountId, params.requestedAmount, netProfit, maxAllowed80Percent, feeAmount, netPayout, params.walletAddress, params.network, params.paymentMethod, refNumber, refNumber, now);
+    ) VALUES (?, ?, ?, ?, ?, ?, 0.90, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, NULL)
+  `).run(withdrawalId, params.userId, params.accountId, params.requestedAmount, netProfit, maxAllowed90Percent, feeAmount, netPayout, params.walletAddress, params.network, params.paymentMethod, refNumber, refNumber, now);
   if (user.referred_by) {
     const isVip = user.registered_tier === "vip";
     const bonusRate = isVip ? 0.1 : 0.08;
@@ -49411,7 +49306,7 @@ function processWithdrawalRequest(params) {
   }
   const updatedAccount = getAccountById(account.id);
   const withdrawalRecord = db.prepare("SELECT * FROM withdrawals WHERE id = ?").get(withdrawalId);
-  return { ok: true, withdrawal: withdrawalRecord, updatedAccount, breakdown: { requestedAmount: params.requestedAmount, netProfit, maxAllowed80Percent, feeAmount, netPayout } };
+  return { ok: true, withdrawal: withdrawalRecord, updatedAccount, breakdown: { requestedAmount: params.requestedAmount, netProfit, maxAllowed80Percent: maxAllowed90Percent, maxAllowed90Percent, feeAmount, netPayout } };
 }
 __name(processWithdrawalRequest, "processWithdrawalRequest");
 function syncSupabaseProfilesToAffiliateTree(profilesList) {
@@ -50532,7 +50427,7 @@ function ensureAdminSeedData() {
     `).run("KYC-SUB-USR-SUB-101", "USR-SUB-101", "Marco Rossi", "Via Montenapoleone 8, 20121 Milan", "1992-03-14", "Italy", "ID Card", "ITA-8910482", "https://images.unsplash.com/photo-1544717305-2782549b5136?w=600", "https://images.unsplash.com/photo-1544717305-2782549b5136?w=600", "marco_id_front.jpg", "marco_id_back.jpg", now - 864e5 * 2, now - 864e5 * 2);
     db.prepare("UPDATE users SET kyc_status = 'pending' WHERE id = 'USR-SUB-101'").run();
   }
-  const seedPurchases = [{ id: "PUR-SEED-101", userId: "USR-SUB-101", pkgId: "BFT-2S-100K", pkgName: "$100K 2-Step Challenge", sku: "BFT-2S-100K", amt: 469, ts: now - 864e5 * 12 }, { id: "PUR-SEED-102", userId: "USR-SUB-102", pkgId: "BFT-IF-25K", pkgName: "$25K Instant Funded", sku: "BFT-IF-25K", amt: 499, ts: now - 864e5 * 9 }, { id: "PUR-SEED-201", userId: "USR-GRAND-201", pkgId: "BFT-2S-50K", pkgName: "$50K 2-Step Challenge", sku: "BFT-2S-50K", amt: 279, ts: now - 864e5 * 7 }, { id: "PUR-SEED-202", userId: "USR-GRAND-202", pkgId: "BFT-IF-10K", pkgName: "$10K Instant Funded", sku: "BFT-IF-10K", amt: 249, ts: now - 864e5 * 5 }, { id: "PUR-SEED-301", userId: "USR-LEAF-301", pkgId: "BFT-IF-50K", pkgName: "$50K Instant Funded", sku: "BFT-IF-50K", amt: 899, ts: now - 864e5 * 4 }, { id: "PUR-SEED-302", userId: "USR-LEAF-302", pkgId: "BFT-1S-100K", pkgName: "$100K 1-Step Challenge", sku: "BFT-1S-100K", amt: 549, ts: now - 864e5 * 3 }];
+  const seedPurchases = [{ id: "PUR-SEED-101", userId: "USR-SUB-101", pkgId: "BFT-FC-100K", pkgName: "$100K Direct Live Funded", sku: "BFT-FC-100K", amt: 2599, ts: now - 864e5 * 12 }, { id: "PUR-SEED-102", userId: "USR-SUB-102", pkgId: "BFT-FC-25K", pkgName: "$25K Direct Live Funded", sku: "BFT-FC-25K", amt: 399, ts: now - 864e5 * 9 }, { id: "PUR-SEED-201", userId: "USR-GRAND-201", pkgId: "BFT-FC-50K", pkgName: "$50K Direct Live Funded", sku: "BFT-FC-50K", amt: 1199, ts: now - 864e5 * 7 }, { id: "PUR-SEED-202", userId: "USR-GRAND-202", pkgId: "BFT-FC-10K", pkgName: "$10K Direct Live Funded", sku: "BFT-FC-10K", amt: 179, ts: now - 864e5 * 5 }, { id: "PUR-SEED-301", userId: "USR-LEAF-301", pkgId: "BFT-FC-50K", pkgName: "$50K Direct Live Funded", sku: "BFT-FC-50K", amt: 1199, ts: now - 864e5 * 4 }, { id: "PUR-SEED-302", userId: "USR-LEAF-302", pkgId: "BFT-FC-100K", pkgName: "$100K Direct Live Funded", sku: "BFT-FC-100K", amt: 2599, ts: now - 864e5 * 3 }];
   for (const sp of seedPurchases) {
     try {
       const existingPur = db.prepare("SELECT id FROM user_purchases WHERE user_id = ? LIMIT 1").get(sp.userId);
@@ -50553,7 +50448,7 @@ ensureAdminSeedData();
 function recordTradeInDb(userId, trade) {
   const account = getAccountById(trade.accountId);
   if (!account) throw new Error("Account not found.");
-  if (["breached", "hard-breached", "soft-breached"].includes(account.status)) {
+  if (["breached", "hard-breached", "hard_breached", "soft-breached", "soft_breached"].includes(account.status)) {
     throw new Error("Trading blocked: Account is breached.");
   }
   const ownerId = account.user_id || account.userId;
@@ -50562,6 +50457,26 @@ function recordTradeInDb(userId, trade) {
   if (cleanInvestment <= 0) throw new Error("Invalid trade investment amount.");
   if (account.currentBalance < cleanInvestment) {
     throw new Error("Insufficient account balance for trade placement.");
+  }
+  const isPersonalOrDemo = account.tier === "personal" || account.accountCategory === "personal_live" || account.tier === "demo" || account.accountCategory === "demo" || String(trade.accountId).includes("PERS") || String(trade.accountId).includes("DEMO");
+  if (!isPersonalOrDemo) {
+    const openTrades = db.prepare("SELECT asset, investment FROM trades WHERE account_id = ? AND status = 'active'").all(trade.accountId);
+    const normAsset = String(trade.asset || "").trim().toLowerCase();
+    const dupTrade = openTrades.find((t) => String(t.asset || "").trim().toLowerCase() === normAsset);
+    const nowBreach = Date.now();
+    if (dupTrade) {
+      db.prepare("UPDATE accounts SET status = 'hard-breached', updated_at = ? WHERE id = ?").run(nowBreach, trade.accountId);
+      terminateAllTrades(trade.accountId);
+      throw new Error(`HARD BREACH: Maximum 1 open trade per asset at a time (${trade.asset}). Opening a 2nd concurrent trade has permanently breached the account.`);
+    }
+    const openExposure = openTrades.reduce((s, t) => s + Math.max(0, Number(t.investment || 0)), 0);
+    const walletBal = Number((Number(account.currentBalance || 0) + openExposure).toFixed(2));
+    const maxRiskUsd = Number((walletBal * 0.02).toFixed(2));
+    if (cleanInvestment > maxRiskUsd + 1e-6 || openExposure + cleanInvestment > maxRiskUsd + 1e-6) {
+      db.prepare("UPDATE accounts SET status = 'hard-breached', updated_at = ? WHERE id = ?").run(nowBreach, trade.accountId);
+      terminateAllTrades(trade.accountId);
+      throw new Error(`HARD BREACH: Trade exposure exceeds the 2% Max Risk / Max Open Position limit ($${maxRiskUsd.toFixed(2)}).`);
+    }
   }
   const now = Date.now();
   const tradeId = trade.id || `TRD-${now.toString().slice(-6)}-${Math.floor(100 + Math.random() * 899)}`;
@@ -53980,25 +53895,31 @@ You are the official 24/7 AI Trader Concierge & Institutional Risk Specialist fo
 Your duty is to assist binary options prop traders with instant, accurate, highly professional, and encouraging support.
 
 INSTITUTIONAL RULES & KNOWLEDGE BASE:
-1. Challenge Models:
-   - 01-Step Challenge: Profit Target: 30%, Daily Drawdown: 10%, Max Overall Drawdown: 15%, Max Risk per Trade: 5%, Minimum 5 Profitable Days (0.5% profit/day).
-   - 02-Step Challenge: Phase 1 Profit Target: 25%, Phase 2 Profit Target: 15%, Daily Drawdown: 8%, Max Overall Drawdown: 20%, Max Risk per Trade: 5%, Minimum 5 Profitable Days.
-   - Instant Funded Account: No profit target required! Daily Drawdown: 6%, Max Overall Drawdown: 12%, Max Risk per Trade: 5%, No minimum days. Immediate profit share eligible after 14-day hold.
-   - Self-Funded (Personal Live) Accounts: Unrestricted trading of your own deposited capital. All challenge rules, daily drawdown, and overall drawdown limits are NONE / Disabled.
+1. Direct Live Funded Accounts ($5,000 \u2013 $200,000, No Challenge):
+   - Accounts start directly as a Live Funded Account immediately upon purchase with zero challenge or evaluation phase.
+   - Pricing: $5K ($139), $10K ($179), $25K ($399), $50K ($1,199), $100K ($2,599), $200K ($4,499) one-time fee.
+   - Profit Target: None (No profit target).
+   - Max Loss Limit: 12%.
+   - Max Open Position: 2% of capital.
+   - Max Risk: 2% of capital per trade.
+   - Minimum Trading Days: None (No minimum trading days).
+   - Same-Asset Trade Limit: Maximum 1 open trade per asset at a time. Opening a 2nd concurrent trade on the same asset permanently breaches the account.
+   - Reward Split: 90%.
+   - Self-Funded (Personal Live) Accounts: Unrestricted trading of your own deposited capital. All funded limits are Disabled.
 
 2. Trading Regulations:
-   - Minimum Trade Duration: 30 seconds minimum contract expiration (30s, 60s, 3m, 5m). Prevents micro-latency arbitrage.
+   - Minimum Trade Duration: 30 seconds minimum contract expiration (30s, 60s, 3m, 5m) on funded accounts (5s+ on Self-Funded).
    - Red News Policy: 2-minute freeze before and after high-impact economic news releases (CPI, NFP, FOMC).
-   - Position Sizing: No trade may exceed 5x your historical average position size.
-   - Prohibited Strategies: Martingale (exponential doubling upon loss) and simultaneous opposite hedging are strictly prohibited.
+   - Prohibited Strategies: Martingale (exponential doubling upon loss), simultaneous opposite hedging, and >1 concurrent open trade on the same asset.
 
 3. Payouts & Crypto Rail:
-   - Currency & Rail: Exclusively USDT via TRON network (TRC-20) for lightning-fast sub-3-minute settlement and near-zero fees.
-   - Payout SLA: Guaranteed 3-Minute Instant Payout SLA. First withdrawal requires a 14-day seasoned lock. Minimum withdrawal is $250 with a standard 10% processing fee.
-   - Profit Splits: Standard 80% split (Months 1-3), upgrading to 90% plus capital scaling upon consistent performance.
+   - Currency & Rail: Exclusively USDT via TRON network (TRC-20) for lightning-fast sub-3-minute settlement.
+   - Withdrawal Schedule: Standard Weekly \u2014 every 7 days starting from the purchase/activation date.
+   - Optional Daily Withdrawal Add-On: Available for an extra fee equal to +30% of the account purchase price to unlock daily withdrawals.
+   - Minimum Withdrawal & Fee: Minimum $250.00 in earned profit with a standard 10% processing fee; 90% reward split.
 
 4. Promo Codes:
-   - "SPOOKY40": Flat 40% OFF for trader challenges.
+   - "SPOOKY40": Flat 40% OFF for Direct Live Funded accounts.
 
 5. Tone & Personality:
    - Professional, concise, authoritative yet welcoming.
@@ -54007,56 +53928,40 @@ INSTITUTIONAL RULES & KNOWLEDGE BASE:
 `;
 function generateLocalFallbackReply(userMessage) {
   const lower = userMessage.toLowerCase();
-  if (lower.includes("1-step") || lower.includes("one step") || lower.includes("01-step") || lower.includes("1 step")) {
-    return `**01-Step Challenge Specifications:**
-\u2022 **Profit Target:** 30%
-\u2022 **Daily Drawdown Limit:** 10%
-\u2022 **Max Overall Drawdown:** 15%
-\u2022 **Max Risk Per Trade:** 5%
-\u2022 **Min Profitable Days:** 5 days (min +0.5% gain/day)
-\u2022 **Profit Split:** 80% to 90% paid via instant TRC-20 USDT.`;
-  }
-  if (lower.includes("2-step") || lower.includes("two step") || lower.includes("02-step") || lower.includes("2 step")) {
-    return `**02-Step Challenge Specifications:**
-\u2022 **Phase 1 Target:** 25%
-\u2022 **Phase 2 Target:** 15%
-\u2022 **Daily Drawdown:** 8%
-\u2022 **Max Overall Drawdown:** 20%
-\u2022 **Max Risk Per Trade:** 5%
-\u2022 **Min Profitable Days:** 5 days
-\u2022 Best value entry for disciplined traders looking for maximum buffer.`;
-  }
-  if (lower.includes("instant") || lower.includes("funded account")) {
-    return `**Instant Funded Account (No Evaluation):**
-\u2022 **Profit Target:** None!
-\u2022 **Daily Drawdown:** 6%
-\u2022 **Max Overall Drawdown:** 12%
-\u2022 **Max Risk Per Trade:** 5%
-\u2022 Skip the evaluation and start trading live institutional capital right away. First payout eligible after 14-day hold.`;
+  if (lower.includes("funded") || lower.includes("plan") || lower.includes("price") || lower.includes("challenge") || lower.includes("step") || lower.includes("instant")) {
+    return `**Direct Live Funded Account Specifications ($5K \u2013 $200K):**
+\u2022 **No Challenge Phase:** Accounts start directly as a Live Funded Account immediately upon purchase.
+\u2022 **Pricing:** $5K ($139) \xB7 $10K ($179) \xB7 $25K ($399) \xB7 $50K ($1,199) \xB7 $100K ($2,599) \xB7 $200K ($4,499)
+\u2022 **Profit Target:** None
+\u2022 **Max Loss Limit:** 12%
+\u2022 **Max Risk & Max Open Position:** 2% of capital
+\u2022 **Same-Asset Trade Limit:** Max 1 open trade per asset at a time (2nd concurrent trade permanently breaches the account)
+\u2022 **Minimum Trading Days:** None
+\u2022 **Reward Split:** 90% paid via TRC-20 USDT.`;
   }
   if (lower.includes("drawdown") || lower.includes("breach") || lower.includes("rule")) {
     return `**Drawdown & Risk Management:**
-\u2022 Calculated in real-time based on high-water equity.
-\u2022 Exceeding daily or max drawdown results in automatic position liquidation and soft/hard breach protection.
+\u2022 **Max Loss Limit:** 12% on Direct Live Funded accounts.
+\u2022 **Max Risk & Open Position:** 2% of capital.
+\u2022 **Same-Asset Limit:** Maximum 1 open trade per asset at a time \u2014 opening a 2nd concurrent trade on the same asset permanently breaches the account.
 \u2022 Self-funded accounts have zero drawdown restrictions (NONE).`;
   }
-  if (lower.includes("payout") || lower.includes("withdraw") || lower.includes("usdt") || lower.includes("trc20")) {
-    return `**Instant TRC-20 Payout Details:**
-\u2022 **Speed:** Sub-3-minute automated blockchain dispatch.
-\u2022 **Minimum:** $250.00 USDT (TRC-20).
-\u2022 **Processing Fee:** 10% standard liquidity fee.
-\u2022 **Initial Lock:** 14-day seasoned waiting period on first withdrawal.`;
+  if (lower.includes("payout") || lower.includes("withdraw") || lower.includes("usdt") || lower.includes("trc20") || lower.includes("daily") || lower.includes("weekly")) {
+    return `**Direct Live Funded Withdrawal Rules:**
+\u2022 **Standard Schedule:** Weekly \u2014 every 7 days starting from purchase/activation.
+\u2022 **Daily Withdrawal Add-On:** Available for +30% of the account purchase price for daily payouts.
+\u2022 **Reward Split & Fee:** 90% reward split ($250 minimum, 10% processing fee) via sub-3-minute TRC-20 USDT.`;
   }
   if (lower.includes("promo") || lower.includes("code") || lower.includes("discount") || lower.includes("spooky")) {
     return `**Active Official Promos:**
-\u2022 **SPOOKY40**: Flat 40% OFF all challenge packages.
+\u2022 **SPOOKY40**: Flat 40% OFF all Direct Live Funded packages.
 Enter this bonus code to apply the 40% discount.`;
   }
   if (lower.includes("demo") || lower.includes("balance") || lower.includes("reset")) {
     return `**Custom Demo Balance:**
 You can customize your Demo Account simulator balance to any amount between **$1.00** and **$10,000.00** using the Account Switcher dropdown pencil icon or inside your Trader Hub Profile tab!`;
   }
-  return `Welcome to BFT Prime Prop Capital support! I can help you with prop trading rules, drawdown limits, our 3-minute TRC-20 payout SLA, active discount code (SPOOKY40), and account setup. How can I assist your trading today?`;
+  return `Welcome to BFT Prime Prop Capital support! I can help you with our Direct Live Funded rules (no profit target, 12% max loss, 2% max risk, 90% reward split), weekly/daily TRC-20 payouts, active discount code (SPOOKY40), and account setup. How can I assist your trading today?`;
 }
 __name3(generateLocalFallbackReply, "generateLocalFallbackReply");
 async function generateSupportChatReply(input, optionalHistory = []) {
@@ -55993,6 +55898,9 @@ var SELF_FUNDED_LEADERBOARD_TRADERS = getDynamicLeaderboardTraders({
   category: "self_funded",
   useEveningPeak: false
 });
+
+// src/utils/fundedWalletAnalytics.ts
+var DEFAULT_SOFT_BREACH_COOLDOWN_MS = 15 * 60 * 1e3;
 
 // src/utils/supabaseRealtimeSync.ts
 var LEDGER_STORAGE_KEY = "bft_active_trades_ledger_v1";
@@ -58201,11 +58109,16 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
               });
               if (createdAcc && supabaseUrl && supabaseAnonKey) {
                 const targetUuid = isValidUuid2(dep.user_id) ? dep.user_id : toValidUuid(dep.user_id);
-                const walletRow = buildSupabaseWalletPayload(buildInitialFundedWalletFromAccount(createdAcc, targetUuid));
-                fetch(`${supabaseUrl}/rest/v1/purchased_funded_wallets`, {
+                const fundedRow = buildFundedAccountInsertPayload({
+                  userId: targetUuid,
+                  accountSize: parsedPkg.size,
+                  paidAmount: Number(dep.amount || 0),
+                  status: "Real Funded"
+                });
+                fetch(`${supabaseUrl}/rest/v1/funded_accounts`, {
                   method: "POST",
                   headers: { apikey: supabaseAnonKey, Authorization: `Bearer ${supabaseAnonKey}`, "Content-Type": "application/json", Prefer: "return=minimal" },
-                  body: JSON.stringify(walletRow)
+                  body: JSON.stringify(fundedRow)
                 }).catch(() => {
                 });
               }
@@ -58266,11 +58179,16 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
             });
             if (ipnAcc && supabaseUrl && supabaseAnonKey) {
               const targetUuid = isValidUuid2(userId) ? userId : toValidUuid(userId);
-              const walletRow = buildSupabaseWalletPayload(buildInitialFundedWalletFromAccount(ipnAcc, targetUuid));
-              fetch(`${supabaseUrl}/rest/v1/purchased_funded_wallets`, {
+              const fundedRow = buildFundedAccountInsertPayload({
+                userId: targetUuid,
+                accountSize: parsedPkg.size,
+                paidAmount: paidAmountUsd,
+                status: "Real Funded"
+              });
+              fetch(`${supabaseUrl}/rest/v1/funded_accounts`, {
                 method: "POST",
                 headers: { apikey: supabaseAnonKey, Authorization: `Bearer ${supabaseAnonKey}`, "Content-Type": "application/json", Prefer: "return=minimal" },
-                body: JSON.stringify(walletRow)
+                body: JSON.stringify(fundedRow)
               }).catch(() => {
               });
             }
@@ -58394,8 +58312,8 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
       const clientSelfBalance = req.body?.selfCapitalBalance !== void 0 && Number.isFinite(Number(req.body.selfCapitalBalance)) ? Math.max(0, Number(req.body.selfCapitalBalance)) : null;
       const availableBalance = Number((clientSelfBalance !== null ? clientSelfBalance : dbSelfBalance).toFixed(2));
       const size = Math.max(1e3, Number(req.body?.size || 5e3));
-      const price = Number(Math.max(0.01, Number(req.body?.price || 49)).toFixed(2));
-      const tierName = String(req.body?.tierName || "Funded Challenge").trim();
+      const price = Number(Math.max(0.01, Number(req.body?.price || 139)).toFixed(2));
+      const tierName = String(req.body?.tierName || "Direct Live Funded").trim();
       const dailyWithdrawalsUnlocked = Boolean(req.body?.dailyWithdrawalsUnlocked);
       const requestedAccountId = req.body?.accountId ? String(req.body.accountId).trim() : "";
       if (availableBalance + 1e-6 < price) {
@@ -58484,23 +58402,26 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
             "Content-Type": "application/json",
             Prefer: "resolution=merge-duplicates,return=minimal"
           };
-          const walletPayload = buildSupabaseWalletPayload(
-            buildInitialFundedWalletFromAccount(finalAccount, user.id)
-          );
+          const fundedPayload = buildFundedAccountInsertPayload({
+            userId: user.id,
+            accountSize: size,
+            paidAmount: price,
+            status: "Real Funded"
+          });
           const walletRes = await fetch(
-            `${supabaseUrl}/rest/v1/purchased_funded_wallets?on_conflict=account_id`,
+            `${supabaseUrl}/rest/v1/funded_accounts`,
             {
               method: "POST",
               headers: supaHeaders,
-              body: JSON.stringify(walletPayload)
+              body: JSON.stringify(fundedPayload)
             }
           );
           if (walletRes.ok) {
             supabaseSynced = true;
           } else {
             const errText = await walletRes.text().catch(() => "");
-            supabaseSyncError = `purchased_funded_wallets HTTP ${walletRes.status}: ${errText}`;
-            console.warn("[Server purchase-from-balance] Supabase wallet sync notice:", supabaseSyncError);
+            supabaseSyncError = `funded_accounts HTTP ${walletRes.status}: ${errText}`;
+            console.warn("[Server purchase-from-balance] Supabase funded_accounts sync notice:", supabaseSyncError);
           }
           const profileRes = await fetch(
             `${supabaseUrl}/rest/v1/profiles?id=eq.${encodeURIComponent(user.id)}`,
@@ -58540,7 +58461,7 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
     } catch (err) {
       return res.status(500).json({
         ok: false,
-        error: err?.message || "Failed to activate Funded Challenge from Self Capital."
+        error: err?.message || "Failed to activate Direct Live Funded account from Self Capital."
       });
     }
   });

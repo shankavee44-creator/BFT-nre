@@ -1397,10 +1397,10 @@ export const CopyTradingModal: React.FC<CopyTradingModalProps> = ({
       avatar_url: '🇺🇸',
       account_category: providerCategory,
       account_type_label:
-        providerCategory === 'instant_funded' ? 'Instant Funded ($50K)' : 'Self-Capital Live',
+        providerCategory === 'instant_funded' ? 'Funded ($50K)' : 'Self-Capital Live',
       strategy_title: providerStrategyName.trim() || 'Institutional OTC Alpha',
       tier_name:
-        providerCategory === 'instant_funded' ? '$50K Instant Funded' : 'Self-Capital Account',
+        providerCategory === 'instant_funded' ? '$50K Funded' : 'Self-Capital Account',
       vip_level: 'Master Trader',
       starting_balance: providerCategory === 'instant_funded' ? 50000 : 5000,
       current_balance: providerCategory === 'instant_funded' ? 54200 : 5850,
@@ -1447,7 +1447,7 @@ export const CopyTradingModal: React.FC<CopyTradingModalProps> = ({
     socialFilterOption === 'top_24h'
       ? 'Top ranked traders for 24h'
       : socialFilterOption === 'instant_funded'
-      ? 'Top ranked traders (Instant Funded)'
+      ? 'Top ranked traders (Funded)'
       : socialFilterOption === 'self_capital'
       ? 'Top ranked traders (Self-Capital)'
       : `My Active Subscriptions (${activeSubsCount})`;
@@ -1621,7 +1621,7 @@ export const CopyTradingModal: React.FC<CopyTradingModalProps> = ({
                     : 'text-[#b4bdd0] hover:bg-white/5 hover:text-white'
                 }`}
               >
-                <span>Top ranked traders (Instant Funded)</span>
+                <span>Top ranked traders (Funded)</span>
                 <span className="text-[10px] text-[#7c87a2]">100 Pool</span>
               </button>
 
@@ -2663,7 +2663,7 @@ export const CopyTradingModal: React.FC<CopyTradingModalProps> = ({
           >
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2 uppercase">
-                <Award className="w-5 h-5 text-[#ff8800]" />
+                <Award className="w-5 h-5 text-sky-300" />
                 <span>Join as Copy Master / Provider</span>
               </h3>
               <button
@@ -2708,7 +2708,7 @@ export const CopyTradingModal: React.FC<CopyTradingModalProps> = ({
                   onChange={(e) => setProviderCategory(e.target.value as 'instant_funded' | 'self_capital')}
                   className="w-full bg-[#121726] border border-slate-700 rounded-xl px-3.5 py-2.5 text-white text-xs outline-none focus:border-[#00F5A0]"
                 >
-                  <option value="instant_funded">Instant Funded Traders Pool</option>
+                  <option value="instant_funded">Funded Traders Pool</option>
                   <option value="self_capital">Self-Capital Traders Pool</option>
                 </select>
               </div>
@@ -2798,7 +2798,7 @@ export const CopyTradingModal: React.FC<CopyTradingModalProps> = ({
                 {showEligibilityModal.reason}
               </p>
               <div className="text-[11px] text-slate-400 font-mono text-left mt-3 space-y-1.5 bg-[#111624] p-3.5 rounded-xl border border-slate-800">
-                <div>• <strong className="text-white">Instant Funded:</strong> Must hold active $25K, $50K, or $100K account.</div>
+                <div>• <strong className="text-white">Real Funded:</strong> Must hold active $25K, $50K, or $100K account.</div>
                 <div>• <strong className="text-rose-400">Challenge Accounts:</strong> Strictly barred from copying anyone.</div>
                 <div>• <strong className="text-[#00F5A0]">Self-Capital:</strong> Minimum $100.00 real balance (excluding bonus).</div>
               </div>

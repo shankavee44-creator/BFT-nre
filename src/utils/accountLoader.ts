@@ -190,7 +190,7 @@ export function mapPurchaseOrdersToAccounts(
 
 /**
  * Constructs a sanitized TradingAccount from any database row
- * (`trading_accounts`, `funded_accounts`, `user_purchases`, or `crypto_deposits`).
+ * (`funded_accounts`, `trading_accounts`, or `crypto_deposits`).
  */
 export function buildTradingAccountFromDbRow(
   row: Record<string, any>,
@@ -247,7 +247,7 @@ export function buildTradingAccountFromDbRow(
       package_name: row.package_name || row.tier_name,
       amount: amountNum,
     });
-    const phase = parsedPkg.tier === 'instant' ? 'funded' : 'phase_1';
+    const phase = 'funded';
     const limits = getDynamicAccountLimits(parsedPkg.tier, phase);
     const startBal = parsedPkg.size;
 
@@ -261,6 +261,13 @@ export function buildTradingAccountFromDbRow(
       tier: limits.tier,
       accountType: limits.accountType,
       tierName: parsedPkg.tierName,
+      account_tier: 'REAL_FUNDED',
+      badge_color: 'purple',
+      isRealFunded: true,
+      is_real_funded: true,
+      principalLocked: true,
+      principal_locked: true,
+      profit_split_percent: 90,
       size: startBal,
       initialBalance: startBal,
       currentBalance: startBal,
@@ -269,7 +276,7 @@ export function buildTradingAccountFromDbRow(
       dailyLossLimitPercent: limits.dailyLossLimitPercent,
       maxOverallLossPercent: limits.maxOverallLossPercent,
       profitTargetPercent: limits.profitTargetPercent,
-      maxRiskPerTradePercent: limits.maxRiskPerTradePercent || 5,
+      maxRiskPerTradePercent: limits.maxRiskPerTradePercent || 2,
       status: 'active',
       phase,
       challengePhase: phase,
@@ -310,13 +317,9 @@ export function buildTradingAccountFromDbRow(
     tierName:
       row.tier_name ||
       row.tierName ||
-      (limits.accountType === 'one_step'
-        ? 'One-Step Challenge'
-        : limits.accountType === 'two_step'
-        ? 'Two-Step Challenge'
-        : limits.accountType === 'instant'
-        ? 'Instant Funded'
-        : 'Personal Live Balance (Self-Funded)'),
+      (limits.accountType === 'personal'
+        ? 'Personal Live Balance (Self-Funded)'
+        : 'Direct Live Funded'),
     depositedCapital: row.deposited_capital !== undefined ? Number(row.deposited_capital) : undefined,
     size: Number(row.size || startBal),
     initialBalance: startBal,
@@ -337,7 +340,7 @@ export function buildTradingAccountFromDbRow(
         : limits.maxOverallLossPercent,
     profitTargetPercent:
       row.profit_target !== undefined ? Number(row.profit_target) : limits.profitTargetPercent,
-    maxRiskPerTradePercent: Number(row.max_risk_per_trade_percent ?? limits.maxRiskPerTradePercent ?? 5),
+    maxRiskPerTradePercent: Number(row.max_risk_per_trade_percent ?? limits.maxRiskPerTradePercent ?? 2),
     status: (row.status as any) || 'active',
     phase: phase || limits.initialPhase,
     challengePhase: phase || limits.initialPhase,
@@ -351,7 +354,7 @@ export function buildTradingAccountFromDbRow(
 
 /**
  * Fetches an explicit account by ID or purchase ID across backend API and Supabase tables
- * (`trading_accounts`, optional `funded_accounts`, `user_purchases`, `crypto_deposits`).
+ * (`funded_accounts`, `trading_accounts`, `crypto_deposits`).
  * Never returns a Demo account unless explicitly requested.
  */
 export async function fetchAccountByIdFromDatabase(
@@ -408,7 +411,23 @@ export async function fetchAccountByIdFromDatabase(
     // continue to Supabase direct queries
   }
 
-  // 2. Check Supabase `trading_accounts` (by id or login_id)
+  // 2. Check Supabase `funded_accounts` table
+  try {
+    if (UUID_REGEX.test(cleanId)) {
+      const { data: fundedData, error: fundedErr } = await supabase
+        .from('funded_accounts')
+        .select('*')
+        .eq('id', cleanId)
+        .limit(1);
+      if (!fundedErr && Array.isArray(fundedData) && fundedData.length > 0) {
+        return buildTradingAccountFromDbRow(fundedData[0], { id: opts?.userId, email: opts?.userEmail });
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // 3. Check Supabase `trading_accounts` (by id or login_id)
   try {
     if (UUID_REGEX.test(cleanId)) {
       const { data, error } = await supabase
@@ -433,44 +452,7 @@ export async function fetchAccountByIdFromDatabase(
     // ignore
   }
 
-  // 3. Check optional Supabase `funded_accounts` table gracefully
-  try {
-    const { data: fundedData, error: fundedErr } = await supabase
-      .from('funded_accounts')
-      .select('*')
-      .eq('id', cleanId)
-      .limit(1);
-    if (!fundedErr && Array.isArray(fundedData) && fundedData.length > 0) {
-      return buildTradingAccountFromDbRow(fundedData[0], { id: opts?.userId, email: opts?.userEmail });
-    }
-  } catch {
-    // ignore missing funded_accounts table
-  }
-
-  // 4. Check Supabase `user_purchases` (by id or account_id)
-  try {
-    const { data: purById } = await supabase
-      .from('user_purchases')
-      .select('*')
-      .eq('id', cleanId)
-      .limit(1);
-    if (Array.isArray(purById) && purById.length > 0) {
-      return buildTradingAccountFromDbRow(purById[0], { id: opts?.userId, email: opts?.userEmail });
-    }
-
-    const { data: purByAccId } = await supabase
-      .from('user_purchases')
-      .select('*')
-      .eq('account_id', cleanId)
-      .limit(1);
-    if (Array.isArray(purByAccId) && purByAccId.length > 0) {
-      return buildTradingAccountFromDbRow(purByAccId[0], { id: opts?.userId, email: opts?.userEmail });
-    }
-  } catch {
-    // ignore
-  }
-
-  // 5. Check Supabase `crypto_deposits` (by id or account_id)
+  // 4. Check Supabase `crypto_deposits` (by id or account_id)
   try {
     const { data: depById } = await supabase
       .from('crypto_deposits')

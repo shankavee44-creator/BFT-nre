@@ -1197,14 +1197,18 @@ export async function uploadDepositReceiptToSupabaseStorage(params: {
   };
 }
 
-async function insertRowWithColumnFallback(
+async function insertRowWithColumnFallbackWithResult(
   client: any,
   tableName: string,
   basePayload: Record<string, any>
-): Promise<Record<string, any> | null> {
-  if (typeof client?.from !== 'function') return null;
+): Promise<{ row: Record<string, any> | null; error: string | null }> {
+  if (typeof client?.from !== 'function') {
+    return { row: null, error: 'Supabase client is not initialized.' };
+  }
   const workingPayload = { ...basePayload };
-  for (let attempt = 0; attempt < 8; attempt++) {
+  let lastError: string | null = null;
+
+  for (let attempt = 0; attempt < 25; attempt++) {
     if (Object.keys(workingPayload).length === 0) break;
     try {
       const query = (client.from(tableName) as any).insert(workingPayload);
@@ -1213,10 +1217,15 @@ async function insertRowWithColumnFallback(
       const data = res?.data;
 
       if (!error) {
-        return Array.isArray(data) && data.length > 0 ? data[0] : workingPayload;
+        return {
+          row: Array.isArray(data) && data.length > 0 ? data[0] : workingPayload,
+          error: null,
+        };
       }
 
-      const msg = String(error.message || error.details || '');
+      const msg = String(error.message || error.details || error.hint || '');
+      lastError = msg || `Failed to insert into ${tableName}.`;
+
       const colMatch =
         msg.match(/Could not find the '([^']+)' column/i) ||
         msg.match(
@@ -1233,18 +1242,86 @@ async function insertRowWithColumnFallback(
       }
 
       break;
-    } catch {
+    } catch (err: any) {
+      lastError = err?.message || `Exception inserting into ${tableName}.`;
       break;
     }
   }
-  return null;
+  return { row: null, error: lastError };
+}
+
+async function insertRowWithColumnFallback(
+  client: any,
+  tableName: string,
+  basePayload: Record<string, any>
+): Promise<Record<string, any> | null> {
+  const res = await insertRowWithColumnFallbackWithResult(client, tableName, basePayload);
+  return res.row;
+}
+
+async function updateRowWithColumnFallbackWithResult(
+  client: any,
+  tableName: string,
+  rowId: string,
+  basePayload: Record<string, any>
+): Promise<{ row: Record<string, any> | null; error: string | null }> {
+  if (typeof client?.from !== 'function' || !rowId) {
+    return { row: null, error: 'Missing client or rowId' };
+  }
+  const workingPayload = { ...basePayload };
+  delete workingPayload.id;
+  delete workingPayload.user_id;
+  delete workingPayload.created_at;
+  let lastError: string | null = null;
+
+  for (let attempt = 0; attempt < 25; attempt++) {
+    if (Object.keys(workingPayload).length === 0) break;
+    try {
+      const eqQuery = (client.from(tableName) as any).update(workingPayload).eq('id', rowId);
+      const res = typeof eqQuery?.select === 'function' ? await eqQuery.select('*') : await eqQuery;
+      const error = res?.error;
+      const data = res?.data;
+
+      if (!error) {
+        if (Array.isArray(data) && data.length > 0) {
+          return { row: data[0], error: null };
+        }
+        return { row: { id: rowId, ...workingPayload }, error: null };
+      }
+
+      const msg = String(error.message || error.details || error.hint || '');
+      lastError = msg;
+      const colMatch =
+        msg.match(/Could not find the '([^']+)' column/i) ||
+        msg.match(
+          new RegExp(
+            `column "?([a-zA-Z0-9_]+)"? of relation "?${tableName}"? does not exist`,
+            'i'
+          )
+        ) ||
+        msg.match(new RegExp(`column ${tableName}\\.([a-zA-Z0-9_]+) does not exist`, 'i'));
+
+      if (colMatch?.[1] && colMatch[1] in workingPayload) {
+        delete workingPayload[colMatch[1]];
+        continue;
+      }
+      break;
+    } catch (err: any) {
+      lastError = err?.message || `Exception updating ${tableName}`;
+      break;
+    }
+  }
+  return { row: null, error: lastError };
 }
 
 /**
- * Inserts a submitted crypto/bank deposit record (including `payment_method`, `receipt_url`, and `screenshot_url`)
- * into Supabase (`deposits` and `crypto_deposits` tables, plus `user_purchases` when `accountType === 'challenge'`).
+ * Inserts (or updates if `existingDepositId` is provided) a submitted crypto deposit record
+ * into Supabase `public.deposits` (and `crypto_deposits`) with `user_id`, `amount`, `payment_method`,
+ * `network`, `wallet_address`, `tx_hash`, `status`, and `created_at`.
+ * Surfaces RLS or database errors clearly if the insert fails.
  */
 export async function submitCryptoDepositToSupabaseTable(params: {
+  existingDepositId?: string | null;
   userId?: string | null;
   userEmail?: string | null;
   userName?: string | null;
@@ -1266,6 +1343,7 @@ export async function submitCryptoDepositToSupabaseTable(params: {
   supabaseClient?: typeof supabase;
 }): Promise<{
   ok: boolean;
+  error?: string | null;
   row: SupabaseCryptoDepositRow;
   screenshotUrl: string | null;
   receiptUrl: string | null;
@@ -1287,6 +1365,19 @@ export async function submitCryptoDepositToSupabaseTable(params: {
 
   let resolvedUuid =
     params.userId && UUID_REGEX.test(String(params.userId)) ? String(params.userId) : null;
+
+  // Prefer authenticated Supabase session user.id so RLS `auth.uid() = user_id` is always satisfied
+  if (typeof (client as any)?.auth?.getSession === 'function') {
+    try {
+      const { data: sessionData } = await (client as any).auth.getSession();
+      const sessionUid = sessionData?.session?.user?.id;
+      if (sessionUid && UUID_REGEX.test(String(sessionUid))) {
+        resolvedUuid = String(sessionUid);
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   if (!resolvedUuid && typeof (client as any)?.auth?.getUser === 'function') {
     try {
@@ -1315,14 +1406,11 @@ export async function submitCryptoDepositToSupabaseTable(params: {
   }
 
   const nowIso = new Date().toISOString();
-  const isBankTransfer =
-    String(params.paymentMethod || '').toLowerCase() === 'bank_transfer' ||
-    String(params.network || '').toLowerCase().includes('bank');
-  const resolvedPaymentMethod =
-    params.paymentMethod || (isBankTransfer ? 'bank_transfer' : 'crypto');
+  const resolvedNetwork = params.network || 'USDT (TRC-20)';
+  const resolvedPaymentMethod = params.paymentMethod || 'crypto';
   const packageName =
     params.packageName ||
-    `Self-Funded Deposit via ${params.network || 'USDT'} ($${amount.toFixed(2)})`;
+    `Self-Funded Deposit via ${resolvedNetwork} ($${amount.toFixed(2)})`;
   const sku = params.sku || 'DEPOSIT_SELF_FUNDED';
   const accountType = params.accountType || 'self_funded';
   const status = params.status || 'pending';
@@ -1330,18 +1418,12 @@ export async function submitCryptoDepositToSupabaseTable(params: {
 
   const insertPayload: Record<string, any> = {
     ...(resolvedUuid ? { user_id: resolvedUuid } : {}),
-    ...(params.userEmail ? { user_email: params.userEmail, email: params.userEmail } : {}),
-    ...(params.userName ? { user_name: params.userName } : {}),
-    ...(params.accountId ? { account_id: params.accountId } : {}),
-    wallet_address: params.walletAddress || '',
     amount,
-    package_name: packageName,
-    package_sku: sku,
-    sku,
-    account_type: accountType,
-    network: params.network || (isBankTransfer ? 'Bank Transfer' : 'USDT (TRC-20)'),
     payment_method: resolvedPaymentMethod,
+    network: resolvedNetwork,
+    wallet_address: params.walletAddress || '',
     status,
+    created_at: nowIso,
     ...(cleanTxHash ? { tx_hash: cleanTxHash } : {}),
     ...(resolvedScreenshotUrl
       ? {
@@ -1349,31 +1431,86 @@ export async function submitCryptoDepositToSupabaseTable(params: {
           screenshot_url: resolvedScreenshotUrl,
         }
       : {}),
+    ...(params.userEmail ? { user_email: params.userEmail, email: params.userEmail } : {}),
+    ...(params.userName ? { user_name: params.userName } : {}),
+    ...(params.accountId ? { account_id: params.accountId } : {}),
+    package_name: packageName,
+    package_sku: sku,
+    sku,
+    account_type: accountType,
     ...(params.bonusCode ? { bonus_code: params.bonusCode } : {}),
   };
 
-  let insertedCryptoRow: Record<string, any> | null = null;
   let insertedDepositsRow: Record<string, any> | null = null;
+  let insertedCryptoRow: Record<string, any> | null = null;
+  let depositsError: string | null = null;
+  let cryptoError: string | null = null;
 
   if (typeof client?.from === 'function' && resolvedUuid) {
-    insertedCryptoRow = await insertRowWithColumnFallback(
-      client,
-      'crypto_deposits',
-      insertPayload
-    );
-    insertedDepositsRow = await insertRowWithColumnFallback(
-      client,
-      'deposits',
-      insertPayload
-    );
+    if (
+      params.existingDepositId &&
+      String(params.existingDepositId).trim() &&
+      !String(params.existingDepositId).startsWith('local-dep-')
+    ) {
+      const updDep = await updateRowWithColumnFallbackWithResult(
+        client,
+        'deposits',
+        String(params.existingDepositId),
+        insertPayload
+      );
+      insertedDepositsRow = updDep.row;
+      depositsError = updDep.error;
+
+      const updCry = await updateRowWithColumnFallbackWithResult(
+        client,
+        'crypto_deposits',
+        String(params.existingDepositId),
+        insertPayload
+      );
+      insertedCryptoRow = updCry.row;
+      cryptoError = updCry.error;
+    }
+
+    if (!insertedDepositsRow) {
+      const depRes = await insertRowWithColumnFallbackWithResult(
+        client,
+        'deposits',
+        insertPayload
+      );
+      insertedDepositsRow = depRes.row;
+      depositsError = depRes.error;
+    }
+
+    if (!insertedCryptoRow) {
+      const cryRes = await insertRowWithColumnFallbackWithResult(
+        client,
+        'crypto_deposits',
+        insertPayload
+      );
+      insertedCryptoRow = cryRes.row;
+      cryptoError = cryRes.error;
+    }
+  } else if (!resolvedUuid) {
+    depositsError = 'Authenticated user_id is required to save deposit in public.deposits.';
   }
 
-  const insertedRow = insertedCryptoRow || insertedDepositsRow;
+  const insertedRow = insertedDepositsRow || insertedCryptoRow;
+  const didPersistToSupabase = Boolean(insertedDepositsRow || insertedCryptoRow);
 
   const normalizedRow: SupabaseCryptoDepositRow = {
-    id: String(insertedRow?.id || `DEP-${Date.now().toString().slice(-6)}`),
-    supabase_id: insertedRow?.id ? String(insertedRow.id) : undefined,
-    user_id: String(insertedRow?.user_id || params.userId || 'usr_bft_001'),
+    id: String(
+      insertedDepositsRow?.id ||
+        insertedCryptoRow?.id ||
+        params.existingDepositId ||
+        `DEP-${Date.now().toString().slice(-6)}`
+    ),
+    supabase_id:
+      insertedDepositsRow?.id
+        ? String(insertedDepositsRow.id)
+        : insertedCryptoRow?.id
+        ? String(insertedCryptoRow.id)
+        : undefined,
+    user_id: String(insertedRow?.user_id || resolvedUuid || params.userId || 'usr_bft_001'),
     user_email: insertedRow?.user_email || insertedRow?.email || params.userEmail || undefined,
     user_name: insertedRow?.user_name || params.userName || undefined,
     account_id: insertedRow?.account_id ?? params.accountId ?? null,
@@ -1383,10 +1520,7 @@ export async function submitCryptoDepositToSupabaseTable(params: {
     package_sku: insertedRow?.package_sku || sku,
     sku: insertedRow?.sku || sku,
     wallet_address: insertedRow?.wallet_address || params.walletAddress || '',
-    network:
-      insertedRow?.network ||
-      params.network ||
-      (isBankTransfer ? 'Bank Transfer' : 'USDT (TRC-20)'),
+    network: insertedRow?.network || resolvedNetwork,
     payment_method: insertedRow?.payment_method || resolvedPaymentMethod,
     tx_hash: insertedRow?.tx_hash ?? cleanTxHash,
     screenshot_url:
@@ -1404,17 +1538,261 @@ export async function submitCryptoDepositToSupabaseTable(params: {
     created_at: insertedRow?.created_at || nowIso,
   };
 
-  const existingMirror = loadLocalCryptoDepositsMirror();
-  saveLocalCryptoDepositsMirror([
-    normalizedRow,
-    ...existingMirror.filter((r) => String(r.id) !== String(normalizedRow.id)),
-  ]);
+  if (didPersistToSupabase) {
+    const existingMirror = loadLocalCryptoDepositsMirror();
+    saveLocalCryptoDepositsMirror([
+      normalizedRow,
+      ...existingMirror.filter((r) => String(r.id) !== String(normalizedRow.id)),
+    ]);
+
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('bft-deposits-updated', { detail: normalizedRow })
+        );
+      } catch {
+        // ignore
+      }
+    }
+  }
 
   return {
-    ok: true,
+    ok: didPersistToSupabase,
+    error: didPersistToSupabase ? null : depositsError || cryptoError || 'Failed to insert deposit into public.deposits.',
     row: normalizedRow,
     screenshotUrl: normalizedRow.screenshot_url || null,
     receiptUrl: normalizedRow.receipt_url || null,
+  };
+}
+
+/**
+ * Normalizes a deposit row from `public.deposits` (or `crypto_deposits`) into a consistent crypto deposit record.
+ */
+export function normalizeUserDepositRecord(row: Record<string, any>): SupabaseCryptoDepositRow {
+  const rawMethod = String(row.payment_method || 'crypto').trim();
+  const cleanMethod =
+    rawMethod.toLowerCase().includes('bank') || rawMethod.toLowerCase() === 'zelle'
+      ? 'crypto'
+      : rawMethod || 'crypto';
+  const rawNetwork = String(row.network || row.network_type || '').trim();
+  const cleanNetwork =
+    !rawNetwork || rawNetwork.toLowerCase().includes('bank')
+      ? 'USDT (TRC-20)'
+      : rawNetwork;
+  const amount = roundCurrency(row.amount ?? row.package_amount ?? 0);
+  const screenshot = row.receipt_url || row.screenshot_url || row.proof_url || null;
+
+  return {
+    id: String(row.id || row.order_id || `DEP-${Date.now()}`),
+    supabase_id:
+      row.supabase_id || (UUID_REGEX.test(String(row.id || '')) ? String(row.id) : undefined),
+    user_id: String(row.user_id || ''),
+    user_email: row.user_email || row.email || undefined,
+    user_name: row.user_name || undefined,
+    account_id: row.account_id ?? null,
+    account_type: row.account_type || 'self_funded',
+    amount,
+    package_name:
+      row.package_name || `Crypto Deposit via ${cleanNetwork} ($${amount.toFixed(2)})`,
+    package_sku: row.package_sku || row.sku || 'DEPOSIT_CRYPTO',
+    sku: row.sku || row.package_sku || 'DEPOSIT_CRYPTO',
+    wallet_address: row.wallet_address || row.address || '',
+    network: cleanNetwork,
+    payment_method: cleanMethod,
+    tx_hash: row.tx_hash || null,
+    screenshot_url: screenshot,
+    receipt_url: screenshot,
+    bonus_code: row.bonus_code || null,
+    status: String(row.status || 'pending'),
+    created_at: row.created_at || row.createdAt || new Date().toISOString(),
+  };
+}
+
+/**
+ * Applies a real-time `postgres_changes` event (`INSERT`, `UPDATE`, `DELETE`) from `public.deposits`
+ * to the user's Deposit History list, keeping rows deduplicated and sorted by `created_at DESC`.
+ */
+export function applyUserDepositRealtimeEvent(
+  currentRows: SupabaseCryptoDepositRow[],
+  payload: { eventType?: string; new?: Record<string, any> | null; old?: Record<string, any> | null },
+  currentUserId?: string | null
+): SupabaseCryptoDepositRow[] {
+  const list = Array.isArray(currentRows) ? [...currentRows] : [];
+  const evt = String(payload?.eventType || '').toUpperCase();
+
+  if (evt === 'DELETE') {
+    const deletedId = payload?.old?.id ? String(payload.old.id) : null;
+    if (!deletedId) return list;
+    return list.filter((r) => String(r.id) !== deletedId && String(r.supabase_id || '') !== deletedId);
+  }
+
+  const incomingRaw = payload?.new;
+  if (!incomingRaw || typeof incomingRaw !== 'object') return list;
+
+  if (currentUserId && incomingRaw.user_id && String(incomingRaw.user_id) !== String(currentUserId)) {
+    return list;
+  }
+
+  const normalized = normalizeUserDepositRecord(incomingRaw);
+  const existingIdx = list.findIndex(
+    (r) =>
+      String(r.id) === String(normalized.id) ||
+      (r.supabase_id && normalized.supabase_id && String(r.supabase_id) === String(normalized.supabase_id))
+  );
+
+  if (existingIdx >= 0) {
+    list[existingIdx] = {
+      ...list[existingIdx],
+      ...normalized,
+      wallet_address: normalized.wallet_address || list[existingIdx].wallet_address,
+      network: normalized.network || list[existingIdx].network,
+      payment_method: normalized.payment_method || list[existingIdx].payment_method,
+    };
+  } else {
+    list.unshift(normalized);
+  }
+
+  return list.sort((a, b) => {
+    const timeA = new Date(a.created_at || 0).getTime();
+    const timeB = new Date(b.created_at || 0).getTime();
+    return timeB - timeA;
+  });
+}
+
+/**
+ * Fetches the logged-in user's deposit history directly from `public.deposits`
+ * filtered by `user_id` and ordered by `created_at DESC`.
+ * Surfaces RLS / query errors explicitly instead of failing silently.
+ */
+export async function fetchUserDepositsFromSupabase(params: {
+  userId?: string | null;
+  userEmail?: string | null;
+  includeLocalMirror?: boolean;
+  supabaseClient?: typeof supabase;
+}): Promise<{
+  ok: boolean;
+  error: string | null;
+  userId: string | null;
+  deposits: SupabaseCryptoDepositRow[];
+}> {
+  const client = params.supabaseClient || supabase;
+  let resolvedUuid =
+    params.userId && UUID_REGEX.test(String(params.userId)) ? String(params.userId) : null;
+
+  if (typeof (client as any)?.auth?.getSession === 'function') {
+    try {
+      const { data: sessionData } = await (client as any).auth.getSession();
+      const sessionUid = sessionData?.session?.user?.id;
+      if (sessionUid && UUID_REGEX.test(String(sessionUid))) {
+        resolvedUuid = String(sessionUid);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!resolvedUuid && typeof (client as any)?.auth?.getUser === 'function') {
+    try {
+      const { data } = await (client as any).auth.getUser();
+      if (data?.user?.id && UUID_REGEX.test(String(data.user.id))) {
+        resolvedUuid = String(data.user.id);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!resolvedUuid) {
+    return {
+      ok: true,
+      error: null,
+      userId: null,
+      deposits: [],
+    };
+  }
+
+  const combinedMap = new Map<string, SupabaseCryptoDepositRow>();
+  let primaryError: string | null = null;
+
+  if (typeof client?.from === 'function') {
+    try {
+      const { data, error } = await (client.from('deposits') as any)
+        .select('*')
+        .eq('user_id', resolvedUuid)
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        const msg = String(error.message || error.details || '');
+        const isMissingTable =
+          error.code === '42P01' ||
+          error.code === 'PGRST205' ||
+          msg.includes('Could not find the table');
+        if (!isMissingTable) {
+          primaryError = msg || 'Failed to fetch deposit history from public.deposits.';
+        }
+      } else if (Array.isArray(data)) {
+        for (const row of data) {
+          const norm = normalizeUserDepositRecord(row);
+          combinedMap.set(String(norm.id), norm);
+        }
+      }
+    } catch (err: any) {
+      primaryError = err?.message || 'Failed to load deposits from public.deposits.';
+    }
+
+    // Secondary merge from crypto_deposits if present
+    try {
+      const { data: cryptoData, error: cryptoErr } = await (client.from('crypto_deposits') as any)
+        .select('*')
+        .eq('user_id', resolvedUuid)
+        .order('created_at', { ascending: false });
+
+      if (!cryptoErr && Array.isArray(cryptoData)) {
+        for (const row of cryptoData) {
+          const norm = normalizeUserDepositRecord(row);
+          if (!combinedMap.has(String(norm.id))) {
+            combinedMap.set(String(norm.id), norm);
+          }
+        }
+      }
+    } catch {
+      // ignore optional secondary table
+    }
+  }
+
+  if (params.includeLocalMirror !== false) {
+    const mirrorRows = loadLocalCryptoDepositsMirror();
+    for (const m of mirrorRows) {
+      if (String(m.user_id) === resolvedUuid) {
+        const norm = normalizeUserDepositRecord(m);
+        const existing = combinedMap.get(String(norm.id));
+        if (existing) {
+          combinedMap.set(String(norm.id), {
+            ...norm,
+            ...existing,
+            status: existing.status || norm.status,
+            wallet_address: existing.wallet_address || norm.wallet_address,
+            network: existing.network || norm.network,
+            payment_method: existing.payment_method || norm.payment_method,
+          });
+        } else {
+          combinedMap.set(String(norm.id), norm);
+        }
+      }
+    }
+  }
+
+  const sorted = Array.from(combinedMap.values()).sort((a, b) => {
+    const timeA = new Date(a.created_at || 0).getTime();
+    const timeB = new Date(b.created_at || 0).getTime();
+    return timeB - timeA;
+  });
+
+  return {
+    ok: !primaryError,
+    error: primaryError,
+    userId: resolvedUuid,
+    deposits: sorted,
   };
 }
 
@@ -1702,16 +2080,6 @@ export async function approveAdminCryptoDepositInSupabase(params: {
         funding_type: 'funded',
         login_id: provisionedAccount.loginId,
       });
-
-      try {
-        if (depositId) {
-          await (client.from('user_purchases') as any)
-            .update({ status: 'active', account_id: provisionedAccount.id })
-            .eq('id', depositId);
-        }
-      } catch {
-        // ignore
-      }
     }
 
     return { ok: true, provisionedAccount };

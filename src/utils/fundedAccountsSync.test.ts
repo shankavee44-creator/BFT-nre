@@ -29,9 +29,9 @@ test('buildFundedAccountInsertPayload produces exact public.funded_accounts colu
   assert.equal(purchaseCalc.ok, true);
   if (!purchaseCalc.ok) return;
 
-  // 40% off $49 rounded by existing pricing calculator = $29
-  assert.equal(purchaseCalc.deductedAmount, 29);
-  assert.equal(purchaseCalc.remainingSelfCapital, 221);
+  // 40% off $139 rounded = $83
+  assert.equal(purchaseCalc.deductedAmount, 83);
+  assert.equal(purchaseCalc.remainingSelfCapital, 167);
 
   const payload = buildFundedAccountInsertPayload({
     userId: TEST_USER_UUID,
@@ -42,54 +42,64 @@ test('buildFundedAccountInsertPayload produces exact public.funded_accounts colu
   assert.deepEqual(payload, {
     user_id: TEST_USER_UUID,
     account_size: 5000,
-    paid_amount: 29,
+    paid_amount: 83,
     current_balance: 5000,
-    status: 'Challenge',
+    status: 'Real Funded',
+    profit_target_pct: 0,
+    max_loss_pct: 12,
+    min_trading_days: 0,
+    profit_split_pct: 90,
   });
 });
 
-test('mapFundedAccountRowToTradingAccount maps Challenge, Passed, Real Funded, and Breached rows with strict badge & Single Challenge rules', () => {
-  const challengeAcc = mapFundedAccountRowToTradingAccount(
+test('mapFundedAccountRowToTradingAccount maps Real Funded, Passed, and Breached rows with Direct Live Funded rules', () => {
+  const liveFundedAcc = mapFundedAccountRowToTradingAccount(
     {
       id: TEST_FUNDED_ROW_UUID,
       user_id: TEST_USER_UUID,
       account_size: 10000,
-      paid_amount: 53.4,
+      paid_amount: 107,
       current_balance: 10450,
-      status: 'Challenge',
+      status: 'Real Funded',
+      profit_target_pct: 0,
+      max_loss_pct: 12,
+      min_trading_days: 0,
+      profit_split_pct: 90,
       created_at: '2026-11-25T10:00:00.000Z',
     },
     'trader@bft.test'
   );
 
-  assert.equal(challengeAcc.id, TEST_FUNDED_ROW_UUID);
-  assert.equal(challengeAcc.fundedAccountId, TEST_FUNDED_ROW_UUID);
-  assert.equal(challengeAcc.initialBalance, 10000);
-  assert.equal(challengeAcc.currentBalance, 10450);
-  assert.equal(challengeAcc.paidAmount, 53.4);
-  assert.equal(challengeAcc.dailyLossLimitPercent, 0);
-  assert.equal(challengeAcc.maxOverallLossPercent, 10);
-  assert.equal(challengeAcc.profitTargetPercent, 30);
-  assert.equal(challengeAcc.maxRiskPerTradePercent, 5);
-  assert.equal(challengeAcc.status, 'active');
-  assert.equal(getAccountBadgeDisplayText(challengeAcc), 'Challenge');
+  assert.equal(liveFundedAcc.id, TEST_FUNDED_ROW_UUID);
+  assert.equal(liveFundedAcc.fundedAccountId, TEST_FUNDED_ROW_UUID);
+  assert.equal(liveFundedAcc.initialBalance, 10000);
+  assert.equal(liveFundedAcc.currentBalance, 10450);
+  assert.equal(liveFundedAcc.paidAmount, 107);
+  assert.equal(liveFundedAcc.dailyLossLimitPercent, 0);
+  assert.equal(liveFundedAcc.maxOverallLossPercent, 12);
+  assert.equal(liveFundedAcc.profitTargetPercent, 0);
+  assert.equal(liveFundedAcc.maxRiskPerTradePercent, 2);
+  assert.equal(liveFundedAcc.minTradingDaysRequired, 0);
+  assert.equal(liveFundedAcc.profit_split_percent, 90);
+  assert.equal(liveFundedAcc.status, 'active');
+  assert.equal(getAccountBadgeDisplayText(liveFundedAcc), 'REAL FUNDED');
 
   const passedAcc = mapFundedAccountRowToTradingAccount({
     id: '22222222-2222-4222-8222-222222222222',
     user_id: TEST_USER_UUID,
     account_size: 10000,
-    paid_amount: 89,
+    paid_amount: 179,
     current_balance: 11550,
     status: 'Passed',
   });
   assert.equal(passedAcc.status, 'passed');
-  assert.equal(getAccountBadgeDisplayText(passedAcc), 'PASSED');
+  assert.equal(getAccountBadgeDisplayText(passedAcc), 'REAL FUNDED');
 
   const realFundedAcc = mapFundedAccountRowToTradingAccount({
     id: '33333333-3333-4333-8333-333333333333',
     user_id: TEST_USER_UUID,
     account_size: 25000,
-    paid_amount: 189,
+    paid_amount: 399,
     current_balance: 26200,
     status: 'Real Funded',
   });
@@ -101,7 +111,7 @@ test('mapFundedAccountRowToTradingAccount maps Challenge, Passed, Real Funded, a
     id: '44444444-4444-4444-8444-444444444444',
     user_id: TEST_USER_UUID,
     account_size: 5000,
-    paid_amount: 49,
+    paid_amount: 139,
     current_balance: 3900,
     status: 'Breached',
   });
@@ -118,9 +128,9 @@ test('executeAtomicFundedAccountPurchaseWithAdapter deducts Self Capital then in
       userId: TEST_USER_UUID,
       userEmail: 'trader@bft.test',
       accountSize: 5000,
-      paidAmount: 29.4,
+      paidAmount: 83,
       previousSelfCapital: 250,
-      remainingSelfCapital: 220.6,
+      remainingSelfCapital: 167,
     },
     {
       updateSelfCapitalBalance: async (newBal) => {
@@ -142,10 +152,14 @@ test('executeAtomicFundedAccountPurchaseWithAdapter deducts Self Capital then in
 
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  assert.deepEqual(ops, ['update_balance:220.6', 'insert_funded:5000:29.4:Challenge']);
+  assert.deepEqual(ops, ['update_balance:167', 'insert_funded:5000:83:Real Funded']);
   assert.equal(recordedPayload.current_balance, 5000);
+  assert.equal(recordedPayload.profit_target_pct, 0);
+  assert.equal(recordedPayload.max_loss_pct, 12);
+  assert.equal(recordedPayload.min_trading_days, 0);
+  assert.equal(recordedPayload.profit_split_pct, 90);
   assert.equal(result.account.id, TEST_FUNDED_ROW_UUID);
-  assert.equal(getAccountBadgeDisplayText(result.account), 'Challenge');
+  assert.equal(getAccountBadgeDisplayText(result.account), 'REAL FUNDED');
 });
 
 test('executeAtomicFundedAccountPurchaseWithAdapter aborts before funded_accounts insert if Self Capital update fails', async () => {
@@ -155,9 +169,9 @@ test('executeAtomicFundedAccountPurchaseWithAdapter aborts before funded_account
     {
       userId: TEST_USER_UUID,
       accountSize: 5000,
-      paidAmount: 49,
+      paidAmount: 139,
       previousSelfCapital: 250,
-      remainingSelfCapital: 201,
+      remainingSelfCapital: 111,
     },
     {
       updateSelfCapitalBalance: async () => ({
@@ -185,9 +199,9 @@ test('executeAtomicFundedAccountPurchaseWithAdapter rolls back Self Capital bala
     {
       userId: TEST_USER_UUID,
       accountSize: 5000,
-      paidAmount: 49,
+      paidAmount: 139,
       previousSelfCapital: 250,
-      remainingSelfCapital: 201,
+      remainingSelfCapital: 111,
     },
     {
       updateSelfCapitalBalance: async (newBal) => {
@@ -201,7 +215,7 @@ test('executeAtomicFundedAccountPurchaseWithAdapter rolls back Self Capital bala
     }
   );
 
-  assert.deepEqual(balanceWrites, [201, 250]);
+  assert.deepEqual(balanceWrites, [111, 250]);
   assert.equal(result.ok, false);
   if (result.ok) return;
   assert.equal(result.stage, 'funded_account_insert');
@@ -214,9 +228,9 @@ test('applyFundedAccountRealtimeEvent handles INSERT, UPDATE, and DELETE without
     id: TEST_FUNDED_ROW_UUID,
     user_id: TEST_USER_UUID,
     account_size: 5000,
-    paid_amount: 49,
+    paid_amount: 139,
     current_balance: 5000,
-    status: 'Challenge',
+    status: 'Real Funded',
   });
 
   // Insert once
@@ -227,20 +241,20 @@ test('applyFundedAccountRealtimeEvent handles INSERT, UPDATE, and DELETE without
   list = applyFundedAccountRealtimeEvent(list, 'INSERT', initialAcc);
   assert.equal(list.length, 1);
 
-  // Realtime UPDATE with new balance and Passed status updates immediately
+  // Realtime UPDATE with new balance and Breached status updates immediately
   const updatedAcc = mapFundedAccountRowToTradingAccount({
     id: TEST_FUNDED_ROW_UUID,
     user_id: TEST_USER_UUID,
     account_size: 5000,
-    paid_amount: 49,
-    current_balance: 5820,
-    status: 'Passed',
+    paid_amount: 139,
+    current_balance: 4380,
+    status: 'Breached',
   });
   list = applyFundedAccountRealtimeEvent(list, 'UPDATE', updatedAcc);
   assert.equal(list.length, 1);
-  assert.equal(list[0].currentBalance, 5820);
-  assert.equal(list[0].status, 'passed');
-  assert.equal(getAccountBadgeDisplayText(list[0]), 'PASSED');
+  assert.equal(list[0].currentBalance, 4380);
+  assert.equal(list[0].status, 'hard_breached');
+  assert.equal(getAccountBadgeDisplayText(list[0]), 'REAL FUNDED');
 
   // Realtime DELETE removes account
   list = applyFundedAccountRealtimeEvent(list, 'DELETE', updatedAcc);
@@ -255,9 +269,9 @@ test('mergeSupabaseFundedAccounts prioritizes public.funded_accounts and dedupli
         id: TEST_FUNDED_ROW_UUID,
         user_id: TEST_USER_UUID,
         account_size: 5000,
-        paid_amount: 29.4,
+        paid_amount: 83,
         current_balance: 5180,
-        status: 'Challenge',
+        status: 'Real Funded',
         created_at: createdIso,
       },
     ],
@@ -282,7 +296,7 @@ test('mergeSupabaseFundedAccounts prioritizes public.funded_accounts and dedupli
         current_balance: 5000,
         equity: 5000,
         status: 'active',
-        challenge_phase: 'phase_1',
+        challenge_phase: 'funded',
         created_at: '2026-11-25T10:15:04.000Z',
       },
     ],
@@ -292,5 +306,5 @@ test('mergeSupabaseFundedAccounts prioritizes public.funded_accounts and dedupli
   assert.equal(merged.length, 1);
   assert.equal(merged[0].id, TEST_FUNDED_ROW_UUID);
   assert.equal(merged[0].currentBalance, 5180);
-  assert.equal(getAccountBadgeDisplayText(merged[0]), 'Challenge');
+  assert.equal(getAccountBadgeDisplayText(merged[0]), 'REAL FUNDED');
 });

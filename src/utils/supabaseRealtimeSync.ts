@@ -1705,9 +1705,7 @@ export async function fetchSupabaseWithdrawalsForUser(params: {
 }
 
 /**
- * Inserts a user purchase/order record into Supabase (`user_purchases` and optionally `crypto_deposits`)
- * with automatic schema fallback if optional columns (`package_id`, `amount`, `status`, `package_sku`)
- * have not yet been migrated on the live `user_purchases` table.
+ * Inserts a user deposit/order record into Supabase `crypto_deposits`.
  */
 export async function insertSupabaseUserPurchase(
   input: Omit<UserPurchaseRecordInput, 'userId'> & {
@@ -1723,7 +1721,7 @@ export async function insertSupabaseUserPurchase(
   });
 
   const effectiveUserId = resolvedUuid || String(input.userId || 'usr_bft_001').trim();
-  const { fullPayload, corePayload } = buildSupabaseUserPurchasePayload({
+  const { fullPayload } = buildSupabaseUserPurchasePayload({
     ...input,
     userId: effectiveUserId,
   });
@@ -1743,28 +1741,6 @@ export async function insertSupabaseUserPurchase(
   }
 
   let savedRow: Record<string, any> | null = null;
-
-  try {
-    // Insert core columns (user_id, package_name, package_amount) matching live Supabase schema
-    const { data: coreData, error: coreErr } = await supabase
-      .from('user_purchases')
-      .insert([corePayload])
-      .select('*')
-      .maybeSingle();
-
-    if (!coreErr && coreData) {
-      savedRow = { ...fullPayload, ...coreData };
-    } else {
-      const { error: plainCoreErr } = await supabase
-        .from('user_purchases')
-        .insert([corePayload]);
-      if (!plainCoreErr) {
-        savedRow = { ...fullPayload, created_at: new Date().toISOString() };
-      }
-    }
-  } catch {
-    // Continue to crypto_deposits insert fallback
-  }
 
   if (!input.skipCryptoDepositInsert) {
     try {
@@ -1800,7 +1776,7 @@ export async function insertSupabaseUserPurchase(
 }
 
 /**
- * Sweeps any `pending` rows in Supabase `crypto_deposits` and `user_purchases`
+ * Sweeps any `pending` rows in Supabase `crypto_deposits`
  * that have exceeded the 1-hour (60-minute) confirmation window and updates their status to `failed`.
  */
 export async function expireStaleSupabaseCryptoDeposits(
@@ -1838,7 +1814,7 @@ export async function expireStaleSupabaseCryptoDeposits(
 }
 
 /**
- * Fetches all user purchases/orders from Supabase (`user_purchases` and `crypto_deposits`)
+ * Fetches all user challenge purchases and deposits from Supabase (`funded_accounts` and `crypto_deposits`)
  * for the authenticated user and normalizes them into `NormalizedPurchaseRecord[]`.
  */
 export async function fetchSupabasePurchasesForUser(params: {
@@ -1853,9 +1829,9 @@ export async function fetchSupabasePurchasesForUser(params: {
   let merged: NormalizedPurchaseRecord[] = [];
 
   try {
-    const [purchasesRes, depositsRes] = await Promise.all([
+    const [fundedRes, depositsRes] = await Promise.all([
       supabase
-        .from('user_purchases')
+        .from('funded_accounts')
         .select('*')
         .eq('user_id', resolvedUuid)
         .order('created_at', { ascending: false }),
@@ -1866,9 +1842,27 @@ export async function fetchSupabasePurchasesForUser(params: {
         .order('created_at', { ascending: false }),
     ]);
 
-    if (Array.isArray(purchasesRes.data)) {
-      for (const r of purchasesRes.data) {
-        merged = mergeRealtimePurchase(merged, r, 'INSERT');
+    if (Array.isArray(fundedRes.data)) {
+      for (const r of fundedRes.data) {
+        const sizeNum = Number(r.account_size || 5000);
+        const sizeK = sizeNum >= 1000 ? `${Math.round(sizeNum / 1000)}K` : String(sizeNum);
+        merged = mergeRealtimePurchase(
+          merged,
+          {
+            id: r.id,
+            user_id: r.user_id,
+            account_id: r.id,
+            package_id: `FC-${sizeK}`,
+            package_name: `Direct Live Funded ($${sizeNum.toLocaleString('en-US')})`,
+            package_sku: `FC-${sizeK}`,
+            amount: Number(r.paid_amount || 0),
+            package_amount: sizeNum,
+            account_type: 'challenge',
+            status: 'completed',
+            created_at: r.created_at,
+          },
+          'INSERT'
+        );
       }
     }
     if (Array.isArray(depositsRes.data)) {
@@ -2006,7 +2000,7 @@ export function mapSupabaseWithdrawalToRequest(row: Record<string, any>): Withdr
     amount: grossAmount,
     withdrawalFee: feeAmount,
     netReceivedAmount: netAmount,
-    profitSplitApplied: isSelfAccount ? 100 : 80,
+    profitSplitApplied: isSelfAccount ? 100 : 90,
     paymentMethod,
     payoutMethod,
     networkType: row.network_type ? String(row.network_type) : row.network ? String(row.network) : undefined,
@@ -2327,33 +2321,25 @@ export function mapSupabaseTradingAccountRow(row: Record<string, any>): TradingA
       ? 'hard'
       : 'none';
 
-  const isRealFunded = Boolean(
-    row.is_real_funded ||
-      row.account_tier === 'REAL_FUNDED' ||
-      phase === 'funded' ||
-      limits.accountType === 'instant'
-  );
   const isPropFunded =
     limits.accountType !== 'personal' && limits.accountType !== 'demo';
+  const isRealFunded = isPropFunded
+    ? true
+    : Boolean(
+        row.is_real_funded ||
+          row.account_tier === 'REAL_FUNDED' ||
+          phase === 'funded' ||
+          limits.accountType === 'instant'
+      );
 
   const resolvedTierName =
     row.tier_name && String(row.tier_name).trim()
       ? String(row.tier_name).trim()
-      : limits.accountType === 'funded_challenge'
-      ? isRealFunded
-        ? 'Real Funded Account'
-        : 'Funded Challenge'
-      : limits.accountType === 'one_step'
-      ? isRealFunded
-        ? 'Real Funded Account'
-        : 'Funded Challenge'
-      : limits.accountType === 'two_step'
-      ? `Two-Step Challenge${phase === 'phase_2' ? ' (Phase 2)' : ''}`
-      : limits.accountType === 'instant'
-      ? 'Instant Funded'
       : limits.accountType === 'personal'
       ? 'Personal Live Balance (Self-Funded)'
-      : 'Demo Practice';
+      : limits.accountType === 'demo'
+      ? 'Demo Practice'
+      : 'Direct Live Funded';
 
   const rawAcc: TradingAccount = {
     id: String(row.id || `ACC-${Date.now()}`),
@@ -2391,7 +2377,7 @@ export function mapSupabaseTradingAccountRow(row: Record<string, any>): TradingA
       row.profit_target !== undefined && row.profit_target !== null
         ? Number(row.profit_target)
         : limits.profitTargetPercent,
-    maxRiskPerTradePercent: limits.maxRiskPerTradePercent || 5,
+    maxRiskPerTradePercent: limits.maxRiskPerTradePercent || 2,
     status: normalizedStatus,
     breachType,
     phase,
@@ -2527,7 +2513,7 @@ export async function insertSupabaseCryptoDeposit(params: {
     }),
     amount_lkr: amountLkr,
     lkr_amount: amountLkr,
-    payment_method: params.network || 'Commercial Bank',
+    payment_method: params.network || 'crypto',
   };
 
   if (!effectiveUserId || !UUID_REGEX.test(effectiveUserId)) {
@@ -2537,22 +2523,16 @@ export async function insertSupabaseCryptoDeposit(params: {
     };
   }
 
-  const isBankMethod = String(params.network || '')
-    .toLowerCase()
-    .includes('bank');
-  const resolvedPayMethod = isBankMethod ? 'bank_transfer' : params.network || 'crypto';
+  const resolvedPayMethod = params.network || 'crypto';
 
   // Dual insertion attempt into public.deposits and public.crypto_deposits
   const depositsTablePayload = {
     user_id: effectiveUserId,
     amount: params.amount,
-    amount_lkr: amountLkr,
-    lkr_amount: amountLkr,
     payment_method: resolvedPayMethod,
-    network: params.network || (isBankMethod ? 'Bank Transfer' : 'Commercial Bank'),
+    network: params.network || 'USDT (TRC-20)',
     wallet_address: params.walletAddress || '',
     receipt_url: params.receiptUrl || '',
-    proof_url: params.receiptUrl || '',
     status: params.status || 'pending',
     tx_hash: params.txHash || null,
     package_name: params.packageName || '',
@@ -2606,7 +2586,7 @@ export async function insertSupabaseCryptoDeposit(params: {
 }
 
 /**
- * Marks a crypto deposit as 'completed' in `crypto_deposits` and automatically credits
+ * Marks a crypto deposit as 'completed' in `public.deposits` & `crypto_deposits` and automatically credits
  * the exact deposit amount to `self_capital_balance` & `self_balance` in `profiles`
  * ONLY when `accountType === 'self_funded'` (never crediting self-capital for `challenge` purchases).
  */
@@ -2630,6 +2610,14 @@ export async function verifyAndCreditCryptoDepositInSupabase(params: {
   });
 
   if (params.depositId && UUID_REGEX.test(params.depositId)) {
+    try {
+      await supabase
+        .from('deposits')
+        .update({ status: 'completed' })
+        .eq('id', params.depositId);
+    } catch {
+      // ignore
+    }
     try {
       await supabase
         .from('crypto_deposits')
@@ -2994,8 +2982,8 @@ export async function updateSupabaseTradingAccountState(params: {
 }
 
 /**
- * Pure helper: merges rows fetched from `public.funded_accounts` (primary),
- * `purchased_funded_wallets`, and `trading_accounts` into a single deduplicated
+ * Pure helper: merges rows fetched from `public.funded_accounts` (primary)
+ * and `trading_accounts` into a single deduplicated
  * `TradingAccount[]` list so funded challenge accounts always appear cleanly
  * in Dashboard & Account Switcher without duplicates.
  */
@@ -3019,7 +3007,7 @@ export function mergeSupabaseFundedAccounts(params: {
   const mergedCreatedMs: number[] = fundedEntries.map((e) => e.createdMs);
   const matchedFundedIndices = new Set<number>();
 
-  // 1. Merge purchased_funded_wallets (deduplicating against funded_accounts)
+  // 1. Merge local/in-memory funded wallet records (deduplicating against funded_accounts)
   const wallets = rawWalletRows.map((row) => normalizeSupabaseFundedWalletRow(row));
   const walletEntries = wallets.map((w) => ({
     wallet: w,
@@ -3076,7 +3064,7 @@ export function mergeSupabaseFundedAccounts(params: {
     }
   }
 
-  // 2. Merge trading_accounts (deduplicating against funded_accounts & purchased_funded_wallets)
+  // 2. Merge trading_accounts (deduplicating against funded_accounts)
   const matchedExistingForTradingAcc = new Set<number>();
   for (const row of rawAccRows) {
     const mapped = mapSupabaseTradingAccountRow(row);
@@ -3146,6 +3134,19 @@ export function mergeSupabaseFundedAccounts(params: {
   return merged;
 }
 
+function isMissingSupabaseTableError(error: any): boolean {
+  const code = String(error?.code || '').toUpperCase();
+  const msg = String(error?.message || error?.details || '').toLowerCase();
+  return (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    msg.includes('could not find the table') ||
+    (msg.includes('relation') && msg.includes('does not exist'))
+  );
+}
+
+let tradingAccountsTableMissing = false;
+
 export async function fetchSupabaseTradingAccountsForUser(params: {
   userId?: string;
   userEmail?: string;
@@ -3182,38 +3183,35 @@ export async function fetchSupabaseTradingAccountsForUser(params: {
   if (uuids.length === 0) return [];
 
   try {
-    const [fundedRes, accRes, walletRes] = await Promise.all([
+    const [fundedRes, accRes] = await Promise.all([
       supabase
         .from('funded_accounts')
         .select('*')
         .in('user_id', uuids)
         .order('created_at', { ascending: false }),
-      supabase
-        .from('trading_accounts')
-        .select('*')
-        .in('user_id', uuids)
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('purchased_funded_wallets')
-        .select('*')
-        .in('user_id', uuids)
-        .order('created_at', { ascending: false }),
+      tradingAccountsTableMissing
+        ? Promise.resolve({ data: [] as any[], error: null })
+        : supabase
+            .from('trading_accounts')
+            .select('*')
+            .in('user_id', uuids)
+            .order('created_at', { ascending: false }),
     ]);
 
-    if (fundedRes.error) {
+    if (fundedRes.error && !isMissingSupabaseTableError(fundedRes.error)) {
       console.error('[Supabase funded_accounts] Fetch failed:', fundedRes.error.message);
     }
     if (accRes.error) {
-      console.error('[Supabase trading_accounts] Fetch failed:', accRes.error.message);
-    }
-    if (walletRes.error) {
-      console.error('[Supabase purchased_funded_wallets] Fetch failed:', walletRes.error.message);
+      if (isMissingSupabaseTableError(accRes.error)) {
+        tradingAccountsTableMissing = true;
+      } else {
+        console.error('[Supabase trading_accounts] Fetch failed:', accRes.error.message);
+      }
     }
 
     return mergeSupabaseFundedAccounts({
       fundedAccountRows: Array.isArray(fundedRes.data) ? fundedRes.data : [],
       tradingAccountRows: Array.isArray(accRes.data) ? accRes.data : [],
-      fundedWalletRows: Array.isArray(walletRes.data) ? walletRes.data : [],
       ownerEmail: params.userEmail,
     });
   } catch (err: any) {
@@ -3543,41 +3541,35 @@ export function subscribeUserRealtimeChannels(callbacks: UserRealtimeSubscriptio
     lastSyncedFundedAccountsKey = fetchKey;
 
     try {
-      const [fundedRes, accRes, walletRes] = await Promise.all([
+      const [fundedRes, accRes] = await Promise.all([
         supabase
           .from('funded_accounts')
           .select('*')
           .in('user_id', uuidIds)
           .order('created_at', { ascending: false }),
-        supabase
-          .from('trading_accounts')
-          .select('*')
-          .in('user_id', uuidIds)
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('purchased_funded_wallets')
-          .select('*')
-          .in('user_id', uuidIds)
-          .order('created_at', { ascending: false }),
+        tradingAccountsTableMissing
+          ? Promise.resolve({ data: [] as any[], error: null })
+          : supabase
+              .from('trading_accounts')
+              .select('*')
+              .in('user_id', uuidIds)
+              .order('created_at', { ascending: false }),
       ]);
 
-      if (fundedRes.error) {
+      if (fundedRes.error && !isMissingSupabaseTableError(fundedRes.error)) {
         console.error('[Supabase Realtime] Initial funded_accounts fetch failed:', fundedRes.error.message);
       }
       if (accRes.error) {
-        console.error('[Supabase Realtime] Initial trading_accounts fetch failed:', accRes.error.message);
-      }
-      if (walletRes.error) {
-        console.error(
-          '[Supabase Realtime] Initial purchased_funded_wallets fetch failed:',
-          walletRes.error.message
-        );
+        if (isMissingSupabaseTableError(accRes.error)) {
+          tradingAccountsTableMissing = true;
+        } else {
+          console.error('[Supabase Realtime] Initial trading_accounts fetch failed:', accRes.error.message);
+        }
       }
 
       const combinedAccounts = mergeSupabaseFundedAccounts({
         fundedAccountRows: Array.isArray(fundedRes.data) ? fundedRes.data : [],
         tradingAccountRows: Array.isArray(accRes.data) ? accRes.data : [],
-        fundedWalletRows: Array.isArray(walletRes.data) ? walletRes.data : [],
         ownerEmail: normalizedEmail || undefined,
       });
 
@@ -3684,12 +3676,12 @@ export function subscribeUserRealtimeChannels(callbacks: UserRealtimeSubscriptio
           }
         })(),
 
-        // 4. Fetch initial purchases & crypto_deposits from Supabase (only query with valid UUIDs)
+        // 4. Fetch initial challenge purchases & crypto_deposits from Supabase (only query with valid UUIDs)
         (async () => {
           if (!onPurchasesInitial || uuidIds.length === 0) return;
-          const [pRes, cdRes] = await Promise.all([
+          const [faRes, cdRes] = await Promise.all([
             supabase
-              .from('user_purchases')
+              .from('funded_accounts')
               .select('*')
               .in('user_id', uuidIds)
               .order('created_at', { ascending: false }),
@@ -3701,9 +3693,27 @@ export function subscribeUserRealtimeChannels(callbacks: UserRealtimeSubscriptio
           ]);
 
           let combined: NormalizedPurchaseRecord[] = [];
-          if (Array.isArray(pRes.data)) {
-            for (const row of pRes.data) {
-              combined = mergeRealtimePurchase(combined, row, 'INSERT');
+          if (Array.isArray(faRes.data)) {
+            for (const r of faRes.data) {
+              const sizeNum = Number(r.account_size || 5000);
+              const sizeK = sizeNum >= 1000 ? `${Math.round(sizeNum / 1000)}K` : String(sizeNum);
+              combined = mergeRealtimePurchase(
+                combined,
+                {
+                  id: r.id,
+                  user_id: r.user_id,
+                  account_id: r.id,
+                  package_id: `FC-${sizeK}`,
+                  package_name: `Direct Live Funded ($${sizeNum.toLocaleString('en-US')})`,
+                  package_sku: `FC-${sizeK}`,
+                  amount: Number(r.paid_amount || 0),
+                  package_amount: sizeNum,
+                  account_type: 'challenge',
+                  status: 'completed',
+                  created_at: r.created_at,
+                },
+                'INSERT'
+              );
             }
           }
           if (Array.isArray(cdRes.data)) {
@@ -3815,26 +3825,6 @@ export function subscribeUserRealtimeChannels(callbacks: UserRealtimeSubscriptio
       {
         event: '*',
         schema: 'public',
-        table: 'user_purchases',
-      },
-      (payload) => {
-        if (isDisposed || !onPurchaseEvent) return;
-        const newRow = (payload.new as Record<string, any>) || null;
-        const oldRow = (payload.old as Record<string, any>) || null;
-        if (matchesUserPurchase(newRow) || matchesUserPurchase(oldRow)) {
-          onPurchaseEvent(
-            payload.eventType,
-            newRow ? mapPurchaseRecord(newRow) : null,
-            oldRow ? mapPurchaseRecord(oldRow) : null
-          );
-        }
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
         table: 'crypto_deposits',
       },
       (payload) => {
@@ -3865,33 +3855,6 @@ export function subscribeUserRealtimeChannels(callbacks: UserRealtimeSubscriptio
           callbacks.onAccountEvent(
             payload.eventType,
             newRow ? mapSupabaseTradingAccountRow(newRow) : oldRow ? mapSupabaseTradingAccountRow(oldRow) : null
-          );
-        }
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'purchased_funded_wallets',
-      },
-      (payload) => {
-        if (isDisposed || !callbacks.onAccountEvent) return;
-        const newRow = (payload.new as Record<string, any>) || null;
-        const oldRow = (payload.old as Record<string, any>) || null;
-        if (matchesUserPurchase(newRow) || matchesUserPurchase(oldRow)) {
-          const targetRow = newRow || oldRow;
-          callbacks.onAccountEvent(
-            payload.eventType,
-            targetRow
-              ? sanitizeAccountForAntiBreach(
-                  mapPurchasedFundedWalletToTradingAccount(
-                    normalizeSupabaseFundedWalletRow(targetRow),
-                    normalizedEmail || undefined
-                  )
-                )
-              : null
           );
         }
       }

@@ -268,14 +268,14 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
           soundEngine.playUiClick();
           setIsOpen((prev) => !prev);
         }}
-        className="relative min-h-[38px] sm:min-h-[42px] px-3 py-2 rounded-xl bg-[#141418] hover:bg-white/10 border border-white/15 text-slate-200 hover:text-white font-mono text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+        className="relative min-h-[38px] sm:min-h-[42px] px-3 py-2 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.1] text-slate-200 hover:text-white font-mono text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
       >
-        <Bell className="w-4 h-4 text-[#ff8800]" />
+        <Bell className="w-4 h-4 text-sky-300" />
         <span className="hidden xl:inline">Notifications</span>
         {unreadCount > 0 && (
           <span
             data-testid="dashboard-notification-unread-badge"
-            className="px-1.5 py-0.5 min-w-[18px] h-[18px] rounded-full bg-emerald-500 text-slate-950 text-[10px] font-mono font-black flex items-center justify-center tabular-nums"
+            className="px-1.5 py-0.5 min-w-[18px] h-[18px] rounded-full bg-[#22C55E] text-slate-950 text-[10px] font-mono font-black flex items-center justify-center tabular-nums"
           >
             {unreadCount}
           </span>
@@ -285,12 +285,12 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
       {isOpen && (
         <div
           data-testid="dashboard-notification-dropdown"
-          className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-[#0d0d13] border border-[#ff8800]/45 shadow-[0_20px_50px_rgba(0,0,0,0.85)] z-50 overflow-hidden font-mono"
+          className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-[#11141A] border border-white/[0.12] shadow-2xl z-50 overflow-hidden font-mono"
         >
           {/* Header */}
-          <div className="px-4 py-3 bg-[#13131b] border-b border-white/10 flex items-center justify-between gap-2">
+          <div className="px-4 py-3 bg-[#171B23] border-b border-white/[0.08] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Bell className="w-4 h-4 text-[#ff8800]" />
+              <Bell className="w-4 h-4 text-sky-300" />
               <span className="text-xs font-black text-white uppercase tracking-wider">
                 Notifications
               </span>
@@ -343,7 +343,7 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
                     data-testid={`notification-item-${notif.id}`}
                     onClick={() => handleMarkItemRead(notif.id)}
                     className={`p-3.5 transition-colors cursor-pointer flex items-start gap-3 ${
-                      notif.is_read ? 'bg-[#0d0d13] hover:bg-white/5' : 'bg-[#151824] hover:bg-[#191d2b]'
+                      notif.is_read ? 'bg-[#11141A] hover:bg-white/[0.04]' : 'bg-[#171B23] hover:bg-[#1C212B]'
                     }`}
                   >
                     <div
@@ -352,7 +352,7 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
                           ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
                           : isP2PSent
                           ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
-                          : 'bg-[#ff8800]/15 border-[#ff8800]/40 text-[#ff8800]'
+                          : 'bg-sky-500/15 border-sky-400/35 text-sky-300'
                       }`}
                     >
                       {isP2PReceived ? (

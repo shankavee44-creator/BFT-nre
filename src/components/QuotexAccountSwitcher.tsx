@@ -675,7 +675,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                 className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
               >
                 <span>Withdrawal</span>
-                <CreditCard className="w-3.5 h-3.5 text-[#ff8800]" />
+                <CreditCard className="w-3.5 h-3.5 text-sky-300" />
               </button>
 
               <button
@@ -688,7 +688,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                 className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
               >
                 <span>Trading Terminal</span>
-                <TrendingUp className="w-3.5 h-3.5 text-cyan-400" />
+                <TrendingUp className="w-3.5 h-3.5 text-[#22C55E]" />
               </button>
 
               <button
@@ -701,7 +701,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                 className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
               >
                 <span>KYC Verification</span>
-                <span className="text-[9px] px-1.5 py-0.5 rounded font-black uppercase bg-[#ff8800]/20 text-[#ff8800]">
+                <span className="text-[9px] px-1.5 py-0.5 rounded font-black uppercase bg-sky-500/15 text-sky-300 border border-sky-400/25">
                   {userProfile.kycStatus}
                 </span>
               </button>
@@ -716,7 +716,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                 className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
               >
                 <span>Profile & Account</span>
-                <User className="w-3.5 h-3.5 text-[#ff8800]" />
+                <User className="w-3.5 h-3.5 text-sky-300" />
               </button>
 
               <a

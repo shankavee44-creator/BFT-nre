@@ -20,33 +20,30 @@ interface FAQItem {
 }
 
 const FAQ_DATA: FAQItem[] = [
-  // Evaluation & Challenges
   {
     id: 'faq-1',
     category: 'evaluation',
-    question: 'What are the Funded Challenge account sizes, prices, and completion criteria?',
+    question: 'What are the Direct Live Funded account sizes, prices, and trading criteria?',
     answer:
-      'BFT offers a single unified Funded Challenge model across six account sizes: $5,000 ($49), $10,000 ($89), $25,000 ($199), $50,000 ($329), $100,000 ($549), and $200,000 ($1,199). To pass, reach a 30% profit target while staying within the 10% maximum overall loss limit and completing at least 5 qualifying trading days (each with ≥1% net daily profit).',
-    highlight: '30% Target • 10% Max Overall Loss • 5 Days (≥1%/day).',
+      'Binaryfundedtrader offers Direct Live Funded accounts across six sizes: $5,000 ($139), $10,000 ($179), $25,000 ($399), $50,000 ($1,199), $100,000 ($2,599), and $200,000 ($4,499). There is no challenge phase, no profit target, and no minimum trading days—accounts start directly as Live Funded upon purchase with a 12% maximum loss limit, 2% max risk/open position, and a 90% reward split.',
+    highlight: 'No Target · 12% Max Loss · No Min Days · 90% Split.',
   },
   {
     id: 'faq-2',
     category: 'evaluation',
-    question: 'How is the 10% Maximum Overall Loss Limit calculated?',
+    question: 'How is the 12% Maximum Loss Limit calculated?',
     answer:
-      'Your account is protected by a single 10% maximum overall account loss limit calculated from your initial balance (there is no separate daily-only cap). Reaching 10% overall drawdown immediately triggers a permanent HARD_BREACH and disables trading on that account.',
-    highlight: '10% Max Overall Loss → Immediate HARD_BREACH.',
+      'Your account is protected by a single 12% maximum loss limit calculated from your initial balance (there is no separate daily-only cap). Reaching 12% drawdown immediately triggers a permanent HARD_BREACH and disables trading on that account.',
+    highlight: '12% Max Loss Limit → Immediate HARD_BREACH.',
   },
   {
     id: 'faq-3',
     category: 'evaluation',
-    question: 'What happens automatically once I meet both challenge completion criteria?',
+    question: 'When does my account become a Live Funded account?',
     answer:
-      'As soon as your Funded Challenge reaches the 30% profit target AND completes at least 5 qualifying trading days (≥1% profit per day), our engine automatically marks your challenge as PASSED and unlocks your corresponding Real Funded trading account for that exact package balance.',
-    highlight: 'Automatic graduation to your Real Funded account.',
+      'Immediately upon purchase. Every package ($5,000 to $200,000) is a Direct Live Funded account—there is no evaluation or challenge phase, no profit target, and no minimum trading days required before trading live.',
+    highlight: 'Direct Live Funded immediately upon purchase.',
   },
-
-  // Withdrawals (3-Min SLA)
   {
     id: 'faq-4',
     category: 'withdrawals',
@@ -60,16 +57,16 @@ const FAQ_DATA: FAQItem[] = [
     category: 'withdrawals',
     question: 'Under what conditions is the Double Payout Guarantee activated?',
     answer:
-      'We process payouts within 3 minutes; if we fail, we pay double! If our automated payout pipeline fails to complete and broadcast your withdrawal transaction within 180 seconds (3 minutes), Binary Funded Trader automatically doubles your requested withdrawal amount (2x payout).',
+      'If our automated payout pipeline fails to complete and broadcast your withdrawal transaction within 180 seconds (3 minutes), Binaryfundedtrader automatically doubles your requested withdrawal amount (2x payout).',
     highlight: 'Contractual Double Payout at > 180 seconds.',
   },
   {
     id: 'faq-6',
     category: 'withdrawals',
-    question: 'What are the minimum withdrawal threshold, 7-day waiting period, and payout frequency rules?',
+    question: 'What are the minimum withdrawal threshold, weekly schedule, and daily payout add-on rules?',
     answer:
-      'The minimum withdrawal amount is strictly $250.00 in realized net trading profits with a 10% Withdrawal Fee. A mandatory 7-day waiting period applies before your first funded withdrawal. Standard withdrawals are processed once per week (WEEKLY); opting for the Daily Withdrawal Add-On (+15%) unlocks daily payouts after the initial 7-day wait.',
-    highlight: '7-Day 1st Wait • Weekly Standard • +15% Daily Add-On.',
+      'The minimum withdrawal amount is strictly $250.00 in realized net trading profits with a 10% Withdrawal Fee. Standard payouts run on a Weekly schedule—every 7 days starting from your purchase/activation date; adding the optional Daily Withdrawal Add-On (+30% of the account purchase price) unlocks daily payouts.',
+    highlight: 'Weekly (Every 7d) · +30% Daily Add-On · 90% Split.',
   },
   {
     id: 'faq-7',
@@ -78,23 +75,21 @@ const FAQ_DATA: FAQItem[] = [
     answer:
       'To guarantee sub-3-minute settlement and near-zero gas fees, all payments and payouts are conducted exclusively in USDT via the TRON network (TRC-20). Please ensure your receiving address begins with the letter "T".',
   },
-
-  // Trading Rules & Risk
   {
     id: 'faq-8',
     category: 'rules',
-    question: 'What are the strict 5% single-trade and 5% combined open risk rules?',
+    question: 'What are the strict 2% Max Risk and 2% Max Open Position rules?',
     answer:
-      'On Funded Challenge and Real Funded accounts, maximum risk per single trade is 5% of your current wallet balance, and maximum combined risk across all currently open trades cannot exceed 5% in aggregate. Violating either limit immediately triggers a permanent HARD_BREACH.',
-    highlight: 'Max 5% Single & Combined Risk → Immediate HARD_BREACH.',
+      'On Direct Live Funded accounts, maximum risk per trade is 2% of your account capital, and your maximum total open position across all active trades cannot exceed 2% of capital in aggregate. Violating either limit immediately triggers a permanent HARD_BREACH.',
+    highlight: 'Max 2% Risk & Max 2% Open Position → HARD_BREACH.',
   },
   {
     id: 'faq-9',
     category: 'rules',
-    question: 'Can I open multiple trades at the same time on the same currency pair?',
+    question: 'Can I open multiple trades at the same time on the same asset?',
     answer:
-      'No. Only one open trade is allowed per currency pair at a time. You may hold multiple open trades simultaneously only across different currency pairs, provided your combined open risk stays within 5% of your current wallet balance. Opening a duplicate position on the same pair triggers an immediate HARD_BREACH.',
-    highlight: 'Max 1 Open Trade Per Currency Pair.',
+      'No. A maximum of 1 open trade is allowed per asset at a time. Opening a 2nd concurrent trade on the same asset permanently breaches the account (HARD_BREACH). You may hold open trades across different assets only while total open position stays within 2% of capital.',
+    highlight: 'Max 1 Open Trade Per Asset (2nd = Breach).',
   },
   {
     id: 'faq-10',
@@ -112,14 +107,12 @@ const FAQ_DATA: FAQItem[] = [
       'No. Both Martingale trading (stake doubling after a loss) and Hedging (simultaneous opposing CALL/PUT positions on the same currency pair) are strictly prohibited and immediately trigger a permanent HARD_BREACH.',
     highlight: 'Martingale & Hedging → Immediate HARD_BREACH.',
   },
-
-  // Technical & KYC
   {
     id: 'faq-12',
     category: 'technical',
     question: 'When is KYC identity verification required?',
     answer:
-      'You can purchase challenges and trade evaluations immediately without KYC. Identity verification (government ID or passport upload via our automated OCR portal) is required prior to your first approved profit withdrawal to comply with global AML/CFT standards.',
+      'You can purchase Direct Live Funded accounts and trade immediately without KYC. Identity verification (government ID or passport upload via our automated OCR portal) is required prior to your first approved profit withdrawal to comply with global AML/CFT standards.',
   },
   {
     id: 'faq-13',
@@ -149,7 +142,7 @@ export const FAQSection: React.FC = () => {
   const categories = [
     { id: 'all', label: 'All Questions', count: FAQ_DATA.length },
     { id: 'withdrawals', label: '3-Min Withdrawals', count: FAQ_DATA.filter((f) => f.category === 'withdrawals').length },
-    { id: 'evaluation', label: 'Challenges & Funding', count: FAQ_DATA.filter((f) => f.category === 'evaluation').length },
+    { id: 'evaluation', label: 'Direct Live Funding', count: FAQ_DATA.filter((f) => f.category === 'evaluation').length },
     { id: 'rules', label: 'Risk & Prop Rules', count: FAQ_DATA.filter((f) => f.category === 'rules').length },
     { id: 'technical', label: 'Technical & KYC', count: FAQ_DATA.filter((f) => f.category === 'technical').length },
   ];
@@ -165,65 +158,70 @@ export const FAQSection: React.FC = () => {
   });
 
   return (
-    <section id="faq" data-testid="faq-section" className="py-16 md:py-24 relative bg-[#0b0f19] border-b border-white/[0.08] font-sans">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+    <section
+      id="support"
+      data-testid="faq-section"
+      className="py-16 md:py-24 relative bg-[#07080A] border-b border-white/[0.08] font-sans overflow-x-clip"
+    >
+      <div id="faq" className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 min-w-0">
         {/* Header */}
         <div className="text-center max-w-3xl mx-auto mb-12">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#111827] border border-[#0066ff]/40 text-[#0066ff] text-xs font-bold mb-3 tracking-wide">
-            <HelpCircle className="w-3.5 h-3.5 text-[#0066ff]" />
-            <span>KNOWLEDGE BASE &amp; SUPPORT DESK</span>
+          <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[#22C55E] mb-3">
+            Support &amp; Knowledge Base
           </div>
-          <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-[-0.025em] leading-[1.1] mb-4">
+          <h2 className="font-display text-3xl sm:text-5xl font-bold text-white tracking-[-0.025em] leading-[1.1] mb-4">
             Frequently Asked Questions
           </h2>
-          <p className="text-[#9ca3af] text-base sm:text-[17px] font-normal sm:font-medium leading-relaxed">
-            Everything you need to know about our binary evaluation phases, 3-minute withdrawal guarantee SLA, and risk rules.
+          <p className="text-[#9BA3AF] text-base sm:text-[17px] font-normal leading-relaxed">
+            Everything you need to know about our Direct Live Funded accounts, 3-minute withdrawal guarantee SLA, and trading rules.
           </p>
         </div>
 
         {/* Search Bar */}
         <div className="relative max-w-xl mx-auto mb-8">
-          <Search className="w-4 h-4 text-[#9ca3af] absolute left-4 top-3.5" />
+          <Search className="w-4 h-4 text-[#9BA3AF] absolute left-4 top-3.5" />
           <input
             type="text"
             placeholder="Search rules, withdrawal speed, drawdown formulas..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-[#111827] border border-white/[0.08] rounded-xl py-3 pl-11 pr-10 text-sm text-white placeholder-[#9ca3af] focus:outline-none focus:border-[#0066ff] focus:ring-1 focus:ring-[#0066ff] shadow-inner"
+            className="w-full bg-[#11141A] border border-white/[0.1] rounded-xl py-3 pl-11 pr-10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#22C55E]"
           />
           {searchQuery && (
             <button
               onClick={() => setSearchQuery('')}
-              className="absolute right-3.5 top-3 text-xs text-[#9ca3af] hover:text-white"
+              className="absolute right-3.5 top-3 text-xs text-[#9BA3AF] hover:text-white cursor-pointer"
             >
               Clear
             </button>
           )}
         </div>
 
-        {/* Category Filter Pills - FTMO Segmented */}
+        {/* Category Filter Controls */}
         <div className="flex flex-wrap items-center justify-center gap-2 mb-10">
           {categories.map((cat) => (
             <button
               key={cat.id}
               onClick={() => setActiveCategory(cat.id as any)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
                 activeCategory === cat.id
-                  ? 'bg-[#0066ff] text-white font-bold shadow-[0_2px_12px_rgba(0,102,255,0.35)]'
-                  : 'bg-[#111827] text-[#9ca3af] hover:text-white hover:bg-[#161f33] border border-white/[0.08]'
+                  ? 'bg-[#22C55E] text-[#05120A] font-bold'
+                  : 'bg-[#11141A] text-slate-300 hover:text-white border border-white/[0.08]'
               }`}
             >
               <span>{cat.label}</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                activeCategory === cat.id ? 'bg-[#07090e] text-white' : 'bg-[#07090e] text-[#9ca3af]'
-              }`}>
-                {cat.count}
+              <span
+                className={`text-[10px] font-mono ${
+                  activeCategory === cat.id ? 'text-[#05120A]/80' : 'text-[#9BA3AF]'
+                }`}
+              >
+                ({cat.count})
               </span>
             </button>
           ))}
         </div>
 
-        {/* Accordion List - FTMO Surface Cards with Smooth Animated Dropdowns */}
+        {/* Accordion List */}
         <div className="space-y-3 mb-14">
           {filteredFaqs.length > 0 ? (
             filteredFaqs.map((faq) => {
@@ -232,10 +230,10 @@ export const FAQSection: React.FC = () => {
                 <div
                   key={faq.id}
                   data-testid={`faq-item-${faq.id}`}
-                  className={`rounded-2xl transition-all duration-300 border overflow-hidden ${
+                  className={`rounded-xl transition-colors border overflow-hidden ${
                     isExpanded
-                      ? 'bg-[#111827] border-[#0066ff]/60 shadow-xl'
-                      : 'bg-[#111827]/80 hover:bg-[#111827] border-white/[0.08] hover:border-white/20'
+                      ? 'bg-[#11141A] border-[#22C55E]/45'
+                      : 'bg-[#11141A]/80 hover:bg-[#11141A] border-white/[0.08]'
                   }`}
                 >
                   <button
@@ -243,12 +241,14 @@ export const FAQSection: React.FC = () => {
                     aria-expanded={isExpanded}
                     className="w-full p-4 sm:p-5 flex items-center justify-between gap-4 text-left cursor-pointer select-none"
                   >
-                    <div className="flex items-center gap-3">
-                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition-colors duration-200 ${
-                        isExpanded
-                          ? 'bg-[#0066ff]/20 border-[#0066ff]/40 text-[#0066ff]'
-                          : 'bg-[#07090e] border-white/[0.08] text-[#9ca3af]'
-                      }`}>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
+                          isExpanded
+                            ? 'bg-[#22C55E]/15 border-[#22C55E]/35 text-[#22C55E]'
+                            : 'bg-[#07080A] border-white/[0.08] text-[#9BA3AF]'
+                        }`}
+                      >
                         {faq.category === 'withdrawals' ? (
                           <Zap className="w-4 h-4" />
                         ) : faq.category === 'rules' ? (
@@ -259,38 +259,29 @@ export const FAQSection: React.FC = () => {
                           <Layers className="w-4 h-4" />
                         )}
                       </div>
-                      <span className="text-sm sm:text-base font-extrabold text-white">
+                      <span className="text-sm sm:text-base font-semibold text-white">
                         {faq.question}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      {faq.highlight && !isExpanded && (
-                        <span className="hidden sm:inline-block text-[10px] font-mono text-[#ffaa00] bg-[#ff8800]/15 border border-[#ff8800]/30 px-2 py-0.5 rounded-full font-bold">
-                          {faq.highlight}
-                        </span>
-                      )}
-                      <ChevronDown
-                        className={`w-5 h-5 text-[#9ca3af] transition-transform duration-300 ease-in-out ${
-                          isExpanded ? 'rotate-180 text-[#0066ff]' : ''
-                        }`}
-                      />
-                    </div>
+                    <ChevronDown
+                      className={`w-5 h-5 text-[#9BA3AF] transition-transform duration-200 shrink-0 ${
+                        isExpanded ? 'rotate-180 text-[#22C55E]' : ''
+                      }`}
+                    />
                   </button>
 
-                  {/* Smooth Grid-based accordion transition */}
                   <div
                     className={`grid transition-all duration-300 ease-in-out ${
                       isExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
                     }`}
                   >
                     <div className="overflow-hidden">
-                      <div className="px-5 pb-5 pt-1 text-xs sm:text-sm text-[#9ca3af] leading-relaxed border-t border-white/[0.08] mt-1">
+                      <div className="px-5 pb-5 pt-2 text-xs sm:text-sm text-slate-300 leading-relaxed border-t border-white/[0.08]">
                         <p>{faq.answer}</p>
                         {faq.highlight && (
-                          <div className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#07090e] border border-[#ff8800]/30 text-xs font-mono text-[#ffaa00] font-bold">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#ffaa00] animate-pulse" />
-                            <span>Key Rule: {faq.highlight}</span>
+                          <div className="mt-3 text-xs font-mono text-[#22C55E] font-semibold">
+                            Key Rule: {faq.highlight}
                           </div>
                         )}
                       </div>
@@ -300,24 +291,26 @@ export const FAQSection: React.FC = () => {
               );
             })
           ) : (
-            <div className="text-center py-10 p-6 rounded-2xl bg-[#111827] border border-white/[0.08]">
-              <HelpCircle className="w-8 h-8 text-[#9ca3af] mx-auto mb-2" />
-              <div className="text-sm font-bold text-white">No questions match your search query</div>
-              <p className="text-xs text-[#9ca3af] mt-1">Try keywords like "withdrawal", "30s", "drawdown", or "KYC".</p>
+            <div className="text-center py-10 p-6 rounded-xl bg-[#11141A] border border-white/[0.08]">
+              <HelpCircle className="w-8 h-8 text-[#9BA3AF] mx-auto mb-2" />
+              <div className="text-sm font-semibold text-white">No questions match your search query</div>
+              <p className="text-xs text-[#9BA3AF] mt-1">
+                Try keywords like &quot;withdrawal&quot;, &quot;30s&quot;, &quot;drawdown&quot;, or &quot;KYC&quot;.
+              </p>
             </div>
           )}
         </div>
 
-        {/* 24/7 Support Friction Reducer Card */}
-        <div className="p-6 sm:p-8 rounded-3xl bg-[#111827] border border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-6 shadow-xl">
+        {/* 24/7 Support Desk Card */}
+        <div className="p-6 sm:p-8 rounded-2xl bg-[#11141A] border border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-6">
           <div className="flex items-center gap-4 text-center sm:text-left">
-            <div className="w-12 h-12 rounded-2xl bg-[#0066ff]/15 border border-[#0066ff]/30 flex items-center justify-center text-[#0066ff] shadow-md shrink-0">
+            <div className="w-12 h-12 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] shrink-0">
               <MessageSquare className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-lg font-black text-white">Still have questions before getting funded?</h3>
-              <p className="text-xs text-[#9ca3af] mt-0.5">
-                Our institutional risk desk and VIP trader concierges are available 24/7 around the clock.
+              <h3 className="text-lg font-bold text-white">Still have questions before getting funded?</h3>
+              <p className="text-xs text-[#9BA3AF] mt-0.5">
+                Our institutional risk desk and trader support team are available 24/7.
               </p>
             </div>
           </div>
@@ -328,9 +321,9 @@ export const FAQSection: React.FC = () => {
               target="_blank"
               rel="noopener noreferrer"
               data-testid="faq-support-desk-link"
-              className="px-5 py-3 rounded-xl bg-[#0066ff] hover:bg-[#1a75ff] text-white font-black text-xs flex items-center gap-2 shadow-[0_4px_14px_rgba(0,102,255,0.35)] transition-all"
+              className="px-5 py-3 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#05120A] font-bold text-xs flex items-center gap-2 transition-colors"
             >
-              <Send className="w-4 h-4 text-white" />
+              <Send className="w-4 h-4" />
               <span>Support Desk</span>
             </a>
           </div>

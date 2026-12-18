@@ -70,11 +70,11 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-150">
-      <div className="w-full max-w-lg rounded-2xl bg-[#090e1a] border border-slate-700/80 shadow-2xl p-6 font-mono text-xs">
+      <div className="w-full max-w-lg rounded-2xl bg-[#11141A] border border-white/[0.1] shadow-2xl p-6 font-mono text-xs">
         {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-800 mb-4">
+        <div className="flex items-center justify-between pb-4 border-b border-white/[0.08] mb-4">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+            <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/35 flex items-center justify-center text-sky-300">
               <BellRing className="w-5 h-5" />
             </div>
             <div>
@@ -91,28 +91,28 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
               soundEngine.playUiClick();
               onClose();
             }}
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white"
+            className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-slate-400 hover:text-white"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Current Asset Spot Price Banner */}
-        <div className="flex items-center justify-between p-3 rounded-xl bg-[#060a14] border border-slate-800 mb-4">
+        <div className="flex items-center justify-between p-3 rounded-xl bg-[#171B23] border border-white/[0.08] mb-4">
           <div className="flex items-center gap-2">
             <span className="text-base">{selectedAsset.flag || '📈'}</span>
             <span className="font-bold text-white text-sm">{selectedAsset.symbol}</span>
           </div>
           <div className="text-right">
             <span className="text-[10px] text-slate-400 block uppercase">Spot Price</span>
-            <span className="text-amber-400 font-bold text-sm">
+            <span className="text-sky-300 font-bold text-sm">
               {currentPrice.toFixed(selectedAsset.pipDecimals)}
             </span>
           </div>
         </div>
 
         {/* Create Alert Form */}
-        <form onSubmit={handleCreate} className="space-y-3 mb-5 p-3.5 rounded-xl bg-[#0d1424] border border-slate-800">
+        <form onSubmit={handleCreate} className="space-y-3 mb-5 p-3.5 rounded-xl bg-[#171B23] border border-white/[0.08]">
           <div className="text-[11px] font-bold text-white uppercase">Set New Alert</div>
 
           <div className="grid grid-cols-2 gap-2">
@@ -121,8 +121,8 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
               onClick={() => setCondition('ABOVE')}
               className={`py-2 rounded-lg font-bold transition-all cursor-pointer ${
                 condition === 'ABOVE'
-                  ? 'bg-emerald-500 text-slate-950 font-black glow-mint'
-                  : 'bg-[#060a14] text-slate-400 hover:text-white border border-slate-800'
+                  ? 'bg-[#22C55E] text-slate-950 font-black'
+                  : 'bg-[#11141A] text-slate-400 hover:text-white border border-white/[0.08]'
               }`}
             >
               Price Rises Above (≥)
@@ -132,8 +132,8 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
               onClick={() => setCondition('BELOW')}
               className={`py-2 rounded-lg font-bold transition-all cursor-pointer ${
                 condition === 'BELOW'
-                  ? 'bg-rose-500 text-white font-black glow-red'
-                  : 'bg-[#060a14] text-slate-400 hover:text-white border border-slate-800'
+                  ? 'bg-rose-500 text-white font-black'
+                  : 'bg-[#11141A] text-slate-400 hover:text-white border border-white/[0.08]'
               }`}
             >
               Price Drops Below (≤)
@@ -147,12 +147,12 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
               value={targetPrice}
               onChange={(e) => setTargetPrice(e.target.value)}
               placeholder="Target price threshold..."
-              className="flex-1 px-3 py-2 rounded-lg bg-[#060a14] border border-slate-700 text-white font-mono focus:outline-none focus:border-amber-400"
+              className="flex-1 px-3 py-2 rounded-lg bg-[#11141A] border border-white/15 text-white font-mono focus:outline-none focus:border-[#22C55E]"
               required
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black cursor-pointer glow-gold transition-all flex items-center gap-1.5"
+              className="px-4 py-2 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-slate-950 font-black cursor-pointer transition-colors flex items-center gap-1.5"
             >
               <Plus className="w-4 h-4 stroke-[3]" />
               <span>Set Alert</span>
@@ -175,14 +175,14 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
 
           <div className="max-h-40 overflow-y-auto space-y-2 pr-1">
             {currentAssetAlerts.length === 0 ? (
-              <div className="p-4 text-center text-slate-500 bg-[#060a14] rounded-xl border border-slate-800/80">
+              <div className="p-4 text-center text-slate-400 bg-[#0B0D10] rounded-xl border border-white/[0.08]">
                 No active price alerts set for this pair.
               </div>
             ) : (
               currentAssetAlerts.map((alt) => (
                 <div
                   key={alt.id}
-                  className="flex items-center justify-between p-2.5 rounded-lg bg-[#060a14] border border-slate-800"
+                  className="flex items-center justify-between p-2.5 rounded-lg bg-[#171B23] border border-white/[0.08]"
                 >
                   <div className="flex items-center gap-2">
                     <span

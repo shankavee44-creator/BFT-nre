@@ -221,12 +221,12 @@ export const TerminalLiveChatDrawer: React.FC<TerminalLiveChatDrawerProps> = ({
             exit={{ x: '-100%' }}
             transition={{ type: 'tween', duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:w-80 md:w-[360px] h-full bg-[#131722] border-r border-[#2a2e39] shadow-[16px_0_48px_rgba(0,0,0,0.8)] flex flex-col will-change-transform"
+            className="w-full sm:w-80 md:w-[360px] h-full bg-[#11141A] border-r border-white/[0.08] shadow-2xl flex flex-col will-change-transform"
           >
             {/* Header */}
-            <div className="px-4 py-3.5 bg-[#0e121b] border-b border-[#2a2e39] flex items-center justify-between gap-2 shrink-0">
+            <div className="px-4 py-3.5 bg-[#0B0D10] border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-400 shrink-0">
+                <div className="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/35 flex items-center justify-center text-sky-300 shrink-0">
                   <MessageCircle className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
@@ -234,8 +234,8 @@ export const TerminalLiveChatDrawer: React.FC<TerminalLiveChatDrawerProps> = ({
                     <h3 className="text-sm font-black text-white tracking-tight truncate">
                       Live Chat
                     </h3>
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-[#00e676] text-[9px] font-mono font-black uppercase">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#00e676] animate-pulse" />
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[#22C55E] text-[9px] font-mono font-black uppercase">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]" />
                       LIVE
                     </span>
                   </div>
@@ -253,7 +253,7 @@ export const TerminalLiveChatDrawer: React.FC<TerminalLiveChatDrawerProps> = ({
                   onClose();
                 }}
                 aria-label="Close Live Chat"
-                className="p-1.5 rounded-lg bg-[#181c27] hover:bg-[#1e2334] border border-[#2a2e39] text-slate-400 hover:text-white transition-colors cursor-pointer shrink-0"
+                className="p-1.5 rounded-lg bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-slate-400 hover:text-white transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -262,7 +262,7 @@ export const TerminalLiveChatDrawer: React.FC<TerminalLiveChatDrawerProps> = ({
             {/* Messages Feed (Strictly Sender Name + Profile Picture + Message + Timestamp) */}
             <div
               data-testid="live-chat-messages-list"
-              className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3 bg-[#11151f]"
+              className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3 bg-[#0B0D10]"
             >
               {loading ? (
                 <div className="h-full flex items-center justify-center text-xs font-mono text-slate-400">
@@ -273,7 +273,7 @@ export const TerminalLiveChatDrawer: React.FC<TerminalLiveChatDrawerProps> = ({
                   data-testid="live-chat-empty-state"
                   className="h-full flex flex-col items-center justify-center text-center px-4 py-8"
                 >
-                  <div className="w-11 h-11 rounded-2xl bg-[#181d2a] border border-[#2a2e39] flex items-center justify-center text-cyan-400 mb-3">
+                  <div className="w-11 h-11 rounded-2xl bg-[#171B23] border border-white/[0.08] flex items-center justify-center text-sky-300 mb-3">
                     <MessageCircle className="w-5 h-5" />
                   </div>
                   <p className="text-xs font-bold text-white mb-1">
@@ -289,7 +289,7 @@ export const TerminalLiveChatDrawer: React.FC<TerminalLiveChatDrawerProps> = ({
                   <div
                     key={msg.id}
                     data-testid="live-chat-message-item"
-                    className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#171c28] border border-white/[0.06] hover:border-white/[0.1] transition-colors"
+                    className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#11141A] border border-white/[0.06] hover:border-white/[0.1] transition-colors"
                   >
                     <img
                       src={msg.sender_avatar_url || DEFAULT_CHAT_AVATAR_URL}
@@ -331,18 +331,18 @@ export const TerminalLiveChatDrawer: React.FC<TerminalLiveChatDrawerProps> = ({
             </div>
 
             {/* Composer & Self Capital Access Gate / Auto-Moderation Notice */}
-            <div className="p-3 bg-[#0e121b] border-t border-[#2a2e39] space-y-2 shrink-0">
+            <div className="p-3 bg-[#0B0D10] border-t border-white/[0.08] space-y-2 shrink-0">
               {!chatAccess.unlocked && (
                 <div
                   data-testid="live-chat-locked-banner"
-                  className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-2"
+                  className="p-3 rounded-xl bg-[#171B23] border border-white/[0.1] space-y-2"
                 >
                   <div className="flex items-start gap-2">
-                    <div className="w-6 h-6 rounded-lg bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300 shrink-0 mt-0.5">
+                    <div className="w-6 h-6 rounded-lg bg-sky-500/15 border border-sky-400/35 flex items-center justify-center text-sky-300 shrink-0 mt-0.5">
                       <Lock className="w-3.5 h-3.5" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-amber-200 leading-tight">
+                      <p className="text-xs font-bold text-white leading-tight">
                         Public Chat Locked
                       </p>
                       <p className="text-[11px] text-slate-300 leading-snug mt-0.5">
@@ -358,7 +358,7 @@ export const TerminalLiveChatDrawer: React.FC<TerminalLiveChatDrawerProps> = ({
                         soundEngine.playUiClick();
                         onOpenDepositModal();
                       }}
-                      className="w-full py-1.5 px-3 rounded-lg bg-[#00e676] hover:bg-[#00d66c] text-slate-950 font-black text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      className="w-full py-1.5 px-3 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-slate-950 font-black text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Wallet className="w-3.5 h-3.5" />
                       Deposit Self Capital to Unlock
@@ -394,14 +394,14 @@ export const TerminalLiveChatDrawer: React.FC<TerminalLiveChatDrawerProps> = ({
                       ? 'Message traders...'
                       : 'Deposit Self Capital to unlock chat...'
                   }
-                  className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#181c27] border border-[#2a2e39] focus:border-cyan-400/70 focus:outline-none text-xs font-sans tracking-normal text-white placeholder-slate-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#171B23] border border-white/[0.08] focus:border-sky-400/70 focus:outline-none text-xs font-sans tracking-normal text-white placeholder-slate-500 disabled:opacity-50 disabled:cursor-not-allowed"
                 />
                 <button
                   type="submit"
                   data-testid="live-chat-send-btn"
                   disabled={!chatAccess.unlocked || sending}
                   aria-label="Send Message"
-                  className="px-3 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-black text-xs flex items-center justify-center gap-1 cursor-pointer transition-colors shrink-0"
+                  className="px-3 py-2 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-black text-xs flex items-center justify-center gap-1 cursor-pointer transition-colors shrink-0"
                 >
                   {chatAccess.unlocked ? (
                     <Send className="w-3.5 h-3.5" />
