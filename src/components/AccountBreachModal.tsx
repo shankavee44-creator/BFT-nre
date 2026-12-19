@@ -1,20 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import {
-  AlertOctagon,
-  ShieldAlert,
-  ShoppingBag,
-  Clock,
-  TrendingDown,
-  X,
-  FileText,
-  Lock,
-  ArrowRight,
-  RotateCcw,
-  Sparkles,
-  Zap,
-} from 'lucide-react';
+import { AlertOctagon, Clock, X } from 'lucide-react';
 import { TradingAccount } from '../types';
 import { resetSoftBreachedAccount, isAccountSoftBreached } from '../utils/propRules';
+import {
+  resolveBreachAccountLabel,
+  resolveBreachReasonText,
+} from './BreachStatusBadge';
 
 interface AccountBreachModalProps {
   isOpen: boolean;
@@ -26,22 +17,28 @@ interface AccountBreachModalProps {
   onResetSoftBreach?: (account: TradingAccount) => void;
 }
 
+/**
+ * Compact, non-blocking matte dark breach indicator replacing the legacy full-screen modal.
+ * Preserves the exact component signature so existing callers and breach rules remain untouched.
+ */
 export const AccountBreachModal: React.FC<AccountBreachModalProps> = ({
   isOpen,
   onClose,
   account,
-  accounts = [],
-  onSelectAccount,
-  onOpenChallengeModal,
   onResetSoftBreach,
 }) => {
   const isSoft = isAccountSoftBreached(account);
+  const [expanded, setExpanded] = useState(true);
 
-  // Live countdown timer for soft breach reset (all hooks must execute unconditionally before early return)
   const [secondsRemaining, setSecondsRemaining] = useState<number>(() => {
     const target = account?.softBreachResetTime || Date.now() + 5 * 3600 * 1000;
     return Math.max(0, Math.floor((target - Date.now()) / 1000));
   });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setExpanded(true);
+  }, [isOpen, account?.id]);
 
   useEffect(() => {
     if (!isOpen || !isSoft || !account) return;
@@ -50,7 +47,6 @@ export const AccountBreachModal: React.FC<AccountBreachModalProps> = ({
       const left = Math.max(0, Math.floor((target - Date.now()) / 1000));
       setSecondsRemaining(left);
 
-      // Auto-unlock when countdown hits 0
       if (left === 0 && onResetSoftBreach) {
         onResetSoftBreach(resetSoftBreachedAccount(account));
         onClose();
@@ -61,19 +57,6 @@ export const AccountBreachModal: React.FC<AccountBreachModalProps> = ({
 
   if (!isOpen || !account) return null;
 
-  const logs = account.violationLogs || [];
-  const latestLog = logs[logs.length - 1];
-
-  const dailyDrawdownAmount = Math.max(0, account.startingDayEquity - account.equity);
-  const dailyDrawdownPercent = account.startingDayEquity > 0
-    ? ((dailyDrawdownAmount / account.startingDayEquity) * 100).toFixed(2)
-    : '0.00';
-
-  const overallLossAmount = Math.max(0, account.initialBalance - account.equity);
-  const overallLossPercent = account.initialBalance > 0
-    ? ((overallLossAmount / account.initialBalance) * 100).toFixed(2)
-    : '0.00';
-
   const formatCountdown = (secs: number) => {
     const h = Math.floor(secs / 3600);
     const m = Math.floor((secs % 3600) / 60);
@@ -81,254 +64,73 @@ export const AccountBreachModal: React.FC<AccountBreachModalProps> = ({
     return `${h < 10 ? '0' : ''}${h}h ${m < 10 ? '0' : ''}${m}m ${s < 10 ? '0' : ''}${s}s`;
   };
 
-
-  // Find other active, non-breached accounts owned by user
-  const otherActiveAccounts = accounts.filter(
-    (a) => a.id !== account.id && a.status === 'active'
-  );
+  const breachReason = resolveBreachReasonText(account, isSoft);
+  const accountLabel = resolveBreachAccountLabel(account);
+  const Icon = isSoft ? Clock : AlertOctagon;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-200">
+    <div
+      data-testid="compact-breach-toast"
+      className="fixed top-[68px] right-3 sm:right-5 z-50 flex flex-col items-end gap-2 font-sans pointer-events-none"
+    >
       <div
-        className={`w-full max-w-xl rounded-3xl bg-[#11141A] border p-6 sm:p-8 shadow-2xl relative overflow-hidden font-mono ${
-          isSoft
-            ? 'border-amber-500/60'
-            : 'border-rose-500/60'
-        }`}
+        className="pointer-events-auto flex items-center gap-1.5"
+        onMouseEnter={() => setExpanded(true)}
       >
-        <div
-          className={`absolute top-0 left-0 right-0 h-1 ${
-            isSoft ? 'bg-amber-400' : 'bg-rose-500'
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#101317] hover:bg-[#171B23] border shadow-[0_10px_28px_rgba(0,0,0,0.65)] transition-colors cursor-pointer ${
+            isSoft
+              ? 'border-amber-500/40 text-amber-400'
+              : 'border-[#F43F5E]/45 text-[#F43F5E]'
           }`}
-        />
+        >
+          <Icon className="w-3.5 h-3.5 shrink-0" />
+          <span className="text-[11px] font-semibold leading-none whitespace-nowrap">
+            {isSoft ? 'Account Paused' : 'Breached'}
+          </span>
+        </button>
+      </div>
 
-        {/* Close Button only if other active accounts exist or soft breach */}
-        {(otherActiveAccounts.length > 0 || isSoft) && (
-          <button
-            onClick={onClose}
-            className="absolute top-4 right-4 p-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-slate-400 hover:text-white transition-colors cursor-pointer"
-            title="Dismiss Modal"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        )}
-
-        {/* Breach Alert Header */}
-        <div className="flex items-start gap-4 mb-6">
-          <div
-            className={`w-14 h-14 rounded-2xl border flex items-center justify-center shrink-0 ${
-              isSoft
-                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                : 'bg-rose-500/15 border-rose-500/40 text-rose-400'
-            }`}
-          >
-            {isSoft ? (
-              <Clock className="w-7 h-7 text-amber-300" />
-            ) : (
-              <Lock className="w-7 h-7 text-rose-400" />
-            )}
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span
-                className={`px-2 py-0.5 rounded border text-[10px] font-black uppercase tracking-wider ${
-                  isSoft
-                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                    : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+      {expanded && (
+        <div
+          role="status"
+          className="pointer-events-auto w-[280px] max-w-[calc(100vw-1.5rem)] rounded-xl bg-[#101317] border border-white/[0.1] shadow-[0_18px_44px_rgba(0,0,0,0.8)] p-3.5"
+        >
+          <div className="flex items-start justify-between gap-2 mb-1.5">
+            <div className="min-w-0">
+              <div
+                className={`text-xs font-semibold leading-tight ${
+                  isSoft ? 'text-amber-400' : 'text-[#F43F5E]'
                 }`}
               >
-                {isSoft ? 'Soft Breach: Daily Drawdown Paused' : 'Permanent Hard Breach Enforced'}
-              </span>
-              <span className="text-xs text-slate-400 font-bold">{account.id}</span>
+                {isSoft ? 'Daily Drawdown Pause' : 'Account Breached'}
+              </div>
+              <div className="text-[10px] text-[#9BA3AF] mt-0.5 truncate">{accountLabel}</div>
             </div>
-            <h3 className="text-xl sm:text-2xl font-black text-white mt-1.5 tracking-tight font-sans">
-              {isSoft ? 'Trading Paused Until Daily Reset' : 'Account Breached! Terminal Locked'}
-            </h3>
-            <p className="text-xs text-slate-300 mt-1.5 leading-relaxed font-sans font-medium">
-              {isSoft
-                ? `Your account hit the daily loss limit of ${account.dailyLossLimitPercent}%. To safeguard your evaluation capital, trading is temporarily locked until the next daily trading cycle begins.`
-                : 'Your evaluation/funded account has failed due to maximum overall loss or core rule violations. Under strict institutional compliance, breached accounts cannot be reset or retried.'}
-            </p>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close breach notice"
+              className="p-1 rounded-md text-[#9BA3AF] hover:text-[#F5F7FA] hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
-        </div>
 
-        {/* Soft Breach Live Countdown or Hard Breach Notice */}
-        {isSoft ? (
-          <div className="p-4 rounded-2xl bg-amber-950/40 border border-amber-500/50 mb-5 text-xs text-slate-200">
-            <div className="flex items-center justify-between mb-2">
-              <span className="flex items-center gap-1.5 text-amber-300 font-bold text-xs uppercase tracking-wider">
-                <Clock className="w-4 h-4 text-amber-400" />
-                <span>Next Trading Day Reset In:</span>
-              </span>
-              <span className="text-xs font-black px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono border border-amber-500/40">
+          <p className="text-[11px] leading-relaxed text-[#D1D5DB]">{breachReason}</p>
+
+          {isSoft && (
+            <div className="mt-2 pt-2 border-t border-white/[0.07] flex items-center justify-between text-[11px]">
+              <span className="text-[#9BA3AF]">Reset in</span>
+              <span className="font-mono tabular-nums text-amber-400 font-medium">
                 {formatCountdown(secondsRemaining)}
               </span>
             </div>
-            <p className="text-[11px] text-slate-300 leading-relaxed font-sans">
-              Once the daily reset triggers, your daily drawdown will automatically reset to 0.0%, and your trading terminal will unlock immediately.
-            </p>
-
-
-          </div>
-        ) : (
-          <div className="p-4 rounded-2xl bg-rose-950/40 border border-rose-500/50 mb-5 text-xs text-slate-200">
-            <div className="flex items-center gap-2 text-rose-300 font-bold mb-1">
-              <AlertOctagon className="w-4 h-4 text-rose-400 shrink-0" />
-              <span className="uppercase tracking-wider">Mandatory Re-Purchase Policy</span>
-            </div>
-            <p className="text-[11px] text-slate-300 leading-relaxed font-sans">
-              Under institutional guidelines, overall loss violations result in account termination. You qualify for a{' '}
-              <strong className="text-sky-300">10% Reset Courtesy Discount</strong> when purchasing a new account.
-            </p>
-          </div>
-        )}
-
-        {/* Live Metrics at Breach Snapshot */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 rounded-2xl bg-[#0B0D10] border border-white/[0.08] mb-5 text-xs">
-          <div>
-            <span className="text-[10px] text-slate-400 block uppercase font-medium">Daily Drawdown</span>
-            <span className={`text-sm font-black ${isSoft ? 'text-amber-400' : 'text-rose-400'}`}>
-              -{dailyDrawdownPercent}%
-            </span>
-            <span className="text-[10px] text-slate-500 block">
-              Limit: {account.dailyLossLimitPercent}%
-            </span>
-          </div>
-
-          <div>
-            <span className="text-[10px] text-slate-400 block uppercase font-medium">Overall Loss</span>
-            <span className={`text-sm font-black ${isSoft ? 'text-slate-300' : 'text-rose-400'}`}>
-              -{overallLossPercent}%
-            </span>
-            <span className="text-[10px] text-slate-500 block">
-              Limit: {account.maxOverallLossPercent}%
-            </span>
-          </div>
-
-          <div>
-            <span className="text-[10px] text-slate-400 block uppercase font-medium">Current Equity</span>
-            <span className="text-sm font-black text-white">
-              ${account.equity.toFixed(2)}
-            </span>
-            <span className="text-[10px] text-slate-500 block">
-              Start: ${account.startingDayEquity.toFixed(0)}
-            </span>
-          </div>
-
-          <div>
-            <span className="text-[10px] text-slate-400 block uppercase font-medium">Account Status</span>
-            <span
-              className={`text-sm font-black uppercase flex items-center gap-1 ${
-                isSoft ? 'text-amber-400' : 'text-rose-400'
-              }`}
-            >
-              <ShieldAlert className="w-3.5 h-3.5 inline" />
-              {isSoft ? 'Paused' : 'Terminated'}
-            </span>
-            <span className="text-[10px] text-slate-500 block">
-              {isSoft ? 'Auto-Resets' : 'No Reset'}
-            </span>
-          </div>
-        </div>
-
-        {/* Violation Log Details */}
-        <div className="mb-6">
-          <div className="flex items-center justify-between text-xs text-slate-300 mb-2 font-semibold">
-            <span className="flex items-center gap-1.5">
-              <FileText className="w-3.5 h-3.5 text-amber-400" />
-              Violation Log Snapshot
-            </span>
-            <span className="text-[10px] text-slate-400">
-              {logs.length} Recorded Breach{logs.length !== 1 ? 'es' : ''}
-            </span>
-          </div>
-
-          <div className="max-h-24 overflow-y-auto space-y-2 pr-1 rounded-xl">
-            {logs.length > 0 ? (
-              logs.map((log: any) => (
-                <div
-                  key={log.id}
-                  className="p-2.5 rounded-xl bg-[#0d1424] border border-slate-800 flex items-start justify-between gap-3 text-xs"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${
-                          log.severity === 'critical'
-                            ? 'bg-rose-950 text-rose-300 border-rose-500/40'
-                            : 'bg-amber-950 text-amber-300 border-amber-500/40'
-                        }`}
-                      >
-                        {log.ruleName}
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        {new Date(log.timestamp).toLocaleTimeString()}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-200 mt-1">{log.message}</p>
-                    {log.details && (
-                      <p className="text-[10px] text-amber-300/80 mt-0.5">{log.details}</p>
-                    )}
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
-                      log.severity === 'critical'
-                        ? 'bg-rose-500/20 text-rose-400'
-                        : 'bg-amber-500/20 text-amber-400'
-                    }`}
-                  >
-                    {log.severity}
-                  </span>
-                </div>
-              ))
-            ) : (
-              <div className="p-3 rounded-xl bg-[#0d1424] border border-slate-800 text-xs text-slate-400 text-center">
-                {latestLog?.message || account.breachReason || 'Daily Loss Limit exceeded threshold.'}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* CTA & Account Switcher */}
-        <div className="space-y-3 pt-3 border-t border-slate-800">
-          {/* Main Action Button */}
-          <button
-            onClick={() => {
-              onClose();
-              onOpenChallengeModal?.();
-            }}
-            className="w-full py-3.5 px-6 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-slate-950 font-black text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer font-sans uppercase tracking-wide"
-          >
-            <ShoppingBag className="w-5 h-5 fill-slate-950" />
-            <span>Buy New Account (10% Reset Courtesy Applied)</span>
-            <ArrowRight className="w-4 h-4 stroke-[3]" />
-          </button>
-
-          {/* Switch to active account if trader has another active account */}
-          {otherActiveAccounts.length > 0 && (
-            <div className="pt-1">
-              <div className="text-[10px] text-slate-400 text-center mb-1.5 uppercase font-medium">
-                Or Switch to Another Active Account:
-              </div>
-              <div className="flex flex-wrap gap-2 justify-center">
-                {otherActiveAccounts.map((act) => (
-                  <button
-                    key={act.id}
-                    onClick={() => {
-                      onSelectAccount?.(act.id);
-                      onClose();
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-[#0f182d] hover:bg-[#162340] border border-emerald-500/40 text-emerald-300 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                    <span>{act.id} (${(act?.currentBalance ?? 0).toLocaleString()})</span>
-                  </button>
-                ))}
-              </div>
-            </div>
           )}
         </div>
-      </div>
+      )}
     </div>
   );
 };

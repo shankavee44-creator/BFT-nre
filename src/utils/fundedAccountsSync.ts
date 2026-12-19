@@ -6,6 +6,14 @@ import {
   REAL_FUNDED_PROFIT_SPLIT_PERCENT,
 } from './propRules.ts';
 
+import {
+  buildFundedAccountInsertPayload,
+  type FundedAccountInsertPayload,
+} from './serverSharedHelpers.ts';
+
+export { buildFundedAccountInsertPayload };
+export type { FundedAccountInsertPayload };
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function round2(n: number): number {
@@ -27,18 +35,6 @@ export interface FundedAccountRow {
   updated_at?: string;
 }
 
-export interface FundedAccountInsertPayload {
-  user_id: string;
-  account_size: number;
-  paid_amount: number;
-  current_balance: number;
-  status: string;
-  profit_target_pct: number;
-  max_loss_pct: number;
-  min_trading_days: number;
-  profit_split_pct: number;
-}
-
 export interface AtomicFundedPurchaseAdapter {
   updateSelfCapitalBalance: (newBalance: number) => Promise<{ ok: boolean; error?: string }>;
   insertFundedAccount: (
@@ -58,40 +54,6 @@ export type AtomicFundedPurchaseResult =
       error: string;
       rolledBack: boolean;
     };
-
-/**
- * Pure helper: builds the exact insert payload matching `public.funded_accounts`.
- */
-export function buildFundedAccountInsertPayload(params: {
-  userId: string;
-  accountSize: number;
-  paidAmount: number;
-  status?: string;
-  profitTargetPct?: number;
-  maxLossPct?: number;
-  minTradingDays?: number;
-  profitSplitPct?: number;
-}): FundedAccountInsertPayload {
-  const size = round2(Math.max(0, Number(params.accountSize) || 0));
-  const paid = round2(Math.max(0, Number(params.paidAmount) || 0));
-  return {
-    user_id: String(params.userId).trim(),
-    account_size: size,
-    paid_amount: paid,
-    current_balance: size,
-    status: params.status && params.status.trim() ? params.status.trim() : 'Real Funded',
-    profit_target_pct: Number.isFinite(Number(params.profitTargetPct))
-      ? Number(params.profitTargetPct)
-      : 0,
-    max_loss_pct: Number.isFinite(Number(params.maxLossPct)) ? Number(params.maxLossPct) : 12,
-    min_trading_days: Number.isFinite(Number(params.minTradingDays))
-      ? Number(params.minTradingDays)
-      : 0,
-    profit_split_pct: Number.isFinite(Number(params.profitSplitPct))
-      ? Number(params.profitSplitPct)
-      : 90,
-  };
-}
 
 /**
  * Pure helper: maps a `public.funded_accounts.status` value into Direct Live Funded TradingAccount status/phase/badge metadata.

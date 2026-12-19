@@ -234,40 +234,6 @@ export const FastestPayoutAwardBanner: React.FC<FastestPayoutAwardBannerProps> =
           })}
         </div>
 
-        {/* Quiet Clean Bottom Actions */}
-        {(onClaimDiscount || onOpenWithdrawals) && (
-          <div
-            className={`flex flex-wrap items-center justify-center gap-3 mt-10 sm:mt-12 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-              isRevealed
-                ? 'opacity-100 scale-100 translate-y-0'
-                : 'opacity-0 scale-[0.94] translate-y-2'
-            }`}
-            style={{ transitionDelay: isRevealed ? '400ms' : '0ms' }}
-          >
-            {onOpenWithdrawals && (
-              <button
-                type="button"
-                data-testid="about-sla-btn"
-                onClick={onOpenWithdrawals}
-                className="px-5 py-2.5 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.12] text-white text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 whitespace-nowrap"
-              >
-                <ShieldCheck className="w-4 h-4 text-[#22C55E]" />
-                <span>3-Min Payout SLA</span>
-              </button>
-            )}
-            {onClaimDiscount && (
-              <button
-                type="button"
-                data-testid="about-plans-btn"
-                onClick={onClaimDiscount}
-                className="px-6 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] text-xs font-bold transition-colors cursor-pointer flex items-center gap-2 whitespace-nowrap"
-              >
-                <span>View Funded Plans</span>
-                <ArrowRight className="w-4 h-4 stroke-[2.5]" />
-              </button>
-            )}
-          </div>
-        )}
       </div>
     </section>
   );

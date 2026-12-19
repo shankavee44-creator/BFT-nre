@@ -4,6 +4,7 @@ import { Header } from './components/Header';
 import { HeroBanner } from './components/HeroBanner';
 import { FastestPayoutAwardBanner } from './components/FastestPayoutAwardBanner';
 import { PricingTiers } from './components/PricingTiers';
+import { ThreeMinWithdrawalShowcase } from './components/ThreeMinWithdrawalShowcase';
 import { TradingRules } from './components/TradingRules';
 import { TradingTerminal } from './components/TradingTerminal';
 import { PaymentModal } from './components/PaymentModal';
@@ -2388,13 +2389,7 @@ export default function App() {
               onOpenAuthModal={handleOpenAuthModal}
               isLoggedIn={Boolean(userProfile?.isLoggedIn)}
             />
-            <FastestPayoutAwardBanner
-              onClaimDiscount={() => {
-                const el = document.getElementById('pricing');
-                if (el) el.scrollIntoView({ behavior: 'smooth' });
-              }}
-              onOpenWithdrawals={() => handleNavigateTab('withdrawals')}
-            />
+            <ThreeMinWithdrawalShowcase />
             <PricingTiers
               activePromoCode={activePromoCode}
               onSelectPromoCode={setActivePromoCode}

@@ -124,6 +124,47 @@ export const TradingRules: React.FC = () => {
           </div>
         </div>
 
+        {/* Prohibited Funded Trading Rules — Immediate Hard Breach */}
+        <div
+          data-testid="prohibited-funded-rules-agreement"
+          className="mb-10 p-6 rounded-2xl bg-[#101317] border border-[#F43F5E]/35"
+        >
+          <div className="flex items-start gap-3 mb-4">
+            <div className="w-9 h-9 rounded-lg bg-[#F43F5E]/10 border border-[#F43F5E]/30 flex items-center justify-center text-[#F43F5E] shrink-0">
+              <Ban className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-base sm:text-lg font-bold text-white tracking-tight">
+                Prohibited Funded Account Rules (Immediate Hard Breach)
+              </h3>
+              <p className="text-xs text-[#9BA3AF] mt-1 leading-relaxed">
+                Funded accounts allow orders to submit without pre-placement UI blocks. Violating any rule below triggers an <strong className="text-[#F43F5E]">immediate hard breach</strong> and terminates the funded account at that moment:
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div className="p-4 rounded-xl bg-[#0B0D10] border border-white/[0.08]">
+              <div className="text-[#F43F5E] font-semibold mb-1">1. Martingale Prohibited</div>
+              <p className="text-[#9BA3AF] leading-relaxed">
+                Martingale trading (increasing/doubling stake size after a loss) is strictly prohibited on funded accounts.
+              </p>
+            </div>
+            <div className="p-4 rounded-xl bg-[#0B0D10] border border-white/[0.08]">
+              <div className="text-[#F43F5E] font-semibold mb-1">2. Hedging Prohibited</div>
+              <p className="text-[#9BA3AF] leading-relaxed">
+                Hedging (opening opposing CALL and PUT positions concurrently on the same asset) is strictly prohibited.
+              </p>
+            </div>
+            <div className="p-4 rounded-xl bg-[#0B0D10] border border-white/[0.08]">
+              <div className="text-[#F43F5E] font-semibold mb-1">3. Sub-30s Trades Prohibited</div>
+              <p className="text-[#9BA3AF] leading-relaxed">
+                Trades shorter than <strong className="text-white">30 seconds (&lt; 30s expiry)</strong> are strictly prohibited on funded accounts.
+              </p>
+            </div>
+          </div>
+        </div>
+
         {/* 6 Core Institutional Rules Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-14">
           <div className="p-6 rounded-2xl bg-[#11141A] border border-white/[0.08] flex flex-col justify-between">
@@ -206,13 +247,13 @@ export const TradingRules: React.FC = () => {
               <div className="w-9 h-9 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] mb-4">
                 <Clock className="w-4 h-4" />
               </div>
-              <h3 className="text-base font-bold text-white mb-2">6. 30s Min Expiry &amp; Weekly Payouts</h3>
+              <h3 className="text-base font-bold text-white mb-2">6. No &lt;30s Trades &amp; Weekly Payouts</h3>
               <p className="text-xs text-[#9BA3AF] leading-relaxed mb-4">
-                Funded accounts require at least a <strong className="text-white">30-second</strong> trade duration (Self-Capital allows 5s+). Standard withdrawals are processed <strong className="text-[#22C55E]">Weekly (every 7 days from activation)</strong>, or Daily with the <strong className="text-white">+30% add-on</strong>.
+                For funded accounts, <strong className="text-[#F43F5E]">trades shorter than 30 seconds (&lt; 30s duration/expiry) are prohibited</strong> and immediately trigger a permanent <strong className="text-[#F43F5E]">HARD BREACH</strong> upon execution (Self-Capital allows 5s+). Standard withdrawals are processed <strong className="text-[#22C55E]">Weekly (every 7 days)</strong>.
               </p>
             </div>
-            <div className="text-[11px] font-mono text-slate-200 font-semibold bg-[#07080A] border border-white/[0.08] px-3 py-1.5 rounded-lg">
-              Expiry ≥ 30s · Weekly (7d) / +30% Daily
+            <div className="text-[11px] font-mono text-rose-400 font-semibold bg-[#07080A] border border-white/[0.08] px-3 py-1.5 rounded-lg">
+              &lt; 30s Trade → Immediate HARD_BREACH
             </div>
           </div>
         </div>

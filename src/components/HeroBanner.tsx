@@ -55,25 +55,49 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
         data-testid="hero-foreground-content"
         className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col items-center text-center font-sans"
       >
-        {/* Centerpiece Group Portrait — Clean Dark-Blended Framing, Zero Overlaid Text/Badges */}
-        <div className="relative w-full max-w-[460px] sm:max-w-[580px] md:max-w-[680px] mx-auto mb-7 sm:mb-9">
+        {/* Centerpiece Group Portrait — Seamless Matte Dark Blend, Zero Overlaid Text/Badges */}
+        <div className="relative w-full max-w-[460px] sm:max-w-[580px] md:max-w-[700px] mx-auto mb-7 sm:mb-9">
           {!portraitFailed ? (
-            <div className="relative overflow-hidden rounded-2xl bg-[#0B0D10] aspect-[16/9]">
+            <div
+              className="relative overflow-hidden bg-transparent aspect-[16/9]"
+              style={{
+                WebkitMaskImage:
+                  'radial-gradient(ellipse 88% 86% at 50% 48%, #000 56%, rgba(0,0,0,0.68) 76%, transparent 100%)',
+                maskImage:
+                  'radial-gradient(ellipse 88% 86% at 50% 48%, #000 56%, rgba(0,0,0,0.68) 76%, transparent 100%)',
+              }}
+            >
               <img
                 src={HERO_PORTRAIT_SRC}
                 alt="Binaryfundedtrader traders team executing trades on mobile"
                 referrerPolicy="no-referrer"
                 onError={() => setPortraitFailed(true)}
-                className="w-full h-full object-cover object-top block select-none"
+                className="w-full h-full object-cover object-top block select-none brightness-[0.94] contrast-[1.03] saturate-[0.92]"
               />
-              {/* Edge & bottom dark fade so studio portrait integrates seamlessly into #07080A */}
+              {/* Soft edge & corner dark vignettes dissolving naturally into #07080A / #0B0D10 */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#07080A] via-transparent to-[#07080A]/20"
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(to top, #07080A 0%, rgba(7,8,10,0.55) 16%, transparent 42%, rgba(7,8,10,0.22) 92%, #07080A 100%)',
+                }}
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#07080A]/50 via-transparent to-[#07080A]/50"
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(to right, #07080A 0%, rgba(7,8,10,0.45) 10%, transparent 28%, transparent 72%, rgba(7,8,10,0.45) 90%, #07080A 100%)',
+                }}
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    'radial-gradient(ellipse 85% 80% at 50% 46%, transparent 52%, rgba(11,13,16,0.72) 88%, #07080A 100%)',
+                }}
               />
             </div>
           ) : (
@@ -91,44 +115,6 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           Build Conviction with every single trade
         </h1>
 
-        {/* Clean Green Primary CTA & Quiet Secondary Actions */}
-        <div className="flex flex-col items-center gap-4">
-          <button
-            type="button"
-            data-testid="hero-primary-cta-btn"
-            onClick={onSelectTier}
-            className="px-9 py-3.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] active:scale-[0.99] text-[#05130A] font-bold text-sm sm:text-base transition-colors cursor-pointer flex items-center gap-2 whitespace-nowrap"
-          >
-            <span>Get Funded</span>
-            <ArrowRight className="w-4 h-4 stroke-[2.5]" />
-          </button>
-
-          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[13px] text-[#9BA3AF] font-medium">
-            {!isLoggedIn && onOpenAuthModal && (
-              <>
-                <button
-                  type="button"
-                  data-testid="hero-auth-register-btn"
-                  onClick={() => onOpenAuthModal('register')}
-                  className="text-[#F5F7FA]/80 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Create Free Account
-                </button>
-                <span aria-hidden="true" className="text-white/20">
-                  ·
-                </span>
-              </>
-            )}
-            <button
-              type="button"
-              data-testid="hero-terminal-link"
-              onClick={onOpenTerminal}
-              className="text-[#F5F7FA]/80 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Launch Live OTC Terminal
-            </button>
-          </div>
-        </div>
       </div>
     </section>
   );

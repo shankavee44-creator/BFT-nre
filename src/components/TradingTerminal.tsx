@@ -210,6 +210,12 @@ import {
 import { IndicatorSettingsModal } from './IndicatorSettingsModal';
 import { TradingDrawer } from './TradingDrawer';
 import { AccountBreachModal } from './AccountBreachModal';
+import {
+  BreachStatusBadge,
+  isBreachedOrTerminatedAccount,
+  resolveBreachAccountLabel,
+  resolveBreachReasonText,
+} from './BreachStatusBadge';
 import { QuotexAssetModal } from './QuotexAssetModal';
 import { QuotexSignalsDrawer } from './QuotexSignalsDrawer';
 import { QuotexLeaderboardModal } from './QuotexLeaderboardModal';
@@ -1135,7 +1141,81 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const isHardBreached =
     isAccountHardBreached(account) || Boolean(fundedWalletBreachState?.isHardBreach);
   const isBreached = isSoftBreached || isHardBreached;
-  const otherActiveAccounts = accounts.filter((a) => a.id !== account?.id && a.status === 'active');
+  const localTerminalWallets = readLocalFundedWallets();
+  const otherActiveAccounts = React.useMemo(
+    () =>
+      accounts.filter(
+        (a) => a.id !== account?.id && !isBreachedOrTerminatedAccount(a, localTerminalWallets)
+      ),
+    [accounts, account?.id]
+  );
+  const [terminalBreachNotice, setTerminalBreachNotice] = useState<{
+    accountId: string;
+    accountLabel: string;
+    isSoft: boolean;
+    reason: string;
+  } | null>(null);
+  const autoSwitchedBreachRef = useRef<string | null>(null);
+  const onSelectAccountRef = useRef(onSelectAccount);
+  onSelectAccountRef.current = onSelectAccount;
+
+  const isAccountCurrentlyBreached =
+    Boolean(account) && (isBreached || isBreachedOrTerminatedAccount(account));
+  const resolvedTerminalBreachReason = isAccountCurrentlyBreached
+    ? fundedWalletBreachState?.breachReason ||
+      resolveBreachReasonText(account, isSoftBreached)
+    : '';
+  const resolvedTerminalAccountLabel = isAccountCurrentlyBreached
+    ? resolveBreachAccountLabel(account)
+    : '';
+  const preferredBreachFallbackId =
+    otherActiveAccounts.find(
+      (a) => !isPersonalLiveAccount(a) && !isDemoAccount(a)
+    )?.id ||
+    otherActiveAccounts.find((a) => isPersonalLiveAccount(a))?.id ||
+    otherActiveAccounts[0]?.id ||
+    '';
+
+  useEffect(() => {
+    const activeId = account?.id;
+    if (!activeId || !isAccountCurrentlyBreached) {
+      autoSwitchedBreachRef.current = null;
+      return;
+    }
+
+    setTerminalBreachNotice((prev) => {
+      if (
+        prev &&
+        prev.accountId === activeId &&
+        prev.isSoft === isSoftBreached &&
+        prev.reason === resolvedTerminalBreachReason
+      ) {
+        return prev;
+      }
+      return {
+        accountId: activeId,
+        accountLabel: resolvedTerminalAccountLabel,
+        isSoft: isSoftBreached,
+        reason: resolvedTerminalBreachReason,
+      };
+    });
+
+    if (
+      preferredBreachFallbackId &&
+      preferredBreachFallbackId !== activeId &&
+      autoSwitchedBreachRef.current !== activeId
+    ) {
+      autoSwitchedBreachRef.current = activeId;
+      onSelectAccountRef.current?.(preferredBreachFallbackId);
+    }
+  }, [
+    account?.id,
+    isAccountCurrentlyBreached,
+    isSoftBreached,
+    resolvedTerminalBreachReason,
+    resolvedTerminalAccountLabel,
+    preferredBreachFallbackId,
+  ]);
 
   // Live countdown timer for soft breach daily reset
   const [softResetSecondsRemaining, setSoftResetSecondsRemaining] = useState<number>(() => {
@@ -2169,16 +2249,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     const isUnrestrictedPersonalOrDemo =
       isPersonalLiveAccount(activeAcc) || isDemoAccount(activeAcc);
 
-    const durationValidation = validateTradeDurationForAccount(durationToUse, activeAcc);
-    if (!durationValidation.valid) {
-      soundEngine.playTradeLoss();
-      setTradeError(
-        durationValidation.reason ||
-          'Funded Account Restriction: Trade durations under 30 seconds are blocked for Funded Accounts. Self-Capital accounts support 5s+ trades.'
-      );
-      return;
-    }
-
     if (stakeToUse > MAX_SINGLE_TRADE_INVESTMENT_USD) {
       soundEngine.playTradeLoss();
       setTradeError(
@@ -2187,73 +2257,125 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       return;
     }
 
-    // Strict Funded & Challenge Trading Rules: Immediate HARD_BREACH on violation
-    if (!isUnrestrictedPersonalOrDemo) {
-      const triggerImmediateHardBreach = (reasonText: string) => {
-        const breachTs = Date.now();
-        const hardLockedAcc: TradingAccount = {
-          ...activeAcc,
-          status: 'hard_breached',
-          breachType: 'hard',
-          breachReason: reasonText,
-          breachedAt: breachTs,
-        };
-        accountRef.current = hardLockedAcc;
-        onUpdateAccount(hardLockedAcc);
-        updateSupabaseTradingAccountState({
-          accountId: hardLockedAcc.id,
-          supabaseAccountId: hardLockedAcc.supabaseAccountId,
-          userId: userProfile?.id || hardLockedAcc.ownerId,
-          userEmail: userProfile?.email || hardLockedAcc.ownerEmail,
-          accountType: hardLockedAcc.accountType || hardLockedAcc.tier,
-          startingBalance: hardLockedAcc.initialBalance || hardLockedAcc.size,
-          currentBalance: hardLockedAcc.currentBalance,
-          equity: hardLockedAcc.equity,
-          startingDayEquity: hardLockedAcc.startingDayEquity,
-          status: 'hard_breached',
-          phase: hardLockedAcc.phase,
-          tradesCount: hardLockedAcc.tradesCount,
-          winRate: hardLockedAcc.winRate,
-        }).catch(() => {});
-        syncFundedWalletBreachState({
-          account: hardLockedAcc,
-          status: 'HARD_BREACH',
-          breachReason: reasonText,
-          userId: userProfile?.id || hardLockedAcc.ownerId,
-          nowMs: breachTs,
-        }).catch(() => {});
-        updateFundedAccountInSupabase({
-          accountId: hardLockedAcc.id,
-          supabaseAccountId: hardLockedAcc.supabaseAccountId,
-          fundedAccountId: hardLockedAcc.fundedAccountId,
-          currentBalance: hardLockedAcc.currentBalance,
-          status: 'Breached',
-        }).catch(() => {});
-        setTradeError(reasonText);
-        setIsBreachModalOpen(true);
+    const triggerImmediateHardBreach = (
+      reasonText: string,
+      ruleName = 'Funded Rule Violation',
+      baseAcc: TradingAccount = activeAcc
+    ) => {
+      const breachTs = Date.now();
+      const prevLogs = Array.isArray(baseAcc.violationLogs) ? baseAcc.violationLogs : [];
+      const hardLockedAcc: TradingAccount = {
+        ...baseAcc,
+        status: 'hard_breached',
+        breachType: 'hard',
+        breachReason: reasonText,
+        breachedAt: breachTs,
+        violationLogs: [
+          ...prevLogs,
+          {
+            id: `VIO-${breachTs}`,
+            timestamp: breachTs,
+            ruleName,
+            message: reasonText,
+            severity: 'critical',
+          },
+        ],
       };
-
-      const strictRiskResult = evaluateFundedTradeRiskRules({
-        account: activeAcc,
-        stake: stakeToUse,
-        assetSymbol: assetToTrade.symbol,
-        direction,
-        activeTrades,
-        allTrades: trades,
-        stakesAlreadyDeducted: true,
+      accountRef.current = hardLockedAcc;
+      onUpdateAccount(hardLockedAcc);
+      updateSupabaseTradingAccountState({
+        accountId: hardLockedAcc.id,
+        supabaseAccountId: hardLockedAcc.supabaseAccountId,
+        userId: userProfile?.id || hardLockedAcc.ownerId,
+        userEmail: userProfile?.email || hardLockedAcc.ownerEmail,
+        accountType: hardLockedAcc.accountType || hardLockedAcc.tier,
+        startingBalance: hardLockedAcc.initialBalance || hardLockedAcc.size,
+        currentBalance: hardLockedAcc.currentBalance,
+        equity: hardLockedAcc.equity,
+        startingDayEquity: hardLockedAcc.startingDayEquity,
+        status: 'hard_breached',
+        phase: hardLockedAcc.phase,
+        tradesCount: hardLockedAcc.tradesCount,
+        winRate: hardLockedAcc.winRate,
+      }).catch(() => {});
+      syncFundedWalletBreachState({
+        account: hardLockedAcc,
+        status: 'HARD_BREACH',
+        breachReason: reasonText,
+        userId: userProfile?.id || hardLockedAcc.ownerId,
+        nowMs: breachTs,
+      }).catch(() => {});
+      updateFundedAccountInSupabase({
+        accountId: hardLockedAcc.id,
+        supabaseAccountId: hardLockedAcc.supabaseAccountId,
+        fundedAccountId: hardLockedAcc.fundedAccountId,
+        currentBalance: hardLockedAcc.currentBalance,
+        status: 'Breached',
+      }).catch(() => {});
+      setTerminalBreachNotice({
+        accountId: hardLockedAcc.id,
+        accountLabel: resolveBreachAccountLabel(hardLockedAcc),
+        isSoft: false,
+        reason: reasonText,
       });
+      setTradeError(reasonText);
+      setIsBreachModalOpen(true);
+    };
 
-      if (strictRiskResult.violated) {
-        soundEngine.playTradeLoss();
-        const reasonText =
-          strictRiskResult.reason ||
-          'Strict Funded Trading Rule Violation: Immediate HARD BREACH triggered.';
-        if (strictRiskResult.triggerHardBreach) {
-          triggerImmediateHardBreach(reasonText);
+    // Detect prohibited funded rules (Sub-30s, Hedging, Martingale) WITHOUT blocking submission:
+    // the trade executes normally, and the account is immediately hard-breached upon detection.
+    let deferredHardBreach: { ruleName: string; reason: string } | null = null;
+
+    // Strict Funded & Challenge Trading Rules
+    if (!isUnrestrictedPersonalOrDemo) {
+      const accountTradeHistory = trades.filter(
+        (t) => !t.accountId || t.accountId === activeAcc.id
+      );
+
+      if (durationToUse < 30) {
+        deferredHardBreach = {
+          ruleName: 'Sub-30s Trade Violation',
+          reason: `HARD BREACH — Sub-30s Trade Violation: Trade duration of ${durationToUse}s is prohibited on funded accounts (minimum 30s).`,
+        };
+      } else {
+        const hedgeCheck = isHedgingViolation(direction, assetToTrade.symbol, activeTrades);
+        if (hedgeCheck.detected) {
+          deferredHardBreach = {
+            ruleName: 'Hedging Violation',
+            reason: `HARD BREACH — ${hedgeCheck.reason || `Hedging violation detected on ${assetToTrade.symbol}.`}`,
+          };
         } else {
-          setTradeError(reasonText);
+          const martingaleCheck = isMartingalePattern(stakeToUse, accountTradeHistory);
+          if (martingaleCheck.detected) {
+            deferredHardBreach = {
+              ruleName: 'Martingale Violation',
+              reason: `HARD BREACH — ${martingaleCheck.reason || 'Martingale stake-doubling violation detected after a loss.'}`,
+            };
+          } else {
+            const strictRiskResult = evaluateFundedTradeRiskRules({
+              account: activeAcc,
+              stake: stakeToUse,
+              assetSymbol: assetToTrade.symbol,
+              direction,
+              activeTrades,
+              allTrades: accountTradeHistory,
+              stakesAlreadyDeducted: true,
+            });
+
+            if (strictRiskResult.violated) {
+              soundEngine.playTradeLoss();
+              const reasonText =
+                strictRiskResult.reason ||
+                'Strict Funded Trading Rule Violation: Immediate HARD BREACH triggered.';
+              if (strictRiskResult.triggerHardBreach) {
+                triggerImmediateHardBreach(reasonText, 'Funded Risk Violation');
+              } else {
+                setTradeError(reasonText);
+              }
+              return;
+            }
+          }
         }
-        return;
       }
 
       if (isDuringRestrictedNewsWindow(Date.now()).restricted) {
@@ -2442,6 +2564,16 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
     onAddTrade(newTrade);
 
+    if (deferredHardBreach) {
+      soundEngine.playTradeLoss();
+      triggerImmediateHardBreach(
+        deferredHardBreach.reason,
+        deferredHardBreach.ruleName,
+        deductedAcc
+      );
+      return;
+    }
+
     setTradeSuccess(`Trade opened with price: ${assetLivePrice.toFixed(assetToTrade.pipDecimals)} ${assetToTrade.symbol}`);
     setTimeout(() => setTradeSuccess(null), 4000);
   };
@@ -2453,24 +2585,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     executeTradeAction(trade.direction, targetAssetObj, trade.durationSeconds, trade.investment);
   };
 
-  // Ensure Funded Accounts automatically reset to >= 30s if user had < 30s selected on Self-Capital
-  useEffect(() => {
-    if (isFundedDurationRestrictedAccount(effectiveAccount) && duration < 30) {
-      setDuration(30);
-    }
-  }, [effectiveAccount, duration]);
-
   const handleSelectDuration = (nextSeconds: number) => {
     const clamped = clampCustomTradeDuration(nextSeconds);
-    const check = validateTradeDurationForAccount(clamped, effectiveAccount);
-    if (!check.valid) {
-      soundEngine.playTradeLoss();
-      setTradeError(
-        check.reason ||
-          'Funded Account Restriction: Trade durations under 30 seconds are strictly blocked for Funded Accounts. Switch to Self-Capital for 5s–29s trades.'
-      );
-      return;
-    }
     setTradeError(null);
     setDuration(clamped);
   };
@@ -2492,15 +2608,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   };
 
   const handleTriggerTrade = (direction: BinaryOptionDirection) => {
-    const durationCheck = validateTradeDurationForAccount(duration, effectiveAccount);
-    if (!durationCheck.valid) {
-      soundEngine.playTradeLoss();
-      setTradeError(
-        durationCheck.reason ||
-          'Funded Account Restriction: Trade durations under 30 seconds are strictly blocked for Funded Accounts.'
-      );
-      return;
-    }
     if (effectiveInvestment > MAX_SINGLE_TRADE_INVESTMENT_USD) {
       soundEngine.playTradeLoss();
       setTradeError(
@@ -4132,7 +4239,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   Select Trading Account
                 </div>
                 {accounts &&
-                  accounts.map((acc) => {
+                  accounts
+                    .filter((acc) => !isBreachedOrTerminatedAccount(acc, localTerminalWallets))
+                    .map((acc) => {
                     const accBal = getAuthoritativeAccountBalance(acc, userProfile);
                     const accBadge = resolveAccountBadgeMeta(acc);
                     const isAccChallenge =
@@ -4250,116 +4359,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             ) : (
               <Maximize2 className="w-3.5 h-3.5" />
             )}
-          </button>
-        </div>
-      </div>
-
-      {/* 1. QUOTEX-STYLE TERMINAL TOP BAR (Desktop) */}
-      <div className="hidden md:flex h-12 bg-[#0B0D10] border-b border-white/[0.08] items-center justify-between px-3 shrink-0 relative z-30">
-        {/* Left: BFT Brand / Portal Button + Active Terminal Mode Indicator */}
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={() => {
-              soundEngine.playUiClick();
-              onNavigateTab?.('home');
-            }}
-            className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-xs font-mono font-bold cursor-pointer transition-colors text-[#F5F7FA] hover:text-white"
-            title="Return to BFT Portal"
-          >
-            <BftLogo
-              imgClassName="h-6 w-auto"
-              testId="terminal-desktop-bft-logo"
-              alt="BFT Bull Logo"
-            />
-            <span className="font-bold text-white tracking-wider">BFT</span>
-            <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.06] text-[#9BA3AF] font-bold">
-              WEBTRADER
-            </span>
-          </button>
-
-          {/* Synchronized Market Feed Status Pill */}
-          <div
-            data-testid="live-market-feed-badge"
-            className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#11141A] border border-white/[0.08] text-[11px] font-mono select-none"
-            title={`Synchronized REST Market Engine • ${feedStatus.activePairsCount} Active Assets • Real-Time Latency: ${feedStatus.latencyMs}ms`}
-          >
-            <span className="relative flex h-2 w-2">
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22C55E]" />
-            </span>
-            <span className="text-[10px] font-bold text-[#F5F7FA]">
-              {feedStatus.activePairsCount}+ OTC & Live Pairs
-            </span>
-            <span className="text-[#9BA3AF]">•</span>
-            <span className="text-[10px] font-bold text-[#22C55E]">{feedStatus.latencyMs}ms</span>
-          </div>
-        </div>
-
-        {/* Right Section: Price Alerts, Account Switcher, Deposit (Green), Withdrawal, Sound, Fullscreen Toggle, Profile */}
-        <div className="flex items-center gap-2 shrink-0 pl-2">
-          {/* Price Alert Manager Button */}
-          <button
-            onClick={() => {
-              soundEngine.playUiClick();
-              setIsPriceAlertModalOpen(true);
-            }}
-            className="relative px-2.5 py-1.5 rounded-lg bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-[#F5F7FA] hover:text-white text-xs font-mono flex items-center gap-1.5 transition-all cursor-pointer"
-            title="Real-Time Price Alerts"
-          >
-            <BellRing className="w-3.5 h-3.5 text-[#9BA3AF]" />
-            <span className="hidden sm:inline font-bold">Alerts</span>
-            {alerts.filter((a) => a.active && !a.triggered).length > 0 && (
-              <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
-            )}
-          </button>
-
-          {/* Sound FX Toggle Button */}
-          <button
-            onClick={handleToggleSound}
-            className={`p-2 rounded-lg border transition-all cursor-pointer ${
-              soundEnabled
-                ? 'bg-[#11141A] border-white/15 text-[#F5F7FA]'
-                : 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF]'
-            }`}
-            title={soundEnabled ? 'Mute Sound Effects' : 'Enable Sound Effects'}
-          >
-            {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-          </button>
-
-          {/* Fullscreen Workspace Expand / Collapse Toggle Button */}
-          <button
-            type="button"
-            data-testid="terminal-fullscreen-toggle-btn"
-            onClick={handleToggleTerminalFullscreen}
-            className={`p-2 rounded-lg border transition-all cursor-pointer ${
-              isTerminalFullscreen
-                ? 'bg-[#22C55E] border-[#22C55E] text-white'
-                : 'bg-[#11141A] hover:bg-[#171B23] border-white/[0.08] text-[#F5F7FA] hover:text-white'
-            }`}
-            title={isTerminalFullscreen ? 'Exit Fullscreen (Esc)' : 'Maximize Trading Terminal Fullscreen'}
-            aria-label={isTerminalFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-          >
-            {isTerminalFullscreen ? (
-              <Minimize2 className="w-3.5 h-3.5" />
-            ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          {/* Sleek Circular User Profile Avatar in TOP-RIGHT Corner */}
-          <button
-            onClick={() => {
-              soundEngine.playUiClick();
-              onNavigateTab?.('dashboard');
-            }}
-            className="relative flex items-center justify-center w-8 h-8 rounded-full bg-[#171B23] hover:bg-[#1F242E] text-white font-bold text-xs border border-white/15 transition-all cursor-pointer shrink-0 ml-0.5"
-            title="User Profile & Settings"
-          >
-            <span>
-              {userProfile?.fullName
-                ? userProfile.fullName.slice(0, 2).toUpperCase()
-                : 'TR'}
-            </span>
-            <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[#22C55E] border-2 border-[#0B0D10]" />
           </button>
         </div>
       </div>
@@ -5740,150 +5739,43 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
 
 
-            {/* BREACH OVERLAY */}
-            {isSoftBreached ? (
-              <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/85 backdrop-blur-xl p-4 animate-in fade-in duration-200">
-                <div className="max-w-md w-full rounded-3xl bg-[#11141A] border border-white/15 p-8 text-center font-mono">
-                  <div className="w-16 h-16 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center mx-auto mb-4 text-[#F5F7FA]">
-                    <Clock className="w-8 h-8" />
-                  </div>
-                  <span className="px-3 py-1 rounded bg-white/[0.06] text-[#F5F7FA] border border-white/10 text-[10px] font-bold uppercase tracking-wider">
-                    Soft Breach: Daily Drawdown Paused
-                  </span>
-                  <h3 className="text-xl font-bold text-white font-display mt-3">
-                    Trading Paused Until Daily Reset
-                  </h3>
-                  <p className="text-xs text-[#9BA3AF] mt-2 font-sans leading-relaxed">
-                    Your account ({account?.id}) reached the daily loss limit ({account?.dailyLossLimitPercent}%). To preserve your challenge, trading is temporarily locked until the next daily trading cycle begins.
-                  </p>
-
-                  {/* Live Countdown Timer */}
-                  <div className="my-5 p-3.5 rounded-2xl bg-[#0B0D10] border border-white/[0.08]">
-                    <div className="text-[10px] text-[#9BA3AF] uppercase font-mono mb-1">
-                      Next Trading Day Auto-Reset In:
-                    </div>
-                    <div className="text-2xl font-bold text-white font-mono tracking-widest">
-                      {Math.floor(softResetSecondsRemaining / 3600).toString().padStart(2, '0')}:
-                      {Math.floor((softResetSecondsRemaining % 3600) / 60).toString().padStart(2, '0')}:
-                      {(softResetSecondsRemaining % 60).toString().padStart(2, '0')}
-                    </div>
-                    <div className="text-[10px] text-[#9BA3AF] mt-1">
-                      Account will automatically unlock and daily drawdown resets to 0.0%
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    {/* Simulation button removed */}
-
-
-                    {otherActiveAccounts.length > 0 && (
-                      <div className="pt-2">
-                        <div className="text-[10px] text-[#9BA3AF] mb-2 uppercase">
-                          Or switch to another active account:
-                        </div>
-                        <div className="flex flex-wrap gap-2 justify-center">
-                          {otherActiveAccounts.map((act) => {
-                            const actBadge = resolveAccountBadgeMeta(act);
-                            const isActChallenge =
-                              actBadge.account_tier === 'CHALLENGE' && !actBadge.isPassedChallenge;
-                            return (
-                              <button
-                                key={act.id}
-                                onClick={() => onSelectAccount?.(act.id)}
-                                className="px-3 py-1.5 rounded-xl bg-[#0B0D10] hover:bg-[#171B23] border border-[#22C55E]/40 text-[#22C55E] text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
-                              >
-                                <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
-                                <span>
-                                  {isActChallenge
-                                    ? 'Direct Live Funded'
-                                    : `${act.id} ($${(act?.currentBalance ?? 0).toLocaleString()})`}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
+            {/* COMPACT NON-BLOCKING BREACH STATUS INDICATOR */}
+            {(isBreached || terminalBreachNotice) && (
+              <div className="absolute top-3 left-3 z-30">
+                <BreachStatusBadge
+                  isSoft={isBreached ? isSoftBreached : Boolean(terminalBreachNotice?.isSoft)}
+                  accountLabel={
+                    isBreached
+                      ? resolveBreachAccountLabel(account)
+                      : terminalBreachNotice?.accountLabel
+                  }
+                  reason={
+                    isBreached
+                      ? fundedWalletBreachState?.breachReason ||
+                        resolveBreachReasonText(account, isSoftBreached)
+                      : terminalBreachNotice?.reason || 'Account breached due to rule violation.'
+                  }
+                  countdownText={
+                    isSoftBreached
+                      ? `${Math.floor(softResetSecondsRemaining / 3600)
+                          .toString()
+                          .padStart(2, '0')}:${Math.floor(
+                          (softResetSecondsRemaining % 3600) / 60
+                        )
+                          .toString()
+                          .padStart(2, '0')}:${(softResetSecondsRemaining % 60)
+                          .toString()
+                          .padStart(2, '0')}`
+                      : undefined
+                  }
+                  onDismiss={
+                    !isBreached && terminalBreachNotice
+                      ? () => setTerminalBreachNotice(null)
+                      : undefined
+                  }
+                />
               </div>
-            ) : isHardBreached ? (
-              <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/85 backdrop-blur-xl p-4 animate-in fade-in duration-200">
-                <div className="max-w-md w-full rounded-3xl bg-[#11141A] border border-rose-500/45 p-8 text-center font-mono">
-                  <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center mx-auto mb-4 text-rose-400">
-                    <Lock className="w-8 h-8" />
-                  </div>
-                  <span className="px-3 py-1 rounded bg-rose-500/15 text-rose-300 border border-rose-500/35 text-[10px] font-bold uppercase tracking-wider">
-                    Permanent Hard Breach: Rule Violation
-                  </span>
-                  <h3 className="text-xl font-bold text-white font-display mt-3">
-                    Chart & Trading Permanently Locked
-                  </h3>
-                  <p className="text-xs text-[#9BA3AF] mt-2 font-sans leading-relaxed">
-                    {account
-                      ? `Your account (${account.id}) has breached maximum overall loss or risk rules. Under strict institutional compliance, accounts cannot be reset or retried.`
-                      : 'You do not currently hold an active funded trading account.'}
-                  </p>
-
-                  {/* Reset Account Courtesy discount banner */}
-                  <div className="my-4 p-3 rounded-xl bg-[#0B0D10] border border-white/[0.08] text-left text-xs">
-                    <div className="flex items-center gap-2 text-[#22C55E] font-bold mb-1">
-                      <Sparkles className="w-3.5 h-3.5 text-[#22C55E]" />
-                      <span>10% Reset Courtesy Discount Applied</span>
-                    </div>
-                    <p className="text-[11px] text-[#9BA3AF]">
-                      Get 10% off your replacement Direct Live Funded account with instant TRC-20 activation.
-                    </p>
-                  </div>
-
-                  <div className="mt-4 space-y-2.5">
-                    <button
-                      onClick={() => onOpenChallengeModal?.()}
-                      className="w-full py-4 px-6 rounded-2xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer uppercase font-sans tracking-wide transition-all"
-                    >
-                      <Lock className="w-4 h-4" />
-                      <span>Buy New Account (10% Courtesy Applied)</span>
-                    </button>
-
-                    <button
-                      onClick={() => setIsBreachModalOpen(true)}
-                      className="w-full py-2.5 px-4 rounded-xl bg-[#0B0D10] hover:bg-[#171B23] text-[#F5F7FA] hover:text-white border border-white/[0.08] text-xs font-bold transition-all cursor-pointer"
-                    >
-                      Review Breach Audit Log
-                    </button>
-
-                    {otherActiveAccounts.length > 0 && (
-                      <div className="pt-2">
-                        <div className="text-[10px] text-slate-400 mb-2 uppercase">
-                          Or switch to another active account:
-                        </div>
-                        <div className="flex flex-wrap gap-2 justify-center">
-                          {otherActiveAccounts.map((act) => {
-                            const actBadge = resolveAccountBadgeMeta(act);
-                            const isActChallenge =
-                              actBadge.account_tier === 'CHALLENGE' && !actBadge.isPassedChallenge;
-                            return (
-                              <button
-                                key={act.id}
-                                onClick={() => onSelectAccount?.(act.id)}
-                                className="px-3 py-1.5 rounded-xl bg-[#0B0D10] hover:bg-[#171B23] border border-[#22C55E]/40 text-[#22C55E] text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
-                              >
-                                <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
-                                <span>
-                                  {isActChallenge
-                                    ? 'Direct Live Funded'
-                                    : `${act.id} ($${(act?.currentBalance ?? 0).toLocaleString()})`}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ) : null}
+            )}
           </div>
 
           {/* Bottom Collapsible Trades & History Drawer (Slide-Up Sheet on Mobile with Backdrop Overlay) */}
@@ -5941,7 +5833,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           isSoftBreached={isSoftBreached}
           isHardBreached={isHardBreached}
           riskBarricaded={riskBarricade.barricaded}
-          isFundedRestricted={isFundedDurationRestrictedAccount(effectiveAccount)}
+          isFundedRestricted={false}
           tradeError={tradeError}
           tradeSuccess={tradeSuccess}
           activeTradesCount={activeTrades.length}
@@ -5979,7 +5871,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             expiryMode={expiryMode}
             onChangeExpiryMode={(m) => setExpiryMode(m)}
             onChangeDuration={(sec: number) => handleSelectDuration(sec)}
-            isFundedRestricted={isFundedDurationRestrictedAccount(effectiveAccount)}
+            isFundedRestricted={false}
             onNotifyViolation={(msg) => {
               soundEngine.playTradeLoss();
               setTradeError(msg);
@@ -6120,8 +6012,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   { label: '1m', val: 60 },
                   { label: '5m', val: 300 },
                 ].map((p) => {
-                  const lockedForFunded =
-                    isFundedDurationRestrictedAccount(effectiveAccount) && p.val < 30;
                   return (
                     <button
                       key={p.val}
@@ -6134,13 +6024,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                       className={`py-0.5 rounded font-bold cursor-pointer transition-colors flex items-center justify-center gap-0.5 ${
                         duration === p.val
                           ? 'bg-[#22C55E] text-white font-bold'
-                          : lockedForFunded
-                          ? 'bg-[#0B0D10]/60 text-slate-500 border border-rose-500/20 hover:border-rose-500/40'
                           : 'bg-[#0B0D10] text-[#9BA3AF] hover:text-white border border-white/[0.08]'
                       }`}
                     >
                       <span>{p.label}</span>
-                      {lockedForFunded && <Lock className="w-2.5 h-2.5 text-rose-400/80" />}
                     </button>
                   );
                 })}
@@ -6154,7 +6041,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   expiryMode={expiryMode}
                   onChangeExpiryMode={(m) => setExpiryMode(m)}
                   onChangeDuration={(sec: number) => handleSelectDuration(sec)}
-                  isFundedRestricted={isFundedDurationRestrictedAccount(effectiveAccount)}
+                  isFundedRestricted={false}
                   onNotifyViolation={(msg) => {
                     soundEngine.playTradeLoss();
                     setTradeError(msg);
@@ -6310,29 +6197,29 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 </button>
               </div>
             ) : isSoftBreached ? (
-              <div className="p-2.5 rounded-xl bg-[#11141A] border border-white/[0.12] text-center space-y-1.5 font-mono">
-                <Clock className="w-4 h-4 text-[#F5F7FA] mx-auto" />
-                <div className="font-bold text-white text-[10.5px] uppercase">Daily Pause</div>
-                <p className="text-[8.5px] text-[#9BA3AF]">
-                  Daily loss limit reached. Paused until next reset.
-                </p>
+              <div className="p-3 rounded-xl bg-[#101317] border border-white/[0.08] flex flex-col items-center gap-2 text-center">
+                <BreachStatusBadge
+                  isSoft
+                  align="right"
+                  accountLabel={resolveBreachAccountLabel(account)}
+                  reason={
+                    fundedWalletBreachState?.breachReason ||
+                    resolveBreachReasonText(account, true)
+                  }
+                />
+                <span className="text-[10px] text-[#9BA3AF]">Trading paused until reset</span>
               </div>
             ) : isHardBreached ? (
-              <div className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/45 text-center space-y-1.5 font-mono">
-                <AlertOctagon className="w-4 h-4 text-rose-400 mx-auto" />
-                <div className="font-bold text-white text-[10.5px] uppercase">Hard Breach</div>
-                <button
-                  onClick={() => setIsBreachModalOpen(true)}
-                  className="w-full py-1.5 rounded-lg bg-[#F43F5E] hover:bg-[#E11D48] text-white font-bold text-[10.5px] cursor-pointer uppercase"
-                >
-                  Review Audit Log
-                </button>
-                <button
-                  onClick={() => onOpenChallengeModal?.()}
-                  className="w-full py-2 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-[10.5px] cursor-pointer uppercase"
-                >
-                  Buy New Account (10% Off)
-                </button>
+              <div className="p-3 rounded-xl bg-[#101317] border border-white/[0.08] flex flex-col items-center gap-2 text-center">
+                <BreachStatusBadge
+                  align="right"
+                  accountLabel={resolveBreachAccountLabel(account)}
+                  reason={
+                    fundedWalletBreachState?.breachReason ||
+                    resolveBreachReasonText(account, false)
+                  }
+                />
+                <span className="text-[10px] text-[#9BA3AF]">Account breached</span>
               </div>
             ) : riskBarricade.barricaded ? (
               <div className="space-y-1 font-mono">

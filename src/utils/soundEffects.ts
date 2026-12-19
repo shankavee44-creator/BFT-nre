@@ -38,6 +38,8 @@ class SoundEffectsEngine {
   private audioCtx: AudioContext | null = null;
   private soundEnabled: boolean = true;
   private hapticsEnabled: boolean = true;
+  private userGestureUnlocked: boolean = false;
+  private lastHoverPlayedAt: number = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -45,6 +47,17 @@ class SoundEffectsEngine {
       this.soundEnabled = saved !== null ? saved === 'true' : true;
       const savedHaptics = localStorage.getItem('bft_haptics_enabled');
       this.hapticsEnabled = savedHaptics !== null ? savedHaptics === 'true' : true;
+
+      const unlockAudio = () => {
+        this.userGestureUnlocked = true;
+        if (this.audioCtx && this.audioCtx.state === 'suspended') {
+          this.audioCtx.resume().catch(() => {});
+        }
+      };
+
+      window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
+      window.addEventListener('keydown', unlockAudio, { once: true, passive: true });
+      window.addEventListener('touchstart', unlockAudio, { once: true, passive: true });
     }
   }
 
@@ -100,9 +113,53 @@ class SoundEffectsEngine {
   }
 
   /**
+   * Soft, subtle Web Audio UI hover tick/chime for overlapping package cards.
+   * Respects browser autoplay policies: silently skips before user interaction
+   * or whenever audio is muted/blocked.
+   */
+  public playCardHover(index: number = 0): void {
+    if (!this.soundEnabled || !this.userGestureUnlocked) return;
+    if (typeof window === 'undefined') return;
+
+    const nowMs = performance.now();
+    if (nowMs - this.lastHoverPlayedAt < 55) return;
+    this.lastHoverPlayedAt = nowMs;
+
+    try {
+      const ctx = this.audioCtx;
+      if (!ctx || ctx.state !== 'running') return;
+
+      const t = ctx.currentTime;
+      // Soft ascending harmonic steps across the 6 cards
+      const scaleHz = [392, 440, 493.88, 523.25, 587.33, 659.25];
+      const baseFreq = scaleHz[Math.max(0, Math.min(scaleHz.length - 1, index))];
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq * 0.96, t);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.04, t + 0.055);
+
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.022, t + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(t);
+      osc.stop(t + 0.09);
+    } catch {
+      // Fail silently if browser blocks audio
+    }
+  }
+
+  /**
    * UI Click / Tap Sound + Light Tactile Haptic Tap
    */
   public playUiClick(): void {
+    this.userGestureUnlocked = true;
     this.vibrate(HAPTIC_PATTERNS.uiTap);
     if (!this.soundEnabled) return;
     const ctx = this.getContext();

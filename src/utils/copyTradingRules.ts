@@ -1,4 +1,4 @@
-import { TradingAccount, BinaryTrade, UserProfile } from '../types';
+import type { TradingAccount, BinaryTrade, UserProfile } from '../types/index.ts';
 
 export const MAX_COPIERS_PER_TRADER = 200;
 export const MIN_PROVIDER_WIN_RATE_3M = 60;

@@ -29,6 +29,7 @@ import {
   Smartphone,
   Sparkles,
   ChevronDown,
+  ChevronUp,
   Info,
   BarChart3,
   Award,
@@ -145,9 +146,16 @@ import {
   ensureFundedWalletsForAccounts,
   findWalletForAccount,
   resolveFundedWalletBreachState,
+  resolveLiveFundedAccountMetrics,
   subscribePurchasedFundedWalletsRealtime,
   type PurchasedFundedWallet,
 } from '../utils/fundedWalletAnalytics';
+import {
+  BreachStatusBadge,
+  isBreachedOrTerminatedAccount,
+  resolveBreachAccountLabel,
+  resolveBreachReasonText,
+} from './BreachStatusBadge';
 
 interface UserDashboardProps {
   userProfile: UserProfile;
@@ -1780,6 +1788,558 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
   const isProfileLocked = Boolean(userProfile.profileLocked);
   const kycWithdrawalCheck = canUserWithdraw(userProfile);
+
+  const isMinimalDashboard = new Set<string>(['accounts', 'live_funded']).has(activeTab);
+
+  const orderedSwitcherAccounts = React.useMemo(() => {
+    const seen = new Set<string>();
+    const unique = accounts.filter((acc) => {
+      if (!acc?.id || seen.has(acc.id)) return false;
+      seen.add(acc.id);
+      return true;
+    });
+    const personal = unique.filter((acc) => isPersonalLiveAccount(acc));
+    const activeFunded = unique.filter(
+      (acc) =>
+        !isPersonalLiveAccount(acc) &&
+        !isDemoAccount(acc) &&
+        !isBreachedOrTerminatedAccount(acc, fundedWallets)
+    );
+    const breachedFunded = unique.filter(
+      (acc) =>
+        !isPersonalLiveAccount(acc) &&
+        !isDemoAccount(acc) &&
+        isBreachedOrTerminatedAccount(acc, fundedWallets)
+    );
+    const demo = unique.filter((acc) => isDemoAccount(acc));
+    return [...personal, ...activeFunded, ...demo, ...breachedFunded];
+  }, [accounts, fundedWallets]);
+
+  const isDashboardActiveBreached = Boolean(
+    currentActiveAccount && isBreachedOrTerminatedAccount(currentActiveAccount, fundedWallets)
+  );
+  const dashboardActiveIsSoft = isDashboardActiveBreached
+    ? isAccountSoftBreached(currentActiveAccount)
+    : false;
+  const dashboardActiveBreachReason = isDashboardActiveBreached
+    ? resolveBreachReasonText(currentActiveAccount, dashboardActiveIsSoft)
+    : '';
+  const dashboardActiveBreachLabel = isDashboardActiveBreached
+    ? resolveBreachAccountLabel(currentActiveAccount)
+    : '';
+
+  const activeSwitcherIndex = React.useMemo(() => {
+    if (!currentActiveAccount) return 0;
+    const idx = orderedSwitcherAccounts.findIndex((a) => a.id === currentActiveAccount.id);
+    return idx >= 0 ? idx : 0;
+  }, [orderedSwitcherAccounts, currentActiveAccount]);
+
+  const switcherListRef = useRef<HTMLDivElement | null>(null);
+
+  const getCleanAccountMeta = (acc: TradingAccount) => {
+    if (isPersonalLiveAccount(acc)) {
+      return {
+        label: 'Live Account',
+        sublabel: 'Self Capital',
+        kind: 'live' as const,
+      };
+    }
+    if (isDemoAccount(acc)) {
+      return {
+        label: 'Demo Account',
+        sublabel: 'Virtual Balance',
+        kind: 'demo' as const,
+      };
+    }
+    const size = Math.max(0, Number(acc.size || acc.initialBalance || 0));
+    return {
+      label: size > 0 ? `$${size.toLocaleString('en-US')} Live Funded` : 'Live Funded',
+      sublabel: 'Direct Funded',
+      kind: 'funded' as const,
+    };
+  };
+
+  const handleStepAccount = (delta: -1 | 1) => {
+    if (orderedSwitcherAccounts.length <= 1) return;
+    const nextIndex = Math.max(
+      0,
+      Math.min(orderedSwitcherAccounts.length - 1, activeSwitcherIndex + delta)
+    );
+    if (nextIndex === activeSwitcherIndex) return;
+    const nextAcc = orderedSwitcherAccounts[nextIndex];
+    if (!nextAcc) return;
+    soundEngine.playUiClick();
+    onSelectAccount(nextAcc.id);
+    const listEl = switcherListRef.current;
+    const rowEl = listEl?.querySelector<HTMLButtonElement>(`[data-account-idx="${nextIndex}"]`);
+    rowEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
+
+  const formatUsdPlain = (amount: number): string => {
+    const safe = Number.isFinite(amount) ? amount : 0;
+    return `$${Math.abs(safe).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  };
+
+  const formatSignedUsd = (amount: number): string => {
+    const safe = Number.isFinite(amount) ? amount : 0;
+    if (Math.abs(safe) < 0.005) return '$0.00';
+    return `${safe > 0 ? '+' : '-'}${formatUsdPlain(safe)}`;
+  };
+
+  const activeAccountMeta = currentActiveAccount ? getCleanAccountMeta(currentActiveAccount) : null;
+  const isSelectedPersonalLive = currentActiveAccount
+    ? isPersonalLiveAccount(currentActiveAccount)
+    : false;
+  const isSelectedFunded = Boolean(
+    currentActiveAccount && !isSelectedPersonalLive && !isSelectedAccountDemo
+  );
+
+  const selectedFundedWallet = currentActiveAccount
+    ? findWalletForAccount(fundedWallets, currentActiveAccount)
+    : null;
+  const selectedLiveMetrics = currentActiveAccount
+    ? resolveLiveFundedAccountMetrics(currentActiveAccount, selectedFundedWallet)
+    : null;
+
+  const selectedBalance = currentActiveAccount
+    ? isSelectedFunded && selectedLiveMetrics
+      ? selectedLiveMetrics.currentBalance
+      : Number(currentActiveAccount.currentBalance ?? currentActiveAccount.equity ?? 0)
+    : 0;
+
+  const settledEffectiveTrades = effectiveTrades.filter(
+    (t) => t.status === 'won' || t.status === 'lost' || t.status === 'draw'
+  );
+  const netRealizedPnlRaw = settledEffectiveTrades.reduce(
+    (sum, t) => sum + (Number.isFinite(Number(t.pnl)) ? Number(t.pnl) : 0),
+    0
+  );
+  const netRealizedPnl = Math.abs(netRealizedPnlRaw) < 0.005 ? 0 : netRealizedPnlRaw;
+
+  const totalTurnover = effectiveTrades.reduce(
+    (sum, t) => sum + Math.max(0, Number(t.investment || 0)),
+    0
+  );
+
+  const selectedCurrentProfitRaw = isSelectedFunded
+    ? selectedLiveMetrics?.netProfit ?? 0
+    : netRealizedPnl;
+  const selectedCurrentProfit =
+    Math.abs(selectedCurrentProfitRaw) < 0.005 ? 0 : selectedCurrentProfitRaw;
+
+  const maxLossLimitPercent = selectedLiveMetrics?.maxDrawdownLimitPercent || 12;
+  const maxLossLimitAmount =
+    selectedLiveMetrics && selectedLiveMetrics.maxDrawdownLimit > 0
+      ? selectedLiveMetrics.maxDrawdownLimit
+      : selectedLiveMetrics
+      ? (selectedLiveMetrics.initialBalance * maxLossLimitPercent) / 100
+      : 0;
+  const maxLossUsedAmount = selectedLiveMetrics?.maxDrawdownUsed ?? 0;
+  const maxLossRemainingAmount = Math.max(0, maxLossLimitAmount - maxLossUsedAmount);
+  const isMaxLossBreached = Boolean(
+    isSelectedFunded && maxLossLimitAmount > 0 && maxLossRemainingAmount <= 0
+  );
+
+  const fundedProfitSplitPercent = selectedLiveMetrics?.profitSplitPercent || 90;
+  const traderProfitSplitAmount = isSelectedFunded
+    ? Math.max(0, selectedCurrentProfit * (fundedProfitSplitPercent / 100))
+    : isSelectedPersonalLive
+    ? Math.max(0, selectedCurrentProfit)
+    : 0;
+
+  const pnlToneClass = (value: number): string => {
+    if (value > 0.004) return 'text-[#22C55E]';
+    if (value < -0.004) return 'text-[#F43F5E]';
+    return 'text-[#F5F7FA]';
+  };
+
+  const openEffectiveTradesCount = effectiveTrades.filter((t) => t.status === 'active').length;
+  const maxLossUsedPercent =
+    isSelectedFunded && maxLossLimitAmount > 0
+      ? Math.min(100, Math.max(0, (maxLossUsedAmount / maxLossLimitAmount) * 100))
+      : 0;
+
+  if (isMinimalDashboard) {
+    return (
+      <div
+        data-testid="minimal-dashboard-view"
+        className="min-h-[calc(100vh-80px)] w-full bg-[#0B0D10] py-6 sm:py-10 px-4 sm:px-6 lg:px-8 font-sans overflow-x-clip"
+      >
+        <div className="max-w-6xl mx-auto space-y-6 sm:space-y-8 min-w-0">
+          {/* Top Bar: Minimal Title + Quick Terminal Action + Compact Vertical Account Switcher */}
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-5">
+            <div className="space-y-3 pt-0.5 min-w-0">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="text-xl sm:text-2xl font-display font-semibold tracking-tight text-[#F5F7FA]">
+                    Dashboard
+                  </h1>
+                  {isDashboardActiveBreached && (
+                    <BreachStatusBadge
+                      accountLabel={dashboardActiveBreachLabel}
+                      reason={dashboardActiveBreachReason}
+                      isSoft={dashboardActiveIsSoft}
+                    />
+                  )}
+                </div>
+                {currentActiveAccount && activeAccountMeta ? (
+                  <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[#9BA3AF]">
+                    <span
+                      className={`inline-block w-1.5 h-1.5 rounded-full ${
+                        isDashboardActiveBreached
+                          ? dashboardActiveIsSoft
+                            ? 'bg-amber-400'
+                            : 'bg-[#F43F5E]'
+                          : 'bg-[#22C55E]'
+                      }`}
+                    />
+                    <span className="text-[#E5E7EB] font-medium">{activeAccountMeta.label}</span>
+                    <span className="text-white/20">·</span>
+                    <span>
+                      {isDashboardActiveBreached
+                        ? dashboardActiveIsSoft
+                          ? 'Paused'
+                          : 'Breached'
+                        : activeAccountMeta.sublabel}
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-xs sm:text-sm text-[#9BA3AF]">No active account selected</p>
+                )}
+              </div>
+
+              {currentActiveAccount && !isDashboardActiveBreached && (
+                <button
+                  type="button"
+                  data-testid="dashboard-open-terminal-btn"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    onOpenTerminal(currentActiveAccount.id);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#05120A] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <span>Open Terminal</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Compact Top-Right Vertical Account Switcher */}
+            <div
+              data-testid="dashboard-account-switcher"
+              className="w-full sm:w-[300px] shrink-0 rounded-xl bg-[#101317] border border-white/[0.08] overflow-hidden"
+            >
+              <div className="flex items-center justify-between px-3 py-2 border-b border-white/[0.07]">
+                <span className="text-[11px] font-medium text-[#9BA3AF]">
+                  Accounts ({orderedSwitcherAccounts.length})
+                </span>
+                {orderedSwitcherAccounts.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label="Previous account"
+                      disabled={activeSwitcherIndex <= 0}
+                      onClick={() => handleStepAccount(-1)}
+                      className="w-6 h-6 rounded-md flex items-center justify-center text-[#9BA3AF] hover:text-[#F5F7FA] hover:bg-white/[0.06] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                    >
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next account"
+                      disabled={activeSwitcherIndex >= orderedSwitcherAccounts.length - 1}
+                      onClick={() => handleStepAccount(1)}
+                      className="w-6 h-6 rounded-md flex items-center justify-center text-[#9BA3AF] hover:text-[#F5F7FA] hover:bg-white/[0.06] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                    >
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {orderedSwitcherAccounts.length === 0 ? (
+                <div className="p-3.5 text-center space-y-2.5">
+                  <p className="text-xs text-[#9BA3AF]">No active accounts available.</p>
+                  <button
+                    type="button"
+                    onClick={onOpenChallengeModal}
+                    className="w-full px-3 py-2 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#05120A] text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Get Live Funded Account
+                  </button>
+                </div>
+              ) : (
+                <div
+                  ref={switcherListRef}
+                  className="max-h-[144px] overflow-y-auto p-1.5 space-y-1"
+                  style={{ scrollbarWidth: 'thin', scrollbarColor: 'rgba(255,255,255,0.14) transparent' }}
+                >
+                  {orderedSwitcherAccounts.map((acc, idx) => {
+                    const meta = getCleanAccountMeta(acc);
+                    const isActive = currentActiveAccount?.id === acc.id;
+                    const accBreached = isBreachedOrTerminatedAccount(acc, fundedWallets);
+                    const accSoft = accBreached && isAccountSoftBreached(acc);
+                    const accWallet = findWalletForAccount(fundedWallets, acc);
+                    const accBalance =
+                      meta.kind === 'funded' && accWallet
+                        ? Number(accWallet.current_balance ?? acc.currentBalance ?? 0)
+                        : Number(acc.currentBalance ?? acc.equity ?? 0);
+
+                    return (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        data-account-idx={idx}
+                        data-testid={`switcher-account-${acc.id}`}
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onSelectAccount(acc.id);
+                        }}
+                        className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-3 text-left transition-colors cursor-pointer border ${
+                          isActive
+                            ? 'bg-white/[0.07] border-white/[0.14]'
+                            : 'bg-transparent border-transparent hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              accBreached
+                                ? accSoft
+                                  ? 'bg-amber-400'
+                                  : 'bg-[#F43F5E]'
+                                : isActive
+                                ? 'bg-[#22C55E]'
+                                : meta.kind === 'funded'
+                                ? 'bg-white/30'
+                                : 'bg-white/15'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <div
+                              className={`text-xs font-medium truncate ${
+                                isActive ? 'text-[#F5F7FA]' : 'text-[#D1D5DB]'
+                              }`}
+                            >
+                              {meta.label}
+                            </div>
+                            <div
+                              className={`text-[11px] truncate ${
+                                accBreached
+                                  ? accSoft
+                                    ? 'text-amber-400/90'
+                                    : 'text-[#F43F5E]/90'
+                                  : 'text-[#7D8590]'
+                              }`}
+                            >
+                              {accBreached
+                                ? accSoft
+                                  ? 'Paused'
+                                  : 'Breached'
+                                : meta.sublabel}
+                            </div>
+                          </div>
+                        </div>
+                        <div
+                          className={`text-xs font-mono tabular-nums font-medium shrink-0 ${
+                            isActive ? 'text-[#F5F7FA]' : 'text-[#9BA3AF]'
+                          }`}
+                        >
+                          {formatUsdPlain(accBalance)}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 8 Required Wallet & Trading Metrics Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            {/* 1. Balance */}
+            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
+              <span className="text-xs font-medium text-[#9BA3AF]">Balance</span>
+              <div className="text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA] truncate">
+                {formatUsdPlain(selectedBalance)}
+              </div>
+              <span className="text-[11px] text-[#7D8590] font-mono tabular-nums truncate">
+                {isSelectedFunded && selectedLiveMetrics
+                  ? `Starting ${formatUsdPlain(selectedLiveMetrics.initialBalance)}`
+                  : isSelectedPersonalLive
+                  ? 'Self Capital'
+                  : isSelectedAccountDemo
+                  ? 'Virtual practice balance'
+                  : 'Current account balance'}
+              </span>
+            </div>
+
+            {/* 2. Loss Limit & Remaining Buffer */}
+            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#9BA3AF]">Loss Limit</span>
+                {isSelectedFunded && (
+                  <span className="text-[11px] font-mono tabular-nums text-[#9BA3AF] font-medium">
+                    {maxLossLimitPercent}% · {formatUsdPlain(maxLossLimitAmount)}
+                  </span>
+                )}
+              </div>
+              <div
+                className={`text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${
+                  isSelectedFunded && isMaxLossBreached
+                    ? 'text-[#F43F5E]'
+                    : 'text-[#F5F7FA]'
+                }`}
+              >
+                {isSelectedFunded ? formatUsdPlain(maxLossRemainingAmount) : 'No Limit'}
+              </div>
+              {isSelectedFunded ? (
+                <div className="space-y-1.5">
+                  <div className="w-full h-1 rounded-full bg-white/[0.06] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        maxLossUsedPercent >= 80
+                          ? 'bg-[#F43F5E]'
+                          : maxLossUsedPercent > 0
+                          ? 'bg-white/45'
+                          : 'bg-[#22C55E]/70'
+                      }`}
+                      style={{ width: `${maxLossUsedPercent > 0 ? Math.max(4, maxLossUsedPercent) : 0}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[#7D8590] font-mono tabular-nums">
+                    <span>Remaining buffer</span>
+                    <span>{formatUsdPlain(maxLossUsedAmount)} used</span>
+                  </div>
+                </div>
+              ) : (
+                <span className="text-[11px] text-[#7D8590]">
+                  {isSelectedPersonalLive ? 'Own capital account' : 'Practice account'}
+                </span>
+              )}
+            </div>
+
+            {/* 3. Profit */}
+            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
+              <span className="text-xs font-medium text-[#9BA3AF]">Profit</span>
+              <div
+                className={`text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${pnlToneClass(
+                  selectedCurrentProfit
+                )}`}
+              >
+                {formatSignedUsd(selectedCurrentProfit)}
+              </div>
+              <span className="text-[11px] text-[#7D8590] font-mono tabular-nums truncate">
+                {isSelectedFunded && selectedLiveMetrics
+                  ? `${selectedLiveMetrics.netProfitPercent > 0 ? '+' : ''}${selectedLiveMetrics.netProfitPercent.toFixed(2)}% net change`
+                  : 'Current account profit'}
+              </span>
+            </div>
+
+            {/* 4. 90% Profit Split */}
+            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#9BA3AF]">90% Profit Split</span>
+                <span
+                  className={`text-[11px] font-mono tabular-nums font-semibold ${
+                    isSelectedAccountDemo ? 'text-[#7D8590]' : 'text-[#22C55E]'
+                  }`}
+                >
+                  {isSelectedFunded
+                    ? `${fundedProfitSplitPercent}%`
+                    : isSelectedPersonalLive
+                    ? '100%'
+                    : 'Demo'}
+                </span>
+              </div>
+              <div
+                className={`text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${
+                  !isSelectedAccountDemo && traderProfitSplitAmount > 0
+                    ? 'text-[#22C55E]'
+                    : 'text-[#F5F7FA]'
+                }`}
+              >
+                {isSelectedAccountDemo ? '$0.00' : formatUsdPlain(traderProfitSplitAmount)}
+              </div>
+              <span className="text-[11px] text-[#7D8590] truncate">
+                {isSelectedFunded
+                  ? traderProfitSplitAmount > 0
+                    ? 'Eligible profit share'
+                    : 'No withdrawable profit yet'
+                  : isSelectedPersonalLive
+                  ? 'Full own capital profit'
+                  : 'Not applicable on demo'}
+              </span>
+            </div>
+
+            {/* 5. Total Trades */}
+            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
+              <span className="text-xs font-medium text-[#9BA3AF]">Total Trades</span>
+              <div className="text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA]">
+                {effectiveTrades.length.toLocaleString('en-US')}
+              </div>
+              <span className="text-[11px] text-[#7D8590] font-mono tabular-nums truncate">
+                {effectiveTrades.length === 0
+                  ? 'No trades recorded'
+                  : openEffectiveTradesCount > 0
+                  ? `${settledEffectiveTrades.length.toLocaleString('en-US')} closed · ${openEffectiveTradesCount.toLocaleString('en-US')} open`
+                  : `${settledEffectiveTrades.length.toLocaleString('en-US')} closed trades`}
+              </span>
+            </div>
+
+            {/* 6. Win Rate */}
+            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
+              <span className="text-xs font-medium text-[#9BA3AF]">Win Rate</span>
+              <div className="text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA]">
+                {totalSettled > 0 ? `${winRatePercent.toFixed(1)}%` : '0.0%'}
+              </div>
+              <span className="text-[11px] text-[#7D8590] font-mono tabular-nums truncate">
+                {totalSettled > 0
+                  ? `${wonTradesCount.toLocaleString('en-US')} Won · ${lostTradesCount.toLocaleString('en-US')} Lost`
+                  : '0 Won · 0 Lost'}
+              </span>
+            </div>
+
+            {/* 7. Net Total Profit / Loss */}
+            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
+              <span className="text-xs font-medium text-[#9BA3AF]">Net Total Profit / Loss</span>
+              <div
+                data-testid="dashboard-net-pnl"
+                className={`text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${pnlToneClass(
+                  netRealizedPnl
+                )}`}
+              >
+                {formatSignedUsd(netRealizedPnl)}
+              </div>
+              <span className="text-[11px] text-[#7D8590] truncate">
+                {settledEffectiveTrades.length === 0
+                  ? 'No closed trades'
+                  : netRealizedPnl > 0.004
+                  ? 'Net realized profit'
+                  : netRealizedPnl < -0.004
+                  ? 'Net realized loss'
+                  : 'Break-even'}
+              </span>
+            </div>
+
+            {/* 8. Total Turnover */}
+            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
+              <span className="text-xs font-medium text-[#9BA3AF]">Total Turnover</span>
+              <div className="text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA] truncate">
+                {formatUsdPlain(totalTurnover)}
+              </div>
+              <span className="text-[11px] text-[#7D8590] truncate">
+                {effectiveTrades.length === 0 ? 'No volume recorded' : 'Total traded volume'}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

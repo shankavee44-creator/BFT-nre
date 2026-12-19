@@ -33,6 +33,8 @@ import {
   resolveAccountBadgeMeta,
 } from '../utils/propRules';
 import { resolveUserNumericId } from '../utils/p2pTransfer';
+import { readLocalFundedWallets } from '../utils/fundedWalletAnalytics';
+import { isBreachedOrTerminatedAccount } from './BreachStatusBadge';
 
 interface QuotexAccountSwitcherProps {
   userProfile: UserProfile;
@@ -97,9 +99,19 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
     };
   }, [isOpen]);
 
-  const personalAccount = accounts.find((a) => isPersonalLiveAccount(a));
-  const demoAccount = accounts.find((a) => isDemoAccount(a));
-  const propAccounts = accounts.filter((a) => !isPersonalLiveAccount(a) && !isDemoAccount(a));
+  const localWallets = readLocalFundedWallets();
+  const personalAccount = accounts.find(
+    (a) => isPersonalLiveAccount(a) && !isBreachedOrTerminatedAccount(a, localWallets)
+  );
+  const demoAccount = accounts.find(
+    (a) => isDemoAccount(a) && !isBreachedOrTerminatedAccount(a, localWallets)
+  );
+  const propAccounts = accounts.filter(
+    (a) =>
+      !isPersonalLiveAccount(a) &&
+      !isDemoAccount(a) &&
+      !isBreachedOrTerminatedAccount(a, localWallets)
+  );
 
   // Determine current active mode
   const isDemoActive = !activeAccount || isDemoAccount(activeAccount);
@@ -145,7 +157,11 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
   // Handle switching to Live
   const handleSwitchToLive = () => {
     soundEngine.playUiClick();
-    const targetLive = personalAccount || accounts.find((a) => !isDemoAccount(a)) || accounts[0];
+    const targetLive =
+      personalAccount ||
+      accounts.find((a) => !isDemoAccount(a) && !isBreachedOrTerminatedAccount(a, localWallets)) ||
+      accounts.find((a) => !isBreachedOrTerminatedAccount(a, localWallets)) ||
+      accounts[0];
     if (targetLive) {
       onSelectAccount(targetLive.id);
     }

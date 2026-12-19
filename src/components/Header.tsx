@@ -166,10 +166,6 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-[45] w-full max-w-[100vw] border-b border-white/[0.08] bg-[#07080A]/95">
-      {/* Live Institutional Payout Ticker Feed (Authenticated app views only so public landing stays clean) */}
-      {userProfile.isLoggedIn && (
-        <CryptoTickerBar onSelectPair={() => setLeaderboardOpen(true)} />
-      )}
 
       {/* Main Navigation Bar */}
       <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-[70px] flex items-center justify-between gap-4 font-sans">
@@ -238,43 +234,7 @@ export const Header: React.FC<HeaderProps> = ({
                 {soundActive ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
               </button>
 
-              {/* Daily Top 15 Leaderboard Button */}
-              <button
-                type="button"
-                data-testid="header-leaderboard-btn"
-                onClick={() => setLeaderboardOpen(true)}
-                title="Open Daily Top 15 Leaderboard"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-[#F5F7FA] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Award className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
-                <span className="hidden sm:inline">Leaderboard</span>
-              </button>
-
               {/* Direct USDT (TRC-20) Deposit Button */}
-              {onOpenDepositModal && (
-                <button
-                  type="button"
-                  data-testid="header-deposit-btn"
-                  onClick={onOpenDepositModal}
-                  className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <span>+ Deposit</span>
-                </button>
-              )}
-
-              {/* Guided Tour Button */}
-              <button
-                type="button"
-                data-testid="header-onboarding-tour-btn"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  window.dispatchEvent(new CustomEvent('bft-open-onboarding-tour'));
-                }}
-                title="Start Interactive Platform Tour"
-                className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-[#F5F7FA] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <span>Tour</span>
-              </button>
 
               {/* Instant Withdraw Button */}
               <button
