@@ -119,14 +119,6 @@ export function verifyNeonSessionToken(
         exp: Number(decoded.exp || 0),
       };
     }
-    // Support previously issued legacy client tokens during migration by validating user existence in Neon
-    if (decoded?.sub || decoded?.email) {
-      return {
-        sub: String(decoded.sub || ""),
-        email: decoded.email ? String(decoded.email).toLowerCase() : undefined,
-        exp: Number(decoded.exp || 0),
-      };
-    }
     return null;
   } catch {
     return null;
@@ -386,14 +378,24 @@ export async function ensureNeonUserProfile(params: {
 
   const existing = await findNeonUser({ userId: params.id, email: params.email });
   if (existing) {
-    if (params.passwordHash && !existing.password_hash) {
+    let resolvedRow = existing;
+    const incomingName = params.fullName ? String(params.fullName).trim() : "";
+    const needsPasswordSet = Boolean(params.passwordHash && !existing.password_hash);
+    const needsNameSet = Boolean(incomingName && !String(existing.full_name || "").trim());
+    if (needsPasswordSet || needsNameSet) {
       const updated = await queryNeon(
-        `UPDATE user_profiles SET password_hash = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
-        [params.passwordHash, existing.id]
+        `UPDATE user_profiles
+         SET password_hash = COALESCE(password_hash, $1),
+             full_name = COALESCE(NULLIF(full_name, ''), $2),
+             updated_at = NOW()
+         WHERE id = $3
+         RETURNING *`,
+        [params.passwordHash || null, incomingName || null, existing.id]
       );
-      return updated[0] || existing;
+      resolvedRow = updated[0] || existing;
     }
-    return existing;
+    await ensureDefaultNeonAccounts(String(resolvedRow.id));
+    return resolvedRow;
   }
 
   const cleanEmail =

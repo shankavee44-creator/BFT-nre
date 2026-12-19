@@ -130,17 +130,24 @@ export function registerNeonRoutes(
   });
 
   // 2. Register with Email & Password (Neon user_profiles + default demo/self accounts)
-  app.post("/api/auth/register", async (req, res) => {
-    try {
-      const email = String(req.body?.email || "").trim().toLowerCase();
-      const password = String(req.body?.password || "");
-      const fullName = String(req.body?.fullName || req.body?.name || "").trim();
-      const referralCode = req.body?.referralCode
-        ? String(req.body.referralCode).trim().toUpperCase()
-        : null;
-      const rememberMe = req.body?.rememberMe !== false;
+  app.options(["/api/auth/register", "/api/auth/register/"], (_req, res) => {
+    res.setHeader("Allow", "POST, OPTIONS");
+    return res.status(204).end();
+  });
 
-      if (!email || !email.includes("@")) {
+  app.post(["/api/auth/register", "/api/auth/register/"], async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const email = String(body.email || "").trim().toLowerCase();
+      const password = String(body.password || "");
+      const fullName = String(body.fullName || body.full_name || body.name || "")
+        .trim()
+        .slice(0, 120);
+      const rawReferral = body.referralCode ?? body.referral_code ?? null;
+      const referralCode = rawReferral ? String(rawReferral).trim().toUpperCase().slice(0, 40) : null;
+      const rememberMe = body.rememberMe !== false && body.remember_me !== false;
+
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return res.status(400).json({ ok: false, error: "Valid email address is required." });
       }
       if (!password || password.length < 6) {
@@ -165,7 +172,11 @@ export function registerNeonRoutes(
         passwordHash,
       });
 
-      const { token, expiresAt } = createNeonSessionToken(String(userRow.id), String(userRow.email), rememberMe);
+      const { token, expiresAt } = createNeonSessionToken(
+        String(userRow.id),
+        String(userRow.email),
+        rememberMe
+      );
       setSessionCookie(req, res, token, expiresAt);
 
       const [latestKyc, accounts] = await Promise.all([
@@ -188,12 +199,21 @@ export function registerNeonRoutes(
     }
   });
 
+  app.all(["/api/auth/register", "/api/auth/register/"], (req, res) => {
+    res.setHeader("Allow", "POST, OPTIONS");
+    return res.status(405).json({
+      ok: false,
+      error: `Method ${req.method} not allowed on /api/auth/register. Use POST with a JSON body.`,
+    });
+  });
+
   // 3. Sign In with Email & Password (Neon user_profiles)
-  app.post("/api/auth/login", async (req, res) => {
+  app.post(["/api/auth/login", "/api/auth/login/"], async (req, res) => {
     try {
-      const email = String(req.body?.email || "").trim().toLowerCase();
-      const password = String(req.body?.password || "");
-      const rememberMe = req.body?.rememberMe !== false;
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const email = String(body.email || "").trim().toLowerCase();
+      const password = String(body.password || "");
+      const rememberMe = body.rememberMe !== false && body.remember_me !== false;
 
       if (!email || !email.includes("@") || !password) {
         return res
@@ -252,15 +272,15 @@ export function registerNeonRoutes(
   });
 
   // 4. Session Sync (Upserts user_profiles in Neon & returns full profile + accounts)
-  app.post("/api/auth/session", async (req, res) => {
+  app.post(["/api/auth/session", "/api/auth/session/"], async (req, res) => {
     try {
-      const email = String(req.body?.email || "").trim().toLowerCase();
-      const fullName = String(req.body?.name || req.body?.fullName || "").trim();
-      const userIdInput = req.body?.userId ? String(req.body.userId).trim() : undefined;
-      const referralCode = req.body?.referralCode
-        ? String(req.body.referralCode).trim().toUpperCase()
-        : null;
-      const rememberMe = req.body?.rememberMe !== false;
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const email = String(body.email || "").trim().toLowerCase();
+      const fullName = String(body.name || body.fullName || body.full_name || "").trim();
+      const userIdInput = body.userId ? String(body.userId).trim() : undefined;
+      const rawReferral = body.referralCode ?? body.referral_code ?? null;
+      const referralCode = rawReferral ? String(rawReferral).trim().toUpperCase() : null;
+      const rememberMe = body.rememberMe !== false && body.remember_me !== false;
 
       if (!email || !email.includes("@")) {
         return res.status(400).json({ ok: false, error: "Valid email address is required." });

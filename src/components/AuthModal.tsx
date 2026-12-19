@@ -347,7 +347,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
 
       if (!registerRes.ok || !registerRes.user) {
-        setAuthError(registerRes.error || 'Registration failed. Please try again.');
+        setAuthError(
+          registerRes.error ||
+            registerRes.message ||
+            (registerRes.status
+              ? `Registration failed (HTTP ${registerRes.status}). Please try again.`
+              : 'Registration failed. Please try again.')
+        );
         setIsSubmitting(false);
         return;
       }

@@ -164,16 +164,45 @@ export async function apiRegisterWithPassword(params: {
   email: string;
   password: string;
   fullName?: string;
+  full_name?: string;
   referralCode?: string | null;
+  referral_code?: string | null;
   rememberMe?: boolean;
 }): Promise<Record<string, any>> {
   try {
+    const resolvedFullName = (params.fullName ?? params.full_name ?? '').trim();
+    const resolvedReferral = params.referralCode ?? params.referral_code ?? null;
+    const payload = {
+      email: params.email.trim().toLowerCase(),
+      password: params.password,
+      fullName: resolvedFullName,
+      full_name: resolvedFullName,
+      referralCode: resolvedReferral,
+      referral_code: resolvedReferral,
+      rememberMe: params.rememberMe !== false,
+    };
     const res = await fetch(`${API_BASE}/api/auth/register`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
     });
-    return await safeJsonResponse(res);
+    const parsed = await safeJsonResponse(res);
+    if (!res.ok) {
+      return {
+        ...parsed,
+        ok: false,
+        status: res.status,
+        error:
+          parsed.error ||
+          parsed.message ||
+          `Registration failed (${res.status} ${res.statusText || 'Error'})`,
+      };
+    }
+    return parsed;
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Registration request failed.' };
   }
@@ -187,10 +216,26 @@ export async function apiLoginWithPassword(params: {
   try {
     const res = await fetch(`${API_BASE}/api/auth/login`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
       body: JSON.stringify(params),
     });
-    return await safeJsonResponse(res);
+    const parsed = await safeJsonResponse(res);
+    if (!res.ok) {
+      return {
+        ...parsed,
+        ok: false,
+        status: res.status,
+        error:
+          parsed.error ||
+          parsed.message ||
+          `Sign-in failed (${res.status} ${res.statusText || 'Error'})`,
+      };
+    }
+    return parsed;
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Sign-in request failed.' };
   }
@@ -206,7 +251,11 @@ export async function apiEmailSessionSync(params: {
   try {
     const res = await fetch(`${API_BASE}/api/auth/session`, {
       method: 'POST',
-      headers: getAuthHeaders(),
+      credentials: 'include',
+      headers: {
+        ...getAuthHeaders(),
+        Accept: 'application/json',
+      },
       body: JSON.stringify(params),
     });
     return await safeJsonResponse(res);

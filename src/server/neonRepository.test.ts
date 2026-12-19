@@ -194,3 +194,87 @@ test("Neon PostgreSQL live persistence roundtrip across all 9 tables", async (t)
     await closeNeonPool();
   }
 });
+
+test("verifyNeonSessionToken rejects unsigned or tampered tokens", () => {
+  const { token } = createNeonSessionToken("usr_legit", "legit@example.com", true);
+  const parts = token.split(".");
+  const tampered = `${parts[0]}.${parts[1]}.tampered_sig`;
+  assert.equal(verifyNeonSessionToken(tampered), null);
+});
+
+test("Cloudflare Worker handleApiRequest handles POST /api/auth/register with Neon PostgreSQL", async (t) => {
+  if (!process.env.DATABASE_URL) {
+    t.skip("DATABASE_URL not set");
+    return;
+  }
+
+  const { handleApiRequest } = await import("../worker.ts");
+  const env = { DATABASE_URL: process.env.DATABASE_URL };
+  const email = `worker_reg_${Date.now().toString(36)}@neon-verify.test`;
+  let createdUserId = "";
+
+  try {
+    // 1. GET /api/auth/register returns 405 with Allow: POST, OPTIONS
+    const getRes = await handleApiRequest(
+      new Request("https://app.example.com/api/auth/register", { method: "GET" }),
+      env
+    );
+    assert.equal(getRes.status, 405);
+    assert.equal(getRes.headers.get("Allow"), "POST, OPTIONS");
+
+    // 2. OPTIONS preflight returns 204
+    const optRes = await handleApiRequest(
+      new Request("https://app.example.com/api/auth/register", {
+        method: "OPTIONS",
+        headers: { Origin: "https://app.example.com" },
+      }),
+      env
+    );
+    assert.equal(optRes.status, 204);
+
+    // 3. POST /api/auth/register with snake_case full_name succeeds with 201 and creates default accounts
+    const postRes = await handleApiRequest(
+      new Request("https://app.example.com/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://app.example.com" },
+        body: JSON.stringify({
+          full_name: "Worker Register Trader",
+          email,
+          password: "SecurePassword123!",
+          referral_code: null,
+        }),
+      }),
+      env
+    );
+    assert.equal(postRes.status, 201);
+    const body = (await postRes.json()) as any;
+    assert.equal(body.ok, true);
+    assert.ok(body.token);
+    assert.equal(body.user.email, email);
+    assert.equal(body.user.fullName, "Worker Register Trader");
+    assert.ok(Array.isArray(body.accounts) && body.accounts.length >= 2);
+    assert.ok(body.accounts.some((a: any) => a.tier === "demo" && a.currentBalance === 10000));
+    createdUserId = body.user.id;
+
+    // 4. Duplicate registration returns 409
+    const dupRes = await handleApiRequest(
+      new Request("https://app.example.com/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          full_name: "Worker Register Trader",
+          email,
+          password: "SecurePassword123!",
+        }),
+      }),
+      env
+    );
+    assert.equal(dupRes.status, 409);
+  } finally {
+    if (createdUserId) {
+      await queryNeon("DELETE FROM user_profiles WHERE id = $1", [createdUserId]).catch(() => {});
+      await closeNeonPool();
+    }
+  }
+});
+

@@ -4304,2195 +4304,10 @@ var BackendMarketEngine = class {
   }
 };
 
-// src/utils/copyTradingRules.ts
-var MAX_COPIERS_PER_TRADER = 200;
-var MIN_PROVIDER_WIN_RATE_3M = 60;
-var ROTATION_INTERVAL_MINUTES = 45;
-var ROTATION_INTERVAL_MS = ROTATION_INTERVAL_MINUTES * 60 * 1e3;
-var LEADERBOARD_TOP_LIMIT = 10;
-var TOTAL_TRADER_POOL_SIZE = 200;
-var ELIGIBLE_INSTANT_FUNDED_SIZES = [25e3, 5e4, 1e5];
-var FOLLOWER_PROFIT_SHARE_PERCENT = 100;
-var MASTER_COMMISSION_PERCENT = 0;
-function evaluateProviderEligibility(params) {
-  const now = params.nowMs ?? Date.now();
-  const ninetyDaysAgo = now - 90 * 24 * 60 * 60 * 1e3;
-  let computedWinRate = 0;
-  let tradesCount90d = 0;
-  if (typeof params.explicitWinRate90d === "number" && Number.isFinite(params.explicitWinRate90d)) {
-    computedWinRate = Number(params.explicitWinRate90d.toFixed(2));
-    tradesCount90d = 10;
-  } else {
-    const recentClosedTrades = (params.trades || []).filter((t) => {
-      if (t.status !== "won" && t.status !== "lost") return false;
-      if (t.accountTier === "demo" || String(t.accountId || "").startsWith("BFT-DEMO")) return false;
-      const tradeTime = t.endTime || t.startTime || now;
-      return tradeTime >= ninetyDaysAgo;
-    });
-    if (recentClosedTrades.length > 0) {
-      tradesCount90d = recentClosedTrades.length;
-      const wins = recentClosedTrades.filter((t) => t.status === "won").length;
-      computedWinRate = Number((wins / tradesCount90d * 100).toFixed(2));
-    } else if (Array.isArray(params.accounts) && params.accounts.length > 0) {
-      const realAccounts = params.accounts.filter(
-        (a) => a.tier !== "demo" && a.phase !== "demo" && !String(a.id || "").startsWith("BFT-DEMO") && typeof a.winRate === "number" && a.winRate > 0
-      );
-      if (realAccounts.length > 0) {
-        const bestAcc = realAccounts.reduce(
-          (best, curr) => (curr.winRate || 0) > (best.winRate || 0) ? curr : best
-        );
-        computedWinRate = Number((bestAcc.winRate || 0).toFixed(2));
-        tradesCount90d = Math.max(1, bestAcc.tradesCount || 0);
-      }
-    }
-  }
-  if (computedWinRate < MIN_PROVIDER_WIN_RATE_3M) {
-    return {
-      eligible: false,
-      winRate90d: computedWinRate,
-      requiredWinRate: MIN_PROVIDER_WIN_RATE_3M,
-      tradesEvaluated90d: tradesCount90d,
-      code: "WIN_RATE_BELOW_60",
-      message: `Registration Blocked: Only traders with a proven minimum ${MIN_PROVIDER_WIN_RATE_3M}% Win Rate over the last 3 months (90 days) can join as a Copy Master / Provider. Your verified 90-day Win Rate is ${computedWinRate.toFixed(1)}%.`
-    };
-  }
-  return {
-    eligible: true,
-    winRate90d: computedWinRate,
-    requiredWinRate: MIN_PROVIDER_WIN_RATE_3M,
-    tradesEvaluated90d: tradesCount90d,
-    code: "ELIGIBLE",
-    message: `Verified ${computedWinRate.toFixed(1)}% 90-Day Win Rate meets the \u2265${MIN_PROVIDER_WIN_RATE_3M}% Master Trader threshold.`
-  };
-}
-function deterministicHash(input) {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return Math.abs(h >>> 0);
-}
-var REGIONAL_PROFILES = [
-  {
-    country: "India",
-    code: "IN",
-    flag: "\u{1F1EE}\u{1F1F3}",
-    firstNames: [
-      "Aarav",
-      "Rajesh",
-      "Vikramaditya",
-      "Arjun",
-      "Rohan",
-      "Aditya",
-      "Siddharth",
-      "Karan",
-      "Pranav",
-      "Nikhil",
-      "Ananya",
-      "Priya",
-      "Harsh",
-      "Devansh",
-      "Yash",
-      "Varun"
-    ],
-    lastNames: [
-      "Sharma",
-      "Singhania",
-      "Deshmukh",
-      "Verma",
-      "Patel",
-      "Malhotra",
-      "Mehta",
-      "Kapoor",
-      "Reddy",
-      "Nair",
-      "Chatterjee",
-      "Mukherjee",
-      "Iyer",
-      "Chauhan",
-      "Joshi",
-      "Kulkarni"
-    ]
-  },
-  {
-    country: "Bangladesh",
-    code: "BD",
-    flag: "\u{1F1E7}\u{1F1E9}",
-    firstNames: [
-      "Tanvir",
-      "Mahmudul",
-      "Rakibul",
-      "Shakil",
-      "Nusrat",
-      "Farhan",
-      "Sabbir",
-      "Tamim",
-      "Mushfiq",
-      "Mehedi",
-      "Ashraful",
-      "Nayeem",
-      "Tawhid",
-      "Riyad",
-      "Fahim",
-      "Tahmid"
-    ],
-    lastNames: [
-      "Ahmed",
-      "Chowdhury",
-      "Hasan",
-      "Mahmud",
-      "Jahan",
-      "Rahman",
-      "Hossain",
-      "Islam",
-      "Talukder",
-      "Sikder",
-      "Bhuiyan",
-      "Uddin",
-      "Miah",
-      "Kazi",
-      "Akter",
-      "Sarkar"
-    ]
-  },
-  {
-    country: "Pakistan",
-    code: "PK",
-    flag: "\u{1F1F5}\u{1F1F0}",
-    firstNames: [
-      "Tariq",
-      "Kamran",
-      "Muhammad",
-      "Zain",
-      "Bilal",
-      "Usman",
-      "Hamza",
-      "Faisal",
-      "Imran",
-      "Zubair",
-      "Shahid",
-      "Mustafa",
-      "Hassan",
-      "Saad",
-      "Fahad",
-      "Salman"
-    ],
-    lastNames: [
-      "Qureshi",
-      "Malik",
-      "Khan",
-      "Ali",
-      "Tariq",
-      "Siddiqui",
-      "Raza",
-      "Abbasi",
-      "Bukhari",
-      "Mirza",
-      "Farooqi",
-      "Chaudhry",
-      "Sheikh",
-      "Hashmi",
-      "Javed",
-      "Niazi"
-    ]
-  },
-  {
-    country: "Dubai, UAE",
-    code: "AE",
-    flag: "\u{1F1E6}\u{1F1EA}",
-    firstNames: [
-      "Rashid",
-      "Zayed",
-      "Hamdan",
-      "Saeed",
-      "Khalid",
-      "Mansoor",
-      "Majid",
-      "Omar",
-      "Sultan",
-      "Nasser",
-      "Tariq",
-      "Faisal",
-      "Yousef",
-      "Abdullah",
-      "Marwan",
-      "Kareem"
-    ],
-    lastNames: [
-      "Al-Maktoum",
-      "Al-Nuaimi",
-      "Al-Mansoori",
-      "Al-Hashemi",
-      "Al-Suwaidi",
-      "Al-Mazrouei",
-      "Al-Qasimi",
-      "Al-Falasi",
-      "Al-Shamsi",
-      "Al-Zaabi",
-      "Al-Ketbi",
-      "Al-Muhairi"
-    ]
-  },
-  {
-    country: "Ukraine",
-    code: "UA",
-    flag: "\u{1F1FA}\u{1F1E6}",
-    firstNames: [
-      "Oleksandr",
-      "Dmytro",
-      "Artem",
-      "Maksym",
-      "Bohdan",
-      "Vladyslav",
-      "Andriy",
-      "Mykola",
-      "Taras",
-      "Yaroslav",
-      "Kyrylo",
-      "Denys",
-      "Illia",
-      "Roman",
-      "Pavlo",
-      "Ruslan"
-    ],
-    lastNames: [
-      "Kovalenko",
-      "Bondarenko",
-      "Shevchenko",
-      "Tkachenko",
-      "Kravchenko",
-      "Oliynyk",
-      "Melnyk",
-      "Boiko",
-      "Savchenko",
-      "Rudenko",
-      "Moroz",
-      "Lysenko",
-      "Marchenko",
-      "Petrenko"
-    ]
-  }
-];
-var STRATEGY_DESCRIPTORS = [
-  "Mumbai Institutional Nifty & FX",
-  "Lahore Liquidity Pulse",
-  "Dhaka Momentum Alpha",
-  "Dubai DIFC Institutional Flow",
-  "Kyiv Quantitative Volatility Engine",
-  "Karachi OTC Flow Engine",
-  "Chittagong Price Action",
-  "Delhi Smart Money Breakout",
-  "Islamabad Trend Sniper",
-  "Lviv High-Frequency Scalper",
-  "Abu Dhabi Orderblock Pro",
-  "Bengaluru Algorithmic Momentum"
-];
-function generate200TraderPool(nowMs = Date.now()) {
-  const rotationSlot = Math.floor(nowMs / ROTATION_INTERVAL_MS);
-  const startOfUtcDay = new Date(nowMs);
-  startOfUtcDay.setUTCHours(0, 0, 0, 0);
-  const elapsedMsToday = Math.max(0, nowMs - startOfUtcDay.getTime());
-  const dayProgress = Math.min(1, elapsedMsToday / (24 * 60 * 60 * 1e3));
-  const intradayMultiplier = 0.35 + 0.65 * dayProgress;
-  const pool = [];
-  const featuredOverrides = {
-    // Instant Funded Top Traders
-    0: {
-      name: "Rajesh Sharma",
-      country: "India",
-      countryCode: "IN",
-      flag: "\u{1F1EE}\u{1F1F3}",
-      category: "instant_funded",
-      startingBalance: 1e5,
-      strategy: "Mumbai Institutional Nifty & FX $100K",
-      winRate3m: 81.6,
-      baseDailyProfit: 26200,
-      copiers: 192,
-      totalTrades: 1480,
-      profitFactor: 2.68,
-      maxDrawdown: 2.6,
-      sharpeRatio: 2.88,
-      avgHoldingTime: "1m 15s"
-    },
-    1: {
-      name: "Rashid Al-Maktoum",
-      country: "Dubai, UAE",
-      countryCode: "AE",
-      flag: "\u{1F1E6}\u{1F1EA}",
-      category: "instant_funded",
-      startingBalance: 1e5,
-      strategy: "Dubai DIFC Liquidity Pulse $100K",
-      winRate3m: 79.8,
-      baseDailyProfit: 24800,
-      copiers: 184,
-      totalTrades: 1360,
-      profitFactor: 2.52,
-      maxDrawdown: 2.9,
-      sharpeRatio: 2.72,
-      avgHoldingTime: "1m 20s"
-    },
-    2: {
-      name: "Tanvir Ahmed",
-      country: "Bangladesh",
-      countryCode: "BD",
-      flag: "\u{1F1E7}\u{1F1E9}",
-      category: "instant_funded",
-      startingBalance: 1e5,
-      strategy: "Dhaka Momentum Alpha $100K",
-      winRate3m: 78.4,
-      baseDailyProfit: 23500,
-      copiers: 178,
-      totalTrades: 1290,
-      profitFactor: 2.45,
-      maxDrawdown: 3.1,
-      sharpeRatio: 2.62,
-      avgHoldingTime: "1m 25s"
-    },
-    3: {
-      name: "Oleksandr Kovalenko",
-      country: "Ukraine",
-      countryCode: "UA",
-      flag: "\u{1F1FA}\u{1F1E6}",
-      category: "instant_funded",
-      startingBalance: 1e5,
-      strategy: "Kyiv Quantitative Scalper $100K",
-      winRate3m: 77.2,
-      baseDailyProfit: 22400,
-      copiers: 170,
-      totalTrades: 1220,
-      profitFactor: 2.38,
-      maxDrawdown: 3.3,
-      sharpeRatio: 2.51,
-      avgHoldingTime: "1m 30s"
-    },
-    4: {
-      name: "Tariq Mahmood Qureshi",
-      country: "Pakistan",
-      countryCode: "PK",
-      flag: "\u{1F1F5}\u{1F1F0}",
-      category: "instant_funded",
-      startingBalance: 5e4,
-      strategy: "Karachi OTC Flow Engine $50K",
-      winRate3m: 76.1,
-      baseDailyProfit: 21200,
-      copiers: 162,
-      totalTrades: 1150,
-      profitFactor: 2.3,
-      maxDrawdown: 3.5,
-      sharpeRatio: 2.42,
-      avgHoldingTime: "1m 35s"
-    },
-    5: {
-      name: "Rakibul Hasan",
-      country: "Bangladesh",
-      countryCode: "BD",
-      flag: "\u{1F1E7}\u{1F1E9}",
-      category: "instant_funded",
-      startingBalance: 5e4,
-      strategy: "Chittagong Price Action $50K",
-      winRate3m: 75.3,
-      baseDailyProfit: 20100,
-      copiers: 156,
-      totalTrades: 1080,
-      profitFactor: 2.25,
-      maxDrawdown: 3.7,
-      sharpeRatio: 2.34,
-      avgHoldingTime: "1m 40s"
-    },
-    6: {
-      name: "Vikramaditya Singhania",
-      country: "India",
-      countryCode: "IN",
-      flag: "\u{1F1EE}\u{1F1F3}",
-      category: "instant_funded",
-      startingBalance: 5e4,
-      strategy: "Delhi Smart Money Breakout $50K",
-      winRate3m: 74.5,
-      baseDailyProfit: 19200,
-      copiers: 148,
-      totalTrades: 1020,
-      profitFactor: 2.2,
-      maxDrawdown: 3.8,
-      sharpeRatio: 2.28,
-      avgHoldingTime: "1m 45s"
-    },
-    7: {
-      name: "Dmytro Bondarenko",
-      country: "Ukraine",
-      countryCode: "UA",
-      flag: "\u{1F1FA}\u{1F1E6}",
-      category: "instant_funded",
-      startingBalance: 5e4,
-      strategy: "Lviv Volatility Sniper $50K",
-      winRate3m: 73.8,
-      baseDailyProfit: 18400,
-      copiers: 142,
-      totalTrades: 960,
-      profitFactor: 2.16,
-      maxDrawdown: 4,
-      sharpeRatio: 2.2,
-      avgHoldingTime: "1m 50s"
-    },
-    8: {
-      name: "Zayed Al-Nuaimi",
-      country: "Dubai, UAE",
-      countryCode: "AE",
-      flag: "\u{1F1E6}\u{1F1EA}",
-      category: "instant_funded",
-      startingBalance: 25e3,
-      strategy: "Dubai Gold & FX Precision $25K",
-      winRate3m: 73,
-      baseDailyProfit: 17600,
-      copiers: 136,
-      totalTrades: 910,
-      profitFactor: 2.12,
-      maxDrawdown: 4.1,
-      sharpeRatio: 2.15,
-      avgHoldingTime: "1m 52s"
-    },
-    9: {
-      name: "Kamran Shahzad Malik",
-      country: "Pakistan",
-      countryCode: "PK",
-      flag: "\u{1F1F5}\u{1F1F0}",
-      category: "instant_funded",
-      startingBalance: 25e3,
-      strategy: "Lahore Volatility Surge $25K",
-      winRate3m: 72.4,
-      baseDailyProfit: 16800,
-      copiers: 130,
-      totalTrades: 870,
-      profitFactor: 2.08,
-      maxDrawdown: 4.2,
-      sharpeRatio: 2.1,
-      avgHoldingTime: "1m 55s"
-    },
-    10: {
-      name: "Artem Shevchenko",
-      country: "Ukraine",
-      countryCode: "UA",
-      flag: "\u{1F1FA}\u{1F1E6}",
-      category: "instant_funded",
-      startingBalance: 25e3,
-      strategy: "Odessa Orderblock Pro $25K",
-      winRate3m: 71.8,
-      baseDailyProfit: 16100,
-      copiers: 125,
-      totalTrades: 820,
-      profitFactor: 2.05,
-      maxDrawdown: 4.3,
-      sharpeRatio: 2.06,
-      avgHoldingTime: "1m 58s"
-    },
-    11: {
-      name: "Mahmudul Hasan Chowdhury",
-      country: "Bangladesh",
-      countryCode: "BD",
-      flag: "\u{1F1E7}\u{1F1E9}",
-      category: "instant_funded",
-      startingBalance: 25e3,
-      strategy: "Sylhet Currency Flow $25K",
-      winRate3m: 71.2,
-      baseDailyProfit: 15400,
-      copiers: 120,
-      totalTrades: 790,
-      profitFactor: 2.02,
-      maxDrawdown: 4.4,
-      sharpeRatio: 2.02,
-      avgHoldingTime: "2m 00s"
-    },
-    // Self Capital Top Traders
-    100: {
-      name: "Aarav Deshmukh",
-      country: "India",
-      countryCode: "IN",
-      flag: "\u{1F1EE}\u{1F1F3}",
-      category: "self_capital",
-      startingBalance: 25e3,
-      strategy: "Mumbai Micro Scalper Live",
-      winRate3m: 80.5,
-      baseDailyProfit: 9500,
-      copiers: 188,
-      totalTrades: 960,
-      profitFactor: 2.62,
-      maxDrawdown: 2.8,
-      sharpeRatio: 2.8,
-      avgHoldingTime: "1m 15s"
-    },
-    101: {
-      name: "Hamdan Al-Mansoori",
-      country: "Dubai, UAE",
-      countryCode: "AE",
-      flag: "\u{1F1E6}\u{1F1EA}",
-      category: "self_capital",
-      startingBalance: 25e3,
-      strategy: "Dubai Marina OTC Momentum Live",
-      winRate3m: 79.2,
-      baseDailyProfit: 9100,
-      copiers: 180,
-      totalTrades: 910,
-      profitFactor: 2.48,
-      maxDrawdown: 3,
-      sharpeRatio: 2.68,
-      avgHoldingTime: "1m 20s"
-    },
-    102: {
-      name: "Tanvir Ahmed",
-      country: "Bangladesh",
-      countryCode: "BD",
-      flag: "\u{1F1E7}\u{1F1E9}",
-      category: "self_capital",
-      startingBalance: 2e4,
-      strategy: "Dhaka Price Action Live",
-      winRate3m: 77.9,
-      baseDailyProfit: 8700,
-      copiers: 174,
-      totalTrades: 860,
-      profitFactor: 2.4,
-      maxDrawdown: 3.2,
-      sharpeRatio: 2.58,
-      avgHoldingTime: "1m 25s"
-    },
-    103: {
-      name: "Maksym Tkachenko",
-      country: "Ukraine",
-      countryCode: "UA",
-      flag: "\u{1F1FA}\u{1F1E6}",
-      category: "self_capital",
-      startingBalance: 2e4,
-      strategy: "Kyiv Trend Follower Live",
-      winRate3m: 76.5,
-      baseDailyProfit: 8400,
-      copiers: 166,
-      totalTrades: 820,
-      profitFactor: 2.34,
-      maxDrawdown: 3.4,
-      sharpeRatio: 2.48,
-      avgHoldingTime: "1m 30s"
-    },
-    104: {
-      name: "Bilal Ahmed Siddiqui",
-      country: "Pakistan",
-      countryCode: "PK",
-      flag: "\u{1F1F5}\u{1F1F0}",
-      category: "self_capital",
-      startingBalance: 15e3,
-      strategy: "Karachi Volatility Sniper Live",
-      winRate3m: 75.4,
-      baseDailyProfit: 8100,
-      copiers: 158,
-      totalTrades: 770,
-      profitFactor: 2.26,
-      maxDrawdown: 3.6,
-      sharpeRatio: 2.38,
-      avgHoldingTime: "1m 35s"
-    },
-    105: {
-      name: "Sabbir Hossain",
-      country: "Bangladesh",
-      countryCode: "BD",
-      flag: "\u{1F1E7}\u{1F1E9}",
-      category: "self_capital",
-      startingBalance: 15e3,
-      strategy: "Chittagong Breakout Live",
-      winRate3m: 74.6,
-      baseDailyProfit: 7800,
-      copiers: 152,
-      totalTrades: 730,
-      profitFactor: 2.22,
-      maxDrawdown: 3.8,
-      sharpeRatio: 2.3,
-      avgHoldingTime: "1m 40s"
-    },
-    106: {
-      name: "Siddharth Malhotra",
-      country: "India",
-      countryCode: "IN",
-      flag: "\u{1F1EE}\u{1F1F3}",
-      category: "self_capital",
-      startingBalance: 1e4,
-      strategy: "Delhi FX Pulse Live",
-      winRate3m: 73.9,
-      baseDailyProfit: 7500,
-      copiers: 144,
-      totalTrades: 690,
-      profitFactor: 2.18,
-      maxDrawdown: 3.9,
-      sharpeRatio: 2.24,
-      avgHoldingTime: "1m 45s"
-    },
-    107: {
-      name: "Bohdan Kravchenko",
-      country: "Ukraine",
-      countryCode: "UA",
-      flag: "\u{1F1FA}\u{1F1E6}",
-      category: "self_capital",
-      startingBalance: 1e4,
-      strategy: "Kharkiv Alpha Live",
-      winRate3m: 73.1,
-      baseDailyProfit: 7200,
-      copiers: 138,
-      totalTrades: 650,
-      profitFactor: 2.14,
-      maxDrawdown: 4.1,
-      sharpeRatio: 2.18,
-      avgHoldingTime: "1m 50s"
-    },
-    108: {
-      name: "Saeed Al-Hashemi",
-      country: "Dubai, UAE",
-      countryCode: "AE",
-      flag: "\u{1F1E6}\u{1F1EA}",
-      category: "self_capital",
-      startingBalance: 1e4,
-      strategy: "Dubai Creek Orderblock Live",
-      winRate3m: 72.5,
-      baseDailyProfit: 6900,
-      copiers: 132,
-      totalTrades: 610,
-      profitFactor: 2.1,
-      maxDrawdown: 4.2,
-      sharpeRatio: 2.12,
-      avgHoldingTime: "1m 52s"
-    },
-    109: {
-      name: "Rohan Kapoor",
-      country: "India",
-      countryCode: "IN",
-      flag: "\u{1F1EE}\u{1F1F3}",
-      category: "self_capital",
-      startingBalance: 5e3,
-      strategy: "Mumbai Mean Reversion Live",
-      winRate3m: 71.9,
-      baseDailyProfit: 6600,
-      copiers: 126,
-      totalTrades: 570,
-      profitFactor: 2.06,
-      maxDrawdown: 4.3,
-      sharpeRatio: 2.08,
-      avgHoldingTime: "1m 55s"
-    },
-    110: {
-      name: "Usman Tariq",
-      country: "Pakistan",
-      countryCode: "PK",
-      flag: "\u{1F1F5}\u{1F1F0}",
-      category: "self_capital",
-      startingBalance: 5e3,
-      strategy: "Rawalpindi Scalp Live",
-      winRate3m: 71.2,
-      baseDailyProfit: 6300,
-      copiers: 122,
-      totalTrades: 540,
-      profitFactor: 2.03,
-      maxDrawdown: 4.4,
-      sharpeRatio: 2.04,
-      avgHoldingTime: "1m 58s"
-    },
-    111: {
-      name: "Shakil Mahmud",
-      country: "Bangladesh",
-      countryCode: "BD",
-      flag: "\u{1F1E7}\u{1F1E9}",
-      category: "self_capital",
-      startingBalance: 5e3,
-      strategy: "Padma Momentum Live",
-      winRate3m: 70.6,
-      baseDailyProfit: 6e3,
-      copiers: 118,
-      totalTrades: 510,
-      profitFactor: 2,
-      maxDrawdown: 4.5,
-      sharpeRatio: 2,
-      avgHoldingTime: "2m 00s"
-    }
-  };
-  for (let i = 0; i < TOTAL_TRADER_POOL_SIZE; i++) {
-    const isInstant = i < 100;
-    const category = isInstant ? "instant_funded" : "self_capital";
-    const numericId = String(100101 + i);
-    const id = isInstant ? `trd_if_${numericId}` : `trd_sc_${numericId}`;
-    const seed = deterministicHash(`${id}_base`);
-    const slotSeed = deterministicHash(`${id}_slot_${rotationSlot}`);
-    const override = featuredOverrides[i];
-    const regionProfile = REGIONAL_PROFILES[(i + seed % REGIONAL_PROFILES.length) % REGIONAL_PROFILES.length];
-    const firstName = regionProfile.firstNames[(i * 5 + seed % 11) % regionProfile.firstNames.length];
-    const lastName = regionProfile.lastNames[(i * 7 + seed % 13) % regionProfile.lastNames.length];
-    const providerName = override ? override.name : `${firstName} ${lastName}`;
-    const countryObj = override ? { name: override.country, code: override.countryCode, flag: override.flag } : { name: regionProfile.country, code: regionProfile.code, flag: regionProfile.flag };
-    const startingBalance = override ? override.startingBalance : isInstant ? ELIGIBLE_INSTANT_FUNDED_SIZES[i % ELIGIBLE_INSTANT_FUNDED_SIZES.length] : [1e3, 2500, 5e3, 8e3, 1e4, 15e3, 25e3][i % 7];
-    const strategyTitle = override ? override.strategy : `${STRATEGY_DESCRIPTORS[i % STRATEGY_DESCRIPTORS.length]} #${i % 50 + 1}`;
-    const surgeWave = slotSeed % 1e3 / 1e3;
-    const isSurgingInThis45mSlot = slotSeed % 8 === 0;
-    let dailyProfit;
-    let dailyProfitPct;
-    if (override) {
-      const slotVariance = 0.86 + slotSeed % 280 / 1e3;
-      dailyProfit = Number((override.baseDailyProfit * intradayMultiplier * slotVariance).toFixed(2));
-      dailyProfitPct = Number((dailyProfit / startingBalance * 100).toFixed(2));
-    } else {
-      const dailyRoiBasePct = isInstant ? (1.4 + seed % 35 / 10) * (isSurgingInThis45mSlot ? 1.85 + surgeWave * 0.65 : 0.45 + surgeWave * 0.55) : (1.4 + seed % 35 / 10) * (isSurgingInThis45mSlot ? 1.55 + surgeWave * 0.55 : 0.4 + surgeWave * 0.45);
-      dailyProfitPct = Number((dailyRoiBasePct * intradayMultiplier).toFixed(2));
-      dailyProfit = Number((dailyProfitPct / 100 * startingBalance).toFixed(2));
-    }
-    const weeklyProfitPct = override ? Number((dailyProfitPct * 2.8).toFixed(2)) : Number((dailyProfitPct * (3.2 + seed % 25 / 10)).toFixed(2));
-    const weeklyProfit = Number((weeklyProfitPct / 100 * startingBalance).toFixed(2));
-    const monthlyProfitPct = override ? Number((weeklyProfitPct * 2.5).toFixed(2)) : Number((weeklyProfitPct * (2.6 + seed % 18 / 10)).toFixed(2));
-    const monthlyProfit = Number((monthlyProfitPct / 100 * startingBalance).toFixed(2));
-    const threeMonthProfitPct = override ? Number((monthlyProfitPct * 2.3).toFixed(2)) : Number((monthlyProfitPct * (2.4 + seed % 16 / 10)).toFixed(2));
-    const threeMonthProfit = Number((threeMonthProfitPct / 100 * startingBalance).toFixed(2));
-    const retainedGain = Number((monthlyProfit * 0.35 + dailyProfit).toFixed(2));
-    const currentBalance = Number((startingBalance + retainedGain).toFixed(2));
-    const allTimeWithdrawals = Number((threeMonthProfit * 0.78).toFixed(2));
-    const rawWinRate = override ? override.winRate3m : Number((61.5 + seed % 235 / 10).toFixed(1));
-    const winRate3m = Math.max(60, rawWinRate);
-    const profitFactor = override ? override.profitFactor : Number((1.75 + seed % 160 / 100).toFixed(2));
-    const maxDrawdown = override ? override.maxDrawdown : Number((1.8 + seed % 55 / 10).toFixed(1));
-    const sharpeRatio = override ? override.sharpeRatio : Number((1.55 + seed % 140 / 100).toFixed(2));
-    const avgHoldingTime = override ? override.avgHoldingTime : `${1 + seed % 6}m ${15 + seed % 40}s`;
-    const totalTrades = override ? override.totalTrades : 240 + seed % 1650;
-    const baseCopiers = 38 + seed % 148 + (isSurgingInThis45mSlot ? 12 : 0);
-    const currentCopiers = override ? override.copiers : Math.min(MAX_COPIERS_PER_TRADER, baseCopiers);
-    const accountTypeLabel = isInstant ? `Instant Funded ($${(startingBalance / 1e3).toFixed(0)}K)` : "Self-Capital Live";
-    const tierName = isInstant ? `$${(startingBalance / 1e3).toFixed(0)}K Instant Funded` : "Self-Capital Account";
-    const avatarVariants = [
-      "gold_ring_silhouette",
-      "blue_ring_silhouette",
-      "vip_octagon_silhouette",
-      "purple_ring_photo_1",
-      "vip_octagon_flag_uz",
-      "purple_ring_photo_2",
-      "blue_ring_flag_tj",
-      "vip_octagon_flag_ru",
-      "vip_octagon_flag_tm"
-    ];
-    const avatarVariant = avatarVariants[i % avatarVariants.length];
-    const isVipBadge = avatarVariant.startsWith("vip_octagon");
-    const trades24h = 28 + (seed + slotSeed % 19) % 220;
-    const profitablePct = Math.max(60, Math.round(winRate3m));
-    const turnover = Number((dailyProfit * 4.44).toFixed(2));
-    const maxTrade = Number((dailyProfit * 0.188).toFixed(2));
-    const minTrade = Number((maxTrade * 0.1).toFixed(2));
-    const maxProfit = Number((maxTrade * 0.92).toFixed(2));
-    pool.push({
-      id,
-      numeric_id: numericId,
-      user_id: `usr_provider_${numericId}`,
-      provider_name: providerName,
-      country_code: countryObj.code,
-      country: countryObj.name,
-      flag: countryObj.flag,
-      avatar_url: countryObj.flag,
-      account_category: category,
-      account_type_label: accountTypeLabel,
-      strategy_title: strategyTitle,
-      tier_name: tierName,
-      vip_level: startingBalance >= 1e5 ? "VIP Elite" : startingBalance >= 5e4 ? "VIP Pro" : "Master Trader",
-      starting_balance: startingBalance,
-      current_balance: currentBalance,
-      all_time_withdrawals: allTimeWithdrawals,
-      lifetime_earnings: allTimeWithdrawals,
-      daily_profit: dailyProfit,
-      daily_profit_pct: dailyProfitPct,
-      weekly_profit: weeklyProfit,
-      weekly_profit_pct: weeklyProfitPct,
-      monthly_profit: monthlyProfit,
-      monthly_profit_pct: monthlyProfitPct,
-      three_month_profit: threeMonthProfit,
-      three_month_profit_pct: threeMonthProfitPct,
-      win_rate_3m: winRate3m,
-      profit_factor: profitFactor,
-      max_drawdown: maxDrawdown,
-      sharpe_ratio: sharpeRatio,
-      avg_holding_time: avgHoldingTime,
-      total_trades: totalTrades,
-      current_copiers: currentCopiers,
-      max_copiers: MAX_COPIERS_PER_TRADER,
-      commission_pct: MASTER_COMMISSION_PERCENT,
-      follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-      social_profile_id: numericId,
-      display_handle: providerName,
-      full_legal_name: providerName,
-      profile_level: "Guru",
-      account_level: 6,
-      status_text: "last seen recently",
-      followers_count: 45 + seed % 120,
-      watchers_count: 95 + seed % 180,
-      avatar_variant: avatarVariant,
-      is_vip_badge: isVipBadge,
-      trades_24h: trades24h,
-      trades_today_profile: Math.max(1, trades24h - 1),
-      profitable_trades_pct: profitablePct,
-      trading_turnover: turnover,
-      trading_profit: dailyProfit,
-      max_trade: maxTrade,
-      min_trade: minTrade,
-      max_profit: maxProfit
-    });
-  }
-  return pool;
-}
-var SOCIAL_TRADING_TOP_24H_TRADERS = [
-  {
-    id: "trd_social_11101163",
-    numeric_id: "11101163",
-    social_profile_id: "11101163",
-    user_id: "usr_provider_11101163",
-    display_handle: "Rashid Al-Maktoum",
-    provider_name: "Rashid Al-Maktoum",
-    full_legal_name: "Rashid Al-Maktoum",
-    country_code: "AE",
-    country: "Dubai, UAE",
-    flag: "\u{1F1E6}\u{1F1EA}",
-    avatar_url: "\u{1F1E6}\u{1F1EA}",
-    account_category: "instant_funded",
-    account_type_label: "Instant Funded ($100K)",
-    strategy_title: "Institutional OTC & FX Flow",
-    tier_name: "$100K Instant Funded",
-    vip_level: "Guru",
-    profile_level: "Guru",
-    account_level: 6,
-    status_text: "last seen recently",
-    followers_count: 75,
-    watchers_count: 155,
-    avatar_variant: "gold_ring_silhouette",
-    is_vip_badge: false,
-    starting_balance: 5e4,
-    current_balance: 64495.8,
-    all_time_withdrawals: 42850,
-    lifetime_earnings: 57345.8,
-    daily_profit: 14495.8,
-    daily_profit_pct: 28.99,
-    weekly_profit: 38420.5,
-    weekly_profit_pct: 76.84,
-    monthly_profit: 94210,
-    monthly_profit_pct: 188.42,
-    three_month_profit: 186400,
-    three_month_profit_pct: 372.8,
-    win_rate_3m: 74.5,
-    profit_factor: 2.64,
-    max_drawdown: 2.8,
-    sharpe_ratio: 2.75,
-    avg_holding_time: "1m 20s",
-    total_trades: 80,
-    trades_24h: 80,
-    trades_today_profile: 79,
-    profitable_trades_pct: 74,
-    trading_turnover: 64306.41,
-    trading_profit: 14245.3,
-    max_trade: 2722.94,
-    min_trade: 272.26,
-    max_profit: 2505.11,
-    current_copiers: 75,
-    max_copiers: MAX_COPIERS_PER_TRADER,
-    commission_pct: MASTER_COMMISSION_PERCENT,
-    follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-    rank: 1
-  },
-  {
-    id: "trd_social_139597257",
-    numeric_id: "139597257",
-    social_profile_id: "139597257",
-    user_id: "usr_provider_139597257",
-    display_handle: "Tariq Mahmood Qureshi",
-    provider_name: "Tariq Mahmood Qureshi",
-    full_legal_name: "Tariq Mahmood Qureshi",
-    country_code: "PK",
-    country: "Pakistan",
-    flag: "\u{1F1F5}\u{1F1F0}",
-    avatar_url: "\u{1F1F5}\u{1F1F0}",
-    account_category: "instant_funded",
-    account_type_label: "Instant Funded ($100K)",
-    strategy_title: "High-Frequency Momentum Scalp",
-    tier_name: "$100K Instant Funded",
-    vip_level: "Guru",
-    profile_level: "Guru",
-    account_level: 6,
-    status_text: "last seen recently",
-    followers_count: 68,
-    watchers_count: 142,
-    avatar_variant: "blue_ring_silhouette",
-    is_vip_badge: false,
-    starting_balance: 5e4,
-    current_balance: 64140.8,
-    all_time_withdrawals: 39100,
-    lifetime_earnings: 53240.8,
-    daily_profit: 14140.8,
-    daily_profit_pct: 28.28,
-    weekly_profit: 36200,
-    weekly_profit_pct: 72.4,
-    monthly_profit: 88500,
-    monthly_profit_pct: 177,
-    three_month_profit: 172e3,
-    three_month_profit_pct: 344,
-    win_rate_3m: 71.2,
-    profit_factor: 2.51,
-    max_drawdown: 3.1,
-    sharpe_ratio: 2.62,
-    avg_holding_time: "1m 15s",
-    total_trades: 172,
-    trades_24h: 172,
-    trades_today_profile: 172,
-    profitable_trades_pct: 71,
-    trading_turnover: 61840.25,
-    trading_profit: 14140.8,
-    max_trade: 2450,
-    min_trade: 210.5,
-    max_profit: 2254,
-    current_copiers: 68,
-    max_copiers: MAX_COPIERS_PER_TRADER,
-    commission_pct: MASTER_COMMISSION_PERCENT,
-    follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-    rank: 2
-  },
-  {
-    id: "trd_social_127298296",
-    numeric_id: "127298296",
-    social_profile_id: "127298296",
-    user_id: "usr_provider_127298296",
-    display_handle: "Vikramaditya Singhania",
-    provider_name: "Vikramaditya Singhania",
-    full_legal_name: "Vikramaditya Singhania",
-    country_code: "IN",
-    country: "India",
-    flag: "\u{1F1EE}\u{1F1F3}",
-    avatar_url: "\u{1F1EE}\u{1F1F3}",
-    account_category: "instant_funded",
-    account_type_label: "Instant Funded ($50K)",
-    strategy_title: "VIP Institutional Orderblock",
-    tier_name: "$50K Instant Funded",
-    vip_level: "VIP",
-    profile_level: "Guru",
-    account_level: 6,
-    status_text: "last seen recently",
-    followers_count: 54,
-    watchers_count: 118,
-    avatar_variant: "vip_octagon_silhouette",
-    is_vip_badge: true,
-    starting_balance: 25e3,
-    current_balance: 30432.77,
-    all_time_withdrawals: 21400,
-    lifetime_earnings: 26832.77,
-    daily_profit: 5432.77,
-    daily_profit_pct: 21.73,
-    weekly_profit: 16290,
-    weekly_profit_pct: 65.16,
-    monthly_profit: 41200,
-    monthly_profit_pct: 164.8,
-    three_month_profit: 89400,
-    three_month_profit_pct: 357.6,
-    win_rate_3m: 68.5,
-    profit_factor: 2.32,
-    max_drawdown: 3.4,
-    sharpe_ratio: 2.41,
-    avg_holding_time: "1m 30s",
-    total_trades: 64,
-    trades_24h: 64,
-    trades_today_profile: 64,
-    profitable_trades_pct: 69,
-    trading_turnover: 28940.12,
-    trading_profit: 5432.77,
-    max_trade: 1850,
-    min_trade: 150,
-    max_profit: 1702,
-    current_copiers: 54,
-    max_copiers: MAX_COPIERS_PER_TRADER,
-    commission_pct: MASTER_COMMISSION_PERCENT,
-    follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-    rank: 3
-  },
-  {
-    id: "trd_social_85396639",
-    numeric_id: "85396639",
-    social_profile_id: "85396639",
-    user_id: "usr_provider_85396639",
-    display_handle: "Oleksandr Kovalenko",
-    provider_name: "Oleksandr Kovalenko",
-    full_legal_name: "Oleksandr Kovalenko",
-    country_code: "UA",
-    country: "Ukraine",
-    flag: "\u{1F1FA}\u{1F1E6}",
-    avatar_url: "\u{1F1FA}\u{1F1E6}",
-    account_category: "instant_funded",
-    account_type_label: "Instant Funded ($50K)",
-    strategy_title: "Gold & FX Precision Breakout",
-    tier_name: "$50K Instant Funded",
-    vip_level: "Guru",
-    profile_level: "Guru",
-    account_level: 6,
-    status_text: "last seen recently",
-    followers_count: 61,
-    watchers_count: 129,
-    avatar_variant: "gold_ring_silhouette",
-    is_vip_badge: false,
-    starting_balance: 25e3,
-    current_balance: 29352.01,
-    all_time_withdrawals: 19800,
-    lifetime_earnings: 24152.01,
-    daily_profit: 4352.01,
-    daily_profit_pct: 17.41,
-    weekly_profit: 13800,
-    weekly_profit_pct: 55.2,
-    monthly_profit: 36400,
-    monthly_profit_pct: 145.6,
-    three_month_profit: 78200,
-    three_month_profit_pct: 312.8,
-    win_rate_3m: 67,
-    profit_factor: 2.24,
-    max_drawdown: 3.5,
-    sharpe_ratio: 2.35,
-    avg_holding_time: "1m 40s",
-    total_trades: 113,
-    trades_24h: 113,
-    trades_today_profile: 113,
-    profitable_trades_pct: 67,
-    trading_turnover: 24180.55,
-    trading_profit: 4352.01,
-    max_trade: 1420,
-    min_trade: 120,
-    max_profit: 1306.4,
-    current_copiers: 61,
-    max_copiers: MAX_COPIERS_PER_TRADER,
-    commission_pct: MASTER_COMMISSION_PERCENT,
-    follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-    rank: 4
-  },
-  {
-    id: "trd_social_143581606",
-    numeric_id: "143581606",
-    social_profile_id: "143581606",
-    user_id: "usr_provider_143581606",
-    display_handle: "Arjun Deshmukh",
-    provider_name: "Arjun Deshmukh",
-    full_legal_name: "Arjun Deshmukh",
-    country_code: "IN",
-    country: "India",
-    flag: "\u{1F1EE}\u{1F1F3}",
-    avatar_url: "\u{1F1EE}\u{1F1F3}",
-    account_category: "self_capital",
-    account_type_label: "Self-Capital Live",
-    strategy_title: "Algorithmic Volatility Pulse",
-    tier_name: "Self-Capital Account",
-    vip_level: "Guru",
-    profile_level: "Guru",
-    account_level: 5,
-    status_text: "last seen recently",
-    followers_count: 49,
-    watchers_count: 104,
-    avatar_variant: "purple_ring_photo_1",
-    is_vip_badge: false,
-    starting_balance: 2e4,
-    current_balance: 23621.25,
-    all_time_withdrawals: 16500,
-    lifetime_earnings: 20121.25,
-    daily_profit: 3621.25,
-    daily_profit_pct: 18.11,
-    weekly_profit: 11200,
-    weekly_profit_pct: 56,
-    monthly_profit: 29800,
-    monthly_profit_pct: 149,
-    three_month_profit: 64500,
-    three_month_profit_pct: 322.5,
-    win_rate_3m: 65,
-    profit_factor: 2.18,
-    max_drawdown: 3.6,
-    sharpe_ratio: 2.28,
-    avg_holding_time: "1m 25s",
-    total_trades: 290,
-    trades_24h: 290,
-    trades_today_profile: 290,
-    profitable_trades_pct: 65,
-    trading_turnover: 21450.8,
-    trading_profit: 3621.25,
-    max_trade: 980,
-    min_trade: 85,
-    max_profit: 901.6,
-    current_copiers: 49,
-    max_copiers: MAX_COPIERS_PER_TRADER,
-    commission_pct: MASTER_COMMISSION_PERCENT,
-    follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-    rank: 5
-  },
-  {
-    id: "trd_social_119680988",
-    numeric_id: "119680988",
-    social_profile_id: "119680988",
-    user_id: "usr_provider_119680988",
-    display_handle: "Tanvir Ahmed Chowdhury",
-    provider_name: "Tanvir Ahmed Chowdhury",
-    full_legal_name: "Tanvir Ahmed Chowdhury",
-    country_code: "BD",
-    country: "Bangladesh",
-    flag: "\u{1F1E7}\u{1F1E9}",
-    avatar_url: "\u{1F1E7}\u{1F1E9}",
-    account_category: "instant_funded",
-    account_type_label: "Instant Funded ($25K)",
-    strategy_title: "Dhaka VIP Liquidity Sniper",
-    tier_name: "$25K Instant Funded",
-    vip_level: "VIP",
-    profile_level: "Guru",
-    account_level: 6,
-    status_text: "last seen recently",
-    followers_count: 44,
-    watchers_count: 98,
-    avatar_variant: "vip_octagon_flag_uz",
-    is_vip_badge: true,
-    starting_balance: 25e3,
-    current_balance: 28501.52,
-    all_time_withdrawals: 15200,
-    lifetime_earnings: 18701.52,
-    daily_profit: 3501.52,
-    daily_profit_pct: 14.01,
-    weekly_profit: 10850,
-    weekly_profit_pct: 43.4,
-    monthly_profit: 27400,
-    monthly_profit_pct: 109.6,
-    three_month_profit: 59800,
-    three_month_profit_pct: 239.2,
-    win_rate_3m: 66.8,
-    profit_factor: 2.15,
-    max_drawdown: 3.8,
-    sharpe_ratio: 2.22,
-    avg_holding_time: "1m 45s",
-    total_trades: 65,
-    trades_24h: 65,
-    trades_today_profile: 65,
-    profitable_trades_pct: 67,
-    trading_turnover: 19820.4,
-    trading_profit: 3501.52,
-    max_trade: 1120,
-    min_trade: 95,
-    max_profit: 1030.4,
-    current_copiers: 44,
-    max_copiers: MAX_COPIERS_PER_TRADER,
-    commission_pct: MASTER_COMMISSION_PERCENT,
-    follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-    rank: 6
-  },
-  {
-    id: "trd_social_108442910",
-    numeric_id: "108442910",
-    social_profile_id: "108442910",
-    user_id: "usr_provider_108442910",
-    display_handle: "Dmytro Bondarenko",
-    provider_name: "Dmytro Bondarenko",
-    full_legal_name: "Dmytro Bondarenko",
-    country_code: "UA",
-    country: "Ukraine",
-    flag: "\u{1F1FA}\u{1F1E6}",
-    avatar_url: "\u{1F1FA}\u{1F1E6}",
-    account_category: "self_capital",
-    account_type_label: "Self-Capital Live",
-    strategy_title: "High Win-Rate OTC Scalper",
-    tier_name: "Self-Capital Account",
-    vip_level: "Guru",
-    profile_level: "Guru",
-    account_level: 6,
-    status_text: "last seen recently",
-    followers_count: 82,
-    watchers_count: 164,
-    avatar_variant: "purple_ring_photo_2",
-    is_vip_badge: false,
-    starting_balance: 2e4,
-    current_balance: 23406.65,
-    all_time_withdrawals: 18400,
-    lifetime_earnings: 21806.65,
-    daily_profit: 3406.65,
-    daily_profit_pct: 17.03,
-    weekly_profit: 10400,
-    weekly_profit_pct: 52,
-    monthly_profit: 26900,
-    monthly_profit_pct: 134.5,
-    three_month_profit: 58400,
-    three_month_profit_pct: 292,
-    win_rate_3m: 72,
-    profit_factor: 2.58,
-    max_drawdown: 2.9,
-    sharpe_ratio: 2.68,
-    avg_holding_time: "1m 10s",
-    total_trades: 72,
-    trades_24h: 72,
-    trades_today_profile: 72,
-    profitable_trades_pct: 72,
-    trading_turnover: 18950,
-    trading_profit: 3406.65,
-    max_trade: 940,
-    min_trade: 100,
-    max_profit: 864.8,
-    current_copiers: 82,
-    max_copiers: MAX_COPIERS_PER_TRADER,
-    commission_pct: MASTER_COMMISSION_PERCENT,
-    follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-    rank: 7
-  },
-  {
-    id: "trd_social_140257047",
-    numeric_id: "140257047",
-    social_profile_id: "140257047",
-    user_id: "usr_provider_140257047",
-    display_handle: "Zayed bin Rashid Al-Nuaimi",
-    provider_name: "Zayed bin Rashid Al-Nuaimi",
-    full_legal_name: "Zayed bin Rashid Al-Nuaimi",
-    country_code: "AE",
-    country: "Dubai, UAE",
-    flag: "\u{1F1E6}\u{1F1EA}",
-    avatar_url: "\u{1F1E6}\u{1F1EA}",
-    account_category: "self_capital",
-    account_type_label: "Self-Capital Live",
-    strategy_title: "Dubai DIFC Rapid Execution",
-    tier_name: "Self-Capital Account",
-    vip_level: "Guru",
-    profile_level: "Guru",
-    account_level: 5,
-    status_text: "last seen recently",
-    followers_count: 39,
-    watchers_count: 87,
-    avatar_variant: "blue_ring_flag_tj",
-    is_vip_badge: false,
-    starting_balance: 15e3,
-    current_balance: 18390.69,
-    all_time_withdrawals: 14100,
-    lifetime_earnings: 17490.69,
-    daily_profit: 3390.69,
-    daily_profit_pct: 22.6,
-    weekly_profit: 9980,
-    weekly_profit_pct: 66.53,
-    monthly_profit: 25100,
-    monthly_profit_pct: 167.33,
-    three_month_profit: 54200,
-    three_month_profit_pct: 361.33,
-    win_rate_3m: 64.5,
-    profit_factor: 2.12,
-    max_drawdown: 3.9,
-    sharpe_ratio: 2.18,
-    avg_holding_time: "1m 05s",
-    total_trades: 358,
-    trades_24h: 358,
-    trades_today_profile: 358,
-    profitable_trades_pct: 65,
-    trading_turnover: 22840.75,
-    trading_profit: 3390.69,
-    max_trade: 890,
-    min_trade: 75,
-    max_profit: 818.8,
-    current_copiers: 39,
-    max_copiers: MAX_COPIERS_PER_TRADER,
-    commission_pct: MASTER_COMMISSION_PERCENT,
-    follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-    rank: 8
-  },
-  {
-    id: "trd_social_128871612",
-    numeric_id: "128871612",
-    social_profile_id: "128871612",
-    user_id: "usr_provider_128871612",
-    display_handle: "Artem Shevchenko",
-    provider_name: "Artem Shevchenko",
-    full_legal_name: "Artem Shevchenko",
-    country_code: "UA",
-    country: "Ukraine",
-    flag: "\u{1F1FA}\u{1F1E6}",
-    avatar_url: "\u{1F1FA}\u{1F1E6}",
-    account_category: "instant_funded",
-    account_type_label: "Instant Funded ($25K)",
-    strategy_title: "VIP Precision Swing & OTC",
-    tier_name: "$25K Instant Funded",
-    vip_level: "VIP",
-    profile_level: "Guru",
-    account_level: 6,
-    status_text: "last seen recently",
-    followers_count: 52,
-    watchers_count: 112,
-    avatar_variant: "vip_octagon_flag_ru",
-    is_vip_badge: true,
-    starting_balance: 25e3,
-    current_balance: 28340.9,
-    all_time_withdrawals: 16200,
-    lifetime_earnings: 19540.9,
-    daily_profit: 3340.9,
-    daily_profit_pct: 13.36,
-    weekly_profit: 9750,
-    weekly_profit_pct: 39,
-    monthly_profit: 24600,
-    monthly_profit_pct: 98.4,
-    three_month_profit: 53100,
-    three_month_profit_pct: 212.4,
-    win_rate_3m: 64,
-    profit_factor: 2.1,
-    max_drawdown: 3.7,
-    sharpe_ratio: 2.15,
-    avg_holding_time: "1m 50s",
-    total_trades: 62,
-    trades_24h: 62,
-    trades_today_profile: 62,
-    profitable_trades_pct: 64,
-    trading_turnover: 17420.3,
-    trading_profit: 3340.9,
-    max_trade: 1250,
-    min_trade: 140,
-    max_profit: 1150,
-    current_copiers: 52,
-    max_copiers: MAX_COPIERS_PER_TRADER,
-    commission_pct: MASTER_COMMISSION_PERCENT,
-    follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-    rank: 9
-  },
-  {
-    id: "trd_social_110028311",
-    numeric_id: "110028311",
-    social_profile_id: "110028311",
-    user_id: "usr_provider_110028311",
-    display_handle: "Kamran Shahzad Malik",
-    provider_name: "Kamran Shahzad Malik",
-    full_legal_name: "Kamran Shahzad Malik",
-    country_code: "PK",
-    country: "Pakistan",
-    flag: "\u{1F1F5}\u{1F1F0}",
-    avatar_url: "\u{1F1F5}\u{1F1F0}",
-    account_category: "instant_funded",
-    account_type_label: "Instant Funded ($25K)",
-    strategy_title: "VIP Smart Money Execution",
-    tier_name: "$25K Instant Funded",
-    vip_level: "VIP",
-    profile_level: "Guru",
-    account_level: 6,
-    status_text: "last seen recently",
-    followers_count: 47,
-    watchers_count: 94,
-    avatar_variant: "vip_octagon_silhouette",
-    is_vip_badge: true,
-    starting_balance: 25e3,
-    current_balance: 28139.84,
-    all_time_withdrawals: 14900,
-    lifetime_earnings: 18039.84,
-    daily_profit: 3139.84,
-    daily_profit_pct: 12.56,
-    weekly_profit: 9320,
-    weekly_profit_pct: 37.28,
-    monthly_profit: 23400,
-    monthly_profit_pct: 93.6,
-    three_month_profit: 51200,
-    three_month_profit_pct: 204.8,
-    win_rate_3m: 63.2,
-    profit_factor: 2.08,
-    max_drawdown: 4,
-    sharpe_ratio: 2.12,
-    avg_holding_time: "1m 35s",
-    total_trades: 61,
-    trades_24h: 61,
-    trades_today_profile: 61,
-    profitable_trades_pct: 63,
-    trading_turnover: 16890.45,
-    trading_profit: 3139.84,
-    max_trade: 960,
-    min_trade: 110,
-    max_profit: 883.2,
-    current_copiers: 47,
-    max_copiers: MAX_COPIERS_PER_TRADER,
-    commission_pct: MASTER_COMMISSION_PERCENT,
-    follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-    rank: 10
-  },
-  {
-    id: "trd_social_134435450",
-    numeric_id: "134435450",
-    social_profile_id: "134435450",
-    user_id: "usr_provider_134435450",
-    display_handle: "Mahmudul Hasan Rahman",
-    provider_name: "Mahmudul Hasan Rahman",
-    full_legal_name: "Mahmudul Hasan Rahman",
-    country_code: "BD",
-    country: "Bangladesh",
-    flag: "\u{1F1E7}\u{1F1E9}",
-    avatar_url: "\u{1F1E7}\u{1F1E9}",
-    account_category: "self_capital",
-    account_type_label: "Self-Capital Live",
-    strategy_title: "VIP Currency & Index Alpha",
-    tier_name: "Self-Capital Account",
-    vip_level: "VIP",
-    profile_level: "Guru",
-    account_level: 6,
-    status_text: "last seen recently",
-    followers_count: 58,
-    watchers_count: 121,
-    avatar_variant: "vip_octagon_silhouette",
-    is_vip_badge: true,
-    starting_balance: 15e3,
-    current_balance: 18126.7,
-    all_time_withdrawals: 14500,
-    lifetime_earnings: 17626.7,
-    daily_profit: 3126.7,
-    daily_profit_pct: 20.84,
-    weekly_profit: 9150,
-    weekly_profit_pct: 61,
-    monthly_profit: 22900,
-    monthly_profit_pct: 152.67,
-    three_month_profit: 49800,
-    three_month_profit_pct: 332,
-    win_rate_3m: 62,
-    profit_factor: 2.06,
-    max_drawdown: 4.1,
-    sharpe_ratio: 2.1,
-    avg_holding_time: "1m 42s",
-    total_trades: 95,
-    trades_24h: 95,
-    trades_today_profile: 95,
-    profitable_trades_pct: 62,
-    trading_turnover: 16420.18,
-    trading_profit: 3126.7,
-    max_trade: 910,
-    min_trade: 95,
-    max_profit: 837.2,
-    current_copiers: 58,
-    max_copiers: MAX_COPIERS_PER_TRADER,
-    commission_pct: MASTER_COMMISSION_PERCENT,
-    follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-    rank: 11
-  },
-  {
-    id: "trd_social_109384721",
-    numeric_id: "109384721",
-    social_profile_id: "109384721",
-    user_id: "usr_provider_109384721",
-    display_handle: "Rajeshwar Sharma",
-    provider_name: "Rajeshwar Sharma",
-    full_legal_name: "Rajeshwar Sharma",
-    country_code: "IN",
-    country: "India",
-    flag: "\u{1F1EE}\u{1F1F3}",
-    avatar_url: "\u{1F1EE}\u{1F1F3}",
-    account_category: "self_capital",
-    account_type_label: "Self-Capital Live",
-    strategy_title: "Mumbai VIP Price Action",
-    tier_name: "Self-Capital Account",
-    vip_level: "VIP",
-    profile_level: "Guru",
-    account_level: 6,
-    status_text: "last seen recently",
-    followers_count: 42,
-    watchers_count: 89,
-    avatar_variant: "vip_octagon_flag_tm",
-    is_vip_badge: true,
-    starting_balance: 15e3,
-    current_balance: 17867.04,
-    all_time_withdrawals: 13800,
-    lifetime_earnings: 16667.04,
-    daily_profit: 2867.04,
-    daily_profit_pct: 19.11,
-    weekly_profit: 8640,
-    weekly_profit_pct: 57.6,
-    monthly_profit: 21500,
-    monthly_profit_pct: 143.33,
-    three_month_profit: 46900,
-    three_month_profit_pct: 312.67,
-    win_rate_3m: 61.5,
-    profit_factor: 2.04,
-    max_drawdown: 4.2,
-    sharpe_ratio: 2.05,
-    avg_holding_time: "1m 55s",
-    total_trades: 66,
-    trades_24h: 66,
-    trades_today_profile: 66,
-    profitable_trades_pct: 61,
-    trading_turnover: 15280.9,
-    trading_profit: 2867.04,
-    max_trade: 840,
-    min_trade: 90,
-    max_profit: 772.8,
-    current_copiers: 42,
-    max_copiers: MAX_COPIERS_PER_TRADER,
-    commission_pct: MASTER_COMMISSION_PERCENT,
-    follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT,
-    rank: 12
-  }
-];
-function getRotationWindowInfo(nowMs = Date.now()) {
-  const rotationSlot = Math.floor(nowMs / ROTATION_INTERVAL_MS);
-  const nextRotationMs = (rotationSlot + 1) * ROTATION_INTERVAL_MS;
-  const msUntilNextRotation = Math.max(0, nextRotationMs - nowMs);
-  const secondsUntilNextRotation = Math.ceil(msUntilNextRotation / 1e3);
-  const mins = Math.floor(secondsUntilNextRotation / 60);
-  const secs = secondsUntilNextRotation % 60;
-  return {
-    rotationSlot,
-    intervalMinutes: ROTATION_INTERVAL_MINUTES,
-    msUntilNextRotation,
-    secondsUntilNextRotation,
-    formattedCountdown: `${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`
-  };
-}
-function queryCopyTradersPool(params) {
-  const { pool, category = "instant_funded", searchQuery = "", limit = LEADERBOARD_TOP_LIMIT } = params;
-  const cleanQuery = String(searchQuery || "").trim();
-  const numericOnlyQuery = cleanQuery.replace(/^#|^user/i, "").trim();
-  const combinedForSearch = [
-    ...SOCIAL_TRADING_TOP_24H_TRADERS,
-    ...pool.filter(
-      (p) => !SOCIAL_TRADING_TOP_24H_TRADERS.some((s) => s.numeric_id === p.numeric_id || s.id === p.id)
-    )
-  ];
-  if (cleanQuery.length > 0) {
-    const matched = combinedForSearch.filter((t) => {
-      const matchesCategory = category === "all" ? true : t.account_category === category;
-      const matchesNumeric = String(t.numeric_id || "").includes(numericOnlyQuery) || String(t.social_profile_id || "").includes(numericOnlyQuery);
-      const matchesId = String(t.id || "").toLowerCase().includes(cleanQuery.toLowerCase());
-      const matchesHandle = String(t.display_handle || "").toLowerCase().includes(cleanQuery.toLowerCase());
-      const matchesName = String(t.provider_name || "").toLowerCase().includes(cleanQuery.toLowerCase()) || String(t.full_legal_name || "").toLowerCase().includes(cleanQuery.toLowerCase());
-      if (/^\d+$/.test(numericOnlyQuery)) {
-        return matchesNumeric;
-      }
-      return matchesCategory && (matchesNumeric || matchesId || matchesHandle || matchesName);
-    }).sort((a, b) => {
-      const aExact = String(a.numeric_id) === numericOnlyQuery || String(a.social_profile_id) === numericOnlyQuery ? 1 : 0;
-      const bExact = String(b.numeric_id) === numericOnlyQuery || String(b.social_profile_id) === numericOnlyQuery ? 1 : 0;
-      if (aExact !== bExact) return bExact - aExact;
-      return (b.daily_profit || 0) - (a.daily_profit || 0);
-    }).map((t, idx) => ({ ...t, rank: idx + 1 }));
-    return {
-      traders: matched.slice(0, Math.max(limit, 20)),
-      totalPoolCount: pool.length,
-      isSearchActive: true
-    };
-  }
-  const categoryFiltered = category === "all" ? pool : pool.filter((t) => t.account_category === category);
-  const ranked = [...categoryFiltered].sort((a, b) => (b.daily_profit || 0) - (a.daily_profit || 0)).slice(0, limit).map((t, idx) => ({
-    ...t,
-    rank: idx + 1
-  }));
-  return {
-    traders: ranked,
-    totalPoolCount: pool.length,
-    isSearchActive: false
-  };
-}
-
-// src/utils/masterTraderBotScheduler.ts
-var BOT_MIN_COOLDOWN_SECONDS = 30;
-var BOT_MAX_COOLDOWN_SECONDS = 180;
-var BOT_MIN_COOLDOWN_MS = BOT_MIN_COOLDOWN_SECONDS * 1e3;
-var BOT_MAX_COOLDOWN_MS = BOT_MAX_COOLDOWN_SECONDS * 1e3;
-var BOT_MIN_TRADES_PER_HOUR = 3;
-var BOT_MAX_TRADES_PER_HOUR = 5;
-var BOT_CONSECUTIVE_LOSS_LIMIT = 2;
-var BOT_LOSS_COOLOFF_MIN_MS = 1 * 60 * 60 * 1e3;
-var BOT_LOSS_COOLOFF_MAX_MS = 2 * 60 * 60 * 1e3;
-var BOT_CONSECUTIVE_WIN_LIMIT = 3;
-var BOT_WIN_TAKE_PROFIT_MIN_MS = 2 * 60 * 60 * 1e3;
-var BOT_WIN_TAKE_PROFIT_MAX_MS = 3 * 60 * 60 * 1e3;
-var BOT_OVERNIGHT_START_HOUR = 0;
-var BOT_OVERNIGHT_END_HOUR = 6;
-var BOT_STATE_STORAGE_KEY = "bft_master_trader_bot_states_v1";
-var inMemoryBotStates = /* @__PURE__ */ new Map();
-function randomIntInclusive(min, max, rng = Math.random) {
-  const lo = Math.ceil(Math.min(min, max));
-  const hi = Math.floor(Math.max(min, max));
-  const r = Math.max(0, Math.min(0.999999999, rng()));
-  return Math.floor(r * (hi - lo + 1)) + lo;
-}
-function generateDynamicTradeCooldownMs(rng = Math.random) {
-  return randomIntInclusive(BOT_MIN_COOLDOWN_MS, BOT_MAX_COOLDOWN_MS, rng);
-}
-function generateHourlyTradeLimit(providerId, hourWindowStartMs, rng) {
-  if (rng) {
-    return randomIntInclusive(BOT_MIN_TRADES_PER_HOUR, BOT_MAX_TRADES_PER_HOUR, rng);
-  }
-  if (providerId && typeof hourWindowStartMs === "number") {
-    const seed = `${providerId}:${Math.floor(hourWindowStartMs / 36e5)}`;
-    let hash = 0;
-    for (let i = 0; i < seed.length; i++) {
-      hash = hash * 31 + seed.charCodeAt(i) | 0;
-    }
-    return BOT_MIN_TRADES_PER_HOUR + Math.abs(hash) % (BOT_MAX_TRADES_PER_HOUR - BOT_MIN_TRADES_PER_HOUR + 1);
-  }
-  return randomIntInclusive(BOT_MIN_TRADES_PER_HOUR, BOT_MAX_TRADES_PER_HOUR);
-}
-function generateConsecutiveLossCoolOffMs(rng = Math.random) {
-  return randomIntInclusive(BOT_LOSS_COOLOFF_MIN_MS, BOT_LOSS_COOLOFF_MAX_MS, rng);
-}
-function generateConsecutiveWinTakeProfitPauseMs(rng = Math.random) {
-  return randomIntInclusive(BOT_WIN_TAKE_PROFIT_MIN_MS, BOT_WIN_TAKE_PROFIT_MAX_MS, rng);
-}
-function getHourWindowStartMs(nowMs = Date.now()) {
-  return Math.floor(nowMs / 36e5) * 36e5;
-}
-function getNextHourStartMs(nowMs = Date.now()) {
-  return (Math.floor(nowMs / 36e5) + 1) * 36e5;
-}
-function evaluateActiveTradingWindow(nowMs = Date.now(), localHourOverride) {
-  const date = new Date(nowMs);
-  const localHour = typeof localHourOverride === "number" && Number.isFinite(localHourOverride) ? (Math.floor(localHourOverride) % 24 + 24) % 24 : date.getHours();
-  if (localHour >= BOT_OVERNIGHT_START_HOUR && localHour < BOT_OVERNIGHT_END_HOUR) {
-    const nextOpenDate = new Date(nowMs);
-    nextOpenDate.setHours(BOT_OVERNIGHT_END_HOUR, 0, 0, 0);
-    if (nextOpenDate.getTime() <= nowMs) {
-      nextOpenDate.setTime(nowMs + (BOT_OVERNIGHT_END_HOUR - localHour) * 36e5);
-    }
-    return {
-      allowed: false,
-      localHour,
-      sessionName: "Overnight Off-Hours (12:00 AM - 06:00 AM)",
-      nextSessionOpensAtMs: nextOpenDate.getTime(),
-      reason: "OVERNIGHT_OFF_HOURS"
-    };
-  }
-  let sessionName = "High-Liquidity Active Session";
-  if (localHour >= 6 && localHour < 8) {
-    sessionName = "Tokyo / London Pre-Market Session";
-  } else if (localHour >= 8 && localHour < 13) {
-    sessionName = "London High-Liquidity Session";
-  } else if (localHour >= 13 && localHour < 17) {
-    sessionName = "London / New York Overlap Session";
-  } else if (localHour >= 17 && localHour < 21) {
-    sessionName = "New York Session";
-  } else {
-    sessionName = "Late US / Sydney-Tokyo Session";
-  }
-  return {
-    allowed: true,
-    localHour,
-    sessionName,
-    nextSessionOpensAtMs: nowMs
-  };
-}
-function createInitialMasterBotState(providerId, nowMs = Date.now(), rng) {
-  const hourStart = getHourWindowStartMs(nowMs);
-  return {
-    providerId,
-    status: "active",
-    pauseReason: "NONE",
-    lastTradeExecutedAt: 0,
-    lastCooldownDurationMs: 0,
-    nextEligibleTradeAt: 0,
-    pausedUntilMs: 0,
-    hourWindowStartMs: hourStart,
-    maxTradesThisHour: generateHourlyTradeLimit(providerId, hourStart, rng),
-    tradesExecutedThisHour: 0,
-    consecutiveWins: 0,
-    consecutiveLosses: 0,
-    totalSignalsGenerated: 0,
-    updatedAt: nowMs
-  };
-}
-function persistBotStates() {
-  if (typeof window === "undefined" || typeof localStorage === "undefined") return;
-  try {
-    const serialized = {};
-    for (const [k, v] of inMemoryBotStates.entries()) {
-      serialized[k] = v;
-    }
-    localStorage.setItem(BOT_STATE_STORAGE_KEY, JSON.stringify(serialized));
-  } catch {
-  }
-}
-function saveMasterTraderBotState(state) {
-  inMemoryBotStates.set(state.providerId, { ...state });
-  persistBotStates();
-}
-function syncMasterBotHourWindow(state, nowMs = Date.now(), rng) {
-  const currentHourStart = getHourWindowStartMs(nowMs);
-  let updated = { ...state };
-  if (updated.hourWindowStartMs !== currentHourStart) {
-    updated.hourWindowStartMs = currentHourStart;
-    updated.tradesExecutedThisHour = 0;
-    updated.maxTradesThisHour = generateHourlyTradeLimit(updated.providerId, currentHourStart, rng);
-    if (updated.status === "paused_hourly_limit" && nowMs >= updated.pausedUntilMs) {
-      updated.status = "active";
-      updated.pauseReason = "NONE";
-      updated.pausedUntilMs = 0;
-    }
-  }
-  if (updated.pausedUntilMs > 0 && nowMs >= updated.pausedUntilMs) {
-    updated.pausedUntilMs = 0;
-    updated.status = "active";
-    updated.pauseReason = "NONE";
-  }
-  if (updated.status === "cooldown" && updated.nextEligibleTradeAt > 0 && nowMs >= updated.nextEligibleTradeAt) {
-    updated.status = "active";
-    updated.pauseReason = "NONE";
-  }
-  return updated;
-}
-function evaluateMasterSignalEligibility(params) {
-  const nowMs = params.nowMs ?? Date.now();
-  const syncedState = syncMasterBotHourWindow(params.state, nowMs, params.rng);
-  const windowCheck = evaluateActiveTradingWindow(nowMs, params.localHourOverride);
-  if (!params.bypassOvernightCheck && !windowCheck.allowed) {
-    const overnightState = {
-      ...syncedState,
-      status: "paused_overnight",
-      pauseReason: "OVERNIGHT_OFF_HOURS",
-      updatedAt: nowMs
-    };
-    return {
-      canExecute: false,
-      status: "paused_overnight",
-      reason: "OVERNIGHT_OFF_HOURS",
-      remainingWaitMs: Math.max(0, windowCheck.nextSessionOpensAtMs - nowMs),
-      state: overnightState,
-      windowCheck
-    };
-  }
-  if (syncedState.pausedUntilMs > nowMs) {
-    const isLossPause = syncedState.status === "paused_consecutive_losses";
-    const isWinPause = syncedState.status === "paused_session_take_profit";
-    const isHourlyPause = syncedState.status === "paused_hourly_limit";
-    const status = isLossPause ? "paused_consecutive_losses" : isWinPause ? "paused_session_take_profit" : isHourlyPause ? "paused_hourly_limit" : "paused_hourly_limit";
-    const reason = isLossPause ? "CONSECUTIVE_LOSS_COOL_OFF" : isWinPause ? "CONSECUTIVE_WIN_TAKE_PROFIT" : "HOURLY_TRADE_LIMIT";
-    return {
-      canExecute: false,
-      status,
-      reason,
-      remainingWaitMs: syncedState.pausedUntilMs - nowMs,
-      state: syncedState,
-      windowCheck
-    };
-  }
-  if (syncedState.tradesExecutedThisHour >= syncedState.maxTradesThisHour) {
-    const nextHourMs = getNextHourStartMs(nowMs);
-    const pausedHourlyState = {
-      ...syncedState,
-      status: "paused_hourly_limit",
-      pauseReason: "HOURLY_TRADE_LIMIT",
-      pausedUntilMs: nextHourMs,
-      updatedAt: nowMs
-    };
-    return {
-      canExecute: false,
-      status: "paused_hourly_limit",
-      reason: "HOURLY_TRADE_LIMIT",
-      remainingWaitMs: Math.max(0, nextHourMs - nowMs),
-      state: pausedHourlyState,
-      windowCheck
-    };
-  }
-  if (params.hasOpenBatchTrade) {
-    return {
-      canExecute: false,
-      status: syncedState.status,
-      reason: "OPEN_BATCH_IN_PROGRESS",
-      remainingWaitMs: 15e3,
-      state: syncedState,
-      windowCheck
-    };
-  }
-  if (syncedState.nextEligibleTradeAt > nowMs) {
-    const cooldownState = {
-      ...syncedState,
-      status: "cooldown",
-      pauseReason: "COOLDOWN_DELAY",
-      updatedAt: nowMs
-    };
-    return {
-      canExecute: false,
-      status: "cooldown",
-      reason: "COOLDOWN_DELAY",
-      remainingWaitMs: syncedState.nextEligibleTradeAt - nowMs,
-      state: cooldownState,
-      windowCheck
-    };
-  }
-  const readyState = {
-    ...syncedState,
-    status: "active",
-    pauseReason: "NONE",
-    updatedAt: nowMs
-  };
-  return {
-    canExecute: true,
-    status: "active",
-    reason: "NONE",
-    remainingWaitMs: 0,
-    state: readyState,
-    windowCheck
-  };
-}
-function recordMasterSignalExecution(params) {
-  const nowMs = params.nowMs ?? Date.now();
-  const synced = syncMasterBotHourWindow(params.state, nowMs, params.rng);
-  const cooldownMs = typeof params.cooldownOverrideMs === "number" && params.cooldownOverrideMs >= BOT_MIN_COOLDOWN_MS ? Math.min(BOT_MAX_COOLDOWN_MS, Math.max(BOT_MIN_COOLDOWN_MS, params.cooldownOverrideMs)) : generateDynamicTradeCooldownMs(params.rng);
-  const nextTradesThisHour = synced.tradesExecutedThisHour + 1;
-  const reachedHourlyCap = nextTradesThisHour >= synced.maxTradesThisHour;
-  const nextHourMs = getNextHourStartMs(nowMs);
-  const updated = {
-    ...synced,
-    lastTradeExecutedAt: nowMs,
-    lastCooldownDurationMs: cooldownMs,
-    nextEligibleTradeAt: nowMs + cooldownMs,
-    tradesExecutedThisHour: nextTradesThisHour,
-    totalSignalsGenerated: synced.totalSignalsGenerated + 1,
-    lastSignalId: params.signalId || `sig-${synced.providerId}-${nowMs}`,
-    status: reachedHourlyCap ? "paused_hourly_limit" : "cooldown",
-    pauseReason: reachedHourlyCap ? "HOURLY_TRADE_LIMIT" : "COOLDOWN_DELAY",
-    pausedUntilMs: reachedHourlyCap ? Math.max(synced.pausedUntilMs, nextHourMs) : synced.pausedUntilMs,
-    updatedAt: nowMs
-  };
-  saveMasterTraderBotState(updated);
-  return updated;
-}
-function recordMasterSignalOutcome(params) {
-  const nowMs = params.nowMs ?? Date.now();
-  const synced = syncMasterBotHourWindow(params.state, nowMs, params.rng);
-  if (params.outcome === "TIE") {
-    saveMasterTraderBotState(synced);
-    return {
-      updatedState: synced,
-      triggeredPause: false,
-      pauseReason: synced.pauseReason,
-      pauseDurationMs: 0
-    };
-  }
-  let consecutiveWins = params.outcome === "WIN" ? synced.consecutiveWins + 1 : 0;
-  let consecutiveLosses = params.outcome === "LOSS" ? synced.consecutiveLosses + 1 : 0;
-  let status = synced.status;
-  let pauseReason = synced.pauseReason;
-  let pausedUntilMs = synced.pausedUntilMs;
-  let triggeredPause = false;
-  let pauseDurationMs = 0;
-  if (consecutiveLosses >= BOT_CONSECUTIVE_LOSS_LIMIT) {
-    pauseDurationMs = generateConsecutiveLossCoolOffMs(params.rng);
-    pausedUntilMs = nowMs + pauseDurationMs;
-    status = "paused_consecutive_losses";
-    pauseReason = "CONSECUTIVE_LOSS_COOL_OFF";
-    consecutiveLosses = 0;
-    consecutiveWins = 0;
-    triggeredPause = true;
-  } else if (consecutiveWins >= BOT_CONSECUTIVE_WIN_LIMIT) {
-    pauseDurationMs = generateConsecutiveWinTakeProfitPauseMs(params.rng);
-    pausedUntilMs = nowMs + pauseDurationMs;
-    status = "paused_session_take_profit";
-    pauseReason = "CONSECUTIVE_WIN_TAKE_PROFIT";
-    consecutiveWins = 0;
-    consecutiveLosses = 0;
-    triggeredPause = true;
-  }
-  const updatedState = {
-    ...synced,
-    consecutiveWins,
-    consecutiveLosses,
-    status,
-    pauseReason,
-    pausedUntilMs,
-    updatedAt: nowMs
-  };
-  saveMasterTraderBotState(updatedState);
-  return {
-    updatedState,
-    triggeredPause,
-    pauseReason,
-    pauseDurationMs
-  };
-}
-function groupActiveSubscriptionsByProvider(subscriptions) {
-  const byProvider = /* @__PURE__ */ new Map();
-  for (const sub of subscriptions) {
-    if (!sub || !sub.provider_id) continue;
-    if (sub.status && sub.status !== "active") continue;
-    const providerKey = String(sub.provider_id).trim();
-    const list = byProvider.get(providerKey) || [];
-    list.push(sub);
-    byProvider.set(providerKey, list);
-  }
-  return byProvider;
-}
-
-// src/server/copyTradingEngine.ts
-var __defProp2 = Object.defineProperty;
-var __name2 = (target, value) => __defProp2(target, "name", { value, configurable: true });
-var CopyTradingEngine = class _CopyTradingEngine {
-  constructor() {
-    this.updateInterval = null;
-    this.customProviders = /* @__PURE__ */ new Map();
-  }
-  static {
-    __name2(this, "CopyTradingEngine");
-  }
-  static getInstance() {
-    if (!_CopyTradingEngine.instance) {
-      _CopyTradingEngine.instance = new _CopyTradingEngine();
-    }
-    return _CopyTradingEngine.instance;
-  }
-  async start() {
-    this.seedInitialTraders();
-    this.refreshLeaderboardData();
-    this.updateInterval = setInterval(() => this.refreshLeaderboardData(), 5e3);
-  }
-  stop() {
-    if (this.updateInterval) clearInterval(this.updateInterval);
-  }
-  seedInitialTraders() {
-    try {
-      const count = Number(db.prepare("SELECT COUNT(*) as c FROM copy_trading_profiles").get().c);
-      if (count >= 200) return;
-      const now = Date.now();
-      const pool = generate200TraderPool(now);
-      const insert = db.prepare(`
-        INSERT OR REPLACE INTO copy_trading_profiles (
-          id, user_id, name, country, flag, avatar, category, strategy_name, vip_level,
-          starting_capital, current_balance, lifetime_earnings, daily_profit_dollars,
-          weekly_profit_pct, monthly_profit_pct, win_rate, total_trades, trading_turnover,
-          total_copiers, max_copiers, win_rate_3m, profit_factor, max_drawdown, sharpe_ratio, avg_holding_time, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      if (typeof db.transaction === "function") {
-        const tx = db.transaction((items) => {
-          for (const t of items) {
-            insert.run(t.id, t.user_id || `usr_${t.numeric_id}`, t.provider_name, t.country, t.flag, t.avatar_url, t.account_category, t.strategy_title, t.vip_level, t.starting_balance, t.current_balance, t.all_time_withdrawals, t.daily_profit, t.weekly_profit_pct, t.monthly_profit_pct, t.win_rate_3m, t.total_trades, t.starting_balance * 18, t.current_copiers, MAX_COPIERS_PER_TRADER, t.win_rate_3m, t.profit_factor, t.max_drawdown, t.sharpe_ratio, t.avg_holding_time, now);
-          }
-        });
-        tx(pool);
-      } else {
-        db.exec("BEGIN TRANSACTION;");
-        try {
-          for (const t of pool) {
-            insert.run(t.id, t.user_id || `usr_${t.numeric_id}`, t.provider_name, t.country, t.flag, t.avatar_url, t.account_category, t.strategy_title, t.vip_level, t.starting_balance, t.current_balance, t.all_time_withdrawals, t.daily_profit, t.weekly_profit_pct, t.monthly_profit_pct, t.win_rate_3m, t.total_trades, t.starting_balance * 18, t.current_copiers, MAX_COPIERS_PER_TRADER, t.win_rate_3m, t.profit_factor, t.max_drawdown, t.sharpe_ratio, t.avg_holding_time, now);
-          }
-          db.exec("COMMIT;");
-        } catch (e) {
-          db.exec("ROLLBACK;");
-          throw e;
-        }
-      }
-    } catch (err) {
-      console.warn("CopyTradingEngine seedInitialTraders warning:", err);
-    }
-  }
-  static {
-    this.HOUSE_PAYOUT_MULTIPLIER = 0.78;
-  }
-  static {
-    this.HOUSE_SPREAD_RETAINED_MULTIPLIER = 0.22;
-  }
-  static {
-    this.FOLLOWER_WIN_PROBABILITY = 0.46;
-  }
-  loadBackendMasterBotState(providerId, now) {
-    try {
-      const row = db.prepare(`SELECT * FROM master_trader_bot_state WHERE provider_id = ?`).get(providerId);
-      if (row) {
-        const mapped = { providerId: String(row.provider_id), status: row.status || "active", pauseReason: row.pause_reason || "NONE", lastTradeExecutedAt: Number(row.last_trade_executed_at || 0), lastCooldownDurationMs: Number(row.last_cooldown_duration_ms || 0), nextEligibleTradeAt: Number(row.next_eligible_trade_at || 0), pausedUntilMs: Number(row.paused_until_ms || 0), hourWindowStartMs: Number(row.hour_window_start_ms || 0), maxTradesThisHour: Number(row.max_trades_this_hour || 4), tradesExecutedThisHour: Number(row.trades_executed_this_hour || 0), consecutiveWins: Number(row.consecutive_wins || 0), consecutiveLosses: Number(row.consecutive_losses || 0), totalSignalsGenerated: Number(row.total_signals_generated || 0), lastSignalId: row.last_signal_id ? String(row.last_signal_id) : void 0, updatedAt: Number(row.updated_at || now) };
-        return syncMasterBotHourWindow(mapped, now);
-      }
-    } catch {
-    }
-    const fresh = createInitialMasterBotState(providerId, now);
-    this.persistBackendMasterBotState(fresh);
-    return fresh;
-  }
-  persistBackendMasterBotState(state) {
-    try {
-      db.prepare(`
-        INSERT OR REPLACE INTO master_trader_bot_state (
-          provider_id, status, pause_reason, last_trade_executed_at, last_cooldown_duration_ms,
-          next_eligible_trade_at, paused_until_ms, hour_window_start_ms, max_trades_this_hour,
-          trades_executed_this_hour, consecutive_wins, consecutive_losses, total_signals_generated,
-          last_signal_id, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(state.providerId, state.status, state.pauseReason, state.lastTradeExecutedAt, state.lastCooldownDurationMs, state.nextEligibleTradeAt, state.pausedUntilMs, state.hourWindowStartMs, state.maxTradesThisHour, state.tradesExecutedThisHour, state.consecutiveWins, state.consecutiveLosses, state.totalSignalsGenerated, state.lastSignalId || null, state.updatedAt);
-    } catch {
-    }
-  }
-  recordBackendPlatformRevenue(params) {
-    try {
-      const amt = Math.max(0, Number(params.investmentAmount || 0));
-      const winPayout = Number((amt * _CopyTradingEngine.HOUSE_PAYOUT_MULTIPLIER).toFixed(2));
-      const spreadRetained = params.outcome === "WIN" ? Number((amt * _CopyTradingEngine.HOUSE_SPREAD_RETAINED_MULTIPLIER).toFixed(2)) : 0;
-      const platformCredit = params.outcome === "LOSS" ? amt : -winPayout;
-      const followerDelta = params.outcome === "LOSS" ? -amt : winPayout;
-      const isCutoff = params.settlementReason === "STOP_LOSS_CUTOFF" || params.settlementReason === "MAX_DRAWDOWN_CUTOFF";
-      db.prepare(`
-        UPDATE platform_revenue_pool
-        SET
-          pool_balance = ROUND(COALESCE(pool_balance, 2500000.0) + ?, 2),
-          total_lost_stakes_captured = ROUND(COALESCE(total_lost_stakes_captured, 0.0) + ?, 2),
-          total_win_payouts_disbursed = ROUND(COALESCE(total_win_payouts_disbursed, 0.0) + ?, 2),
-          total_spread_retained = ROUND(COALESCE(total_spread_retained, 0.0) + ?, 2),
-          total_cutoff_liquidations = ROUND(COALESCE(total_cutoff_liquidations, 0.0) + ?, 2),
-          trades_settled_count = COALESCE(trades_settled_count, 0) + 1,
-          updated_at = ?
-        WHERE id = 'HOUSE_POOL_MAIN'
-      `).run(platformCredit, params.outcome === "LOSS" ? amt : 0, params.outcome === "WIN" ? winPayout : 0, spreadRetained, params.outcome === "LOSS" && isCutoff ? amt : 0, params.now);
-      db.prepare(`
-        INSERT OR REPLACE INTO platform_revenue_ledger (
-          id, trade_id, subscription_id, copier_user_id, copier_account_id,
-          investment_amount, platform_credit, house_spread_retained, settlement_reason, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(`PRL-${params.tradeId}`, params.tradeId, params.subscriptionId, params.copierUserId, params.copierAccountId, amt, platformCredit, spreadRetained, params.settlementReason, params.now);
-      if (params.copierAccountId) {
-        db.prepare(`
-          UPDATE trading_accounts
-          SET
-            current_balance = MAX(0, ROUND(COALESCE(current_balance, 0) + ?, 2)),
-            equity = MAX(0, ROUND(COALESCE(equity, 0) + ?, 2))
-          WHERE id = ?
-        `).run(followerDelta, followerDelta, params.copierAccountId);
-      }
-    } catch {
-    }
-  }
-  refreshLeaderboardData() {
-    try {
-      const now = Date.now();
-      const pool = this.getFullPool(now);
-      this.settleAndExecuteBackendMirroredTrades(now, pool);
-      this.checkCopyTradeLimits();
-    } catch {
-    }
-  }
-  checkCopyTradeLimits() {
-    try {
-      const now = Date.now();
-      const activeSubs = db.prepare(`SELECT * FROM copy_trading_subscriptions WHERE status = 'active'`).all();
-      for (const sub of activeSubs) {
-        const subId = String(sub.id);
-        const stopLoss = Number(sub.stop_loss ?? sub.max_loss_limit ?? 0);
-        const takeProfit = Number(sub.take_profit ?? sub.take_profit_limit ?? 0);
-        const maxDrawdownPct = Number(sub.max_drawdown ?? 5);
-        const currentRealizedPnl = Number(sub.current_pnl ?? 0);
-        const openTrades = db.prepare(`SELECT * FROM copy_executed_trades WHERE subscription_id = ? AND status = 'OPEN'`).all(subId);
-        const openExposure = openTrades.reduce((sum, tr) => sum + Math.max(0, Number(tr.amount || sub.trade_amount || 100)), 0);
-        const worstCasePnl = Number((currentRealizedPnl - openExposure).toFixed(2));
-        let startingBal = 5e4;
-        if (sub.copier_account_id) {
-          const accRow = db.prepare(`SELECT initial_balance, current_balance FROM trading_accounts WHERE id = ?`).get(String(sub.copier_account_id));
-          if (accRow && Number(accRow.initial_balance || accRow.current_balance || 0) > 0) {
-            startingBal = Number(accRow.initial_balance || accRow.current_balance || 5e4);
-          }
-        }
-        const drawdownPct = worstCasePnl < 0 ? Number((Math.abs(worstCasePnl) / startingBal * 100).toFixed(2)) : 0;
-        const hitStopLoss = stopLoss > 0 && worstCasePnl <= -stopLoss;
-        const hitMaxDrawdown = maxDrawdownPct > 0 && drawdownPct >= maxDrawdownPct;
-        const hitTakeProfit = takeProfit > 0 && currentRealizedPnl >= takeProfit;
-        if (hitStopLoss || hitMaxDrawdown) {
-          const cutoffReason = hitStopLoss ? "STOP_LOSS_CUTOFF" : "MAX_DRAWDOWN_CUTOFF";
-          for (const openTr of openTrades) {
-            const amt = Math.max(0, Number(openTr.amount || sub.trade_amount || 100));
-            const entry = Number(openTr.entry_price || 1.085);
-            const isCall = String(openTr.trade_type || "CALL").toUpperCase() !== "PUT";
-            const adverseExitPrice = Number((entry * (isCall ? 0.9991 : 1.0009)).toFixed(5));
-            const lossPnl = -amt;
-            db.prepare(`UPDATE copy_executed_trades SET exit_price = ?, status = 'LOSS', pnl = ? WHERE id = ?`).run(adverseExitPrice, lossPnl, openTr.id);
-            db.prepare(`UPDATE copy_trading_subscriptions SET current_pnl = ROUND(COALESCE(current_pnl, 0) + ?, 2) WHERE id = ?`).run(lossPnl, subId);
-            this.recordBackendPlatformRevenue({ tradeId: String(openTr.id), subscriptionId: subId, copierUserId: String(openTr.copier_user_id || sub.copier_user_id || sub.user_id || "usr_bft_001"), copierAccountId: String(openTr.copier_account_id || sub.copier_account_id || "BFT-LIVE"), investmentAmount: amt, outcome: "LOSS", settlementReason: cutoffReason, now });
-          }
-          db.prepare(`UPDATE copy_trading_subscriptions SET status = 'cancelled' WHERE id = ?`).run(subId);
-        } else if (hitTakeProfit) {
-          db.prepare(`UPDATE copy_trading_subscriptions SET status = 'cancelled' WHERE id = ?`).run(subId);
-        }
-      }
-    } catch {
-    }
-  }
-  settleAndExecuteBackendMirroredTrades(now, _pool) {
-    try {
-      const openRows = db.prepare(`SELECT * FROM copy_executed_trades WHERE status = 'OPEN'`).all();
-      const maturedByProvider = /* @__PURE__ */ new Map();
-      const stillOpenProviders = /* @__PURE__ */ new Set();
-      for (const row of openRows) {
-        const providerKey = String(row.provider_id || "default_provider");
-        const createdMs = Number(row.created_at || now);
-        if (now - createdMs >= 6e4) {
-          const list = maturedByProvider.get(providerKey) || [];
-          list.push(row);
-          maturedByProvider.set(providerKey, list);
-        } else {
-          stillOpenProviders.add(providerKey);
-        }
-      }
-      for (const [providerId, batchRows] of maturedByProvider.entries()) {
-        if (batchRows.length === 0) continue;
-        const isWin = Math.random() < _CopyTradingEngine.FOLLOWER_WIN_PROBABILITY;
-        const finalStatus = isWin ? "WIN" : "LOSS";
-        for (const row of batchRows) {
-          const entry = Number(row.entry_price || 1.085);
-          const isCall = String(row.trade_type || "CALL").toUpperCase() !== "PUT";
-          const delta = entry * 45e-5 * (isWin ? 1 : -1);
-          const exitPrice = Number((entry + (isCall ? delta : -delta)).toFixed(5));
-          const amt = Number(row.amount || 100);
-          const pnl = isWin ? Number((amt * _CopyTradingEngine.HOUSE_PAYOUT_MULTIPLIER).toFixed(2)) : -amt;
-          db.prepare(`UPDATE copy_executed_trades SET exit_price = ?, status = ?, pnl = ? WHERE id = ?`).run(exitPrice, finalStatus, pnl, row.id);
-          db.prepare(`UPDATE copy_trading_subscriptions SET current_pnl = ROUND(COALESCE(current_pnl, 0) + ?, 2) WHERE id = ?`).run(pnl, row.subscription_id);
-          this.recordBackendPlatformRevenue({ tradeId: String(row.id), subscriptionId: String(row.subscription_id), copierUserId: String(row.copier_user_id || "usr_bft_001"), copierAccountId: String(row.copier_account_id || "BFT-LIVE"), investmentAmount: amt, outcome: finalStatus, settlementReason: isWin ? "EXPIRATION_WIN" : "EXPIRATION_LOSS", now });
-        }
-        const currentBotState = this.loadBackendMasterBotState(providerId, now);
-        const outcomeResult = recordMasterSignalOutcome({ state: currentBotState, outcome: finalStatus, nowMs: now });
-        this.persistBackendMasterBotState(outcomeResult.updatedState);
-      }
-      const windowCheck = evaluateActiveTradingWindow(now);
-      if (!windowCheck.allowed) {
-        return;
-      }
-      const activeSubs = db.prepare(`SELECT * FROM copy_trading_subscriptions WHERE status = 'active'`).all();
-      const subsByProvider = groupActiveSubscriptionsByProvider(activeSubs);
-      if (subsByProvider.size === 0) return;
-      const assets = ["EUR/USD", "GBP/USD", "USD/JPY", "BTC/USDT", "ETH/USDT", "XAU/USD"];
-      const basePrices = { "EUR/USD": 1.08542, "GBP/USD": 1.26815, "USD/JPY": 154.62, "BTC/USDT": 89420.5, "ETH/USDT": 3125.4, "XAU/USD": 2685.3 };
-      const insertStmt = db.prepare(`
-        INSERT INTO copy_executed_trades (
-          id, subscription_id, copier_user_id, copier_account_id, provider_id,
-          asset_symbol, trade_type, amount, entry_price, status, pnl, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', 0, ?)
-      `);
-      for (const [providerId, providerSubs] of subsByProvider.entries()) {
-        if (providerSubs.length === 0) continue;
-        const botState = this.loadBackendMasterBotState(providerId, now);
-        const eligibility = evaluateMasterSignalEligibility({ state: botState, nowMs: now, hasOpenBatchTrade: stillOpenProviders.has(providerId) });
-        this.persistBackendMasterBotState(eligibility.state);
-        if (!eligibility.canExecute) {
-          continue;
-        }
-        const assetSymbol = assets[Math.floor(Math.random() * assets.length)];
-        const tradeType = Math.random() >= 0.45 ? "CALL" : "PUT";
-        const entryPrice = basePrices[assetSymbol] || 1.08542;
-        const signalId = `SIG-${providerId.slice(0, 8)}-${now.toString(36)}`;
-        for (const sub of providerSubs) {
-          const subId = String(sub.id);
-          const tradeAmount = Math.max(1, Number(sub.trade_amount ?? sub.allocated_capital ?? 100));
-          const execId = `CET-${subId.slice(0, 8)}-${now.toString(36)}`;
-          insertStmt.run(execId, subId, String(sub.copier_user_id || sub.user_id || "usr_bft_001"), String(sub.copier_account_id || "BFT-LIVE"), String(providerId), assetSymbol, tradeType, tradeAmount, entryPrice, now);
-        }
-        const postExecState = recordMasterSignalExecution({ state: eligibility.state, signalId, nowMs: now });
-        this.persistBackendMasterBotState(postExecState);
-      }
-    } catch {
-    }
-  }
-  getFullPool(nowMs = Date.now()) {
-    const basePool = generate200TraderPool(nowMs);
-    const customList = Array.from(this.customProviders.values());
-    if (customList.length === 0) return basePool;
-    return [...customList, ...basePool];
-  }
-  getLeaderboard(category = "instant_funded", searchQuery = "", limit = LEADERBOARD_TOP_LIMIT) {
-    const now = Date.now();
-    const pool = this.getFullPool(now);
-    const result = queryCopyTradersPool({ pool, category, searchQuery, limit });
-    const rotation = getRotationWindowInfo(now);
-    return { traders: result.traders, totalPoolCount: result.totalPoolCount, isSearchActive: result.isSearchActive, rotation };
-  }
-  registerCustomProvider(params) {
-    const eligibility = evaluateProviderEligibility({ explicitWinRate90d: params.winRate3m });
-    if (!eligibility.eligible) {
-      return { ok: false, error: eligibility.message };
-    }
-    const numericId = String(100301 + this.customProviders.size);
-    const id = params.category === "instant_funded" ? `trd_if_${numericId}` : `trd_sc_${numericId}`;
-    const startBal = params.startingBalance || (params.category === "instant_funded" ? 5e4 : 5e3);
-    const dailyProfit = Number((startBal * 0.065).toFixed(2));
-    const weeklyProfit = Number((startBal * 0.21).toFixed(2));
-    const monthlyProfit = Number((startBal * 0.58).toFixed(2));
-    const threeMonthProfit = Number((startBal * 1.45).toFixed(2));
-    const newProvider = { id, numeric_id: numericId, user_id: params.userId, provider_name: params.providerName, country_code: params.countryCode || "US", country: params.country || "United States", flag: params.flag || "\u{1F1FA}\u{1F1F8}", avatar_url: params.flag || "\u{1F1FA}\u{1F1F8}", account_category: params.category, account_type_label: params.category === "instant_funded" ? `Instant Funded ($${(startBal / 1e3).toFixed(0)}K)` : "Self-Capital Live", strategy_title: params.strategyTitle || "Verified Master Strategy", tier_name: params.category === "instant_funded" ? `$${(startBal / 1e3).toFixed(0)}K Instant Funded` : "Self-Capital Account", vip_level: "Master Trader", starting_balance: startBal, current_balance: Number((startBal + dailyProfit).toFixed(2)), all_time_withdrawals: Number((threeMonthProfit * 0.75).toFixed(2)), lifetime_earnings: Number((threeMonthProfit * 0.75).toFixed(2)), daily_profit: dailyProfit, daily_profit_pct: 6.5, weekly_profit: weeklyProfit, weekly_profit_pct: 21, monthly_profit: monthlyProfit, monthly_profit_pct: 58, three_month_profit: threeMonthProfit, three_month_profit_pct: 145, win_rate_3m: Number(params.winRate3m.toFixed(1)), profit_factor: 2.4, max_drawdown: 3.1, sharpe_ratio: 2.05, avg_holding_time: "2m 30s", total_trades: 310, current_copiers: 1, max_copiers: MAX_COPIERS_PER_TRADER, commission_pct: MASTER_COMMISSION_PERCENT, follower_profit_keep_pct: FOLLOWER_PROFIT_SHARE_PERCENT, is_custom_provider: true };
-    this.customProviders.set(id, newProvider);
-    return { ok: true, provider: newProvider };
-  }
-};
-
 // src/server/aiChatService.ts
 import { GoogleGenAI } from "@google/genai";
-var __defProp3 = Object.defineProperty;
-var __name3 = (target, value) => __defProp3(target, "name", { value, configurable: true });
+var __defProp2 = Object.defineProperty;
+var __name2 = (target, value) => __defProp2(target, "name", { value, configurable: true });
 var BFT_SUPPORT_SYSTEM_INSTRUCTION = `
 You are the official 24/7 AI Trader Concierge & Institutional Risk Specialist for Binary Funded Trader (BFT Prime Prop Capital).
 Your duty is to assist binary options prop traders with instant, accurate, highly professional, and encouraging support.
@@ -6566,7 +4381,7 @@ You can customize your Demo Account simulator balance to any amount between **$1
   }
   return `Welcome to BFT Prime Prop Capital support! I can help you with our Direct Live Funded rules (no profit target, 12% max loss, 2% max risk, 90% reward split), weekly/daily TRC-20 payouts, active discount code (SPOOKY40), and account setup. How can I assist your trading today?`;
 }
-__name3(generateLocalFallbackReply, "generateLocalFallbackReply");
+__name2(generateLocalFallbackReply, "generateLocalFallbackReply");
 async function generateSupportChatReply(input, optionalHistory = []) {
   const userMessage = typeof input === "string" ? input : input.message;
   const chatHistory = typeof input === "string" ? optionalHistory || [] : input.history || [];
@@ -6592,7 +4407,7 @@ async function generateSupportChatReply(input, optionalHistory = []) {
     return generateLocalFallbackReply(userMessage);
   }
 }
-__name3(generateSupportChatReply, "generateSupportChatReply");
+__name2(generateSupportChatReply, "generateSupportChatReply");
 
 // src/utils/nowpaymentsGateway.ts
 var NOWPAYMENTS_CONFIG = {
@@ -7073,13 +4888,6 @@ function verifyNeonSessionToken(token) {
         exp: Number(decoded.exp || 0)
       };
     }
-    if (decoded?.sub || decoded?.email) {
-      return {
-        sub: String(decoded.sub || ""),
-        email: decoded.email ? String(decoded.email).toLowerCase() : void 0,
-        exp: Number(decoded.exp || 0)
-      };
-    }
     return null;
   } catch {
     return null;
@@ -7288,14 +5096,24 @@ async function ensureNeonUserProfile(params) {
   await testAndInitNeonConnection();
   const existing = await findNeonUser({ userId: params.id, email: params.email });
   if (existing) {
-    if (params.passwordHash && !existing.password_hash) {
+    let resolvedRow = existing;
+    const incomingName = params.fullName ? String(params.fullName).trim() : "";
+    const needsPasswordSet = Boolean(params.passwordHash && !existing.password_hash);
+    const needsNameSet = Boolean(incomingName && !String(existing.full_name || "").trim());
+    if (needsPasswordSet || needsNameSet) {
       const updated = await queryNeon(
-        `UPDATE user_profiles SET password_hash = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
-        [params.passwordHash, existing.id]
+        `UPDATE user_profiles
+         SET password_hash = COALESCE(password_hash, $1),
+             full_name = COALESCE(NULLIF(full_name, ''), $2),
+             updated_at = NOW()
+         WHERE id = $3
+         RETURNING *`,
+        [params.passwordHash || null, incomingName || null, existing.id]
       );
-      return updated[0] || existing;
+      resolvedRow = updated[0] || existing;
     }
-    return existing;
+    await ensureDefaultNeonAccounts(String(resolvedRow.id));
+    return resolvedRow;
   }
   const cleanEmail = (params.email ? String(params.email).trim().toLowerCase() : "") || `${(params.id || "trader").replace(/[^a-zA-Z0-9]/g, "").toLowerCase().slice(0, 16) || "trader"}@bft.io`;
   const targetId = params.id && String(params.id).trim() || `usr_${crypto2.createHash("sha256").update(cleanEmail).digest("hex").slice(0, 16)}`;
@@ -8231,14 +6049,20 @@ function registerNeonRoutes(app, deps) {
       });
     }
   });
-  app.post("/api/auth/register", async (req, res) => {
+  app.options(["/api/auth/register", "/api/auth/register/"], (_req, res) => {
+    res.setHeader("Allow", "POST, OPTIONS");
+    return res.status(204).end();
+  });
+  app.post(["/api/auth/register", "/api/auth/register/"], async (req, res) => {
     try {
-      const email = String(req.body?.email || "").trim().toLowerCase();
-      const password = String(req.body?.password || "");
-      const fullName = String(req.body?.fullName || req.body?.name || "").trim();
-      const referralCode = req.body?.referralCode ? String(req.body.referralCode).trim().toUpperCase() : null;
-      const rememberMe = req.body?.rememberMe !== false;
-      if (!email || !email.includes("@")) {
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const email = String(body.email || "").trim().toLowerCase();
+      const password = String(body.password || "");
+      const fullName = String(body.fullName || body.full_name || body.name || "").trim().slice(0, 120);
+      const rawReferral = body.referralCode ?? body.referral_code ?? null;
+      const referralCode = rawReferral ? String(rawReferral).trim().toUpperCase().slice(0, 40) : null;
+      const rememberMe = body.rememberMe !== false && body.remember_me !== false;
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return res.status(400).json({ ok: false, error: "Valid email address is required." });
       }
       if (!password || password.length < 6) {
@@ -8258,7 +6082,11 @@ function registerNeonRoutes(app, deps) {
         sponsorCode: referralCode,
         passwordHash
       });
-      const { token, expiresAt } = createNeonSessionToken(String(userRow.id), String(userRow.email), rememberMe);
+      const { token, expiresAt } = createNeonSessionToken(
+        String(userRow.id),
+        String(userRow.email),
+        rememberMe
+      );
       setSessionCookie(req, res, token, expiresAt);
       const [latestKyc, accounts] = await Promise.all([
         getLatestNeonKycVerification(String(userRow.id)),
@@ -8278,11 +6106,19 @@ function registerNeonRoutes(app, deps) {
       });
     }
   });
-  app.post("/api/auth/login", async (req, res) => {
+  app.all(["/api/auth/register", "/api/auth/register/"], (req, res) => {
+    res.setHeader("Allow", "POST, OPTIONS");
+    return res.status(405).json({
+      ok: false,
+      error: `Method ${req.method} not allowed on /api/auth/register. Use POST with a JSON body.`
+    });
+  });
+  app.post(["/api/auth/login", "/api/auth/login/"], async (req, res) => {
     try {
-      const email = String(req.body?.email || "").trim().toLowerCase();
-      const password = String(req.body?.password || "");
-      const rememberMe = req.body?.rememberMe !== false;
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const email = String(body.email || "").trim().toLowerCase();
+      const password = String(body.password || "");
+      const rememberMe = body.rememberMe !== false && body.remember_me !== false;
       if (!email || !email.includes("@") || !password) {
         return res.status(400).json({ ok: false, error: "Please enter a valid email and password." });
       }
@@ -8330,13 +6166,15 @@ function registerNeonRoutes(app, deps) {
       });
     }
   });
-  app.post("/api/auth/session", async (req, res) => {
+  app.post(["/api/auth/session", "/api/auth/session/"], async (req, res) => {
     try {
-      const email = String(req.body?.email || "").trim().toLowerCase();
-      const fullName = String(req.body?.name || req.body?.fullName || "").trim();
-      const userIdInput = req.body?.userId ? String(req.body.userId).trim() : void 0;
-      const referralCode = req.body?.referralCode ? String(req.body.referralCode).trim().toUpperCase() : null;
-      const rememberMe = req.body?.rememberMe !== false;
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const email = String(body.email || "").trim().toLowerCase();
+      const fullName = String(body.name || body.fullName || body.full_name || "").trim();
+      const userIdInput = body.userId ? String(body.userId).trim() : void 0;
+      const rawReferral = body.referralCode ?? body.referral_code ?? null;
+      const referralCode = rawReferral ? String(rawReferral).trim().toUpperCase() : null;
+      const rememberMe = body.rememberMe !== false && body.remember_me !== false;
       if (!email || !email.includes("@")) {
         return res.status(400).json({ ok: false, error: "Valid email address is required." });
       }
@@ -8898,8 +6736,8 @@ function registerNeonRoutes(app, deps) {
 }
 
 // server.ts
-var __defProp4 = Object.defineProperty;
-var __name4 = (target, value) => __defProp4(target, "name", { value, configurable: true });
+var __defProp3 = Object.defineProperty;
+var __name3 = (target, value) => __defProp3(target, "name", { value, configurable: true });
 dotenv2.config();
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path2.dirname(__filename);
@@ -8908,8 +6746,8 @@ console.log(`Starting server on port ${PORT}...`);
 var DIRECT_USDT_WALLET_ADDRESS = process.env.DIRECT_USDT_TRC20_WALLET_ADDRESS || DIRECT_USDT_TRC20_CONFIG.walletAddress;
 var ACTIVE_TRONGRID_API_KEY = process.env.TRONGRID_API_KEY || TRONGRID_API_KEY;
 var creditedBalancesByAccount = /* @__PURE__ */ new Map();
-var isValidUuid = __name4((val) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val || "").trim()), "isValidUuid");
-var toValidUuid = __name4((str) => {
+var isValidUuid = __name3((val) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val || "").trim()), "isValidUuid");
+var toValidUuid = __name3((str) => {
   if (!str) return "00000000-0000-4000-8000-000000000001";
   const clean = String(str).trim();
   if (isValidUuid(clean)) return clean.toLowerCase();
@@ -8956,28 +6794,32 @@ async function ensureSupabaseProfileInRest(supabaseUrl, supabaseAnonKey, user) {
   }
   return targetUuid;
 }
-__name4(ensureSupabaseProfileInRest, "ensureSupabaseProfileInRest");
+__name3(ensureSupabaseProfileInRest, "ensureSupabaseProfileInRest");
 async function startServer() {
   const app = express();
   app.use((req, res, next) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Credentials", "true");
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "authorization, x-client-info, apikey, content-type, x-admin-key, prefer");
     if (req.method === "OPTIONS") {
-      return res.status(200).end();
+      return res.status(204).end();
     }
     next();
   });
-  app.use(cors({ origin: "*", methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"], allowedHeaders: ["Content-Type", "Authorization", "x-admin-key", "apikey", "prefer", "x-client-info"], preflightContinue: false, optionsSuccessStatus: 200 }));
-  app.options("*", cors());
+  app.use(cors({ origin: true, credentials: true, methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"], allowedHeaders: ["Content-Type", "Authorization", "x-admin-key", "apikey", "prefer", "x-client-info"], preflightContinue: false, optionsSuccessStatus: 204 }));
+  app.options("*", cors({ origin: true, credentials: true }));
   app.use(express.json({ limit: "20mb" }));
   app.use(express.urlencoded({ extended: true, limit: "20mb" }));
   const marketEngine = new BackendMarketEngine();
   marketEngine.start();
-  const copyTradingEngine = CopyTradingEngine.getInstance();
   const supabaseUrl = "";
   const supabaseAnonKey = "";
-  const safeParseFetchJson = __name4(async (res, fallback = null) => {
+  const safeParseFetchJson = __name3(async (res, fallback = null) => {
     try {
       const text = await res.text();
       if (!text || !text.trim()) return fallback;
@@ -8986,7 +6828,7 @@ async function startServer() {
       return fallback;
     }
   }, "safeParseFetchJson");
-  const verifyPendingCryptoDepositsWithTronGrid = __name4(async (options) => {
+  const verifyPendingCryptoDepositsWithTronGrid = __name3(async (options) => {
     const nowMs = options?.nowMs ?? Date.now();
     const localExpirySweep = expireStalePendingDepositsInDb(nowMs, DEPOSIT_EXPIRY_MS);
     const localPending = getPendingCryptoDeposits(options?.userId);
@@ -9152,12 +6994,6 @@ async function startServer() {
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://binaryfundedtrader.com/copy-trading</loc>
-    <lastmod>2026-11-03</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
     <loc>https://binaryfundedtrader.com/affiliate</loc>
     <lastmod>2026-11-03</lastmod>
     <changefreq>weekly</changefreq>
@@ -9176,7 +7012,6 @@ async function startServer() {
     res.send(`# Binary Funded Trader Robots Configuration
 User-agent: *
 Allow: /
-Allow: /copy-trading
 Allow: /affiliate
 Allow: /terms
 Disallow: /dashboard/
@@ -9185,7 +7020,7 @@ Disallow: /admin/
 
 Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
   });
-  const parseCookies = __name4((req) => {
+  const parseCookies = __name3((req) => {
     const list = {};
     const rc = req.headers.cookie;
     if (!rc) return list;
@@ -9198,7 +7033,7 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
     });
     return list;
   }, "parseCookies");
-  const getAuthenticatedUser = __name4((req) => {
+  const getAuthenticatedUser = __name3((req) => {
     const authHeader = req.headers.authorization;
     let token = authHeader && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
     if (!token) {
@@ -9227,7 +7062,7 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
     }
     return null;
   }, "getAuthenticatedUser");
-  const isUserAdmin = __name4((user, req) => {
+  const isUserAdmin = __name3((user, req) => {
     const adminKey = req?.headers["x-admin-key"] || (req?.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : null);
     if (adminKey === "bft_admin_master_key_2026") return true;
     if (!user) return false;
@@ -9235,7 +7070,7 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
     const adminEmails = ["shankavee44@gmail.com", "admin@bft.io", "viktor.v@quant-prop.io", "superadmin@bft.io"];
     return adminEmails.includes(String(user.email || "").toLowerCase().trim());
   }, "isUserAdmin");
-  const requireAdmin = __name4((req, res, next) => {
+  const requireAdmin = __name3((req, res, next) => {
     const user = getAuthenticatedUser(req);
     if (!isUserAdmin(user, req)) {
       return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required.", code: "FORBIDDEN_NOT_ADMIN" });
@@ -9243,7 +7078,7 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
     req.adminUser = user || { id: "usr_admin_master", email: "admin@bft.io", full_name: "BFT Super Administrator", role: "admin" };
     next();
   }, "requireAdmin");
-  const formatUserResponse = __name4((user) => {
+  const formatUserResponse = __name3((user) => {
     const sub = user?.id ? getKycSubmissionForUser(user.id) : null;
     const isAdmin = isUserAdmin(user);
     return { id: user.id, email: user.email, fullName: user.full_name || sub?.full_name || "", role: isAdmin ? "admin" : user.role || "trader", isAdmin, avatarUrl: user.avatar_url, referralCode: user.referral_code, referredBy: user.referred_by, kycStatus: user.kyc_status || "unverified", kycDocType: user.kyc_doc_type || sub?.doc_type || "ID Card", kycDocumentNumber: user.kyc_doc_number || sub?.document_number || "", kycFrontDocumentUrl: user.kyc_front_url || sub?.front_document_url || "", kycBackDocumentUrl: user.kyc_back_url || sub?.back_document_url || "", kycDocumentFileName: user.kyc_front_filename || sub?.front_file_name || "", kycBackDocumentFileName: user.kyc_back_filename || sub?.back_file_name || "", kycSubmittedAt: user.kyc_submitted_at || "", profileLocked: Boolean(user.profile_locked || sub?.profile_locked), is2faEnabled: Boolean(user.is_2fa_enabled), address: user.address || sub?.address || "", dateOfBirth: user.date_of_birth || sub?.date_of_birth || "", country: user.country || sub?.country || "United States", flag: getCountryFlag(user.country || sub?.country), telegramHandle: user.telegram_handle || "", selfBalance: user.self_balance ?? 0, demoBalance: user.demo_balance ?? 1e4, fundedBalance: user.funded_balance ?? 0 };
@@ -9572,7 +7407,7 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
       return res.status(400).json({ ok: false, error: err?.message || "Failed to update account state." });
     }
   });
-  const setNoCacheMarketHeaders = __name4((res) => {
+  const setNoCacheMarketHeaders = __name3((res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
@@ -9932,7 +7767,7 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
       return res.status(400).json({ ok: false, error: err?.message || "Withdrawal failed." });
     }
   });
-  const handleCancelWithdrawalRoute = __name4((req, res) => {
+  const handleCancelWithdrawalRoute = __name3((req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "authorization, x-client-info, apikey, content-type, x-admin-key");
@@ -9982,28 +7817,7 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
       return res.status(500).json({ ok: false, error: err?.message || "Failed to load affiliate dashboard" });
     }
   });
-  app.get(["/api/leaderboard", "/api/leaderboard/self-funded"], (req, res) => {
-    try {
-      const category = req.query.category === "funded" ? "funded" : "self_funded";
-      if (category === "funded") {
-        const traders2 = getFundedLeaderboardQuery();
-        return res.json({ ok: true, category: "funded", count: traders2.length, traders: traders2, resetSchedule: "Resets Weekly (Sunday 05:30 AM SLST)" });
-      }
-      const traders = getSelfFundedLeaderboardQuery();
-      return res.json({ ok: true, category: "self_funded", count: traders.length, traders, resetSchedule: "Resets Daily 05:30 AM SLST" });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch leaderboard.", traders: [] });
-    }
-  });
-  app.get("/api/leaderboard/funded", (_req, res) => {
-    try {
-      const traders = getFundedLeaderboardQuery();
-      return res.json({ ok: true, category: "funded", count: traders.length, traders, resetSchedule: "Resets Weekly (Sunday 05:30 AM SLST)" });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch funded leaderboard.", traders: [] });
-    }
-  });
-  const setExplicitMimeHeaders = __name4((res, filePath) => {
+  const setExplicitMimeHeaders = __name3((res, filePath) => {
     const ext = path2.extname(filePath).toLowerCase();
     if (ext === ".js" || ext === ".mjs" || ext === ".cjs") {
       res.setHeader("Content-Type", "application/javascript; charset=utf-8");
@@ -10287,7 +8101,7 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
       return res.status(500).json({ ok: false, error: err?.message || "Failed to load deposit history." });
     }
   });
-  const resolveUserFor2faOrProfile = __name4((req) => {
+  const resolveUserFor2faOrProfile = __name3((req) => {
     const authed = getAuthenticatedUser(req);
     if (authed) return authed;
     const fallbackId = String(req.body?.userId || req.query?.userId || "usr_bft_001").trim();
@@ -10593,7 +8407,7 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
       return res.status(400).json({ ok: false, error: err?.message || "Failed to distribute referral commissions." });
     }
   });
-  const ensureGitOriginRemote = __name4(() => {
+  const ensureGitOriginRemote = __name3(() => {
     const defaultRepo = "https://github.com/shankavee44/bft-trading-platform.git";
     try {
       execSync("git rev-parse --abbrev-ref HEAD", { encoding: "utf-8", cwd: __dirname });
@@ -10697,155 +8511,6 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
       return res.json({ ok: true, success: true, commitHash, branch: targetBranch, repoUrl: targetRepo || "https://github.com/shankavee44/bft-trading-platform", pushedAt: (/* @__PURE__ */ new Date()).toISOString(), pushed, pushOutput, message: pushed ? `Successfully pushed commit [${commitHash}] to origin/${targetBranch} on GitHub.` : `Local commit [${commitHash}] created. ${pushOutput ? "Remote push message: " + pushOutput : "Provide GitHub PAT to push to remote."}`, uncommittedChangesCount: 0 });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to process git push." });
-    }
-  });
-  app.get("/api/copy-trading/traders", (req, res) => {
-    try {
-      const category = req.query.category || "instant_funded";
-      const searchQuery = typeof req.query.search === "string" ? req.query.search.trim() : "";
-      const limit = Number(req.query.limit) || 10;
-      const result = copyTradingEngine.getLeaderboard(category, searchQuery, limit);
-      return res.json({ ok: true, traders: result.traders, totalPoolCount: result.totalPoolCount, isSearchActive: result.isSearchActive, rotation: result.rotation });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch copy traders." });
-    }
-  });
-  app.post("/api/copy-trading/register-provider", (req, res) => {
-    try {
-      const user = getAuthenticatedUser(req);
-      const userId = String(user?.id || req.body?.userId || "usr_bft_001").trim();
-      const providerName = String(req.body?.providerName || user?.full_name || "Verified BFT Master").trim();
-      const category = req.body?.category === "self_capital" ? "self_capital" : "instant_funded";
-      const strategyTitle = String(req.body?.strategyTitle || "Institutional OTC Alpha").trim();
-      const winRate3m = Number(req.body?.winRate3m ?? 0);
-      const startingBalance = Number(req.body?.startingBalance || (category === "instant_funded" ? 5e4 : 5e3));
-      const regResult = copyTradingEngine.registerCustomProvider({ userId, providerName, countryCode: req.body?.countryCode ? String(req.body.countryCode) : "US", country: user?.country || req.body?.country || "United States", flag: getCountryFlag(user?.country || req.body?.country || "United States"), category, strategyTitle, startingBalance, winRate3m });
-      if (!regResult.ok) {
-        return res.status(400).json({ ok: false, error: regResult.error, code: "WIN_RATE_BELOW_60" });
-      }
-      return res.json({ ok: true, provider: regResult.provider, message: "Successfully registered as a Copy Master / Provider." });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err?.message || "Failed to register Copy Master." });
-    }
-  });
-  app.post("/api/copy-trading/copy", (req, res) => {
-    try {
-      const user = getAuthenticatedUser(req);
-      const userId = String(user?.id || req.body?.userId || "usr_bft_001").trim();
-      const { providerId, copierAccountId, allocatedCapital, tradeAmount, perTradeAllocationType, perTradeAllocationValue, maxLossLimit, stopLoss, takeProfitLimit, takeProfit, maxDrawdown, tradeSizingType, sizingMultiplier } = req.body || {};
-      if (!providerId) return res.status(400).json({ ok: false, error: "Provider ID required." });
-      ensureUserInDb({ id: userId, email: user?.email || `${userId.toLowerCase().replace(/[^a-z0-9]/g, "")}@client-bft.com`, fullName: user?.full_name || "Pro Funded Trader" });
-      const id = `SUB-${userId}-${providerId}-${Date.now().toString(36)}`;
-      const cleanAllocated = Math.max(1, Number(tradeAmount || allocatedCapital || perTradeAllocationValue || 100));
-      const cleanMaxLoss = Math.max(0, Number(stopLoss ?? maxLossLimit ?? 50));
-      const cleanTakeProfit = Math.max(0, Number(takeProfit ?? takeProfitLimit ?? 150));
-      const cleanMaxDrawdown = Math.max(0.5, Number(maxDrawdown ?? 5));
-      const cleanAccountId = String(copierAccountId || "").trim();
-      const existing = db.prepare("SELECT id FROM copy_trading_subscriptions WHERE (user_id = ? OR copier_user_id = ?) AND provider_id = ?").get(userId, userId, providerId);
-      if (existing) {
-        db.prepare(`
-          UPDATE copy_trading_subscriptions SET
-            allocated_capital = ?,
-            trade_amount = ?,
-            max_loss_limit = ?,
-            stop_loss = ?,
-            take_profit_limit = ?,
-            take_profit = ?,
-            max_drawdown = ?,
-            copier_account_id = ?,
-            trade_sizing_type = ?,
-            sizing_multiplier = ?,
-            status = 'active',
-            created_at = ?
-          WHERE id = ?
-        `).run(cleanAllocated, cleanAllocated, cleanMaxLoss, cleanMaxLoss, cleanTakeProfit, cleanTakeProfit, cleanMaxDrawdown, cleanAccountId, tradeSizingType || (perTradeAllocationType === "percentage" ? "proportionate" : "fixed"), Number(sizingMultiplier || 1), Date.now(), existing.id);
-      } else {
-        db.prepare(`
-          INSERT INTO copy_trading_subscriptions (
-            id, user_id, copier_user_id, copier_account_id, provider_id, allocated_capital, trade_amount,
-            max_loss_limit, stop_loss, take_profit_limit, take_profit, max_drawdown,
-            trade_sizing_type, sizing_multiplier, status, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
-        `).run(id, userId, userId, cleanAccountId, providerId, cleanAllocated, cleanAllocated, cleanMaxLoss, cleanMaxLoss, cleanTakeProfit, cleanTakeProfit, cleanMaxDrawdown, tradeSizingType || (perTradeAllocationType === "percentage" ? "proportionate" : "fixed"), Number(sizingMultiplier || 1), Date.now());
-      }
-      const updatedSub = db.prepare(`
-          SELECT 
-            id,
-            provider_id, 
-            allocated_capital, 
-            max_loss_limit, 
-            take_profit_limit, 
-            trade_sizing_type, 
-            sizing_multiplier, 
-            current_pnl, 
-            status, 
-            created_at 
-          FROM copy_trading_subscriptions 
-          WHERE user_id = ? AND provider_id = ?
-        `).get(userId, providerId);
-      return res.json({ ok: true, message: "Successfully subscribed to copy trader with risk settings (100% Profit Keep / 0% Commission).", subscription: { ...updatedSub, per_trade_allocation_type: perTradeAllocationType || "amount", per_trade_allocation_value: Number(perTradeAllocationValue || cleanAllocated), commission_pct: 0 } });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err?.message || "Failed to copy trader." });
-    }
-  });
-  app.post("/api/copy-trading/cancel", (req, res) => {
-    try {
-      const user = getAuthenticatedUser(req);
-      const userId = String(user?.id || req.body?.userId || "usr_bft_001").trim();
-      const { providerId, masterTraderId, subscriptionId } = req.body || {};
-      const targetProviderId = String(providerId || masterTraderId || "").trim();
-      if (!targetProviderId && !subscriptionId) {
-        return res.status(400).json({ ok: false, error: "Provider ID or Subscription ID required." });
-      }
-      if (subscriptionId) {
-        db.prepare(`
-          UPDATE copy_trading_subscriptions
-          SET status = 'stopped'
-          WHERE id = ?
-        `).run(String(subscriptionId));
-        db.prepare(`
-          DELETE FROM copy_trading_subscriptions
-          WHERE id = ?
-        `).run(String(subscriptionId));
-      }
-      if (targetProviderId) {
-        db.prepare(`
-          UPDATE copy_trading_subscriptions
-          SET status = 'stopped'
-          WHERE (user_id = ? OR copier_user_id = ?) AND provider_id = ?
-        `).run(userId, userId, targetProviderId);
-        db.prepare(`
-          DELETE FROM copy_trading_subscriptions 
-          WHERE (user_id = ? OR copier_user_id = ?) AND provider_id = ?
-        `).run(userId, userId, targetProviderId);
-      }
-      return res.json({ ok: true, message: "Successfully stopped copy trading subscription." });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err?.message || "Failed to cancel subscription." });
-    }
-  });
-  app.get("/api/copy-trading/subscriptions", (req, res) => {
-    try {
-      const user = getAuthenticatedUser(req);
-      const userId = String(user?.id || req.query?.userId || "usr_bft_001").trim();
-      const subs = db.prepare(`
-          SELECT 
-            id,
-            provider_id, 
-            allocated_capital, 
-            max_loss_limit, 
-            take_profit_limit, 
-            trade_sizing_type, 
-            sizing_multiplier, 
-            current_pnl, 
-            status, 
-            created_at 
-          FROM copy_trading_subscriptions 
-          WHERE (user_id = ? OR copier_user_id = ?) AND status = 'active'
-        `).all(userId, userId);
-      return res.json({ ok: true, subscriptions: subs.map((s) => ({ id: s.id, provider_id: s.provider_id, allocated_capital: s.allocated_capital, max_loss_limit: s.max_loss_limit, take_profit_limit: s.take_profit_limit, trade_sizing_type: s.trade_sizing_type, sizing_multiplier: s.sizing_multiplier, current_pnl: s.current_pnl, status: s.status, commission_pct: 0, created_at: s.created_at })) });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch subscriptions." });
     }
   });
   const handleCreateNowPaymentsPayment = async (req, res) => {
@@ -11609,7 +9274,6 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
   }
   const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`BFT Server & Direct USDT (TRC-20) Gateway running on port ${PORT} (mode: ${isProduction ? "production" : "development"})`);
-    copyTradingEngine.start();
   });
   process.on("SIGTERM", () => {
     console.log("SIGTERM received, closing HTTP server gracefully...");
@@ -11620,5 +9284,5 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
     });
   });
 }
-__name4(startServer, "startServer");
+__name3(startServer, "startServer");
 startServer();
