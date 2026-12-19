@@ -2341,6 +2341,25 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     );
   }
 
+  if (new Set<string>(['affiliate']).has(activeTab)) {
+    return (
+      <div
+        data-testid="affiliate-only-view"
+        className="min-h-[calc(100vh-80px)] w-full bg-[#0B0D10] py-6 sm:py-10 px-4 sm:px-6 lg:px-8 font-sans overflow-x-clip"
+      >
+        <div className="max-w-5xl mx-auto min-w-0">
+          <AffiliateDashboard
+            userProfile={userProfile}
+            referrals={referrals}
+            payouts={payouts}
+            onAddPayout={onAddPayout}
+            onOpenChallengeModal={onOpenChallengeModal}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       style={{ touchAction: 'pan-y' }}
@@ -2637,7 +2656,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           { id: 'kyc', label: `KYC Verification (${formatKycStatusBadgeText(userProfile.kycStatus)})` },
           { id: 'profile', label: 'Profile & Personal Details' },
           { id: 'analytics', label: 'Performance Analytics' },
-          { id: 'affiliate', label: 'Affiliate Program (10%/5%/2% + 8%)' },
+          { id: 'affiliate', label: 'Affiliate Program' },
           { id: 'security', label: 'Security & 2FA' },
           ...(isUserAdmin ? [{ id: 'admin_users', label: 'Admin Command Center (RBAC)' }] : []),
         ].map((tab) => {
