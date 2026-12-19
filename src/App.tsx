@@ -58,6 +58,8 @@ import {
   checkKycTimerCompletion,
   filterAccountsForUser,
 } from './utils/kycVerification';
+import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from './utils/profileAvatar';
+import { BUILTIN_AVATARS } from './utils/storage';
 import {
   parseAccountIdFromSearch,
   buildTerminalUrlWithAccountId,
@@ -180,19 +182,48 @@ export default function App() {
       if (requestedInitialTab === 'home' && initialLoggedIn) {
         return 'terminal';
       }
+      if (['profile', 'kyc', 'security'].includes(requestedInitialTab)) {
+        return 'dashboard';
+      }
       return requestedInitialTab;
     }
     if (isAutostart) return 'terminal';
+    const rawPath =
+      typeof window !== 'undefined' ? window.location.pathname.replace(/^\//, '') : '';
+    if (initialLoggedIn) {
+      if (['profile', 'kyc', 'security'].includes(rawPath)) {
+        return 'dashboard';
+      }
+      if (['dashboard', 'affiliate', 'withdrawals', 'rules', 'faq', 'pricing', 'terminal'].includes(rawPath)) {
+        return rawPath;
+      }
+    }
     return initialLoggedIn ? 'terminal' : 'home';
   });
-  const [dashboardSubTab, setDashboardSubTab] = useState<'accounts' | 'live_funded'>('accounts');
+  const [dashboardSubTab, setDashboardSubTab] = useState<
+    'accounts' | 'live_funded' | 'profile' | 'kyc' | 'security'
+  >(() => {
+    if (requestedInitialTab === 'profile' || requestedInitialTab === 'kyc' || requestedInitialTab === 'security') {
+      return requestedInitialTab;
+    }
+    const rawPath =
+      typeof window !== 'undefined' ? window.location.pathname.replace(/^\//, '') : '';
+    if (rawPath === 'profile' || rawPath === 'kyc' || rawPath === 'security') {
+      return rawPath;
+    }
+    return 'accounts';
+  });
   const [accounts, setAccounts] = useState<TradingAccount[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<string>('');
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
     const p = loadProfile();
     const resolvedNum = resolveUserNumericId(p);
+    const restoredAvatar =
+      resolveCustomAvatarUrl(p.avatarUrl, BUILTIN_AVATARS) ||
+      resolveCustomAvatarUrl(loadCustomAvatarBackup(p), BUILTIN_AVATARS);
     const hydratedProfile: UserProfile = {
       ...p,
+      avatarUrl: restoredAvatar || p.avatarUrl,
       numericId: p.numericId || resolvedNum,
       numeric_id: p.numeric_id || resolvedNum,
     };
@@ -2042,6 +2073,30 @@ export default function App() {
       setUrlRequestedAccountId(null);
     }
 
+    if (tabId === 'profile' || tabId === 'kyc' || tabId === 'security') {
+      setDashboardSubTab(tabId);
+      setCurrentTab('dashboard');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('bft-select-dashboard-subtab', { detail: { subTab: tabId } })
+        );
+        const path = `/${tabId}`;
+        if (window.location.pathname + window.location.search !== path) {
+          window.history.pushState(null, '', path);
+        }
+      }
+      return;
+    }
+
+    if (tabId === 'dashboard') {
+      setDashboardSubTab('accounts');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('bft-select-dashboard-subtab', { detail: { subTab: 'accounts' } })
+        );
+      }
+    }
+
     setCurrentTab(tabId);
 
     // Synchronize URL path (and ?accountId= query parameter for Trading Terminal)
@@ -2078,8 +2133,8 @@ export default function App() {
     if (userProfile.isLoggedIn && path === 'home') {
       path = 'terminal';
     }
-    const validTabs = ['home', 'terminal', 'rules', 'affiliate', 'withdrawals', 'dashboard', 'faq', 'pricing'];
-    if (validTabs.includes(path) && (path !== currentTab || Boolean(urlAccId))) {
+    const validTabs = ['home', 'terminal', 'rules', 'affiliate', 'withdrawals', 'dashboard', 'faq', 'pricing', 'profile', 'kyc', 'security'];
+    if (validTabs.includes(path) && (path !== currentTab || ['profile', 'kyc', 'security'].includes(path) || Boolean(urlAccId))) {
       handleNavigateTab(path, urlAccId ? { accountId: urlAccId } : undefined);
     }
 
@@ -2094,7 +2149,11 @@ export default function App() {
       } else {
         setUrlRequestedAccountId(null);
       }
-      if (validTabs.includes(p)) {
+      if (p === 'profile' || p === 'kyc' || p === 'security') {
+        setDashboardSubTab(p);
+        setCurrentTab('dashboard');
+      } else if (validTabs.includes(p)) {
+        if (p === 'dashboard') setDashboardSubTab('accounts');
         setCurrentTab(p);
       }
     };
@@ -2469,7 +2528,7 @@ export default function App() {
               inlineMode={true}
               userProfile={userProfile}
               onUpdateProfile={handleUpdateProfile}
-              onNavigateToKyc={() => setCurrentTab('dashboard')}
+              onNavigateToKyc={() => handleNavigateTab('kyc')}
               onOpenChallengeModal={handleNavigateToPricingSection}
               onOpenDepositModal={() => setIsDepositModalOpen(true)}
               onNavigateTab={handleNavigateTab}

@@ -1166,6 +1166,15 @@ export function applyRealtimeProfileUpdate(
       row.onboardingCompleted === true
   );
 
+  const nextAvatarUrl =
+    typeof row.avatar_url === 'string' && row.avatar_url.trim()
+      ? row.avatar_url.trim()
+      : prevProfile.avatarUrl;
+  const nextPhone =
+    typeof row.phone === 'string' && row.phone.trim()
+      ? row.phone.trim()
+      : prevProfile.phone;
+
   const bonusState = extractProfileBonusState(row, prevProfile);
   const prevBonusState = extractProfileBonusState(prevProfile);
   const bonusChanged =
@@ -1186,6 +1195,8 @@ export function applyRealtimeProfileUpdate(
     nextReferredBy !== prevProfile.referredBy ||
     nextLocked !== prevProfile.profileLocked ||
     nextTwoFactor !== prevProfile.twoFactorEnabled ||
+    nextAvatarUrl !== prevProfile.avatarUrl ||
+    nextPhone !== prevProfile.phone ||
     nextOnboardingCompleted !== Boolean(prevProfile.onboarding_completed || prevProfile.onboardingCompleted) ||
     String(nextNumericId ?? '') !== String(prevProfile.numericId ?? prevProfile.numeric_id ?? '');
 
@@ -1195,6 +1206,8 @@ export function applyRealtimeProfileUpdate(
         id: typeof row.id === 'string' && row.id ? row.id : prevProfile.id,
         email: typeof row.email === 'string' && row.email ? row.email : prevProfile.email,
         fullName: nextFullName,
+        phone: nextPhone,
+        avatarUrl: nextAvatarUrl,
         referralCode: nextReferralCode,
         referredBy: nextReferredBy,
         kycStatus: resolvedKycStatus,

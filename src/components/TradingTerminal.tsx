@@ -73,7 +73,9 @@ import {
   saveChartType,
   registerDynamicAssets,
   getTopVolatileAssets,
+  BUILTIN_AVATARS,
 } from '../utils/storage';
+import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from '../utils/profileAvatar';
 import { broadcastSyncEvent, subscribeToSyncEvents } from '../utils/crossTabSync';
 import { resolveTradeExecutionPrice } from '../utils/tradeChartOverlay';
 import {
@@ -4310,6 +4312,35 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               </>
             )}
           </div>
+
+          {/* Compact Profile Icon / Custom Avatar beside Account Badge on Mobile Terminal */}
+          <button
+            type="button"
+            data-testid="terminal-mobile-profile-avatar-btn"
+            aria-label="Open Profile & KYC"
+            title="Profile & KYC Verification"
+            onClick={() => {
+              soundEngine.playUiClick();
+              onNavigateTab?.('profile');
+            }}
+            className="w-7 h-7 rounded-md bg-[#11141A] border border-white/[0.1] hover:border-[#22C55E]/50 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-colors"
+          >
+            {(() => {
+              const mobileTermAvatar =
+                resolveCustomAvatarUrl(userProfile?.avatarUrl, BUILTIN_AVATARS) ||
+                resolveCustomAvatarUrl(loadCustomAvatarBackup(userProfile), BUILTIN_AVATARS);
+              return mobileTermAvatar ? (
+                <img
+                  data-testid="terminal-mobile-profile-avatar-img"
+                  src={mobileTermAvatar}
+                  alt={userProfile?.fullName || 'Trader'}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <User className="w-3.5 h-3.5 text-[#9BA3AF]" />
+              );
+            })()}
+          </button>
         </div>
 
         {/* Right Action Buttons */}

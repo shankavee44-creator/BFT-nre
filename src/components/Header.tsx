@@ -28,6 +28,7 @@ import {
 import { getAuthoritativeAccountBalance } from '../utils/supabaseRealtimeSync';
 import { isRouteProtected } from '../utils/authRouting';
 import { BUILTIN_AVATARS } from '../utils/storage';
+import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from '../utils/profileAvatar';
 import { BftLogo } from './BftLogo';
 import { QuotexAccountSwitcher } from './QuotexAccountSwitcher';
 import { QuotexLeaderboardModal } from './QuotexLeaderboardModal';
@@ -168,22 +169,33 @@ export const Header: React.FC<HeaderProps> = ({
     <header className="sticky top-0 z-[45] w-full max-w-[100vw] border-b border-white/[0.08] bg-[#07080A]/95">
 
       {/* Main Navigation Bar */}
-      <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-[70px] flex items-center justify-between gap-4 font-sans">
+      <div className="max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-[70px] flex items-center justify-between gap-2 sm:gap-4 font-sans">
         {/* Brand Logo & Single Clean Brand Name */}
         <button
           type="button"
           onClick={handleBrandClick}
           data-testid="header-brand-lockup"
-          className="flex items-center gap-2.5 cursor-pointer group select-none shrink-0 py-1 text-left"
+          className="flex items-center gap-2 sm:gap-2.5 cursor-pointer group select-none shrink-0 py-1 text-left"
         >
           <BftLogo
-            imgClassName="h-8 sm:h-9 w-auto"
+            imgClassName="h-7 sm:h-9 w-auto"
             testId="header-bft-logo"
             alt="Binaryfundedtrader Logo"
           />
-          <span className="text-[15px] sm:text-lg font-bold tracking-[-0.015em] text-white leading-none whitespace-nowrap">
-            Binaryfundedtrader
-          </span>
+          {userProfile.isLoggedIn ? (
+            <>
+              <span className="sm:hidden text-sm font-bold tracking-tight text-white leading-none whitespace-nowrap">
+                BFT
+              </span>
+              <span className="hidden sm:inline text-lg font-bold tracking-[-0.015em] text-white leading-none whitespace-nowrap">
+                Binaryfundedtrader
+              </span>
+            </>
+          ) : (
+            <span className="text-[15px] sm:text-lg font-bold tracking-[-0.015em] text-white leading-none whitespace-nowrap">
+              Binaryfundedtrader
+            </span>
+          )}
         </button>
 
         {/* Center Nav Links — Clean Minimal Typography, No Pill Enclosures or Neon Badges */}
@@ -218,13 +230,13 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
 
         {/* Right Action Bar */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {userProfile.isLoggedIn ? (
             <>
               {/* Audio Toggle */}
               <button
                 onClick={handleToggleSound}
-                className={`p-2 rounded-xl border transition-all cursor-pointer flex items-center justify-center ${
+                className={`hidden sm:flex p-2 rounded-xl border transition-all cursor-pointer items-center justify-center ${
                   soundActive
                     ? 'bg-[#11141A] border-[#22C55E]/40 text-[#22C55E]'
                     : 'bg-[#11141A] border-white/[0.08] text-[#9BA3AF] hover:text-white'
@@ -239,9 +251,10 @@ export const Header: React.FC<HeaderProps> = ({
               {/* Instant Withdraw Button */}
               <button
                 onClick={onOpenWithdrawalModal}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1 p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                title="Withdrawals & Payouts"
               >
-                <Zap className="w-3.5 h-3.5 text-[#22C55E]" />
+                <Zap className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#22C55E]" />
                 <span className="hidden sm:inline">Payout</span>
               </button>
 
@@ -340,11 +353,22 @@ export const Header: React.FC<HeaderProps> = ({
                 className="w-full p-3 flex items-center justify-between cursor-pointer hover:bg-white/5 transition-colors text-left min-h-[50px]"
               >
                 <div className="flex items-center gap-2.5 truncate">
-                  <img
-                    src={userProfile.avatarUrl || BUILTIN_AVATARS[0]}
-                    alt={userProfile.fullName || 'Trader'}
-                    className="w-9 h-9 rounded-lg object-cover ring-1 ring-white/20 shrink-0"
-                  />
+                  {(() => {
+                    const mobileCustomAvatar =
+                      resolveCustomAvatarUrl(userProfile.avatarUrl, BUILTIN_AVATARS) ||
+                      resolveCustomAvatarUrl(loadCustomAvatarBackup(userProfile), BUILTIN_AVATARS);
+                    return mobileCustomAvatar ? (
+                      <img
+                        src={mobileCustomAvatar}
+                        alt={userProfile.fullName || 'Trader'}
+                        className="w-9 h-9 rounded-lg object-cover ring-1 ring-white/20 shrink-0"
+                      />
+                    ) : (
+                      <span className="w-9 h-9 rounded-lg bg-[#0B0D10] border border-white/15 flex items-center justify-center shrink-0">
+                        <User className="w-4 h-4 text-[#9BA3AF]" />
+                      </span>
+                    );
+                  })()}
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
                       <span className="truncate">{userProfile.fullName || userProfile.email}</span>
@@ -391,7 +415,7 @@ export const Header: React.FC<HeaderProps> = ({
                     onClick={() => {
                       setMobileMenuOpen(false);
                       setMobileProfileOpen(false);
-                      handleNavClick('dashboard');
+                      handleNavClick('profile');
                     }}
                     className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white flex items-center justify-between font-medium cursor-pointer"
                   >
@@ -408,7 +432,7 @@ export const Header: React.FC<HeaderProps> = ({
                     onClick={() => {
                       setMobileMenuOpen(false);
                       setMobileProfileOpen(false);
-                      handleNavClick('dashboard');
+                      handleNavClick('kyc');
                     }}
                     className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white flex items-center justify-between font-medium cursor-pointer"
                   >
@@ -425,7 +449,7 @@ export const Header: React.FC<HeaderProps> = ({
                     onClick={() => {
                       setMobileMenuOpen(false);
                       setMobileProfileOpen(false);
-                      handleNavClick('dashboard');
+                      handleNavClick('security');
                     }}
                     className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white flex items-center justify-between font-medium cursor-pointer"
                   >

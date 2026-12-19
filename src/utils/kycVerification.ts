@@ -181,6 +181,7 @@ export function validateAndLockProfileDetails(
     address: string;
     dateOfBirth: string;
     country?: string;
+    phone?: string;
     telegramHandle?: string;
   },
   nowIso: string = new Date().toISOString()
@@ -218,6 +219,7 @@ export function validateAndLockProfileDetails(
       success: true,
       updatedProfile: {
         ...currentProfile,
+        phone: input.phone !== undefined ? input.phone.trim() : currentProfile.phone,
         telegramHandle: input.telegramHandle?.trim() ?? currentProfile.telegramHandle,
       },
     };
@@ -266,6 +268,7 @@ export function validateAndLockProfileDetails(
     address: cleanAddress,
     dateOfBirth: cleanDob,
     country: cleanCountry,
+    phone: input.phone !== undefined ? input.phone.trim() : currentProfile.phone,
     telegramHandle: input.telegramHandle?.trim() ?? currentProfile.telegramHandle,
     profileLocked: true,
     profileLockedAt: nowIso,

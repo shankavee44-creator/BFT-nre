@@ -63,7 +63,9 @@ import { BUILTIN_AVATARS, SUPPORTED_COUNTRIES, getFlagForCountry } from '../util
 import { soundEngine } from '../utils/soundEffects';
 import { CountryFlagIcon } from './CountryFlagIcon';
 import { AffiliateDashboard } from './AffiliateDashboard';
+import { ProfileKycView } from './ProfileKycView';
 import { BftLogo } from './BftLogo';
+import { persistCustomAvatarBackup } from '../utils/profileAvatar';
 import { validateDemoBalance, persistCustomDemoBalance } from '../utils/demoBalanceManager';
 import {
   canUserWithdraw,
@@ -234,6 +236,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [address, setAddress] = useState(userProfile.address || '');
   const [dateOfBirth, setDateOfBirth] = useState(userProfile.dateOfBirth || '');
   const [country, setCountry] = useState(userProfile.country || 'United States');
+  const [phone, setPhone] = useState(userProfile.phone || '');
   const [telegramHandle, setTelegramHandle] = useState(userProfile.telegramHandle || '');
   const [twoFactor, setTwoFactor] = useState(
     Boolean(
@@ -314,12 +317,22 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   useEffect(() => {
     if (userProfile.profileLocked) {
       setKycMobileStep(2);
+    } else {
+      setKycMobileStep(1);
     }
   }, [userProfile.profileLocked]);
 
   useEffect(() => {
     if (initialTab && (initialTab !== 'admin_users' || isUserAdmin)) {
       setActiveTab(initialTab);
+      if (initialTab === 'profile') {
+        const latest = userProfileRef.current;
+        setKycMobileStep(
+          latest.profileLocked && latest.kycStatus !== 'verified' ? 2 : 1
+        );
+      } else if (initialTab === 'kyc') {
+        setKycMobileStep(userProfileRef.current.profileLocked ? 2 : 1);
+      }
     }
   }, [initialTab, isUserAdmin]);
 
@@ -1162,6 +1175,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     if (userProfile.address) setAddress(userProfile.address);
     if (userProfile.dateOfBirth) setDateOfBirth(userProfile.dateOfBirth);
     if (userProfile.country) setCountry(userProfile.country);
+    if (userProfile.phone !== undefined) setPhone(userProfile.phone || '');
     if (userProfile.telegramHandle) setTelegramHandle(userProfile.telegramHandle);
     setTwoFactor(userProfile.twoFactorEnabled);
     if (userProfile.fullName) {
@@ -1182,13 +1196,46 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     if (userProfile.kycBackDocumentFileName) {
       setBackFileName(userProfile.kycBackDocumentFileName);
     }
+    if (userProfile.kycSelfieFileName) {
+      setSelfieFileName(userProfile.kycSelfieFileName);
+    }
   }, [
     userProfile.id,
     userProfile.profileLocked,
     userProfile.kycStatus,
     userProfile.kycDocumentFileName,
     userProfile.kycBackDocumentFileName,
+    userProfile.kycSelfieFileName,
   ]);
+
+  const handleUpdateCustomAvatar = async (avatarDataUrl: string | '') => {
+    persistCustomAvatarBackup(userProfile, avatarDataUrl || null);
+    const updatedProfile: UserProfile = {
+      ...userProfile,
+      avatarUrl: avatarDataUrl,
+    };
+    userProfileRef.current = updatedProfile;
+    onUpdateProfile(updatedProfile);
+    if (avatarDataUrl) {
+      soundEngine.playTradeWin();
+    } else {
+      soundEngine.playUiClick();
+    }
+    try {
+      await apiUpdateProfile({
+        userId: userProfile.id,
+        email: userProfile.email,
+        avatarUrl: avatarDataUrl,
+      });
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userProfile.id || '')) {
+        await supabase.auth
+          .updateUser({ data: { avatar_url: avatarDataUrl } })
+          .catch(() => {});
+      }
+    } catch {
+      // fallback already saved locally
+    }
+  };
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1196,11 +1243,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        onUpdateProfile({
-          ...userProfile,
-          avatarUrl: reader.result,
-        });
-        soundEngine.playTradeWin();
+        handleUpdateCustomAvatar(reader.result);
       }
     };
     reader.readAsDataURL(file);
@@ -1211,10 +1254,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     setProfileErrorMessage(null);
     setProfileSaveMessage(null);
 
-    // If profile is already locked, only allow updating Telegram contact handle
+    const trimmedPhone = phone.trim();
+
+    // If profile is already locked, only allow updating Contact details
     if (userProfile.profileLocked) {
       const updatedProfile: UserProfile = {
         ...userProfile,
+        phone: trimmedPhone,
         telegramHandle,
       };
       try {
@@ -1226,7 +1272,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         // Fallback
       }
       onUpdateProfile(updatedProfile);
-      setProfileSaveMessage('Contact preferences updated. Personal identity details remain permanently locked.');
+      setProfileSaveMessage('Contact details updated.');
       soundEngine.playTradeWin();
       return;
     }
@@ -1236,6 +1282,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       address,
       dateOfBirth,
       country,
+      phone: trimmedPhone,
       telegramHandle,
     });
 
@@ -1256,7 +1303,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       userProfile.id || ''
     );
 
-    // Persist immediately in Supabase (profiles + Auth user_metadata) and backend SQLite DB
+    // Persist immediately in Supabase (profiles + Auth user_metadata) and backend DB
     try {
       if (isUuid) {
         await supabase
@@ -1271,6 +1318,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               address: trimmedAddress,
               date_of_birth: trimmedDob,
               country: trimmedCountry,
+              phone: trimmedPhone,
               telegram_handle: trimmedTelegram,
               profile_locked: true,
             },
@@ -1294,6 +1342,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         address: apiRes?.user?.address || trimmedAddress,
         dateOfBirth: apiRes?.user?.dateOfBirth || trimmedDob,
         country: apiRes?.user?.country || trimmedCountry,
+        phone: trimmedPhone,
         profileLocked: true,
       };
 
@@ -1309,9 +1358,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     setExtractedDocName(trimmedName);
     setExtractedDocDob(trimmedDob);
     setKycMobileStep(2);
-    setProfileSaveMessage(
-      'Personal details (Full Name, Address, Date of Birth, Country) saved to database and permanently locked! Proceed to Step 2 to upload your Front & Back ID documents.'
-    );
+    setProfileSaveMessage('Personal details confirmed. Proceed with ID and selfie upload.');
     soundEngine.playTradeWin();
     setTimeout(() => {
       const step2El = document.getElementById('kyc-step2-container');
@@ -1515,6 +1562,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
     userProfileRef.current = verifiedProfile;
     onUpdateProfile(verifiedProfile);
+    setKycMobileStep(2);
     setKycFeedbackSuccess(
       `KYC Documents & Live Selfie verified successfully! Your account is now Verified and withdrawals are fully unlocked.`
     );
@@ -2360,6 +2408,58 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     );
   }
 
+  if (activeTab === 'profile' || activeTab === 'kyc') {
+    return (
+      <ProfileKycView
+        userProfile={userProfile}
+        activeStep={kycMobileStep}
+        onStepChange={(step) => setKycMobileStep(step)}
+        fullName={fullName}
+        onChangeFullName={setFullName}
+        address={address}
+        onChangeAddress={setAddress}
+        dateOfBirth={dateOfBirth}
+        onChangeDateOfBirth={setDateOfBirth}
+        country={country}
+        onChangeCountry={setCountry}
+        phone={phone}
+        onChangePhone={setPhone}
+        isProfileLocked={isProfileLocked}
+        isSavingDetails={isSavingDetails}
+        profileErrorMessage={profileErrorMessage}
+        profileSaveMessage={profileSaveMessage}
+        onSubmitPersonalDetails={handleSaveAndLockPersonalDetails}
+        docType={docType}
+        onChangeDocType={setDocType}
+        documentNumber={documentNumber}
+        onChangeDocumentNumber={setDocumentNumber}
+        frontFileName={frontFileName}
+        backFileName={backFileName}
+        selfieFileName={selfieFileName}
+        onSelectFrontFile={(file) => {
+          setSelectedFrontFile(file);
+          setFrontFileName(file.name);
+          if (!extractedDocName) setExtractedDocName(userProfile.fullName);
+          if (!extractedDocDob) setExtractedDocDob(userProfile.dateOfBirth || '');
+        }}
+        onSelectBackFile={(file) => {
+          setSelectedBackFile(file);
+          setBackFileName(file.name);
+        }}
+        onSelectSelfieFile={(file) => {
+          setSelectedSelfieFile(file);
+          setSelfieFileName(file.name);
+        }}
+        isUploadingKyc={isUploadingKyc}
+        kycFeedbackError={kycFeedbackError}
+        kycFeedbackSuccess={kycFeedbackSuccess}
+        onSubmitKyc={handleKycSubmit}
+        onUpdateAvatar={handleUpdateCustomAvatar}
+        onNavigateSubTab={(tab) => setActiveTab(tab)}
+      />
+    );
+  }
+
   return (
     <div
       style={{ touchAction: 'pan-y' }}
@@ -2478,67 +2578,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             data-testid="profile-header-actions-grid"
             className="grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-center gap-1.5 sm:gap-2 w-full lg:w-auto pt-2.5 lg:pt-0 border-t border-white/10 lg:border-t-0"
           >
-            <NotificationBellDropdown
-              userProfile={userProfile}
-              accounts={accounts}
-              onUpdateProfile={onUpdateProfile}
-              onUpdateAccount={onUpdateAccount}
-              onTriggerInstantToast={(toast) => setP2pDashboardToast(toast)}
-            />
-
-            <button
-              type="button"
-              data-testid="dashboard-open-p2p-transfer-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
-                setIsP2PModalOpen(true);
-              }}
-              className="min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#F5F7FA] font-mono text-[11px] sm:text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer bft-touch-scale"
-            >
-              <Send className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              <span className="truncate">P2P Transfer</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="dashboard-request-withdrawal-btn"
-              onClick={() => handleAttemptWithdrawal()}
-              className={`min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl font-mono text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer border bft-touch-scale ${
-                kycWithdrawalCheck.allowed
-                  ? 'bg-[#22C55E] hover:bg-[#16A34A] text-white border-[#22C55E]'
-                  : 'bg-[#171B23] hover:bg-white/[0.08] text-[#F5F7FA] border-white/[0.12]'
-              }`}
-            >
-              {kycWithdrawalCheck.allowed ? (
-                <Zap className="w-3.5 h-3.5 fill-current shrink-0" />
-              ) : (
-                <Lock className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              )}
-              <span className="truncate">Request Withdrawal</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="dashboard-export-csv-btn"
-              onClick={() => handleExportCSV()}
-              className="min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#F5F7FA] font-mono text-[11px] sm:text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer bft-touch-scale"
-            >
-              <Download className="w-3.5 h-3.5 text-[#9BA3AF] shrink-0" />
-              <span className="truncate">Export CSV</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="dashboard-buy-challenge-btn"
-              onClick={onOpenChallengeModal}
-              className="min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-[11px] sm:text-xs transition-all cursor-pointer shrink-0 font-mono flex items-center justify-center gap-1.5 bft-touch-scale"
-            >
-              <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                {accounts.length === 0 ? 'Choose a Plan / Buy Challenge' : '+ Buy Another Account'}
-              </span>
-            </button>
-
             {onLogout && (
               <button
                 type="button"
@@ -2709,8 +2748,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               <span className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0">
                 {activeTab === 'accounts' && <CreditCard className="w-4 h-4 text-[#22C55E]" />}
                 {activeTab === 'live_funded' && <Zap className="w-4 h-4 text-[#38BDF8]" />}
-                {activeTab === 'kyc' && <ShieldCheck className="w-4 h-4 text-[#22C55E]" />}
-                {activeTab === 'profile' && <User className="w-4 h-4 text-[#22C55E]" />}
                 {activeTab === 'analytics' && <TrendingUp className="w-4 h-4 text-[#22C55E]" />}
                 {activeTab === 'affiliate' && <Sparkles className="w-4 h-4 text-[#22C55E]" />}
                 {activeTab === 'security' && <Smartphone className="w-4 h-4 text-[#22C55E]" />}
@@ -2720,8 +2757,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               <span className="truncate">
                 {activeTab === 'accounts' && `My Trading Accounts (${accounts.length})`}
                 {activeTab === 'live_funded' && 'Live Funded Account'}
-                {activeTab === 'kyc' && `KYC Verification (${formatKycStatusBadgeText(userProfile.kycStatus)})`}
-                {activeTab === 'profile' && 'Profile & Personal Details'}
                 {activeTab === 'analytics' && 'Performance Analytics'}
                 {activeTab === 'affiliate' && 'Affiliate Program'}
                 {activeTab === 'security' && 'Security & 2FA'}
@@ -4063,925 +4098,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         />
       )}
 
-      {/* Tab 2: Strict KYC Identity Verification & Profile Lock */}
-      {activeTab === 'kyc' && (
-        <div className="space-y-4">
-          {/* KYC Status Header Banner */}
-          <div
-            data-testid="kyc-tab-status-header"
-            className="p-4 sm:p-5 rounded-2xl bg-[#11141A] border border-white/[0.08] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 font-mono"
-          >
-            <div>
-              <div className="text-[11px] uppercase tracking-wider text-[#9BA3AF]">
-                BFT Institutional Compliance & Identity Verification
-              </div>
-              <h2 className="text-base sm:text-lg font-display font-bold text-[#F5F7FA] mt-0.5">
-                KYC Identity Verification Module
-              </h2>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs text-[#9BA3AF]">Current Status:</span>
-              <span
-                data-testid="kyc-tab-status-badge"
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wide border ${
-                  userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
-                    ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                    : userProfile.kycStatus === 'pending'
-                    ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
-                    : 'bg-[#171B23] text-rose-400 border-rose-500/40'
-                }`}
-              >
-                {formatKycStatusBadgeText(userProfile.kycStatus)}
-              </span>
-            </div>
-          </div>
-
-          {/* Mobile Responsive Stepper Tabs (< 1024px) */}
-          <div className="lg:hidden p-1 rounded-2xl bg-[#0B0D10] border border-white/[0.08] flex font-mono text-xs">
-            <button
-              type="button"
-              data-testid="kyc-mobile-step1-btn"
-              onClick={() => setKycMobileStep(1)}
-              className={`flex-1 py-3 px-3 rounded-xl font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer min-h-[44px] ${
-                kycMobileStep === 1
-                  ? 'bg-[#22C55E] text-white'
-                  : 'text-[#9BA3AF] hover:text-white'
-              }`}
-            >
-              <span>1. Personal Details</span>
-              {isProfileLocked && <Check className="w-3.5 h-3.5 text-white" />}
-            </button>
-            <button
-              type="button"
-              data-testid="kyc-mobile-step2-btn"
-              onClick={() => {
-                if (isProfileLocked) setKycMobileStep(2);
-              }}
-              className={`flex-1 py-3 px-3 rounded-xl font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer min-h-[44px] ${
-                kycMobileStep === 2
-                  ? 'bg-[#22C55E] text-white'
-                  : isProfileLocked
-                  ? 'text-[#F5F7FA] hover:text-white'
-                  : 'text-slate-600 cursor-not-allowed'
-              }`}
-            >
-              <span>2. Upload Document</span>
-              {!isProfileLocked && <Lock className="w-3.5 h-3.5" />}
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Step 1 Column (5 cols): Personal Profile Details & Permanent Lock */}
-            <div className={`lg:col-span-5 p-5 sm:p-6 rounded-3xl bg-[#11141A] border border-white/[0.08] flex flex-col justify-between ${kycMobileStep === 2 ? 'hidden lg:flex' : 'flex'}`}>
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/[0.1] text-[#F5F7FA] text-xs font-mono font-bold uppercase">
-                  Step 1 of 2 • Identity Details
-                </span>
-                {isProfileLocked ? (
-                  <span
-                    data-testid="profile-locked-badge"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 text-[11px] font-mono font-bold"
-                  >
-                    <Lock className="w-3 h-3" /> Locked & Immutable
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-mono text-sky-300 font-bold">
-                    Action Required
-                  </span>
-                )}
-              </div>
-
-              <h3 className="text-lg font-black text-white font-mono">
-                Official Personal Profile Details
-              </h3>
-              <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                Enter your official legal <strong className="text-white">Full Name</strong>, <strong className="text-white">Residential Address</strong>, <strong className="text-white">Date of Birth</strong>, and <strong className="text-white">Country</strong> exactly as shown on your government ID. Once saved, these fields are permanently locked and cannot be edited.
-              </p>
-
-              {profileErrorMessage && (
-                <div
-                  data-testid="profile-lock-error"
-                  className="mt-4 p-3 rounded-xl bg-rose-950/80 border border-rose-500/50 text-xs text-rose-200 font-mono flex items-start gap-2"
-                >
-                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                  <span>{profileErrorMessage}</span>
-                </div>
-              )}
-
-              {profileSaveMessage && (
-                <div
-                  data-testid="profile-lock-success"
-                  className="mt-4 p-3 rounded-xl bg-emerald-950/80 border border-emerald-500/50 text-xs text-emerald-200 font-mono flex items-start gap-2"
-                >
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>{profileSaveMessage}</span>
-                </div>
-              )}
-
-              <form onSubmit={handleSaveAndLockPersonalDetails} className="space-y-4 mt-5">
-                <div>
-                  <label
-                    htmlFor="kyc-fullname-input"
-                    className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1.5"
-                  >
-                    <span>Official Full Name *</span>
-                    {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
-                  </label>
-                  <div className="relative">
-                    <User className="w-4 h-4 text-[#9BA3AF] absolute left-3.5 top-3" />
-                    <input
-                      id="kyc-fullname-input"
-                      data-testid="kyc-fullname-input"
-                      type="text"
-                      required
-                      disabled={isProfileLocked}
-                      readOnly={isProfileLocked}
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="e.g. Jordan Vance"
-                      className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
-                        isProfileLocked
-                          ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
-                          : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="kyc-address-input"
-                    className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1.5"
-                  >
-                    <span>Residential Address *</span>
-                    {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
-                  </label>
-                  <div className="relative">
-                    <MapPin className="w-4 h-4 text-[#9BA3AF] absolute left-3.5 top-3" />
-                    <input
-                      id="kyc-address-input"
-                      data-testid="kyc-address-input"
-                      type="text"
-                      required
-                      disabled={isProfileLocked}
-                      readOnly={isProfileLocked}
-                      value={address}
-                      onChange={(e) => setAddress(e.target.value)}
-                      placeholder="Street Address, City, Postal Code, Country"
-                      className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
-                        isProfileLocked
-                          ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
-                          : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="kyc-dob-input"
-                    className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1.5"
-                  >
-                    <span>Date of Birth *</span>
-                    {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
-                  </label>
-                  <div className="relative">
-                    <Calendar className="w-4 h-4 text-[#9BA3AF] absolute left-3.5 top-3" />
-                    <input
-                      id="kyc-dob-input"
-                      data-testid="kyc-dob-input"
-                      type="date"
-                      required
-                      disabled={isProfileLocked}
-                      readOnly={isProfileLocked}
-                      value={dateOfBirth}
-                      onChange={(e) => setDateOfBirth(e.target.value)}
-                      className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
-                        isProfileLocked
-                          ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
-                          : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="kyc-country-select"
-                    className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1.5"
-                  >
-                    <span>Country of Residence (National Flag) *</span>
-                    {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
-                  </label>
-                  <select
-                    id="kyc-country-select"
-                    data-testid="kyc-country-select"
-                    disabled={isProfileLocked}
-                    value={country}
-                    onChange={(e) => setCountry(e.target.value)}
-                    className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
-                      isProfileLocked
-                        ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
-                        : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
-                    }`}
-                  >
-                    {SUPPORTED_COUNTRIES.map((c) => (
-                      <option key={c.code} value={c.name}>
-                        {c.flag} {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {!isProfileLocked ? (
-                  <button
-                    type="submit"
-                    disabled={isSavingDetails}
-                    data-testid="save-lock-profile-btn"
-                    className="w-full py-3.5 min-h-[44px] rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs font-mono uppercase tracking-wider cursor-pointer transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
-                  >
-                    <Lock className="w-4 h-4" />
-                    <span>
-                      {isSavingDetails
-                        ? 'Saving to Database & Locking...'
-                        : 'Save & Permanently Lock Personal Details'}
-                    </span>
-                  </button>
-                ) : (
-                  <div
-                    data-testid="immutable-profile-notice"
-                    className="p-3.5 rounded-xl bg-[#0B0D10] border border-white/[0.08] text-[11px] font-mono text-[#9BA3AF] flex items-center gap-2.5"
-                  >
-                    <Lock className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>
-                      Personal details are permanently locked in the database and immutable for AML/KYC security compliance.
-                    </span>
-                  </div>
-                )}
-              </form>
-            </div>
-          </div>
-
-          {/* Step 2 Column (7 cols): Dual-Sided Document Upload & Backend Storage */}
-          <div id="kyc-step2-container" className={`lg:col-span-7 p-5 sm:p-6 rounded-3xl bg-[#11141A] border border-white/[0.08] ${kycMobileStep === 1 && !isProfileLocked ? 'hidden lg:block' : 'block'}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/[0.1] text-[#F5F7FA] text-xs font-mono font-bold uppercase">
-                Step 2 of 2 • Dual-Sided Document Upload
-              </span>
-              <span
-                data-testid="kyc-panel-status-pill"
-                className={`px-3 py-1 rounded-full text-xs font-bold uppercase font-mono border ${
-                  userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
-                    ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                    : userProfile.kycStatus === 'pending'
-                    ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
-                    : 'bg-rose-500/20 text-rose-400 border-rose-500/40'
-                }`}
-              >
-                {formatKycStatusBadgeText(userProfile.kycStatus)}
-              </span>
-            </div>
-
-            <h3 className="text-lg font-display font-bold text-[#F5F7FA] flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-[#22C55E]" />
-              Government ID Dual-Sided Upload & Storage
-            </h3>
-            <p className="text-xs text-[#9BA3AF] mt-1">
-              Upload both <strong className="text-white">Front Side</strong> and <strong className="text-white">Back Side</strong> of your government-issued ID (or single-page bio page for Passports). Files are uploaded to the <code className="text-sky-300">kyc-documents</code> Supabase Storage bucket and linked to your KYC record.
-            </p>
-
-            {/* Guard if Step 1 is not locked yet */}
-            {!isProfileLocked ? (
-              <div
-                data-testid="kyc-step2-locked-overlay"
-                className="mt-6 p-8 rounded-2xl bg-[#0B0D10] border border-white/[0.08] text-center space-y-3"
-              >
-                <Lock className="w-8 h-8 text-sky-400 mx-auto" />
-                <div className="text-sm font-black text-white font-mono">
-                  Complete & Lock Step 1 Personal Details First
-                </div>
-                <p className="text-xs text-[#9BA3AF] max-w-md mx-auto">
-                  Please enter and save your official Full Name, Residential Address, Date of Birth, and Country in Step 1 to unlock identification document upload.
-                </p>
-              </div>
-            ) : (
-              <div className="mt-5 space-y-5">
-                {/* Pending Verification Status Card */}
-                {userProfile.kycStatus === 'pending' && (
-                  <div
-                    data-testid="kyc-pending-timer-card"
-                    className="p-5 rounded-2xl bg-[#0B0D10] border border-sky-400/40 space-y-3 font-mono"
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <Clock className="w-5 h-5 text-sky-400 shrink-0" />
-                        <div>
-                          <div className="text-xs font-bold text-white uppercase">
-                            Documents Submitted — Pending Verification
-                          </div>
-                          <div className="text-[11px] text-[#9BA3AF] mt-0.5">
-                            Full Name: <strong className="text-white">{userProfile.fullName}</strong> • DOB:{' '}
-                            <strong className="text-white">{userProfile.dateOfBirth}</strong> • Country:{' '}
-                            <strong className="text-white">{userProfile.country}</strong>
-                          </div>
-                        </div>
-                      </div>
-                      <span
-                        data-testid="kyc-countdown-timer"
-                        className="text-xs font-bold text-sky-300 bg-sky-500/15 border border-sky-400/35 px-3.5 py-1.5 rounded-xl text-center shrink-0"
-                      >
-                        Pending Verification
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-white/[0.08] text-[11px]">
-                      <div className="p-2.5 rounded-xl bg-[#11141A] border border-white/[0.08]">
-                        <span className="text-[#9BA3AF] block text-[10px] uppercase">Front Side Document</span>
-                        <span className="text-emerald-400 font-bold truncate block">
-                          ✓ {userProfile.kycDocumentFileName || frontFileName || 'Front_ID_Uploaded'}
-                        </span>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-[#11141A] border border-white/[0.08]">
-                        <span className="text-[#9BA3AF] block text-[10px] uppercase">Back Side Document</span>
-                        <span className="text-emerald-400 font-bold truncate block">
-                          {userProfile.kycBackDocumentFileName || backFileName
-                            ? `✓ ${userProfile.kycBackDocumentFileName || backFileName}`
-                            : 'Single-Page Passport'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1 text-xs text-[#9BA3AF]">
-                      <span>
-                        Your KYC submission and document URLs are synced with the backend database under status{' '}
-                        <strong className="text-sky-300">Pending Verification</strong>.
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {kycFeedbackError && (
-                  <div
-                    data-testid="kyc-error-banner"
-                    className="p-3.5 rounded-xl bg-rose-950/90 border border-rose-500/50 text-xs text-rose-200 font-mono flex items-start gap-2.5"
-                  >
-                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                    <span>{kycFeedbackError}</span>
-                  </div>
-                )}
-
-                {kycFeedbackSuccess && (
-                  <div
-                    data-testid="kyc-success-banner"
-                    className="p-3.5 rounded-xl bg-emerald-950/90 border border-emerald-500/50 text-xs text-emerald-200 font-mono flex items-start gap-2.5"
-                  >
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>{kycFeedbackSuccess}</span>
-                  </div>
-                )}
-
-                {userProfile.kycStatus === 'verified' ? (
-                  <div
-                    data-testid="kyc-verified-card"
-                    className="p-6 rounded-2xl bg-emerald-950/30 border border-emerald-500/40 space-y-3 font-mono"
-                  >
-                    <div className="flex items-center gap-3">
-                      <FileCheck className="w-7 h-7 text-emerald-400 shrink-0" />
-                      <div>
-                        <h4 className="text-base font-black text-white uppercase">
-                          KYC Identity Verified & Approved
-                        </h4>
-                        <p className="text-xs text-emerald-300">
-                          Your personal details and {userProfile.kycDocumentType || docType} have been verified. Instant
-                          USDT (TRC-20) and Bank Wire withdrawals are unlocked.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 text-xs">
-                      <div className="p-2.5 rounded-xl bg-[#0a0a0a] border border-white/10">
-                        <span className="text-[10px] text-slate-400 block">VERIFIED NAME</span>
-                        <span className="font-bold text-white">{userProfile.fullName}</span>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-[#0a0a0a] border border-white/10">
-                        <span className="text-[10px] text-slate-400 block">DOCUMENT TYPE</span>
-                        <span className="font-bold text-emerald-400">
-                          {userProfile.kycDocumentType || docType} ({userProfile.kycDocumentNumber || documentNumber})
-                        </span>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-[#0a0a0a] border border-white/10">
-                        <span className="text-[10px] text-slate-400 block">WITHDRAWAL ACCESS</span>
-                        <span className="font-bold text-emerald-400">UNLOCKED (3-MIN SLA)</span>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <form onSubmit={handleKycSubmit} className="space-y-4">
-                    {/* 3 KYC Document Type Tabs: ID Card,Passport, Driving License */}
-                    <div className="grid grid-cols-3 gap-2 font-mono text-xs">
-                      {(['ID Card', 'Passport', 'Driving License'] as const).map((type) => (
-                        <button
-                          key={type}
-                          type="button"
-                          data-testid={`kyc-doctype-${type.toLowerCase().replace(/\s+/g, '-')}`}
-                          onClick={() => setDocType(type)}
-                          className={`py-3 px-3 min-h-[44px] rounded-xl border font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-                            docType === type
-                              ? 'bg-[#22C55E] text-white border-[#22C55E]'
-                              : 'bg-[#0B0D10] text-[#9BA3AF] border-white/[0.08] hover:text-white'
-                          }`}
-                        >
-                          <CreditCard className="w-4 h-4 shrink-0" />
-                          <span className="truncate">{type}</span>
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-xs">
-                      <div>
-                        <label className="block text-[11px] text-[#9BA3AF] mb-1">
-                          {docType} Document Number *
-                        </label>
-                        <input
-                          data-testid="kyc-doc-number-input"
-                          type="text"
-                          required
-                          value={documentNumber}
-                          onChange={(e) => setDocumentNumber(e.target.value)}
-                          className="w-full px-3 py-2.5 rounded-xl bg-[#0B0D10] border border-white/15 text-white text-xs font-mono focus:outline-none focus:border-[#22C55E]"
-                          placeholder="e.g. ID-89401293"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] text-[#9BA3AF] mb-1">
-                          Name on {docType} (OCR Check) *
-                        </label>
-                        <input
-                          data-testid="kyc-doc-name-input"
-                          type="text"
-                          required
-                          value={extractedDocName}
-                          onChange={(e) => setExtractedDocName(e.target.value)}
-                          className="w-full px-3 py-2.5 rounded-xl bg-[#0B0D10] border border-white/15 text-white text-xs font-mono focus:outline-none focus:border-[#22C55E]"
-                          placeholder="Must match Full Name"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] text-[#9BA3AF] mb-1">
-                          DOB on {docType} (OCR Check) *
-                        </label>
-                        <input
-                          data-testid="kyc-doc-dob-input"
-                          type="date"
-                          required
-                          value={extractedDocDob}
-                          onChange={(e) => setExtractedDocDob(e.target.value)}
-                          className="w-full px-3 py-2.5 rounded-xl bg-[#0B0D10] border border-white/15 text-white text-xs font-mono focus:outline-none focus:border-[#22C55E]"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Document & Selfie Upload Grid (3 Columns) */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      {/* Front Side Upload */}
-                      <div>
-                        <label className="block text-xs font-mono text-[#9BA3AF] mb-1.5 font-bold">
-                          1. Front Side of {docType} *
-                        </label>
-                        <div className="border-2 border-dashed border-white/15 hover:border-[#22C55E] rounded-2xl p-4 text-center transition-colors bg-[#0B0D10]">
-                          <UploadCloud className="w-6 h-6 text-[#22C55E] mx-auto mb-1.5" />
-                          <input
-                            type="file"
-                            id="kyc-file-front"
-                            data-testid="kyc-file-front-input"
-                            accept="image/*,.pdf"
-                            className="hidden"
-                            onChange={(e) => {
-                              if (e.target.files && e.target.files[0]) {
-                                setSelectedFrontFile(e.target.files[0]);
-                                setFrontFileName(e.target.files[0].name);
-                                if (!extractedDocName) setExtractedDocName(userProfile.fullName);
-                                if (!extractedDocDob) setExtractedDocDob(userProfile.dateOfBirth || '');
-                              }
-                            }}
-                          />
-                          <label
-                            htmlFor="kyc-file-front"
-                            className="cursor-pointer mt-1 px-3 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] active:scale-[0.98] text-[#F5F7FA] font-bold text-xs font-mono uppercase tracking-wider transition-all min-h-[44px] flex items-center justify-center gap-1.5"
-                          >
-                            <Camera className="w-4 h-4 text-[#22C55E] shrink-0" />
-                            <span data-testid="kyc-front-filename" className="truncate">
-                              {frontFileName ? `✓ ${frontFileName}` : 'Front Side'}
-                            </span>
-                          </label>
-                          <span className="text-[10px] text-[#9BA3AF] block mt-2 font-mono">
-                            Photo ID page (Required)
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Back Side Upload */}
-                      <div>
-                        <label className="block text-xs font-mono text-[#9BA3AF] mb-1.5 font-bold">
-                          2. Back Side of {docType} {docType === 'Passport' ? '(Optional)' : '*'}
-                        </label>
-                        <div className="border-2 border-dashed border-white/15 hover:border-[#22C55E] rounded-2xl p-4 text-center transition-colors bg-[#0B0D10]">
-                          <UploadCloud className="w-6 h-6 text-[#22C55E] mx-auto mb-1.5" />
-                          <input
-                            type="file"
-                            id="kyc-file-back"
-                            data-testid="kyc-file-back-input"
-                            accept="image/*,.pdf"
-                            className="hidden"
-                            onChange={(e) => {
-                              if (e.target.files && e.target.files[0]) {
-                                setSelectedBackFile(e.target.files[0]);
-                                setBackFileName(e.target.files[0].name);
-                              }
-                            }}
-                          />
-                          <label
-                            htmlFor="kyc-file-back"
-                            className="cursor-pointer mt-1 px-3 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] active:scale-[0.98] text-[#F5F7FA] font-bold text-xs font-mono uppercase tracking-wider transition-all min-h-[44px] flex items-center justify-center gap-1.5"
-                          >
-                            <Camera className="w-4 h-4 text-[#22C55E] shrink-0" />
-                            <span data-testid="kyc-back-filename" className="truncate">
-                              {backFileName
-                                ? `✓ ${backFileName}`
-                                : docType === 'Passport'
-                                ? 'Optional'
-                                : 'Back Side'}
-                            </span>
-                          </label>
-                          <span className="text-[10px] text-[#9BA3AF] block mt-2 font-mono">
-                            {docType === 'Passport'
-                              ? 'Single-Page Passport'
-                              : 'Reverse side (Required)'}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Live Selfie Upload */}
-                      <div>
-                        <label className="block text-xs font-mono text-[#9BA3AF] mb-1.5 font-bold">
-                          3. Live Selfie Photo *
-                        </label>
-                        <div className="border-2 border-dashed border-white/15 hover:border-[#22C55E] rounded-2xl p-4 text-center transition-colors bg-[#0B0D10]">
-                          <Camera className="w-6 h-6 text-[#22C55E] mx-auto mb-1.5" />
-                          <input
-                            type="file"
-                            id="kyc-file-selfie"
-                            data-testid="kyc-file-selfie-input"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              if (e.target.files && e.target.files[0]) {
-                                setSelectedSelfieFile(e.target.files[0]);
-                                setSelfieFileName(e.target.files[0].name);
-                              }
-                            }}
-                          />
-                          <label
-                            htmlFor="kyc-file-selfie"
-                            className="cursor-pointer mt-1 px-3 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] active:scale-[0.98] text-[#F5F7FA] font-bold text-xs font-mono uppercase tracking-wider transition-all min-h-[44px] flex items-center justify-center gap-1.5"
-                          >
-                            <Camera className="w-4 h-4 text-[#22C55E] shrink-0" />
-                            <span data-testid="kyc-selfie-filename" className="truncate">
-                              {selfieFileName ? `✓ ${selfieFileName}` : 'Upload Selfie'}
-                            </span>
-                          </label>
-                          <span className="text-[10px] text-[#9BA3AF] block mt-2 font-mono">
-                            Clear facial photo (Required)
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={isUploadingKyc}
-                      data-testid="submit-kyc-doc-btn"
-                      className="w-full py-3.5 min-h-[44px] rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs font-mono uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-60"
-                    >
-                      {isUploadingKyc
-                        ? 'Uploading Documents to Storage...'
-                        : userProfile.kycStatus === 'pending'
-                        ? `Re-Upload & Update ${docType} Documents`
-                        : `Submit ${docType} Documents for Verification`}
-                    </button>
-                  </form>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    )}
-
-      {/* Tab 3: Profile Settings & Immutable Personal Details */}
-      {activeTab === 'profile' && (
-        <div className="p-6 sm:p-8 rounded-3xl bg-[#11141A] border border-white/[0.08] max-w-2xl">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-display font-bold text-[#F5F7FA]">
-              Trader Profile & Personal Details
-            </h3>
-            {isProfileLocked && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 text-xs font-mono font-bold">
-                <Lock className="w-3.5 h-3.5" /> Identity Fields Locked
-              </span>
-            )}
-          </div>
-
-          {profileErrorMessage && (
-            <div className="mb-4 p-3 rounded-xl bg-rose-950/80 border border-rose-500/50 text-xs text-rose-200 font-mono">
-              {profileErrorMessage}
-            </div>
-          )}
-
-          {profileSaveMessage && (
-            <div className="mb-4 p-3 rounded-xl bg-emerald-950/80 border border-emerald-500/50 text-xs text-emerald-200 font-mono">
-              {profileSaveMessage}
-            </div>
-          )}
-
-          <form onSubmit={handleSaveAndLockPersonalDetails} className="space-y-5">
-            {/* Custom Photo Upload Box */}
-            <div className="p-4 rounded-2xl bg-[#0B0D10] border border-white/[0.08] flex flex-col sm:flex-row items-center gap-4">
-              <img
-                src={userProfile.avatarUrl || BUILTIN_AVATARS[0]}
-                alt={userProfile.fullName || 'Trader'}
-                className="w-16 h-16 rounded-2xl object-cover ring-2 ring-white/20"
-              />
-              <div className="flex-1 text-center sm:text-left">
-                <div className="text-xs font-bold text-white mb-1">Custom Profile Picture</div>
-                <p className="text-[11px] text-[#9BA3AF] mb-2">
-                  Upload your own custom profile photo or choose an institutional avatar below.
-                </p>
-                <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#F5F7FA] text-xs font-mono font-bold cursor-pointer">
-                  <Camera className="w-3.5 h-3.5 text-[#22C55E]" />
-                  <span>Upload Custom Photo</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handlePhotoUpload}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-mono text-[#9BA3AF] mb-2">
-                Or Choose Built-In Institutional Avatar
-              </label>
-              <div className="flex gap-3">
-                {BUILTIN_AVATARS.map((url, idx) => (
-                  <img
-                    key={idx}
-                    src={url}
-                    alt={`Avatar ${idx + 1}`}
-                    onClick={() => onUpdateProfile({ ...userProfile, avatarUrl: url })}
-                    className={`w-12 h-12 rounded-xl object-cover cursor-pointer transition-all ${
-                      userProfile.avatarUrl === url
-                        ? 'ring-2 ring-[#22C55E] scale-105'
-                        : 'opacity-60 hover:opacity-100'
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1">
-                <span>Official Full Name {isProfileLocked && '(Locked)'}</span>
-                {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
-              </label>
-              <input
-                data-testid="profile-fullname-input"
-                type="text"
-                required
-                disabled={isProfileLocked}
-                readOnly={isProfileLocked}
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Enter your full legal name"
-                className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
-                  isProfileLocked
-                    ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
-                    : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1">
-                <span>Residential Address {isProfileLocked && '(Locked)'}</span>
-                {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
-              </label>
-              <input
-                data-testid="profile-address-input"
-                type="text"
-                required
-                disabled={isProfileLocked}
-                readOnly={isProfileLocked}
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="Street Address, City, Postal Code, Country"
-                className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
-                  isProfileLocked
-                    ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
-                    : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1">
-                <span>Date of Birth {isProfileLocked && '(Locked)'}</span>
-                {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
-              </label>
-              <input
-                data-testid="profile-dob-input"
-                type="date"
-                required
-                disabled={isProfileLocked}
-                readOnly={isProfileLocked}
-                value={dateOfBirth}
-                onChange={(e) => setDateOfBirth(e.target.value)}
-                className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
-                  isProfileLocked
-                    ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
-                    : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
-                }`}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="profile-country-select" className="flex items-center justify-between text-xs font-mono text-[#9BA3AF] mb-1">
-                  <span>Country of Residence {isProfileLocked && '(Locked)'}</span>
-                  {isProfileLocked && <Lock className="w-3.5 h-3.5 text-emerald-400" />}
-                </label>
-                <select
-                  id="profile-country-select"
-                  data-testid="profile-country-select"
-                  disabled={isProfileLocked}
-                  value={country}
-                  onChange={(e) => setCountry(e.target.value)}
-                  className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none ${
-                    isProfileLocked
-                      ? 'bg-[#0B0D10] border-white/[0.08] text-[#9BA3AF] cursor-not-allowed'
-                      : 'bg-[#0B0D10] border-white/15 text-white focus:border-[#22C55E]'
-                  }`}
-                >
-                  {SUPPORTED_COUNTRIES.map((c) => (
-                    <option key={c.code} value={c.name}>
-                      {c.flag} {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-mono text-[#9BA3AF] mb-1">Telegram Handle</label>
-                <input
-                  type="text"
-                  value={telegramHandle}
-                  onChange={(e) => setTelegramHandle(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0D10] border border-white/15 text-white text-xs font-mono focus:outline-none focus:border-[#22C55E]"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              data-testid="profile-save-btn"
-              className="px-6 py-3 min-h-[44px] rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs font-mono uppercase cursor-pointer transition-colors"
-            >
-              {isProfileLocked
-                ? 'Save Contact Preferences (Identity Locked)'
-                : 'Save & Permanently Lock Personal Details'}
-            </button>
-          </form>
-
-          {/* Customizable Demo Account Balance ($1 to $10,000) Card */}
-          <div className="p-6 rounded-3xl bg-[#0B0D10] border border-white/[0.08] space-y-4 font-mono mt-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-sky-400" />
-                  Customizable Practice Capital (Demo Account)
-                </h3>
-                <p className="text-xs text-[#9BA3AF] mt-1 font-sans">
-                  Set any custom demo balance between <strong className="text-white">$1.00</strong> and <strong className="text-white">$10,000.00</strong>. Automatically synchronizes with your top Account Switcher and OTC Trading Terminal.
-                </p>
-              </div>
-              <div className="text-left sm:text-right">
-                <span className="text-[10px] text-[#9BA3AF] block uppercase">Current Demo Balance</span>
-                <span className="text-xl font-black text-sky-300">
-                  ${(userProfile.demoBalance ?? 10000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
-              </div>
-            </div>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                soundEngine.playUiClick();
-                const val = validateDemoBalance(dashboardDemoBalanceInput);
-                if (!val.valid) {
-                  setDashboardDemoNotice({ text: val.error || 'Invalid amount.', isError: true });
-                  return;
-                }
-                setIsSavingDashboardDemo(true);
-                setDashboardDemoNotice(null);
-                try {
-                  await persistCustomDemoBalance({
-                    userId: userProfile.id,
-                    userEmail: userProfile.email,
-                    newBalance: val.normalized,
-                  });
-                  onUpdateProfile({
-                    ...userProfile,
-                    demoBalance: val.normalized,
-                  });
-                  const demoAcc = accounts.find((a) => a.id === 'BFT-DEMO' || a.tier === 'demo');
-                  if (demoAcc && onUpdateAccount) {
-                    onUpdateAccount({
-                      ...demoAcc,
-                      currentBalance: val.normalized,
-                      initialBalance: val.normalized,
-                      startingDayEquity: val.normalized,
-                      equity: val.normalized,
-                    });
-                  }
-                  soundEngine.playTradeWin();
-                  setDashboardDemoNotice({ text: `Successfully updated Demo balance to $${val.normalized.toLocaleString('en-US', { minimumFractionDigits: 2 })}!` });
-                } catch (err: any) {
-                  setDashboardDemoNotice({ text: err?.message || 'Failed to update balance.', isError: true });
-                } finally {
-                  setIsSavingDashboardDemo(false);
-                }
-              }}
-              className="space-y-3 pt-2 border-t border-white/[0.08]"
-            >
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                <div className="relative flex-1">
-                  <span className="absolute left-3.5 top-2.5 text-[#9BA3AF] text-sm">$</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="10000"
-                    step="0.01"
-                    value={dashboardDemoBalanceInput}
-                    onChange={(e) => {
-                      setDashboardDemoBalanceInput(e.target.value);
-                      setDashboardDemoNotice(null);
-                    }}
-                    placeholder="10000.00"
-                    className="w-full pl-8 pr-4 py-2.5 rounded-xl bg-[#11141A] border border-white/15 text-sm font-bold text-white focus:outline-none focus:border-[#22C55E]"
-                  />
-                </div>
-
-                <div className="flex items-center gap-1.5 overflow-x-auto">
-                  {[500, 1000, 5000, 10000].map((amt) => (
-                    <button
-                      key={amt}
-                      type="button"
-                      onClick={() => setDashboardDemoBalanceInput(String(amt))}
-                      className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-bold text-slate-300 border border-white/10 cursor-pointer transition-colors"
-                    >
-                      ${amt.toLocaleString()}
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isSavingDashboardDemo}
-                  className="px-6 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs uppercase tracking-wide cursor-pointer transition-all disabled:opacity-50 shrink-0"
-                >
-                  {isSavingDashboardDemo ? 'Saving...' : 'Set Demo Balance'}
-                </button>
-              </div>
-
-              {dashboardDemoNotice && (
-                <div
-                  className={`text-xs p-3 rounded-xl border ${
-                    dashboardDemoNotice.isError
-                      ? 'bg-rose-950/40 border-rose-500/40 text-rose-300'
-                      : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
-                  }`}
-                >
-                  {dashboardDemoNotice.text}
-                </div>
-              )}
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* Tab 4: Analytics */}
       {activeTab === 'analytics' && (

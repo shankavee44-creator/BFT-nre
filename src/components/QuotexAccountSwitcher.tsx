@@ -35,6 +35,8 @@ import {
 import { resolveUserNumericId } from '../utils/p2pTransfer';
 import { readLocalFundedWallets } from '../utils/fundedWalletAnalytics';
 import { isBreachedOrTerminatedAccount } from './BreachStatusBadge';
+import { BUILTIN_AVATARS } from '../utils/storage';
+import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from '../utils/profileAvatar';
 
 interface QuotexAccountSwitcherProps {
   userProfile: UserProfile;
@@ -246,8 +248,12 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
     setIsEditingDemo(true);
   };
 
+  const customAvatarUrl =
+    resolveCustomAvatarUrl(userProfile.avatarUrl, BUILTIN_AVATARS) ||
+    resolveCustomAvatarUrl(loadCustomAvatarBackup(userProfile), BUILTIN_AVATARS);
+
   return (
-    <div className="relative inline-flex items-center gap-2" ref={dropdownRef}>
+    <div className="relative inline-flex items-center gap-1.5 sm:gap-2" ref={dropdownRef}>
       {/* Notification Bell with Badge */}
       <div className="relative">
         <button
@@ -256,7 +262,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
             soundEngine.playUiClick();
             onNavigateTab('dashboard');
           }}
-          className="p-2 sm:p-2.5 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-[#9BA3AF] hover:text-white transition-all cursor-pointer relative"
+          className="p-2 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-[#9BA3AF] hover:text-white transition-all cursor-pointer relative"
           title="Notifications & System Alerts"
           aria-label="Notifications"
         >
@@ -326,6 +332,34 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
             isOpen ? 'rotate-180 text-white' : ''
           }`}
         />
+      </button>
+
+      {/* Compact Profile Icon / Custom Avatar Button next to LIVE ACCOUNT Pill */}
+      <button
+        type="button"
+        data-testid="header-profile-avatar-btn"
+        aria-label="Open Profile & KYC"
+        title="Profile & KYC Verification"
+        onClick={() => {
+          soundEngine.playUiClick();
+          setIsOpen(false);
+          onNavigateTab('profile');
+        }}
+        className="w-9 h-9 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.12] hover:border-[#22C55E]/50 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-all"
+      >
+        {customAvatarUrl ? (
+          <img
+            data-testid="header-profile-avatar-img"
+            src={customAvatarUrl}
+            alt={userProfile.fullName || 'Trader'}
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <User
+            data-testid="header-profile-fallback-icon"
+            className="w-4 h-4 text-[#9BA3AF]"
+          />
+        )}
       </button>
 
       {/* Backdrop & Quotex-Style Two-Column Account Switcher Dropdown Menu */}
@@ -712,7 +746,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                 onClick={() => {
                   soundEngine.playUiClick();
                   setIsOpen(false);
-                  onNavigateTab('dashboard');
+                  onNavigateTab('kyc');
                 }}
                 className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
               >
@@ -727,7 +761,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                 onClick={() => {
                   soundEngine.playUiClick();
                   setIsOpen(false);
-                  onNavigateTab('dashboard');
+                  onNavigateTab('profile');
                 }}
                 className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
               >
