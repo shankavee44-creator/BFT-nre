@@ -2,7 +2,6 @@ import React from 'react';
 import {
   AlertTriangle,
   Clock,
-  TrendingUp,
   Ban,
   Award,
   Flame,
@@ -166,7 +165,7 @@ export const TradingRules: React.FC = () => {
         </div>
 
         {/* 6 Core Institutional Rules Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-14">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           <div className="p-6 rounded-2xl bg-[#11141A] border border-white/[0.08] flex flex-col justify-between">
             <div>
               <div className="w-9 h-9 rounded-lg bg-rose-500/15 border border-rose-500/25 flex items-center justify-center text-rose-400 mb-4">
@@ -258,77 +257,6 @@ export const TradingRules: React.FC = () => {
           </div>
         </div>
 
-        {/* Affiliate Commission Schedule */}
-        <div
-          data-testid="rules-affiliate-schedule"
-          className="p-6 sm:p-8 rounded-2xl bg-[#11141A] border border-white/[0.08]"
-        >
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-9 h-9 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] shrink-0">
-              <TrendingUp className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base sm:text-lg font-bold text-white">
-                Dual Affiliate Commission Structure (Funded &amp; Self-Funded Turnover)
-              </h3>
-              <p className="text-xs text-[#9BA3AF]">
-                Multi-level commissions on Funded purchases plus automatic 5% / 7% commissions on Self-Funded trading turnover.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 font-mono text-xs">
-            <div className="p-4 rounded-xl bg-[#07080A] border border-white/[0.08]">
-              <div className="text-[#22C55E] font-bold uppercase text-[11px] mb-1">
-                Level 1 (Direct Ref)
-              </div>
-              <div className="text-2xl font-bold text-white mb-1">10% / 15%</div>
-              <p className="text-[11px] text-[#9BA3AF] font-sans">
-                10% Basic (15% VIP after 1,000 active funded traders) on direct referral purchases.
-              </p>
-            </div>
-
-            <div className="p-4 rounded-xl bg-[#07080A] border border-white/[0.08]">
-              <div className="text-slate-200 font-bold uppercase text-[11px] mb-1">
-                Level 2 (Sub-Ref)
-              </div>
-              <div className="text-2xl font-bold text-white mb-1">5% / 8%</div>
-              <p className="text-[11px] text-[#9BA3AF] font-sans">
-                5% Basic (8% VIP) commission on purchases by your Level 2 sub-referral network.
-              </p>
-            </div>
-
-            <div className="p-4 rounded-xl bg-[#07080A] border border-white/[0.08]">
-              <div className="text-slate-200 font-bold uppercase text-[11px] mb-1">
-                Level 3 (Network)
-              </div>
-              <div className="text-2xl font-bold text-white mb-1">2% / 5%</div>
-              <p className="text-[11px] text-[#9BA3AF] font-sans">
-                2% Basic (5% VIP) commission across your Level 3 extended trader network.
-              </p>
-            </div>
-
-            <div className="p-4 rounded-xl bg-[#07080A] border border-white/[0.08]">
-              <div className="text-slate-200 font-bold uppercase text-[11px] mb-1">
-                Direct Payout Bonus
-              </div>
-              <div className="text-2xl font-bold text-white mb-1">8% / 10%</div>
-              <p className="text-[11px] text-[#9BA3AF] font-sans">
-                8% Basic (10% VIP + $10K Milestone) earned on direct referrals&apos; profit withdrawals.
-              </p>
-            </div>
-
-            <div className="p-4 rounded-xl bg-[#07080A] border border-white/[0.08]">
-              <div className="text-[#22C55E] font-bold uppercase text-[11px] mb-1">
-                Self-Funded Turnover
-              </div>
-              <div className="text-2xl font-bold text-[#22C55E] mb-1">5% → 7%</div>
-              <p className="text-[11px] text-[#9BA3AF] font-sans">
-                5% of trading turnover for your first 200 referred traders; 7% from your 201st trader onwards.
-              </p>
-            </div>
-          </div>
-        </div>
       </div>
     </section>
   );

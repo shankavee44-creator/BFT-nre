@@ -5,6 +5,7 @@ import { HeroBanner } from './components/HeroBanner';
 import { FastestPayoutAwardBanner } from './components/FastestPayoutAwardBanner';
 import { PricingTiers } from './components/PricingTiers';
 import { ThreeMinWithdrawalShowcase } from './components/ThreeMinWithdrawalShowcase';
+import { YouthChoiceShowcase } from './components/YouthChoiceShowcase';
 import { DirectAccountEntryBanner } from './components/DirectAccountEntryBanner';
 import { TradingRules } from './components/TradingRules';
 import { TradingTerminal } from './components/TradingTerminal';
@@ -2401,6 +2402,7 @@ export default function App() {
               isLoggedIn={Boolean(userProfile?.isLoggedIn)}
             />
             <ThreeMinWithdrawalShowcase />
+            <YouthChoiceShowcase />
             <PricingTiers
               activePromoCode={activePromoCode}
               onSelectPromoCode={setActivePromoCode}

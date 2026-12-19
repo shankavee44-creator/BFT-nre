@@ -16,64 +16,74 @@ export const ThreeMinWithdrawalShowcase: React.FC = () => {
     <section
       data-testid="withdrawal-3min-showcase"
       aria-label="3 minute withdrawal"
-      className="relative w-full overflow-x-clip bg-[#07080A] pt-10 pb-4 sm:pt-14 sm:pb-6 md:pt-16 md:pb-8"
+      className="relative w-full overflow-x-clip bg-[#07080A] border-b border-white/[0.08] pt-8 pb-10 sm:pt-12 sm:pb-16 md:pt-14 md:pb-20"
     >
-      {/* Subtle matte surface lift centered behind the visual */}
+      {/* Matte #0B0D10 / #101317 atmospheric backdrop pool dissolving cleanly into #07080A */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(ellipse 65% 58% at 50% 48%, rgba(16, 19, 23, 0.72) 0%, #07080A 78%)',
+            'radial-gradient(ellipse 72% 62% at 50% 44%, rgba(16, 19, 23, 0.85) 0%, rgba(11, 13, 16, 0.45) 48%, #07080A 82%)',
         }}
       />
 
-      <div className="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col items-center">
-        {/* Anchored aspect-ratio wrapper prevents any layout shift while animating transform/opacity */}
-        <div className="relative w-full max-w-[780px] lg:max-w-[860px] aspect-[16/9] select-none">
-          {/* Restrained ambient rim glow that swells gently on each scroll pop-up */}
+      <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col items-center text-center font-sans">
+        {/* Anchored 16:9 wrapper prevents any layout shift while animating transform/opacity */}
+        <div className="relative w-full max-w-[460px] sm:max-w-[660px] md:max-w-[780px] aspect-[16/9] select-none mb-6 sm:mb-8">
+          {/* Layer 1: Cool steel-cyan floor illumination settling behind the metallic "3" */}
           <motion.div
             aria-hidden="true"
             initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.78 }}
             whileInView={{ opacity: 1, scale: 1 }}
-            viewport={{ once: false, amount: 0.18 }}
+            viewport={{ once: false, amount: 0.15 }}
             transition={
               prefersReducedMotion
                 ? { duration: 0 }
-                : { duration: 0.75, ease: [0.22, 1, 0.36, 1] }
+                : { duration: 0.85, ease: [0.22, 1, 0.36, 1] }
             }
-            className="pointer-events-none absolute inset-[8%] will-change-transform"
+            className="pointer-events-none absolute -inset-4 sm:-inset-8 will-change-transform"
             style={{
               background:
-                'radial-gradient(ellipse 62% 52% at 50% 52%, rgba(148, 210, 235, 0.12) 0%, rgba(16, 19, 23, 0.04) 52%, transparent 78%)',
+                'radial-gradient(ellipse 58% 48% at 48% 58%, rgba(56, 189, 248, 0.14) 0%, rgba(148, 210, 235, 0.08) 42%, transparent 74%)',
             }}
           />
 
+          {/* Layer 2: Replayable GPU-accelerated scroll pop-up on every viewport entry */}
           <motion.div
-            initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.84, y: 26 }}
+            data-testid="withdrawal-3min-card"
+            initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.85, y: 28 }}
             whileInView={{ opacity: 1, scale: 1, y: 0 }}
-            viewport={{ once: false, amount: 0.18 }}
+            viewport={{ once: false, amount: 0.15 }}
             transition={
               prefersReducedMotion
                 ? { duration: 0 }
                 : {
                     type: 'spring',
-                    stiffness: 185,
+                    stiffness: 175,
                     damping: 19,
-                    mass: 0.85,
-                    opacity: { duration: 0.42, ease: [0.22, 1, 0.36, 1] },
+                    mass: 0.88,
+                    opacity: { duration: 0.44, ease: [0.22, 1, 0.36, 1] },
                   }
             }
             className="relative w-full h-full will-change-transform"
           >
-            {/* Multi-stage radial + bottom mask so reflections and cyan glow dissolve smoothly with zero cut-off lines */}
+            {/* Intersected edge masks keep full "3 min withdrawal" crisp while dissolving all 4 sides & corners */}
             <div
               className="relative w-full h-full overflow-hidden"
               style={{
-                WebkitMaskImage:
-                  'radial-gradient(ellipse 78% 72% at 50% 46%, #000 42%, rgba(0,0,0,0.72) 60%, rgba(0,0,0,0.22) 78%, transparent 96%)',
-                maskImage:
-                  'radial-gradient(ellipse 78% 72% at 50% 46%, #000 42%, rgba(0,0,0,0.72) 60%, rgba(0,0,0,0.22) 78%, transparent 96%)',
+                WebkitMaskImage: [
+                  'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.6) 6%, #000 15%, #000 86%, rgba(0,0,0,0.55) 95%, transparent 100%)',
+                  'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.65) 6%, #000 14%, #000 78%, rgba(0,0,0,0.4) 91%, transparent 100%)',
+                  'radial-gradient(ellipse 90% 86% at 52% 48%, #000 58%, rgba(0,0,0,0.72) 78%, transparent 98%)',
+                ].join(', '),
+                WebkitMaskComposite: 'source-in',
+                maskImage: [
+                  'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.6) 6%, #000 15%, #000 86%, rgba(0,0,0,0.55) 95%, transparent 100%)',
+                  'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.65) 6%, #000 14%, #000 78%, rgba(0,0,0,0.4) 91%, transparent 100%)',
+                  'radial-gradient(ellipse 90% 86% at 52% 48%, #000 58%, rgba(0,0,0,0.72) 78%, transparent 98%)',
+                ].join(', '),
+                maskComposite: 'intersect',
               }}
             >
               <img
@@ -83,38 +93,43 @@ export const ThreeMinWithdrawalShowcase: React.FC = () => {
                 decoding="async"
                 referrerPolicy="no-referrer"
                 onError={() => setImageFailed(true)}
-                className="w-full h-full object-contain object-center block brightness-[0.95] contrast-[1.04] saturate-[0.86]"
+                className="w-full h-full object-contain object-center block brightness-[0.96] contrast-[1.04] saturate-[0.9]"
               />
 
-              {/* Soft clean bottom fade into #07080A eliminating reflection cut-off & colored artifacts */}
+              {/* Soft internal top/bottom perimeter feathering into matte #0B0D10 / #07080A */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0"
                 style={{
                   background:
-                    'linear-gradient(to bottom, #07080A 0%, rgba(7,8,10,0.18) 12%, transparent 26%, transparent 62%, rgba(7,8,10,0.52) 78%, rgba(7,8,10,0.92) 91%, #07080A 100%)',
-                }}
-              />
-
-              {/* Side edge fades into #07080A */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0"
-                style={{
-                  background:
-                    'linear-gradient(to right, #07080A 0%, rgba(7,8,10,0.45) 12%, transparent 28%, transparent 72%, rgba(7,8,10,0.45) 88%, #07080A 100%)',
+                    'linear-gradient(to bottom, rgba(7,8,10,0.75) 0%, transparent 14%, transparent 72%, rgba(7,8,10,0.68) 90%, #07080A 100%)',
                 }}
               />
             </div>
           </motion.div>
         </div>
-      </div>
 
-      {/* Seamless lower fade directly into PricingTiers (#07080A) */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#07080A] to-transparent"
-      />
+        {/* Matching Editorial Headline & Supporting Line */}
+        <motion.div
+          data-testid="withdrawal-3min-copy"
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: false, amount: 0.2 }}
+          transition={
+            prefersReducedMotion
+              ? { duration: 0 }
+              : { duration: 0.45, delay: 0.06, ease: [0.22, 1, 0.36, 1] }
+          }
+          className="will-change-transform"
+        >
+          <h2 className="font-display text-[28px] sm:text-[40px] md:text-[48px] lg:text-[52px] font-bold tracking-[-0.03em] text-white leading-[1.08] max-w-3xl mx-auto text-balance">
+            Fast payouts without friction
+          </h2>
+          <p className="mt-3 sm:mt-4 text-[15px] sm:text-[17px] text-[#9BA3AF] font-normal leading-relaxed max-w-xl mx-auto text-balance">
+            Profits moved in minutes, not days.
+          </p>
+        </motion.div>
+      </div>
     </section>
   );
 };
