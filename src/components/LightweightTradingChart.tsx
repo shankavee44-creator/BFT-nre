@@ -824,7 +824,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-full overflow-hidden select-none tradingview-chart-container tv-chart-container chart-container hw-accelerate gpu-accelerated bg-[#0B0D10]"
+      className="relative w-full h-full overflow-hidden select-none tradingview-chart-container tv-chart-container chart-container hw-accelerate gpu-accelerated bg-[#0B0D10] [&>.tv-lightweight-charts]:relative [&>.tv-lightweight-charts]:z-[1]"
       style={{
         backgroundImage:
           'radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.025) 0%, rgba(11, 13, 16, 0) 65%)',
@@ -834,32 +834,33 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         WebkitOverflowScrolling: 'touch',
       }}
     >
-      {/* Subtle low-contrast dark monochrome mountain depth silhouette along lower chart edge */}
-      <svg
+      {/* Subtle low-contrast misty pine forest & mountain background layer */}
+      <div
         aria-hidden="true"
-        viewBox="0 0 1440 320"
-        preserveAspectRatio="none"
-        className="pointer-events-none select-none absolute inset-x-0 bottom-0 w-full h-[38%] z-0 opacity-80"
+        className="pointer-events-none select-none absolute inset-0 z-0 overflow-hidden"
       >
-        <defs>
-          <linearGradient id="bft-chart-ridge-back" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#161B23" stopOpacity="0.45" />
-            <stop offset="100%" stopColor="#0B0D10" stopOpacity="0" />
-          </linearGradient>
-          <linearGradient id="bft-chart-ridge-front" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#12161D" stopOpacity="0.7" />
-            <stop offset="100%" stopColor="#0B0D10" stopOpacity="0.95" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M0,256 L120,218 L250,240 L390,176 L530,216 L690,152 L850,204 L1010,164 L1170,214 L1310,180 L1440,210 L1440,320 L0,320 Z"
-          fill="url(#bft-chart-ridge-back)"
+        <img
+          src="/assets/aistudio/Gemini_Generated_Image__2__6fe2a296.jpeg"
+          alt=""
+          draggable={false}
+          className="w-full h-full object-cover object-center opacity-[0.22]"
         />
-        <path
-          d="M0,282 L160,246 L310,270 L460,218 L620,254 L780,202 L940,248 L1100,212 L1270,252 L1440,226 L1440,320 L0,320 Z"
-          fill="url(#bft-chart-ridge-front)"
+        {/* Matte dark vignette & axis-edge fades so candles and price/time axes stay crisp */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(11, 13, 16, 0.72) 0%, rgba(16, 19, 23, 0.34) 45%, rgba(11, 13, 16, 0.62) 82%, rgba(11, 13, 16, 0.92) 100%)',
+          }}
         />
-      </svg>
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(90deg, rgba(11, 13, 16, 0.55) 0%, rgba(11, 13, 16, 0.08) 25%, rgba(11, 13, 16, 0.08) 72%, rgba(11, 13, 16, 0.88) 100%)',
+          }}
+        />
+      </div>
 
       {/* Loading state indicator when data is empty, switching symbol, or validating */}
       {!isDataValidAndReady && (
