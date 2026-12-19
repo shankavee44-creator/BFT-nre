@@ -71,7 +71,12 @@ const getAuthHeaders = (): HeadersInit => {
   let token = '';
   let adminKey = '';
   try {
-    token = localStorage.getItem('bft_jwt_session') || sessionStorage.getItem('bft_jwt_session') || '';
+    token =
+      localStorage.getItem('bft_jwt_session') ||
+      sessionStorage.getItem('bft_jwt_session') ||
+      localStorage.getItem('bft_neon_token') ||
+      sessionStorage.getItem('bft_neon_token') ||
+      '';
     adminKey = localStorage.getItem('bft_admin_key') || sessionStorage.getItem('bft_admin_key') || '';
   } catch {
     // storage not available
@@ -272,6 +277,7 @@ export async function apiGetMe(params?: { userId?: string; email?: string }): Pr
     const qs = query.toString() ? `?${query.toString()}` : '';
     const res = await fetch(`${API_BASE}/api/auth/me${qs}`, {
       headers: getAuthHeaders(),
+      credentials: 'include',
       cache: 'no-store',
     });
     return await safeJsonResponse(res);
@@ -280,15 +286,36 @@ export async function apiGetMe(params?: { userId?: string; email?: string }): Pr
   }
 }
 
+export async function apiGetAccounts(params?: { userId?: string; email?: string }): Promise<Record<string, any>> {
+  try {
+    const query = new URLSearchParams();
+    if (params?.userId) query.set('userId', params.userId);
+    if (params?.email) query.set('email', params.email);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await fetch(`${API_BASE}/api/accounts${qs}`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    return await safeJsonResponse(res);
+  } catch (e: any) {
+    return { ok: false, accounts: [], error: e?.message || 'Failed to fetch accounts' };
+  }
+}
+
 export async function apiLogout(): Promise<Record<string, any>> {
   try {
     await fetch(`${API_BASE}/api/auth/logout`, {
       method: 'POST',
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
     }).catch(() => {});
     try {
       localStorage.removeItem('bft_jwt_session');
       sessionStorage.removeItem('bft_jwt_session');
+      localStorage.removeItem('bft_neon_token');
+      sessionStorage.removeItem('bft_neon_token');
     } catch {
       // ignore
     }
@@ -400,11 +427,18 @@ export async function apiSubmitWithdrawal(params: {
   walletAddress: string;
   network: string;
   paymentMethod: string;
+  userId?: string;
+  email?: string;
+  accountType?: string;
+  accountTier?: string;
+  twoFactorCode?: string;
 }) {
   try {
     const res = await fetch(`${API_BASE}/api/withdrawals`, {
       method: 'POST',
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
       body: JSON.stringify(params),
     });
     return await safeJsonResponse(res);
@@ -430,6 +464,8 @@ export async function apiCancelWithdrawal(params: {
     const res = await fetch(`${API_BASE}/api/withdrawals/cancel`, {
       method: 'POST',
       headers,
+      credentials: 'include',
+      cache: 'no-store',
       body: JSON.stringify({
         withdrawalId: params.withdrawalId,
         userId: params.userId,
@@ -450,6 +486,7 @@ export async function apiGetWithdrawals(params?: { userId?: string; email?: stri
     const query = qs.toString() ? `?${qs.toString()}` : '';
     const res = await fetch(`${API_BASE}/api/withdrawals${query}`, {
       headers: getAuthHeaders(),
+      credentials: 'include',
       cache: 'no-store',
     });
     return await safeJsonResponse(res);
@@ -1352,27 +1389,36 @@ export async function apiDepositPersonalAccount(params: {
   accountId?: string;
   invoiceUuid?: string;
   txHash?: string;
+  network?: string;
 }) {
   try {
     const cleanAmount = Number(Math.max(0, Number(params.amount || 0)).toFixed(2));
-    const subRes = await apiSubmitCryptoDeposit({
-      userId: params.userId,
-      email: params.email,
-      amount: cleanAmount,
-      packageName: `Self-Funded Live Deposit ($${cleanAmount.toFixed(2)} USDT)`,
-      sku: `BFT-SELF-${cleanAmount}`,
-      accountType: 'self_funded',
-      accountId: params.accountId,
-      txHash: params.txHash,
-      autoVerify: false,
+    const res = await fetch(`${API_BASE}/api/accounts/deposit-personal`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({
+        userId: params.userId,
+        email: params.email,
+        amount: cleanAmount,
+        accountId: params.accountId,
+        txHash: params.txHash,
+        network: params.network || 'TRC-20',
+      }),
     });
+    const parsed = await safeJsonResponse(res);
     return {
-      ok: subRes.ok,
-      verified: subRes.verified,
-      status: subRes.status,
-      creditedAmountUsdt: subRes.creditedAmountUsdt ?? 0,
-      newSelfCapitalBalance: subRes.newSelfCapitalBalance,
-      deposit: subRes.deposit,
+      ok: Boolean(parsed.ok),
+      verified: Boolean(parsed.ok),
+      status: parsed.ok ? 'completed' : 'failed',
+      creditedAmountUsdt: parsed.creditedAmountUsdt ?? cleanAmount,
+      newSelfCapitalBalance: parsed.updatedBalance ?? parsed.account?.currentBalance,
+      updatedBalance: parsed.updatedBalance ?? parsed.account?.currentBalance,
+      account: parsed.account || null,
+      accounts: parsed.accounts || null,
+      deposit: parsed.deposit || null,
+      error: parsed.error,
     };
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Personal deposit failed' };
@@ -1498,6 +1544,7 @@ export async function apiUpdateAccountState(
     userId?: string;
     userEmail?: string;
     accountType?: string;
+    tier?: string;
     startingBalance?: number;
     currentBalance?: number;
     equity?: number;
@@ -1518,6 +1565,8 @@ export async function apiUpdateAccountState(
     const res = await fetch(`${API_BASE}/api/accounts/${encodeURIComponent(accountId)}`, {
       method: 'PUT',
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
       body: JSON.stringify({
         ...updates,
         email: updates.userEmail,
@@ -1537,6 +1586,8 @@ export async function apiGetAffiliateDashboard(params?: { userId?: string; email
     const qs = query.toString() ? `?${query.toString()}` : '';
     const res = await fetch(`${API_BASE}/api/affiliate/dashboard${qs}`, {
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
     });
     return await safeJsonResponse(res);
   } catch (e: any) {
@@ -1546,7 +1597,7 @@ export async function apiGetAffiliateDashboard(params?: { userId?: string; email
 
 export async function apiGetLiveMarketPrices() {
   try {
-    const res = await fetch(`${API_BASE}/api/market/live-prices`);
+    const res = await fetch(`${API_BASE}/api/market/live-prices`, { cache: 'no-store' });
     return await safeJsonResponse(res);
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Failed to fetch live prices' };
@@ -1555,6 +1606,8 @@ export async function apiGetLiveMarketPrices() {
 
 export async function apiPlaceTrade(params: {
   id?: string;
+  userId?: string;
+  email?: string;
   accountId: string;
   asset: string;
   direction: 'CALL' | 'PUT';
@@ -1572,6 +1625,8 @@ export async function apiPlaceTrade(params: {
     const res = await fetch(`${API_BASE}/api/trades`, {
       method: 'POST',
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
       body: JSON.stringify(params),
     });
     return await safeJsonResponse(res);
@@ -1582,6 +1637,8 @@ export async function apiPlaceTrade(params: {
 
 export async function apiSettleTrade(params: {
   tradeId: string;
+  userId?: string;
+  email?: string;
   closePrice: number;
   status?: string;
 }) {
@@ -1589,6 +1646,8 @@ export async function apiSettleTrade(params: {
     const res = await fetch(`${API_BASE}/api/trades/settle`, {
       method: 'POST',
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
       body: JSON.stringify(params),
     });
     return await safeJsonResponse(res);
@@ -1612,6 +1671,7 @@ export async function apiGetUserTrades(
     const query = qs.toString() ? `?${qs.toString()}` : '';
     const res = await fetch(`${API_BASE}/api/trades${query}`, {
       headers: getAuthHeaders(),
+      credentials: 'include',
       cache: 'no-store',
     });
     return await safeJsonResponse(res);

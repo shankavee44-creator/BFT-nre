@@ -864,12 +864,82 @@ export async function updateNeonDemoBalance(
   return { userRow: userRows[0], demoAccount: demoRows[0] };
 }
 
+export async function creditNeonAffiliateCommission(params: {
+  sourceUserId: string;
+  commissionType: "funded_purchase" | "self_capital_turnover" | "funded_withdrawal";
+  baseAmount: number;
+  referenceId?: string | null;
+}) {
+  const rate =
+    params.commissionType === "funded_purchase"
+      ? 0.1
+      : params.commissionType === "self_capital_turnover"
+      ? 0.05
+      : 0.08;
+  const cleanBase = Number(params.baseAmount);
+  if (!Number.isFinite(cleanBase) || cleanBase <= 0) return null;
+
+  const commissionAmount = Number((cleanBase * rate).toFixed(2));
+  if (commissionAmount <= 0) return null;
+
+  const userRows = await queryNeon(
+    "SELECT id, referred_by FROM user_profiles WHERE id = $1 LIMIT 1",
+    [params.sourceUserId]
+  );
+  const sponsorRef = userRows[0]?.referred_by ? String(userRows[0].referred_by).trim() : null;
+  if (!sponsorRef) return null;
+
+  const sponsorRows = await queryNeon(
+    "SELECT id, affiliate_balance, total_referral_earnings FROM user_profiles WHERE id = $1 OR UPPER(referral_code) = UPPER($1) LIMIT 1",
+    [sponsorRef]
+  );
+  const sponsor = sponsorRows[0];
+  if (!sponsor || String(sponsor.id) === String(params.sourceUserId)) return null;
+
+  const updatedSponsor = await queryNeon(
+    `
+    UPDATE user_profiles
+    SET
+      affiliate_balance = COALESCE(affiliate_balance, 0) + $1,
+      total_referral_earnings = COALESCE(total_referral_earnings, 0) + $1,
+      updated_at = NOW()
+    WHERE id = $2
+    RETURNING id, affiliate_balance, total_referral_earnings
+    `,
+    [commissionAmount, sponsor.id]
+  );
+
+  const newAffiliateBalance = updatedSponsor[0]
+    ? Number(updatedSponsor[0].affiliate_balance)
+    : Number(sponsor.affiliate_balance ?? 0) + commissionAmount;
+
+  await recordNeonTransaction({
+    userId: String(sponsor.id),
+    accountType: "affiliate",
+    accountId: String(sponsor.id),
+    entryType: "affiliate_commission",
+    amount: commissionAmount,
+    balanceAfter: newAffiliateBalance,
+    referenceId: params.referenceId || null,
+    note: `${Math.round(rate * 100)}% ${params.commissionType} commission from ${params.sourceUserId}`,
+  });
+
+  return {
+    sponsorId: String(sponsor.id),
+    commissionType: params.commissionType,
+    ratePercent: Math.round(rate * 100),
+    commissionAmount,
+    newAffiliateBalance,
+  };
+}
+
 export async function createNeonFundedAccount(params: {
   id?: string;
   userId: string;
   tier: string;
   tierName: string;
   size: number;
+  purchasePrice?: number;
   dailyLossLimitPercent?: number;
   maxOverallLossPercent?: number;
   profitTarget?: number;
@@ -911,9 +981,18 @@ export async function createNeonFundedAccount(params: {
   );
 
   await queryNeon(
-    `UPDATE user_profiles SET funded_balance = funded_balance + $1, updated_at = NOW() WHERE id = $2`,
+    `UPDATE user_profiles SET funded_balance = COALESCE(funded_balance, 0) + $1, updated_at = NOW() WHERE id = $2`,
     [params.size, params.userId]
   );
+
+  if (params.purchasePrice && Number(params.purchasePrice) > 0) {
+    await creditNeonAffiliateCommission({
+      sourceUserId: params.userId,
+      commissionType: "funded_purchase",
+      baseAmount: Number(params.purchasePrice),
+      referenceId: id,
+    }).catch(() => null);
+  }
 
   return rows[0];
 }
@@ -978,10 +1057,13 @@ export async function updateNeonAccountState(
     return updated[0];
   }
 
-  // 2. Check self_funded_accounts
+  // 2. Check self_funded_accounts (exact ID or fallback for user's self-funded account)
+  const accountTypeHint = resolveNeonAccountType(accountId, patch.accountType || patch.tier);
   const selfAcc = await queryNeon(
-    "SELECT * FROM self_funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
-    [accountId, userId]
+    accountTypeHint === "self_funded"
+      ? "SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1"
+      : "SELECT * FROM self_funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+    accountTypeHint === "self_funded" ? [userId, accountId] : [accountId, userId]
   );
   if (selfAcc[0]) {
     const s = selfAcc[0];
@@ -999,7 +1081,7 @@ export async function updateNeonAccountState(
       WHERE id = $5 AND user_id = $6
       RETURNING *
       `,
-      [finalBal, finalEq, finalStatus, breachReason || null, accountId, userId]
+      [finalBal, finalEq, finalStatus, breachReason || null, s.id, userId]
     );
     await queryNeon(
       `UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2`,
@@ -1008,10 +1090,15 @@ export async function updateNeonAccountState(
     return updated[0];
   }
 
-  // 3. Check demo_accounts
+  // 3. Check demo_accounts (exact ID or fallback for user's demo account)
+  if (accountTypeHint === "demo") {
+    await ensureDefaultNeonAccounts(userId);
+  }
   const demoAcc = await queryNeon(
-    "SELECT * FROM demo_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
-    [accountId, userId]
+    accountTypeHint === "demo"
+      ? "SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1"
+      : "SELECT * FROM demo_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+    accountTypeHint === "demo" ? [userId, accountId] : [accountId, userId]
   );
   if (demoAcc[0]) {
     const d = demoAcc[0];
@@ -1026,7 +1113,7 @@ export async function updateNeonAccountState(
       WHERE id = $3 AND user_id = $4
       RETURNING *
       `,
-      [finalBal, finalStatus, accountId, userId]
+      [finalBal, finalStatus, d.id, userId]
     );
     await queryNeon(
       `UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2`,
@@ -1105,6 +1192,35 @@ export async function recordNeonTrade(params: {
   const tradeId =
     params.id || `TRD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   const accountType = resolveNeonAccountType(params.accountId, params.accountTier);
+
+  // Idempotency guard: if this trade ID was already recorded, do not deduct balance a second time
+  if (params.id) {
+    const existingTrade = await queryNeon(
+      "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1",
+      [tradeId, params.userId]
+    );
+    if (existingTrade[0]) {
+      const existingAccType = existingTrade[0].account_type || accountType;
+      const existingAccId = existingTrade[0].account_id || params.accountId;
+      let existingBal: number | null = null;
+      if (existingAccType === "demo") {
+        const r = await queryNeon("SELECT balance FROM demo_accounts WHERE id = $1 LIMIT 1", [existingAccId]);
+        if (r[0]) existingBal = Number(r[0].balance);
+      } else if (existingAccType === "self_funded") {
+        const r = await queryNeon("SELECT balance FROM self_funded_accounts WHERE id = $1 LIMIT 1", [existingAccId]);
+        if (r[0]) existingBal = Number(r[0].balance);
+      } else {
+        const r = await queryNeon("SELECT balance FROM funded_accounts WHERE id = $1 LIMIT 1", [existingAccId]);
+        if (r[0]) existingBal = Number(r[0].balance);
+      }
+      return {
+        trade: existingTrade[0],
+        accountBalance: existingBal,
+        resolvedAccountId: existingAccId,
+        alreadyRecorded: true,
+      };
+    }
+  }
 
   // Enforce <30s hard-breach flag check on funded accounts
   const isUnder30sBreach = accountType === "funded" && Number(params.durationSeconds) < 30;
@@ -1325,6 +1441,29 @@ export async function settleNeonTrade(params: {
         );
       }
     }
+  } else {
+    // Always fetch authoritative current balance from Neon even on a loss
+    if (trade.account_type === "demo") {
+      const r = await queryNeon("SELECT balance FROM demo_accounts WHERE id = $1 LIMIT 1", [trade.account_id]);
+      if (r[0]) updatedBalance = Number(r[0].balance);
+    } else if (trade.account_type === "self_funded") {
+      const r = await queryNeon("SELECT balance FROM self_funded_accounts WHERE id = $1 LIMIT 1", [trade.account_id]);
+      if (r[0]) updatedBalance = Number(r[0].balance);
+    } else {
+      const r = await queryNeon("SELECT balance FROM funded_accounts WHERE id = $1 LIMIT 1", [trade.account_id]);
+      if (r[0]) updatedBalance = Number(r[0].balance);
+    }
+  }
+
+  // 5% self-capital turnover affiliate commission on settled self-funded trades
+  let affiliateCommission: Record<string, any> | null = null;
+  if (trade.account_type === "self_funded" && stake > 0) {
+    affiliateCommission = await creditNeonAffiliateCommission({
+      sourceUserId: params.userId,
+      commissionType: "self_capital_turnover",
+      baseAmount: stake,
+      referenceId: params.tradeId,
+    }).catch(() => null);
   }
 
   await recordNeonTransaction({
@@ -1338,7 +1477,12 @@ export async function settleNeonTrade(params: {
     note: `Settled ${trade.symbol} (${outcome.toUpperCase()})`,
   });
 
-  return { trade: updatedTradeRows[0], accountBalance: updatedBalance };
+  return {
+    trade: updatedTradeRows[0],
+    accountBalance: updatedBalance,
+    resolvedAccountId: trade.account_id,
+    affiliateCommission,
+  };
 }
 
 export async function getNeonUserTrades(userId: string, accountId?: string) {
@@ -1468,9 +1612,67 @@ export async function createNeonWithdrawal(params: {
   txHash?: string | null;
   status?: string;
 }) {
-  await testAndInitNeonConnection();
+  await ensureDefaultNeonAccounts(params.userId);
   const id = params.id || `WD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   const status = params.status || "pending";
+  const amount = Number(Number(params.amount).toFixed(2));
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("Withdrawal amount must be greater than $0.00.");
+  }
+
+  const normalizedType =
+    params.accountType === "self" || params.accountType === "self_funded" || params.accountType === "personal"
+      ? "self_funded"
+      : "funded";
+
+  let updatedBalance: number | null = null;
+  let resolvedAccountId = params.accountId;
+
+  if (normalizedType === "self_funded") {
+    const accRows = await queryNeon(
+      "SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1",
+      [params.userId, params.accountId]
+    );
+    if (!accRows[0]) {
+      throw new Error("Self-funded account not found for withdrawal.");
+    }
+    const currentBal = Number(accRows[0].balance ?? 0);
+    if (currentBal < amount) {
+      throw new Error(`Insufficient balance ($${currentBal.toFixed(2)}) for $${amount.toFixed(2)} withdrawal.`);
+    }
+    resolvedAccountId = String(accRows[0].id);
+    updatedBalance = Number((currentBal - amount).toFixed(2));
+    await queryNeon(
+      "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2",
+      [updatedBalance, resolvedAccountId]
+    );
+    await queryNeon(
+      "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+      [updatedBalance, params.userId]
+    );
+  } else {
+    const accRows = await queryNeon(
+      "SELECT * FROM funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+      [params.accountId, params.userId]
+    );
+    if (!accRows[0]) {
+      throw new Error("Funded account not found for withdrawal.");
+    }
+    const currentBal = Number(accRows[0].balance ?? 0);
+    if (currentBal < amount) {
+      throw new Error(`Insufficient funded balance ($${currentBal.toFixed(2)}) for $${amount.toFixed(2)} withdrawal.`);
+    }
+    resolvedAccountId = String(accRows[0].id);
+    updatedBalance = Number((currentBal - amount).toFixed(2));
+    await queryNeon(
+      "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2",
+      [updatedBalance, resolvedAccountId]
+    );
+    await queryNeon(
+      "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+      [updatedBalance, params.userId]
+    );
+  }
 
   const rows = await queryNeon(
     `
@@ -1486,9 +1688,9 @@ export async function createNeonWithdrawal(params: {
     [
       id,
       params.userId,
-      params.accountType,
-      params.accountId,
-      params.amount,
+      normalizedType,
+      resolvedAccountId,
+      amount,
       params.currency || "USDT",
       params.walletOrMethod,
       params.txHash || null,
@@ -1496,17 +1698,34 @@ export async function createNeonWithdrawal(params: {
     ]
   );
 
+  // 8% affiliate commission on funded account withdrawals
+  let affiliateCommission: Record<string, any> | null = null;
+  if (normalizedType === "funded") {
+    affiliateCommission = await creditNeonAffiliateCommission({
+      sourceUserId: params.userId,
+      commissionType: "funded_withdrawal",
+      baseAmount: amount,
+      referenceId: id,
+    }).catch(() => null);
+  }
+
   await recordNeonTransaction({
     userId: params.userId,
-    accountType: params.accountType,
-    accountId: params.accountId,
+    accountType: normalizedType,
+    accountId: resolvedAccountId,
     entryType: "withdrawal",
-    amount: -Math.abs(params.amount),
+    amount: -Math.abs(amount),
+    balanceAfter: updatedBalance,
     referenceId: id,
     note: `Withdrawal request to ${params.walletOrMethod}`,
   });
 
-  return rows[0];
+  return {
+    withdrawal: rows[0],
+    updatedBalance,
+    resolvedAccountId,
+    affiliateCommission,
+  };
 }
 
 export async function cancelNeonWithdrawal(userId: string, withdrawalId: string) {
@@ -1523,7 +1742,60 @@ export async function cancelNeonWithdrawal(userId: string, withdrawalId: string)
   if (!rows[0]) {
     throw new Error("Pending withdrawal not found or already processed.");
   }
-  return rows[0];
+
+  const wd = rows[0];
+  const refundedAmount = Number(wd.amount ?? 0);
+  let updatedBalance: number | null = null;
+
+  if (refundedAmount > 0) {
+    const isSelf =
+      wd.account_type === "self_funded" ||
+      wd.account_type === "self" ||
+      String(wd.account_id || "").startsWith("BFT-LIVE");
+
+    if (isSelf) {
+      const r = await queryNeon(
+        "UPDATE self_funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE user_id = $2 RETURNING balance",
+        [refundedAmount, userId]
+      );
+      if (r[0]) {
+        updatedBalance = Number(r[0].balance);
+        await queryNeon(
+          "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, userId]
+        );
+      }
+    } else {
+      const r = await queryNeon(
+        "UPDATE funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING balance",
+        [refundedAmount, wd.account_id, userId]
+      );
+      if (r[0]) {
+        updatedBalance = Number(r[0].balance);
+        await queryNeon(
+          "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, userId]
+        );
+      }
+    }
+
+    await recordNeonTransaction({
+      userId,
+      accountType: wd.account_type || "funded",
+      accountId: wd.account_id || null,
+      entryType: "withdrawal_refund",
+      amount: refundedAmount,
+      balanceAfter: updatedBalance,
+      referenceId: withdrawalId,
+      note: `Refund for cancelled withdrawal ${withdrawalId}`,
+    });
+  }
+
+  return {
+    withdrawal: wd,
+    refundedAmount,
+    updatedBalance,
+  };
 }
 
 export async function getNeonUserWithdrawals(userId: string) {

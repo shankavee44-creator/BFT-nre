@@ -262,7 +262,7 @@ interface TradingTerminalProps {
   requestedAccountId?: string | null;
   isResolvingAccount?: boolean;
   onSelectAccount?: (id: string) => void;
-  onUpdateAccount: (updated: TradingAccount) => void;
+  onUpdateAccount: (updated: TradingAccount, options?: { skipServerPersist?: boolean }) => void;
   trades: BinaryTrade[];
   onAddTrade: (trade: BinaryTrade) => void;
   onUpdateTrade: (trade: BinaryTrade) => void;
@@ -1834,7 +1834,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           runningAccount = updatedAccount;
           accountRef.current = updatedAccount;
 
-          onUpdateAccount(updatedAccount);
+          onUpdateAccount(updatedAccount, { skipServerPersist: true });
           if (!account) {
             setDemoPracticeAccount(updatedAccount);
           }
@@ -2295,7 +2295,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     };
     accountRef.current = deductedAcc;
 
-    onUpdateAccount(deductedAcc);
+    onUpdateAccount(deductedAcc, { skipServerPersist: true });
     if (!account) {
       setDemoPracticeAccount(deductedAcc);
     }

@@ -286,10 +286,129 @@ function jsonResponse(
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store, no-cache, must-revalidate, private",
+      Pragma: "no-cache",
+      Expires: "0",
       ...buildCorsHeaders(request),
       ...(extraHeaders || {}),
     },
   });
+}
+
+function resolveWorkerAccountType(accountId: string, accountTier?: string): "demo" | "self_funded" | "funded" {
+  const tier = String(accountTier || "").toLowerCase();
+  const id = String(accountId || "").toUpperCase();
+  if (tier === "demo" || id.includes("DEMO")) return "demo";
+  if (
+    tier === "personal" ||
+    tier === "self_funded" ||
+    tier === "personal_live" ||
+    tier === "self" ||
+    id.includes("LIVE") ||
+    id.includes("PERS")
+  ) {
+    return "self_funded";
+  }
+  return "funded";
+}
+
+async function recordWorkerTransaction(
+  query: ReturnType<typeof createQueryRunner>,
+  params: {
+    userId: string;
+    accountType?: string | null;
+    accountId?: string | null;
+    entryType: string;
+    amount: number;
+    balanceAfter?: number | null;
+    referenceId?: string | null;
+    note?: string | null;
+  }
+) {
+  const id = `TXN-${Date.now().toString(36).toUpperCase()}-${randomHex(3).toUpperCase()}`;
+  await query(
+    `INSERT INTO transaction_history (
+      id, user_id, account_type, account_id, entry_type, amount, balance_after, reference_id, note, created_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())`,
+    [
+      id,
+      params.userId,
+      params.accountType || null,
+      params.accountId || null,
+      params.entryType,
+      params.amount,
+      params.balanceAfter ?? null,
+      params.referenceId || null,
+      params.note || null,
+    ]
+  ).catch(() => {});
+}
+
+async function creditWorkerAffiliateCommission(
+  query: ReturnType<typeof createQueryRunner>,
+  params: {
+    sourceUserId: string;
+    commissionType: "funded_purchase" | "self_capital_turnover" | "funded_withdrawal";
+    baseAmount: number;
+    referenceId?: string | null;
+  }
+) {
+  const rate =
+    params.commissionType === "funded_purchase"
+      ? 0.1
+      : params.commissionType === "self_capital_turnover"
+      ? 0.05
+      : 0.08;
+  const cleanBase = Number(params.baseAmount);
+  if (!Number.isFinite(cleanBase) || cleanBase <= 0) return null;
+  const commissionAmount = Number((cleanBase * rate).toFixed(2));
+  if (commissionAmount <= 0) return null;
+
+  const userRows = await query(
+    "SELECT id, referred_by FROM user_profiles WHERE id = $1 LIMIT 1",
+    [params.sourceUserId]
+  );
+  const sponsorRef = userRows[0]?.referred_by ? String(userRows[0].referred_by).trim() : null;
+  if (!sponsorRef) return null;
+
+  const sponsorRows = await query(
+    "SELECT id, affiliate_balance FROM user_profiles WHERE id = $1 OR UPPER(referral_code) = UPPER($1) LIMIT 1",
+    [sponsorRef]
+  );
+  const sponsor = sponsorRows[0];
+  if (!sponsor || String(sponsor.id) === String(params.sourceUserId)) return null;
+
+  const updated = await query(
+    `UPDATE user_profiles
+     SET affiliate_balance = COALESCE(affiliate_balance, 0) + $1,
+         total_referral_earnings = COALESCE(total_referral_earnings, 0) + $1,
+         updated_at = NOW()
+     WHERE id = $2
+     RETURNING id, affiliate_balance`,
+    [commissionAmount, sponsor.id]
+  );
+  const newAffiliateBalance = updated[0]
+    ? Number(updated[0].affiliate_balance)
+    : Number(sponsor.affiliate_balance ?? 0) + commissionAmount;
+
+  await recordWorkerTransaction(query, {
+    userId: String(sponsor.id),
+    accountType: "affiliate",
+    accountId: String(sponsor.id),
+    entryType: "affiliate_commission",
+    amount: commissionAmount,
+    balanceAfter: newAffiliateBalance,
+    referenceId: params.referenceId || null,
+    note: `${Math.round(rate * 100)}% ${params.commissionType} commission from ${params.sourceUserId}`,
+  });
+
+  return {
+    sponsorId: String(sponsor.id),
+    commissionType: params.commissionType,
+    ratePercent: Math.round(rate * 100),
+    commissionAmount,
+    newAffiliateBalance,
+  };
 }
 
 function buildSessionCookieHeader(request: Request, token: string, expiresAt: number): string {
@@ -980,6 +1099,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         authenticated: true,
         user: formatUserProfile(userRow, latestKyc),
         accounts,
+        serverTime: Date.now(),
       });
     }
 
@@ -1096,15 +1216,29 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       if (!Number.isFinite(amount) || amount < 0 || amount > 1_000_000) {
         return jsonResponse(request, { ok: false, error: "Invalid demo balance amount." }, 400);
       }
-      await query("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [
-        amount,
-        user.id,
-      ]);
+      await ensureDefaultAccounts(query, String(user.id));
+      const updatedUserRows = await query(
+        "UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2 RETURNING *",
+        [amount, user.id]
+      );
       await query("UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE user_id = $2", [
         amount,
         user.id,
       ]);
-      return jsonResponse(request, { ok: true, demoBalance: amount });
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestKyc(query, String(user.id)),
+        getAccountsForUser(query, String(user.id), String(user.email)),
+      ]);
+      const demoAccount = accounts.find((a) => a.tier === "demo") || null;
+      return jsonResponse(request, {
+        ok: true,
+        demoBalance: amount,
+        updatedBalance: amount,
+        account: demoAccount,
+        accounts,
+        user: formatUserProfile(updatedUserRows[0] || user, latestKyc),
+        serverTime: Date.now(),
+      });
     }
 
     // 10. KYC submit & status
@@ -1170,8 +1304,152 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     if (rawPath === "/api/accounts" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestKyc(query, String(user.id)),
+        getAccountsForUser(query, String(user.id), String(user.email)),
+      ]);
+      return jsonResponse(request, {
+        ok: true,
+        accounts,
+        user: formatUserProfile(user, latestKyc),
+        serverTime: Date.now(),
+      });
+    }
+
+    if (rawPath === "/api/accounts/deposit-personal" && method === "POST") {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const amount = Number(body.amount);
+      if (!Number.isFinite(amount) || amount < 10) {
+        return jsonResponse(request, { ok: false, error: "Minimum deposit is $10.00 USDT." }, 400);
+      }
+      await ensureDefaultAccounts(query, String(user.id));
+      const depId = `DEP-${Date.now().toString(36).toUpperCase()}-${randomHex(3).toUpperCase()}`;
+      const depRows = await query(
+        `INSERT INTO deposits (
+          id, user_id, account_type, account_id, amount, currency,
+          network_or_method, tx_hash, status, created_at, completed_at
+        ) VALUES ($1, $2, 'self_funded', $3, $4, 'USDT', $5, $6, 'completed', NOW(), NOW())
+        RETURNING *`,
+        [
+          depId,
+          user.id,
+          body.accountId ? String(body.accountId) : null,
+          amount,
+          String(body.network || "TRC-20"),
+          body.txHash ? String(body.txHash) : null,
+        ]
+      );
+      const updatedSelf = await query(
+        `UPDATE self_funded_accounts
+         SET balance = balance + $1, equity = equity + $1, updated_at = NOW()
+         WHERE user_id = $2
+         RETURNING *`,
+        [amount, user.id]
+      );
+      const updatedBalance = updatedSelf[0] ? Number(updatedSelf[0].balance) : null;
+      if (updatedBalance !== null) {
+        await query(
+          "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, user.id]
+        );
+      }
+      await recordWorkerTransaction(query, {
+        userId: String(user.id),
+        accountType: "self_funded",
+        accountId: updatedSelf[0]?.id ? String(updatedSelf[0].id) : null,
+        entryType: "deposit",
+        amount,
+        balanceAfter: updatedBalance,
+        referenceId: depId,
+        note: `Deposit ${amount} USDT (${String(body.network || "TRC-20")})`,
+      });
       const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
-      return jsonResponse(request, { ok: true, accounts });
+      const selfAccount = accounts.find((a) => a.tier === "personal") || null;
+      return jsonResponse(request, {
+        ok: true,
+        deposit: depRows[0] || { id: depId, status: "completed" },
+        account: selfAccount,
+        accounts,
+        creditedAmountUsdt: amount,
+        updatedBalance: updatedBalance ?? selfAccount?.currentBalance ?? null,
+        serverTime: Date.now(),
+      });
+    }
+
+    if (rawPath === "/api/accounts/purchase-from-balance" && method === "POST") {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+
+      const tier = String(body.tier || "instant");
+      const tierName = String(body.tierName || "$10,000 Direct Funded");
+      const size = Number(body.size || 10000);
+      const price = Number(body.price || 0);
+      if (!Number.isFinite(price) || price <= 0) {
+        return jsonResponse(request, { ok: false, error: "Invalid package price." }, 400);
+      }
+      await ensureDefaultAccounts(query, String(user.id));
+      const selfRows = await query(
+        "SELECT id, balance FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1",
+        [user.id]
+      );
+      const currentSelf = selfRows[0] ? Number(selfRows[0].balance ?? 0) : Number(user.self_balance ?? 0);
+      if (currentSelf < price) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            error: `Insufficient Self-Funded balance ($${currentSelf.toFixed(2)}). Required: $${price.toFixed(2)}.`,
+          },
+          400
+        );
+      }
+
+      const nextSelf = Number((currentSelf - price).toFixed(2));
+      await query(
+        "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+        [nextSelf, user.id]
+      );
+      await query(
+        "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2",
+        [nextSelf, user.id]
+      );
+
+      const fundedId = `BFT-${Math.floor(10000 + (parseInt(randomHex(2), 16) % 89999))}`;
+      await query(
+        `INSERT INTO funded_accounts (
+          id, user_id, plan_name, account_size, balance, equity,
+          profit_target, max_drawdown, status,
+          tier, phase, daily_loss_limit_percent, starting_day_equity,
+          daily_withdrawals_unlocked, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $4, $4, 0, 12, 'active', $5, 'funded', 5, $4, FALSE, NOW(), NOW())`,
+        [fundedId, user.id, tierName, size, tier]
+      );
+      await query(
+        "UPDATE user_profiles SET funded_balance = COALESCE(funded_balance, 0) + $1, updated_at = NOW() WHERE id = $2",
+        [size, user.id]
+      );
+
+      // 10% funded purchase affiliate commission
+      const affiliateCommission = await creditWorkerAffiliateCommission(query, {
+        sourceUserId: String(user.id),
+        commissionType: "funded_purchase",
+        baseAmount: price,
+        referenceId: fundedId,
+      }).catch(() => null);
+
+      const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
+      return jsonResponse(request, {
+        ok: true,
+        account: accounts.find((a) => a.id === fundedId) || null,
+        accounts,
+        remainingSelfBalance: nextSelf,
+        updatedBalance: nextSelf,
+        affiliateCommission,
+        serverTime: Date.now(),
+      });
     }
 
     if (rawPath.startsWith("/api/accounts/") && method === "PUT") {
@@ -1179,6 +1457,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       const body = await readJsonBody(request);
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      await ensureDefaultAccounts(query, String(user.id));
+
       const balance =
         body.currentBalance !== undefined
           ? Number(body.currentBalance)
@@ -1188,93 +1468,295 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       const equity = body.equity !== undefined ? Number(body.equity) : balance;
       const status = body.status ? String(body.status).toLowerCase() : null;
       const breachReason = body.breachReason ? String(body.breachReason) : null;
+      const accType = resolveWorkerAccountType(accountId, body.accountType || body.tier);
 
-      if (accountId.startsWith("BFT-DEMO-")) {
-        if (balance !== null && Number.isFinite(balance)) {
-          await query(
-            "UPDATE demo_accounts SET balance = $1, status = COALESCE($2, status), updated_at = NOW() WHERE id = $3 AND user_id = $4",
-            [balance, status, accountId, user.id]
-          );
-          await query(
-            "UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2",
-            [balance, user.id]
-          );
-        }
-      } else if (accountId.startsWith("BFT-LIVE-")) {
-        await query(
-          `UPDATE self_funded_accounts
-           SET balance = COALESCE($1, balance),
-               equity = COALESCE($2, equity),
-               status = COALESCE($3, status),
-               breach_reason = COALESCE($4, breach_reason),
-               updated_at = NOW()
-           WHERE id = $5 AND user_id = $6`,
-          [balance, equity, status, breachReason, accountId, user.id]
+      let resolvedId = accountId;
+      if (accType === "demo") {
+        const dRows = await query(
+          "SELECT id FROM demo_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1",
+          [user.id, accountId]
         );
+        if (dRows[0]) {
+          resolvedId = String(dRows[0].id);
+          if (balance !== null && Number.isFinite(balance)) {
+            await query(
+              "UPDATE demo_accounts SET balance = $1, status = COALESCE($2, status), updated_at = NOW() WHERE id = $3 AND user_id = $4",
+              [balance, status, resolvedId, user.id]
+            );
+            await query(
+              "UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2",
+              [balance, user.id]
+            );
+          }
+        }
+      } else if (accType === "self_funded") {
+        const sRows = await query(
+          "SELECT id FROM self_funded_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1",
+          [user.id, accountId]
+        );
+        if (sRows[0]) {
+          resolvedId = String(sRows[0].id);
+          await query(
+            `UPDATE self_funded_accounts
+             SET balance = COALESCE($1, balance),
+                 equity = COALESCE($2, equity),
+                 status = COALESCE($3, status),
+                 breach_reason = COALESCE($4, breach_reason),
+                 updated_at = NOW()
+             WHERE id = $5 AND user_id = $6`,
+            [balance, equity, status, breachReason, resolvedId, user.id]
+          );
+          if (balance !== null && Number.isFinite(balance)) {
+            await query(
+              "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+              [balance, user.id]
+            );
+          }
+        }
       } else {
+        const isBreached = status === "breached" || status === "hard-breached";
         await query(
           `UPDATE funded_accounts
            SET balance = COALESCE($1, balance),
                equity = COALESCE($2, equity),
                status = COALESCE($3, status),
                breach_reason = COALESCE($4, breach_reason),
+               breached_at = CASE WHEN $5 THEN COALESCE(breached_at, NOW()) ELSE breached_at END,
+               trades_count = COALESCE($6, trades_count),
+               win_rate = COALESCE($7, win_rate),
+               starting_day_equity = COALESCE($8, starting_day_equity),
                updated_at = NOW()
-           WHERE id = $5 AND user_id = $6`,
-          [balance, equity, status, breachReason, accountId, user.id]
+           WHERE id = $9 AND user_id = $10`,
+          [
+            balance,
+            equity,
+            isBreached ? "breached" : status,
+            breachReason,
+            isBreached,
+            body.tradesCount !== undefined ? Number(body.tradesCount) : null,
+            body.winRate !== undefined ? Number(body.winRate) : null,
+            body.startingDayEquity !== undefined ? Number(body.startingDayEquity) : null,
+            accountId,
+            user.id,
+          ]
         );
+        if (balance !== null && Number.isFinite(balance)) {
+          await query(
+            "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+            [balance, user.id]
+          );
+        }
       }
       const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
-      const updated = accounts.find((a) => a.id === accountId) || null;
-      return jsonResponse(request, { ok: true, account: updated, accounts });
+      const updated = accounts.find((a) => a.id === resolvedId || a.id === accountId) || null;
+      return jsonResponse(request, {
+        ok: true,
+        account: updated,
+        accounts,
+        updatedBalance: updated?.currentBalance ?? balance,
+        serverTime: Date.now(),
+      });
     }
 
-    // 12. Trades
+    // 12. Trades (`trade_history` + authoritative account balances + `transaction_history`)
     if (rawPath === "/api/trades" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
-      const trades = await query(
-        "SELECT * FROM trade_history WHERE user_id = $1 ORDER BY created_at DESC LIMIT 200",
-        [user.id]
-      );
-      return jsonResponse(request, { ok: true, trades });
+      const urlObj = new URL(request.url);
+      const accountId = urlObj.searchParams.get("accountId")?.trim();
+      const rows = accountId
+        ? await query(
+            "SELECT * FROM trade_history WHERE user_id = $1 AND account_id = $2 ORDER BY opened_at DESC LIMIT 200",
+            [user.id, accountId]
+          )
+        : await query(
+            "SELECT * FROM trade_history WHERE user_id = $1 ORDER BY opened_at DESC LIMIT 200",
+            [user.id]
+          );
+      const trades = rows.map((r) => ({
+        id: r.id,
+        accountId: r.account_id,
+        accountType: r.account_type,
+        asset: r.symbol,
+        direction: r.direction,
+        strikePrice: Number(r.strike_price ?? 0),
+        closePrice: r.close_price !== null && r.close_price !== undefined ? Number(r.close_price) : undefined,
+        investment: Number(r.stake_amount),
+        payoutPercentage: Number(r.payout_percentage ?? 92),
+        payoutAmount: Number(r.payout_amount ?? 0),
+        netPnl: Number(r.profit_loss ?? 0),
+        durationSeconds: Number(r.duration_seconds),
+        status: r.outcome,
+        breachFlag: Boolean(r.breach_flag),
+        breachReason: r.breach_reason || undefined,
+        startTime: r.opened_at ? new Date(r.opened_at).getTime() : Date.now(),
+        endTime: r.closed_at
+          ? new Date(r.closed_at).getTime()
+          : (r.opened_at ? new Date(r.opened_at).getTime() : Date.now()) + Number(r.duration_seconds || 30) * 1000,
+      }));
+      return jsonResponse(request, { ok: true, trades, serverTime: Date.now() });
     }
 
     if (rawPath === "/api/trades" && method === "POST") {
       const body = await readJsonBody(request);
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
-      const tradeId = String(body.id || `trd_${randomHex(6)}`);
+      await ensureDefaultAccounts(query, String(user.id));
+
+      const tradeId = String(body.id || `TRD-${Date.now().toString(36).toUpperCase()}-${randomHex(3).toUpperCase()}`);
       const accountId = String(body.accountId || body.account_id || "");
-      const accountType = String(body.accountType || body.account_type || "demo");
-      const asset = String(body.asset || body.symbol || "EUR/USD");
-      const direction = String(body.direction || "CALL").toUpperCase();
-      const amount = Number(body.investment ?? body.amount ?? 10);
-      const durationSec = Number(body.durationSeconds ?? body.duration_seconds ?? 60);
-      const entryPrice = Number(body.strikePrice ?? body.entryPrice ?? body.strike_price ?? 0);
+      const accountType = resolveWorkerAccountType(accountId, body.accountTier || body.accountType || body.account_type);
+      const symbol = String(body.asset || body.symbol || "EUR/USD");
+      const direction = String(body.direction || "CALL").toUpperCase() === "CALL" ? "CALL" : "PUT";
+      const stake = Number(body.investment ?? body.amount ?? 10);
+      const durationSec = Number(body.durationSeconds ?? body.duration_seconds ?? 30);
+      const entryPrice = Number(body.strikePrice ?? body.entryPrice ?? body.strike_price ?? 1);
       const payoutPct = Number(body.payoutPercentage ?? body.payout_percentage ?? 92);
+
+      // Idempotency guard so duplicate requests never double-deduct balance
+      const existingTrade = await query(
+        "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1",
+        [tradeId, user.id]
+      );
+      if (existingTrade[0]) {
+        const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
+        const matched = accounts.find((a) => a.id === existingTrade[0].account_id) || null;
+        return jsonResponse(request, {
+          ok: true,
+          trade: existingTrade[0],
+          account: matched,
+          accounts,
+          accountBalance: matched?.currentBalance ?? null,
+          updatedBalance: matched?.currentBalance ?? null,
+          alreadyRecorded: true,
+          serverTime: Date.now(),
+        });
+      }
+
+      // Enforce <30s hard-breach flag check on funded accounts
+      const isUnder30sBreach = accountType === "funded" && durationSec < 30;
+      const breachFlag = Boolean(body.breachFlag || isUnder30sBreach);
+      const breachReason = body.breachReason
+        ? String(body.breachReason)
+        : isUnder30sBreach
+        ? "under_30s_trade"
+        : null;
+
+      let updatedBalance: number | null = null;
+      let resolvedAccountId = accountId;
+
+      if (accountType === "demo") {
+        const accRows = await query(
+          "SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1",
+          [user.id, accountId]
+        );
+        if (accRows[0]) {
+          resolvedAccountId = String(accRows[0].id);
+          updatedBalance = Math.max(0, Number((Number(accRows[0].balance) - stake).toFixed(2)));
+          await query("UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE id = $2", [
+            updatedBalance,
+            resolvedAccountId,
+          ]);
+          await query("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [
+            updatedBalance,
+            user.id,
+          ]);
+        }
+      } else if (accountType === "self_funded") {
+        const accRows = await query(
+          "SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1",
+          [user.id, accountId]
+        );
+        if (accRows[0]) {
+          resolvedAccountId = String(accRows[0].id);
+          updatedBalance = Math.max(0, Number((Number(accRows[0].balance) - stake).toFixed(2)));
+          await query(
+            "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2",
+            [updatedBalance, resolvedAccountId]
+          );
+          await query(
+            "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+            [updatedBalance, user.id]
+          );
+        }
+      } else {
+        const accRows = await query(
+          "SELECT * FROM funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+          [accountId, user.id]
+        );
+        if (accRows[0]) {
+          resolvedAccountId = String(accRows[0].id);
+          updatedBalance = Math.max(0, Number((Number(accRows[0].balance) - stake).toFixed(2)));
+          await query(
+            `UPDATE funded_accounts SET
+              balance = $1,
+              equity = $1,
+              status = CASE WHEN $2 THEN 'breached' ELSE status END,
+              breach_reason = COALESCE($3, breach_reason),
+              breached_at = CASE WHEN $2 THEN COALESCE(breached_at, NOW()) ELSE breached_at END,
+              trades_count = COALESCE(trades_count, 0) + 1,
+              updated_at = NOW()
+             WHERE id = $4`,
+            [updatedBalance, breachFlag, breachReason, resolvedAccountId]
+          );
+          await query(
+            "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+            [updatedBalance, user.id]
+          );
+        }
+      }
 
       const rows = await query(
         `INSERT INTO trade_history (
-          id, user_id, account_id, account_type, asset, direction,
-          amount, duration_seconds, strike_price, payout_percentage,
-          outcome, pnl, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', 0, NOW())
-        ON CONFLICT (id) DO NOTHING
+          id, user_id, account_type, account_id, symbol, direction,
+          stake_amount, payout_amount, profit_loss, duration_seconds,
+          outcome, breach_flag, breach_reason, opened_at,
+          strike_price, payout_percentage
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, 0, 0, $8, 'active', $9, $10, NOW(), $11, $12)
+        ON CONFLICT (id) DO UPDATE SET strike_price = EXCLUDED.strike_price
         RETURNING *`,
         [
           tradeId,
           user.id,
-          accountId,
           accountType,
-          asset,
+          resolvedAccountId,
+          symbol,
           direction,
-          amount,
+          stake,
           durationSec,
+          breachFlag,
+          breachReason,
           entryPrice,
           payoutPct,
         ]
       );
-      return jsonResponse(request, { ok: true, trade: rows[0] || { id: tradeId } }, 201);
+
+      await recordWorkerTransaction(query, {
+        userId: String(user.id),
+        accountType,
+        accountId: resolvedAccountId,
+        entryType: "trade_open",
+        amount: -Math.abs(stake),
+        balanceAfter: updatedBalance,
+        referenceId: tradeId,
+        note: `${direction} ${symbol} (${durationSec}s)`,
+      });
+
+      const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
+      const matchedAccount = accounts.find((a) => a.id === resolvedAccountId) || null;
+      return jsonResponse(
+        request,
+        {
+          ok: true,
+          trade: rows[0] || { id: tradeId },
+          account: matchedAccount,
+          accounts,
+          accountBalance: updatedBalance ?? matchedAccount?.currentBalance ?? null,
+          updatedBalance: updatedBalance ?? matchedAccount?.currentBalance ?? null,
+          serverTime: Date.now(),
+        },
+        201
+      );
     }
 
     if (rawPath === "/api/trades/settle" && method === "POST") {
@@ -1282,20 +1764,149 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
       const tradeId = String(body.tradeId || body.id || "").trim();
-      const closePrice = Number(body.closePrice ?? body.close_price ?? 0);
-      const outcome = String(body.status || body.outcome || "loss").toLowerCase();
-      const pnl = Number(body.pnl ?? 0);
+      const closePrice = Number(body.closePrice ?? body.close_price ?? 1);
+      const statusOverride = body.status ? String(body.status).toLowerCase() : undefined;
       if (!tradeId) {
         return jsonResponse(request, { ok: false, error: "Trade ID is required." }, 400);
       }
-      const updated = await query(
-        `UPDATE trade_history
-         SET close_price = $1, outcome = $2, pnl = $3, settled_at = NOW()
-         WHERE id = $4 AND user_id = $5
-         RETURNING *`,
-        [closePrice, outcome, pnl, tradeId, user.id]
+
+      const tradeRows = await query(
+        "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1",
+        [tradeId, user.id]
       );
-      return jsonResponse(request, { ok: true, trade: updated[0] || { id: tradeId, outcome, pnl } });
+      const trade = tradeRows[0];
+      if (!trade) {
+        return jsonResponse(request, { ok: false, error: `Trade ${tradeId} not found.` }, 404);
+      }
+      if (trade.outcome !== "active" && trade.outcome !== "open") {
+        const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
+        const matched = accounts.find((a) => a.id === trade.account_id) || null;
+        return jsonResponse(request, {
+          ok: true,
+          trade,
+          alreadySettled: true,
+          account: matched,
+          accounts,
+          accountBalance: matched?.currentBalance ?? null,
+          updatedBalance: matched?.currentBalance ?? null,
+          serverTime: Date.now(),
+        });
+      }
+
+      const stake = Number(trade.stake_amount);
+      const payoutPct = Number(trade.payout_percentage || 92);
+      const strike = Number(trade.strike_price || 0);
+      let outcome: "won" | "lost" | "draw";
+      if (statusOverride === "won" || statusOverride === "lost" || statusOverride === "draw") {
+        outcome = statusOverride;
+      } else if (statusOverride === "tie") {
+        outcome = "draw";
+      } else if (Math.abs(closePrice - strike) < 1e-9) {
+        outcome = "draw";
+      } else if (trade.direction === "CALL") {
+        outcome = closePrice > strike ? "won" : "lost";
+      } else {
+        outcome = closePrice < strike ? "won" : "lost";
+      }
+
+      const credit =
+        outcome === "won"
+          ? Number((stake + stake * (payoutPct / 100)).toFixed(2))
+          : outcome === "draw"
+          ? stake
+          : 0;
+      const profitLoss =
+        outcome === "won"
+          ? Number((stake * (payoutPct / 100)).toFixed(2))
+          : outcome === "draw"
+          ? 0
+          : -stake;
+
+      const updatedTradeRows = await query(
+        `UPDATE trade_history
+         SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
+         WHERE id = $5 AND user_id = $6
+         RETURNING *`,
+        [outcome, closePrice, credit, profitLoss, tradeId, user.id]
+      );
+
+      let updatedBalance: number | null = null;
+      if (credit > 0) {
+        if (trade.account_type === "demo") {
+          const r = await query(
+            "UPDATE demo_accounts SET balance = balance + $1, updated_at = NOW() WHERE id = $2 RETURNING balance",
+            [credit, trade.account_id]
+          );
+          if (r[0]) {
+            updatedBalance = Number(r[0].balance);
+            await query("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [
+              updatedBalance,
+              user.id,
+            ]);
+          }
+        } else if (trade.account_type === "self_funded") {
+          const r = await query(
+            "UPDATE self_funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 RETURNING balance",
+            [credit, trade.account_id]
+          );
+          if (r[0]) {
+            updatedBalance = Number(r[0].balance);
+            await query(
+              "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+              [updatedBalance, user.id]
+            );
+          }
+        } else {
+          const r = await query(
+            "UPDATE funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 RETURNING balance",
+            [credit, trade.account_id]
+          );
+          if (r[0]) {
+            updatedBalance = Number(r[0].balance);
+            await query(
+              "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+              [updatedBalance, user.id]
+            );
+          }
+        }
+      }
+
+      // 5% self-capital turnover affiliate commission on settled self-funded trades
+      let affiliateCommission: Record<string, any> | null = null;
+      if (trade.account_type === "self_funded" && stake > 0) {
+        affiliateCommission = await creditWorkerAffiliateCommission(query, {
+          sourceUserId: String(user.id),
+          commissionType: "self_capital_turnover",
+          baseAmount: stake,
+          referenceId: tradeId,
+        }).catch(() => null);
+      }
+
+      const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
+      const matchedAccount = accounts.find((a) => a.id === trade.account_id) || null;
+      const finalBal = updatedBalance ?? matchedAccount?.currentBalance ?? null;
+
+      await recordWorkerTransaction(query, {
+        userId: String(user.id),
+        accountType: trade.account_type,
+        accountId: trade.account_id,
+        entryType: outcome === "won" ? "trade_win" : outcome === "draw" ? "trade_draw" : "trade_loss",
+        amount: credit,
+        balanceAfter: finalBal,
+        referenceId: tradeId,
+        note: `Settled ${trade.symbol} (${outcome.toUpperCase()})`,
+      });
+
+      return jsonResponse(request, {
+        ok: true,
+        trade: updatedTradeRows[0] || { id: tradeId, outcome, profit_loss: profitLoss },
+        account: matchedAccount,
+        accounts,
+        accountBalance: finalBal,
+        updatedBalance: finalBal,
+        affiliateCommission,
+        serverTime: Date.now(),
+      });
     }
 
     // 13. Deposits, Withdrawals, Transactions, Affiliate
@@ -1306,67 +1917,242 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         "SELECT * FROM deposits WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100",
         [user.id]
       );
-      return jsonResponse(request, { ok: true, deposits });
+      return jsonResponse(request, { ok: true, deposits, serverTime: Date.now() });
     }
 
     if (rawPath === "/api/deposit/submit" && method === "POST") {
       const body = await readJsonBody(request);
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
-      const depId = `dep_${randomHex(6)}`;
+      await ensureDefaultAccounts(query, String(user.id));
+      const depId = `DEP-${Date.now().toString(36).toUpperCase()}-${randomHex(3).toUpperCase()}`;
       const amount = Number(body.amount ?? 0);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return jsonResponse(request, { ok: false, error: "Valid deposit amount is required." }, 400);
+      }
+      const rawType = String(body.accountType || "self_funded").toLowerCase();
+      const accountType = rawType === "challenge" || rawType === "funded" ? "funded" : "self_funded";
+      const status = String(body.status || "pending").toLowerCase() === "completed" ? "completed" : "pending";
+
       const rows = await query(
         `INSERT INTO deposits (
-          id, user_id, account_id, amount, currency, network, tx_hash, status, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', NOW())
+          id, user_id, account_type, account_id, amount, currency,
+          network_or_method, tx_hash, status, created_at, completed_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), CASE WHEN $9 = 'completed' THEN NOW() ELSE NULL END)
         RETURNING *`,
         [
           depId,
           user.id,
+          accountType,
           body.accountId ? String(body.accountId) : null,
           amount,
           String(body.currency || "USDT"),
-          String(body.network || "TRC20"),
+          String(body.network || "TRC-20"),
           body.txHash ? String(body.txHash) : null,
+          status,
         ]
       );
-      return jsonResponse(request, { ok: true, deposit: rows[0] || { id: depId, status: "pending" } }, 201);
+
+      let updatedBalance: number | null = null;
+      if (status === "completed" && accountType === "self_funded") {
+        const updatedSelf = await query(
+          `UPDATE self_funded_accounts
+           SET balance = balance + $1, equity = equity + $1, updated_at = NOW()
+           WHERE user_id = $2
+           RETURNING balance`,
+          [amount, user.id]
+        );
+        if (updatedSelf[0]) {
+          updatedBalance = Number(updatedSelf[0].balance);
+          await query(
+            "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+            [updatedBalance, user.id]
+          );
+        }
+      }
+
+      await recordWorkerTransaction(query, {
+        userId: String(user.id),
+        accountType,
+        accountId: body.accountId ? String(body.accountId) : null,
+        entryType: "deposit",
+        amount,
+        balanceAfter: updatedBalance,
+        referenceId: depId,
+        note: `Deposit ${amount} ${String(body.currency || "USDT")} (${String(body.network || "TRC-20")})`,
+      });
+
+      const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
+      return jsonResponse(
+        request,
+        {
+          ok: true,
+          deposit: rows[0] || { id: depId, status },
+          accounts,
+          updatedBalance,
+          serverTime: Date.now(),
+        },
+        201
+      );
     }
 
     if (rawPath === "/api/withdrawals" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
-      const withdrawals = await query(
+      const rows = await query(
         "SELECT * FROM withdrawals WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100",
         [user.id]
       );
-      return jsonResponse(request, { ok: true, withdrawals });
+      const withdrawals = rows.map((r) => {
+        const gross = Number(r.amount);
+        const fee = Number((gross * 0.03).toFixed(2));
+        return {
+          id: r.id,
+          user_id: r.user_id,
+          account_id: r.account_id,
+          account_type: r.account_type,
+          gross_amount: gross,
+          fee_amount: fee,
+          net_payout: Number((gross - fee).toFixed(2)),
+          profit_share_rate: r.account_type === "funded" ? 0.9 : 1.0,
+          payment_method: "crypto_trc20",
+          wallet_address: r.wallet_or_method,
+          tx_hash: r.tx_hash || r.id,
+          reference_number: r.id,
+          status: r.status,
+          requested_at: r.created_at ? new Date(r.created_at).getTime() : Date.now(),
+          processed_at: r.processed_at ? new Date(r.processed_at).getTime() : null,
+        };
+      });
+      return jsonResponse(request, { ok: true, withdrawals, serverTime: Date.now() });
     }
 
     if (rawPath === "/api/withdrawals" && method === "POST") {
       const body = await readJsonBody(request);
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
-      const wdId = `wd_${randomHex(6)}`;
-      const amount = Number(body.amount ?? 0);
-      if (!Number.isFinite(amount) || amount <= 0) {
-        return jsonResponse(request, { ok: false, error: "Valid withdrawal amount is required." }, 400);
+      await ensureDefaultAccounts(query, String(user.id));
+
+      const accountId = String(body.accountId || "").trim();
+      const amount = Number(Number(body.amount ?? 0).toFixed(2));
+      const walletAddress = String(body.walletAddress || body.purseAddress || "").trim();
+      if (!accountId || !Number.isFinite(amount) || amount <= 0 || !walletAddress) {
+        return jsonResponse(request, { ok: false, error: "Missing required withdrawal parameters." }, 400);
       }
+      if (String(user.kyc_status || "").toLowerCase() !== "verified") {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Please complete KYC verification before withdrawing." },
+          403
+        );
+      }
+
+      const accType = resolveWorkerAccountType(accountId, body.accountTier || body.accountType);
+      const normalizedType = accType === "self_funded" ? "self_funded" : "funded";
+      let updatedBalance: number | null = null;
+      let resolvedAccountId = accountId;
+
+      if (normalizedType === "self_funded") {
+        const accRows = await query(
+          "SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1",
+          [user.id, accountId]
+        );
+        if (!accRows[0]) {
+          return jsonResponse(request, { ok: false, error: "Self-funded account not found." }, 400);
+        }
+        const curBal = Number(accRows[0].balance ?? 0);
+        if (curBal < amount) {
+          return jsonResponse(
+            request,
+            { ok: false, error: `Insufficient balance ($${curBal.toFixed(2)}) for $${amount.toFixed(2)} withdrawal.` },
+            400
+          );
+        }
+        resolvedAccountId = String(accRows[0].id);
+        updatedBalance = Number((curBal - amount).toFixed(2));
+        await query(
+          "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, resolvedAccountId]
+        );
+        await query(
+          "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, user.id]
+        );
+      } else {
+        const accRows = await query(
+          "SELECT * FROM funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+          [accountId, user.id]
+        );
+        if (!accRows[0]) {
+          return jsonResponse(request, { ok: false, error: "Funded account not found." }, 400);
+        }
+        const curBal = Number(accRows[0].balance ?? 0);
+        if (curBal < amount) {
+          return jsonResponse(
+            request,
+            { ok: false, error: `Insufficient funded balance ($${curBal.toFixed(2)}) for $${amount.toFixed(2)} withdrawal.` },
+            400
+          );
+        }
+        resolvedAccountId = String(accRows[0].id);
+        updatedBalance = Number((curBal - amount).toFixed(2));
+        await query(
+          "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, resolvedAccountId]
+        );
+        await query(
+          "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, user.id]
+        );
+      }
+
+      const wdId = `WD-${Date.now().toString(36).toUpperCase()}-${randomHex(3).toUpperCase()}`;
       const rows = await query(
         `INSERT INTO withdrawals (
-          id, user_id, account_id, amount, wallet_address, network, status, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, 'pending', NOW())
+          id, user_id, account_type, account_id, amount, currency,
+          wallet_or_method, tx_hash, status, created_at
+        ) VALUES ($1, $2, $3, $4, $5, 'USDT', $6, NULL, 'pending', NOW())
         RETURNING *`,
-        [
-          wdId,
-          user.id,
-          body.accountId ? String(body.accountId) : null,
-          amount,
-          String(body.walletAddress || ""),
-          String(body.network || "TRC20"),
-        ]
+        [wdId, user.id, normalizedType, resolvedAccountId, amount, walletAddress]
       );
-      return jsonResponse(request, { ok: true, withdrawal: rows[0] || { id: wdId, status: "pending" } }, 201);
+
+      // 8% affiliate commission on funded account withdrawals
+      let affiliateCommission: Record<string, any> | null = null;
+      if (normalizedType === "funded") {
+        affiliateCommission = await creditWorkerAffiliateCommission(query, {
+          sourceUserId: String(user.id),
+          commissionType: "funded_withdrawal",
+          baseAmount: amount,
+          referenceId: wdId,
+        }).catch(() => null);
+      }
+
+      await recordWorkerTransaction(query, {
+        userId: String(user.id),
+        accountType: normalizedType,
+        accountId: resolvedAccountId,
+        entryType: "withdrawal",
+        amount: -Math.abs(amount),
+        balanceAfter: updatedBalance,
+        referenceId: wdId,
+        note: `Withdrawal request to ${walletAddress}`,
+      });
+
+      const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
+      const matchedAccount = accounts.find((a) => a.id === resolvedAccountId) || null;
+      return jsonResponse(
+        request,
+        {
+          ok: true,
+          withdrawal: rows[0] || { id: wdId, status: "pending" },
+          account: matchedAccount,
+          accounts,
+          updatedBalance,
+          affiliateCommission,
+          serverTime: Date.now(),
+        },
+        201
+      );
     }
 
     if (rawPath === "/api/withdrawals/cancel" && method === "POST") {
@@ -1376,10 +2162,71 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       const wdId = String(body.withdrawalId || "").trim();
       if (!wdId) return jsonResponse(request, { ok: false, error: "Withdrawal ID is required." }, 400);
       const updated = await query(
-        "UPDATE withdrawals SET status = 'cancelled', updated_at = NOW() WHERE id = $1 AND user_id = $2 RETURNING *",
+        "UPDATE withdrawals SET status = 'cancelled', processed_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'pending' RETURNING *",
         [wdId, user.id]
       );
-      return jsonResponse(request, { ok: true, withdrawal: updated[0] || null });
+      if (!updated[0]) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Pending withdrawal not found or already processed." },
+          400
+        );
+      }
+      const wd = updated[0];
+      const refundedAmount = Number(wd.amount ?? 0);
+      let updatedBalance: number | null = null;
+      if (refundedAmount > 0) {
+        const isSelf =
+          wd.account_type === "self_funded" ||
+          wd.account_type === "self" ||
+          String(wd.account_id || "").startsWith("BFT-LIVE");
+        if (isSelf) {
+          const r = await query(
+            "UPDATE self_funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE user_id = $2 RETURNING balance",
+            [refundedAmount, user.id]
+          );
+          if (r[0]) {
+            updatedBalance = Number(r[0].balance);
+            await query(
+              "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+              [updatedBalance, user.id]
+            );
+          }
+        } else {
+          const r = await query(
+            "UPDATE funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING balance",
+            [refundedAmount, wd.account_id, user.id]
+          );
+          if (r[0]) {
+            updatedBalance = Number(r[0].balance);
+            await query(
+              "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+              [updatedBalance, user.id]
+            );
+          }
+        }
+        await recordWorkerTransaction(query, {
+          userId: String(user.id),
+          accountType: wd.account_type || "funded",
+          accountId: wd.account_id || null,
+          entryType: "withdrawal_refund",
+          amount: refundedAmount,
+          balanceAfter: updatedBalance,
+          referenceId: wdId,
+          note: `Refund for cancelled withdrawal ${wdId}`,
+        });
+      }
+      const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
+      const matchedAccount = accounts.find((a) => a.id === wd.account_id) || null;
+      return jsonResponse(request, {
+        ok: true,
+        withdrawal: wd,
+        refundedAmount,
+        account: matchedAccount,
+        accounts,
+        updatedBalance: updatedBalance ?? matchedAccount?.currentBalance ?? null,
+        serverTime: Date.now(),
+      });
     }
 
     if (rawPath === "/api/transactions" && method === "GET") {
@@ -1389,15 +2236,15 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         "SELECT * FROM transaction_history WHERE user_id = $1 ORDER BY created_at DESC LIMIT 200",
         [user.id]
       );
-      return jsonResponse(request, { ok: true, transactions });
+      return jsonResponse(request, { ok: true, transactions, serverTime: Date.now() });
     }
 
     if (rawPath === "/api/affiliate/dashboard" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
       const referrals = await query(
-        "SELECT id, email, full_name, created_at, funded_balance, self_balance FROM user_profiles WHERE referred_by = $1 ORDER BY created_at DESC",
-        [user.id]
+        "SELECT id, email, full_name, created_at, funded_balance, self_balance FROM user_profiles WHERE referred_by = $1 OR UPPER(referred_by) = UPPER($2) ORDER BY created_at DESC",
+        [user.id, user.referral_code || ""]
       );
       return jsonResponse(request, {
         ok: true,
@@ -1410,6 +2257,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           fundedWithdrawalPct: 8,
         },
         referrals,
+        serverTime: Date.now(),
       });
     }
 

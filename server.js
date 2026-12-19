@@ -4837,20 +4837,39 @@ function getSessionSigningKey() {
   const seed = process.env.SESSION_SECRET || process.env.DATABASE_URL || FALLBACK_EPHEMERAL_SECRET;
   return crypto2.createHash("sha256").update(`bft-neon-session::${seed}`).digest();
 }
-function hashPasswordScrypt(password) {
-  const salt = crypto2.randomBytes(16).toString("hex");
-  const derived = crypto2.scryptSync(password, salt, 64).toString("hex");
-  return `scrypt$${salt}$${derived}`;
+var PBKDF2_ITERATIONS = 1e5;
+function hashPasswordPbkdf2Node(password) {
+  const saltHex = crypto2.randomBytes(16).toString("hex");
+  const derived = crypto2.pbkdf2Sync(password, saltHex, PBKDF2_ITERATIONS, 32, "sha256").toString("hex");
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${saltHex}$${derived}`;
 }
 function verifyPasswordScrypt(password, storedHash) {
-  if (!storedHash || !storedHash.startsWith("scrypt$")) return false;
-  const parts = storedHash.split("$");
-  if (parts.length !== 3) return false;
-  const [, salt, expectedHex] = parts;
-  const derived = crypto2.scryptSync(password, salt, 64);
-  const expected = Buffer.from(expectedHex, "hex");
-  if (derived.length !== expected.length) return false;
-  return crypto2.timingSafeEqual(derived, expected);
+  if (!storedHash || typeof storedHash !== "string") return false;
+  if (storedHash.startsWith("pbkdf2$")) {
+    const parts = storedHash.split("$");
+    if (parts.length !== 4) return false;
+    const iterations = Number(parts[1]);
+    const saltHex = parts[2];
+    const expectedHex = parts[3];
+    if (!Number.isFinite(iterations) || iterations < 1e4 || !saltHex || !expectedHex) {
+      return false;
+    }
+    const expected = Buffer.from(expectedHex, "hex");
+    if (expected.length === 0) return false;
+    const derived = crypto2.pbkdf2Sync(password, saltHex, iterations, expected.length, "sha256");
+    if (derived.length !== expected.length) return false;
+    return crypto2.timingSafeEqual(derived, expected);
+  }
+  if (storedHash.startsWith("scrypt$")) {
+    const parts = storedHash.split("$");
+    if (parts.length !== 3) return false;
+    const [, salt, expectedHex] = parts;
+    const derived = crypto2.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, "hex");
+    if (derived.length !== expected.length) return false;
+    return crypto2.timingSafeEqual(derived, expected);
+  }
+  return false;
 }
 function createNeonSessionToken(userId, email, rememberMe = true) {
   const ttlMs = (rememberMe ? 30 : 1) * 24 * 60 * 60 * 1e3;
@@ -5400,6 +5419,55 @@ async function updateNeonDemoBalance(userId, newBalance) {
   }
   return { userRow: userRows[0], demoAccount: demoRows[0] };
 }
+async function creditNeonAffiliateCommission(params) {
+  const rate = params.commissionType === "funded_purchase" ? 0.1 : params.commissionType === "self_capital_turnover" ? 0.05 : 0.08;
+  const cleanBase = Number(params.baseAmount);
+  if (!Number.isFinite(cleanBase) || cleanBase <= 0) return null;
+  const commissionAmount = Number((cleanBase * rate).toFixed(2));
+  if (commissionAmount <= 0) return null;
+  const userRows = await queryNeon(
+    "SELECT id, referred_by FROM user_profiles WHERE id = $1 LIMIT 1",
+    [params.sourceUserId]
+  );
+  const sponsorRef = userRows[0]?.referred_by ? String(userRows[0].referred_by).trim() : null;
+  if (!sponsorRef) return null;
+  const sponsorRows = await queryNeon(
+    "SELECT id, affiliate_balance, total_referral_earnings FROM user_profiles WHERE id = $1 OR UPPER(referral_code) = UPPER($1) LIMIT 1",
+    [sponsorRef]
+  );
+  const sponsor = sponsorRows[0];
+  if (!sponsor || String(sponsor.id) === String(params.sourceUserId)) return null;
+  const updatedSponsor = await queryNeon(
+    `
+    UPDATE user_profiles
+    SET
+      affiliate_balance = COALESCE(affiliate_balance, 0) + $1,
+      total_referral_earnings = COALESCE(total_referral_earnings, 0) + $1,
+      updated_at = NOW()
+    WHERE id = $2
+    RETURNING id, affiliate_balance, total_referral_earnings
+    `,
+    [commissionAmount, sponsor.id]
+  );
+  const newAffiliateBalance = updatedSponsor[0] ? Number(updatedSponsor[0].affiliate_balance) : Number(sponsor.affiliate_balance ?? 0) + commissionAmount;
+  await recordNeonTransaction({
+    userId: String(sponsor.id),
+    accountType: "affiliate",
+    accountId: String(sponsor.id),
+    entryType: "affiliate_commission",
+    amount: commissionAmount,
+    balanceAfter: newAffiliateBalance,
+    referenceId: params.referenceId || null,
+    note: `${Math.round(rate * 100)}% ${params.commissionType} commission from ${params.sourceUserId}`
+  });
+  return {
+    sponsorId: String(sponsor.id),
+    commissionType: params.commissionType,
+    ratePercent: Math.round(rate * 100),
+    commissionAmount,
+    newAffiliateBalance
+  };
+}
 async function createNeonFundedAccount(params) {
   await testAndInitNeonConnection();
   const id = params.id || `BFT-${Math.floor(1e4 + Math.random() * 89999)}`;
@@ -5432,9 +5500,17 @@ async function createNeonFundedAccount(params) {
     ]
   );
   await queryNeon(
-    `UPDATE user_profiles SET funded_balance = funded_balance + $1, updated_at = NOW() WHERE id = $2`,
+    `UPDATE user_profiles SET funded_balance = COALESCE(funded_balance, 0) + $1, updated_at = NOW() WHERE id = $2`,
     [params.size, params.userId]
   );
+  if (params.purchasePrice && Number(params.purchasePrice) > 0) {
+    await creditNeonAffiliateCommission({
+      sourceUserId: params.userId,
+      commissionType: "funded_purchase",
+      baseAmount: Number(params.purchasePrice),
+      referenceId: id
+    }).catch(() => null);
+  }
   return rows[0];
 }
 async function updateNeonAccountState(userId, accountId, patch) {
@@ -5487,9 +5563,10 @@ async function updateNeonAccountState(userId, accountId, patch) {
     );
     return updated[0];
   }
+  const accountTypeHint = resolveNeonAccountType(accountId, patch.accountType || patch.tier);
   const selfAcc = await queryNeon(
-    "SELECT * FROM self_funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
-    [accountId, userId]
+    accountTypeHint === "self_funded" ? "SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1" : "SELECT * FROM self_funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+    accountTypeHint === "self_funded" ? [userId, accountId] : [accountId, userId]
   );
   if (selfAcc[0]) {
     const s = selfAcc[0];
@@ -5507,7 +5584,7 @@ async function updateNeonAccountState(userId, accountId, patch) {
       WHERE id = $5 AND user_id = $6
       RETURNING *
       `,
-      [finalBal, finalEq, finalStatus, breachReason || null, accountId, userId]
+      [finalBal, finalEq, finalStatus, breachReason || null, s.id, userId]
     );
     await queryNeon(
       `UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2`,
@@ -5515,9 +5592,12 @@ async function updateNeonAccountState(userId, accountId, patch) {
     );
     return updated[0];
   }
+  if (accountTypeHint === "demo") {
+    await ensureDefaultNeonAccounts(userId);
+  }
   const demoAcc = await queryNeon(
-    "SELECT * FROM demo_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
-    [accountId, userId]
+    accountTypeHint === "demo" ? "SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1" : "SELECT * FROM demo_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+    accountTypeHint === "demo" ? [userId, accountId] : [accountId, userId]
   );
   if (demoAcc[0]) {
     const d = demoAcc[0];
@@ -5532,7 +5612,7 @@ async function updateNeonAccountState(userId, accountId, patch) {
       WHERE id = $3 AND user_id = $4
       RETURNING *
       `,
-      [finalBal, finalStatus, accountId, userId]
+      [finalBal, finalStatus, d.id, userId]
     );
     await queryNeon(
       `UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2`,
@@ -5580,6 +5660,33 @@ async function recordNeonTrade(params) {
   await ensureDefaultNeonAccounts(params.userId);
   const tradeId = params.id || `TRD-${Date.now().toString(36).toUpperCase()}-${crypto2.randomBytes(3).toString("hex").toUpperCase()}`;
   const accountType = resolveNeonAccountType(params.accountId, params.accountTier);
+  if (params.id) {
+    const existingTrade = await queryNeon(
+      "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1",
+      [tradeId, params.userId]
+    );
+    if (existingTrade[0]) {
+      const existingAccType = existingTrade[0].account_type || accountType;
+      const existingAccId = existingTrade[0].account_id || params.accountId;
+      let existingBal = null;
+      if (existingAccType === "demo") {
+        const r = await queryNeon("SELECT balance FROM demo_accounts WHERE id = $1 LIMIT 1", [existingAccId]);
+        if (r[0]) existingBal = Number(r[0].balance);
+      } else if (existingAccType === "self_funded") {
+        const r = await queryNeon("SELECT balance FROM self_funded_accounts WHERE id = $1 LIMIT 1", [existingAccId]);
+        if (r[0]) existingBal = Number(r[0].balance);
+      } else {
+        const r = await queryNeon("SELECT balance FROM funded_accounts WHERE id = $1 LIMIT 1", [existingAccId]);
+        if (r[0]) existingBal = Number(r[0].balance);
+      }
+      return {
+        trade: existingTrade[0],
+        accountBalance: existingBal,
+        resolvedAccountId: existingAccId,
+        alreadyRecorded: true
+      };
+    }
+  }
   const isUnder30sBreach = accountType === "funded" && Number(params.durationSeconds) < 30;
   const breachFlag = Boolean(params.breachFlag || isUnder30sBreach);
   const breachReason = params.breachReason || (isUnder30sBreach ? "under_30s_trade" : null);
@@ -5771,6 +5878,26 @@ async function settleNeonTrade(params) {
         );
       }
     }
+  } else {
+    if (trade.account_type === "demo") {
+      const r = await queryNeon("SELECT balance FROM demo_accounts WHERE id = $1 LIMIT 1", [trade.account_id]);
+      if (r[0]) updatedBalance = Number(r[0].balance);
+    } else if (trade.account_type === "self_funded") {
+      const r = await queryNeon("SELECT balance FROM self_funded_accounts WHERE id = $1 LIMIT 1", [trade.account_id]);
+      if (r[0]) updatedBalance = Number(r[0].balance);
+    } else {
+      const r = await queryNeon("SELECT balance FROM funded_accounts WHERE id = $1 LIMIT 1", [trade.account_id]);
+      if (r[0]) updatedBalance = Number(r[0].balance);
+    }
+  }
+  let affiliateCommission = null;
+  if (trade.account_type === "self_funded" && stake > 0) {
+    affiliateCommission = await creditNeonAffiliateCommission({
+      sourceUserId: params.userId,
+      commissionType: "self_capital_turnover",
+      baseAmount: stake,
+      referenceId: params.tradeId
+    }).catch(() => null);
   }
   await recordNeonTransaction({
     userId: params.userId,
@@ -5782,7 +5909,12 @@ async function settleNeonTrade(params) {
     referenceId: params.tradeId,
     note: `Settled ${trade.symbol} (${outcome.toUpperCase()})`
   });
-  return { trade: updatedTradeRows[0], accountBalance: updatedBalance };
+  return {
+    trade: updatedTradeRows[0],
+    accountBalance: updatedBalance,
+    resolvedAccountId: trade.account_id,
+    affiliateCommission
+  };
 }
 async function getNeonUserTrades(userId, accountId) {
   await testAndInitNeonConnection();
@@ -5879,9 +6011,61 @@ async function getNeonUserDeposits(userId) {
   );
 }
 async function createNeonWithdrawal(params) {
-  await testAndInitNeonConnection();
+  await ensureDefaultNeonAccounts(params.userId);
   const id = params.id || `WD-${Date.now().toString(36).toUpperCase()}-${crypto2.randomBytes(3).toString("hex").toUpperCase()}`;
   const status = params.status || "pending";
+  const amount = Number(Number(params.amount).toFixed(2));
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("Withdrawal amount must be greater than $0.00.");
+  }
+  const normalizedType = params.accountType === "self" || params.accountType === "self_funded" || params.accountType === "personal" ? "self_funded" : "funded";
+  let updatedBalance = null;
+  let resolvedAccountId = params.accountId;
+  if (normalizedType === "self_funded") {
+    const accRows = await queryNeon(
+      "SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1",
+      [params.userId, params.accountId]
+    );
+    if (!accRows[0]) {
+      throw new Error("Self-funded account not found for withdrawal.");
+    }
+    const currentBal = Number(accRows[0].balance ?? 0);
+    if (currentBal < amount) {
+      throw new Error(`Insufficient balance ($${currentBal.toFixed(2)}) for $${amount.toFixed(2)} withdrawal.`);
+    }
+    resolvedAccountId = String(accRows[0].id);
+    updatedBalance = Number((currentBal - amount).toFixed(2));
+    await queryNeon(
+      "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2",
+      [updatedBalance, resolvedAccountId]
+    );
+    await queryNeon(
+      "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+      [updatedBalance, params.userId]
+    );
+  } else {
+    const accRows = await queryNeon(
+      "SELECT * FROM funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+      [params.accountId, params.userId]
+    );
+    if (!accRows[0]) {
+      throw new Error("Funded account not found for withdrawal.");
+    }
+    const currentBal = Number(accRows[0].balance ?? 0);
+    if (currentBal < amount) {
+      throw new Error(`Insufficient funded balance ($${currentBal.toFixed(2)}) for $${amount.toFixed(2)} withdrawal.`);
+    }
+    resolvedAccountId = String(accRows[0].id);
+    updatedBalance = Number((currentBal - amount).toFixed(2));
+    await queryNeon(
+      "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2",
+      [updatedBalance, resolvedAccountId]
+    );
+    await queryNeon(
+      "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+      [updatedBalance, params.userId]
+    );
+  }
   const rows = await queryNeon(
     `
     INSERT INTO withdrawals (
@@ -5896,25 +6080,40 @@ async function createNeonWithdrawal(params) {
     [
       id,
       params.userId,
-      params.accountType,
-      params.accountId,
-      params.amount,
+      normalizedType,
+      resolvedAccountId,
+      amount,
       params.currency || "USDT",
       params.walletOrMethod,
       params.txHash || null,
       status
     ]
   );
+  let affiliateCommission = null;
+  if (normalizedType === "funded") {
+    affiliateCommission = await creditNeonAffiliateCommission({
+      sourceUserId: params.userId,
+      commissionType: "funded_withdrawal",
+      baseAmount: amount,
+      referenceId: id
+    }).catch(() => null);
+  }
   await recordNeonTransaction({
     userId: params.userId,
-    accountType: params.accountType,
-    accountId: params.accountId,
+    accountType: normalizedType,
+    accountId: resolvedAccountId,
     entryType: "withdrawal",
-    amount: -Math.abs(params.amount),
+    amount: -Math.abs(amount),
+    balanceAfter: updatedBalance,
     referenceId: id,
     note: `Withdrawal request to ${params.walletOrMethod}`
   });
-  return rows[0];
+  return {
+    withdrawal: rows[0],
+    updatedBalance,
+    resolvedAccountId,
+    affiliateCommission
+  };
 }
 async function cancelNeonWithdrawal(userId, withdrawalId) {
   await testAndInitNeonConnection();
@@ -5930,7 +6129,52 @@ async function cancelNeonWithdrawal(userId, withdrawalId) {
   if (!rows[0]) {
     throw new Error("Pending withdrawal not found or already processed.");
   }
-  return rows[0];
+  const wd = rows[0];
+  const refundedAmount = Number(wd.amount ?? 0);
+  let updatedBalance = null;
+  if (refundedAmount > 0) {
+    const isSelf = wd.account_type === "self_funded" || wd.account_type === "self" || String(wd.account_id || "").startsWith("BFT-LIVE");
+    if (isSelf) {
+      const r = await queryNeon(
+        "UPDATE self_funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE user_id = $2 RETURNING balance",
+        [refundedAmount, userId]
+      );
+      if (r[0]) {
+        updatedBalance = Number(r[0].balance);
+        await queryNeon(
+          "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, userId]
+        );
+      }
+    } else {
+      const r = await queryNeon(
+        "UPDATE funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING balance",
+        [refundedAmount, wd.account_id, userId]
+      );
+      if (r[0]) {
+        updatedBalance = Number(r[0].balance);
+        await queryNeon(
+          "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, userId]
+        );
+      }
+    }
+    await recordNeonTransaction({
+      userId,
+      accountType: wd.account_type || "funded",
+      accountId: wd.account_id || null,
+      entryType: "withdrawal_refund",
+      amount: refundedAmount,
+      balanceAfter: updatedBalance,
+      referenceId: withdrawalId,
+      note: `Refund for cancelled withdrawal ${withdrawalId}`
+    });
+  }
+  return {
+    withdrawal: wd,
+    refundedAmount,
+    updatedBalance
+  };
 }
 async function getNeonUserWithdrawals(userId) {
   await testAndInitNeonConnection();
@@ -6029,6 +6273,12 @@ async function resolveAuthenticatedNeonUser(req, options) {
   return null;
 }
 function registerNeonRoutes(app, deps) {
+  app.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    next();
+  });
   app.get(["/api/health", "/healthz"], async (_req, res) => {
     try {
       const dbStatus = await testAndInitNeonConnection();
@@ -6075,7 +6325,7 @@ function registerNeonRoutes(app, deps) {
           error: "An account with this email already exists. Please sign in instead."
         });
       }
-      const passwordHash = hashPasswordScrypt(password);
+      const passwordHash = hashPasswordPbkdf2Node(password);
       const userRow = await ensureNeonUserProfile({
         email,
         fullName: fullName || void 0,
@@ -6134,8 +6384,16 @@ function registerNeonRoutes(app, deps) {
         if (!valid) {
           return res.status(401).json({ ok: false, error: "Invalid email or password." });
         }
+        if (existing.password_hash.startsWith("scrypt$")) {
+          const upgradedHash = hashPasswordPbkdf2Node(password);
+          await queryNeon(
+            "UPDATE user_profiles SET password_hash = $1, updated_at = NOW() WHERE id = $2",
+            [upgradedHash, existing.id]
+          ).catch(() => {
+          });
+        }
       } else {
-        const hash = hashPasswordScrypt(password);
+        const hash = hashPasswordPbkdf2Node(password);
         await queryNeon(
           "UPDATE user_profiles SET password_hash = $1, updated_at = NOW() WHERE id = $2",
           [hash, existing.id]
@@ -6227,7 +6485,8 @@ function registerNeonRoutes(app, deps) {
         ok: true,
         authenticated: true,
         user: formatNeonUserProfile(userRow, latestKyc),
-        accounts
+        accounts,
+        serverTime: Date.now()
       });
     } catch (err) {
       console.error("[GET /api/auth/me] Neon error:", err?.message || err);
@@ -6332,11 +6591,19 @@ function registerNeonRoutes(app, deps) {
         return res.status(400).json({ ok: false, error: validation.error });
       }
       const { userRow } = await updateNeonDemoBalance(String(user.id), validation.normalized);
-      const latestKyc = await getLatestNeonKycVerification(String(userRow.id));
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestNeonKycVerification(String(userRow.id)),
+        getNeonAccountsForUser(String(userRow.id), String(userRow.email))
+      ]);
+      const demoAccount = accounts.find((a) => a.tier === "demo") || null;
       return res.json({
         ok: true,
         demoBalance: validation.normalized,
-        user: formatNeonUserProfile(userRow, latestKyc)
+        updatedBalance: validation.normalized,
+        account: demoAccount,
+        accounts,
+        user: formatNeonUserProfile(userRow, latestKyc),
+        serverTime: Date.now()
       });
     } catch (err) {
       console.error("[POST /api/profile/demo-balance] Neon error:", err?.message || err);
@@ -6423,8 +6690,16 @@ function registerNeonRoutes(app, deps) {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
-      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
-      return res.json({ ok: true, accounts });
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestNeonKycVerification(String(user.id)),
+        getNeonAccountsForUser(String(user.id), String(user.email))
+      ]);
+      return res.json({
+        ok: true,
+        accounts,
+        user: formatNeonUserProfile(user, latestKyc),
+        serverTime: Date.now()
+      });
     } catch (err) {
       return res.status(500).json({
         ok: false,
@@ -6442,7 +6717,7 @@ function registerNeonRoutes(app, deps) {
       if (!matched) {
         return res.status(404).json({ ok: false, error: "Account not found." });
       }
-      return res.json({ ok: true, account: matched });
+      return res.json({ ok: true, account: matched, serverTime: Date.now() });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err?.message || "Account lookup error." });
     }
@@ -6452,8 +6727,17 @@ function registerNeonRoutes(app, deps) {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
       const accountId = String(req.params.id || "").trim();
-      const updated = await updateNeonAccountState(String(user.id), accountId, req.body || {});
-      return res.json({ ok: true, account: updated });
+      const rawUpdated = await updateNeonAccountState(String(user.id), accountId, req.body || {});
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      const matched = accounts.find((a) => String(a.id) === String(rawUpdated?.id || accountId)) || accounts.find((a) => String(a.id) === accountId) || null;
+      const updatedBalance = matched && typeof matched.currentBalance === "number" ? matched.currentBalance : rawUpdated?.balance !== void 0 ? Number(rawUpdated.balance) : null;
+      return res.json({
+        ok: true,
+        account: matched || rawUpdated,
+        accounts,
+        updatedBalance,
+        serverTime: Date.now()
+      });
     } catch (err) {
       console.error("[PUT /api/accounts/:id] Neon error:", err?.message || err);
       return res.status(500).json({
@@ -6481,13 +6765,15 @@ function registerNeonRoutes(app, deps) {
         status: "completed"
       });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
-      const selfAccount = accounts.find((a) => a.tier === "personal");
+      const selfAccount = accounts.find((a) => a.tier === "personal") || null;
       return res.json({
         ok: true,
         deposit,
         account: selfAccount,
+        accounts,
         creditedAmountUsdt: amount,
-        updatedBalance
+        updatedBalance: updatedBalance ?? selfAccount?.currentBalance ?? null,
+        serverTime: Date.now()
       });
     } catch (err) {
       return res.status(500).json({
@@ -6507,7 +6793,11 @@ function registerNeonRoutes(app, deps) {
       if (!Number.isFinite(price) || price <= 0) {
         return res.status(400).json({ ok: false, error: "Invalid package price." });
       }
-      const currentSelf = Number(user.self_balance ?? 0);
+      const selfRows = await queryNeon(
+        "SELECT id, balance FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1",
+        [user.id]
+      );
+      const currentSelf = selfRows[0] ? Number(selfRows[0].balance ?? 0) : Number(user.self_balance ?? 0);
       if (currentSelf < price) {
         return res.status(400).json({
           ok: false,
@@ -6527,14 +6817,17 @@ function registerNeonRoutes(app, deps) {
         userId: String(user.id),
         tier,
         tierName,
-        size
+        size,
+        purchasePrice: price
       });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       return res.json({
         ok: true,
         account: accounts.find((a) => a.id === funded.id) || funded,
         accounts,
-        remainingSelfBalance: nextSelf
+        remainingSelfBalance: nextSelf,
+        updatedBalance: nextSelf,
+        serverTime: Date.now()
       });
     } catch (err) {
       return res.status(500).json({
@@ -6585,6 +6878,10 @@ function registerNeonRoutes(app, deps) {
         ok: true,
         trade: result.trade,
         account: matchedAccount,
+        accounts,
+        accountBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
+        updatedBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
+        serverTime: Date.now(),
         message: "Trade saved to Neon PostgreSQL."
       });
     } catch (err) {
@@ -6611,7 +6908,18 @@ function registerNeonRoutes(app, deps) {
         closePrice,
         statusOverride
       });
-      return res.json({ ok: true, ...result });
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      const resolvedId = result.resolvedAccountId || result.trade?.account_id;
+      const matchedAccount = accounts.find((a) => a.id === resolvedId) || null;
+      return res.json({
+        ok: true,
+        ...result,
+        account: matchedAccount,
+        accounts,
+        accountBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
+        updatedBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
+        serverTime: Date.now()
+      });
     } catch (err) {
       console.error("[POST /api/trades/settle] Neon error:", err?.message || err);
       return res.status(500).json({
@@ -6672,8 +6980,11 @@ function registerNeonRoutes(app, deps) {
           return res.status(400).json({ ok: false, error: "Invalid 2FA verification code." });
         }
       }
-      const accountType = resolveNeonAccountType(accountId, req.body?.accountTier);
-      const withdrawal = await createNeonWithdrawal({
+      const accountType = resolveNeonAccountType(
+        accountId,
+        req.body?.accountTier || req.body?.accountType
+      );
+      const wdResult = await createNeonWithdrawal({
         userId: String(user.id),
         accountType,
         accountId,
@@ -6681,10 +6992,21 @@ function registerNeonRoutes(app, deps) {
         currency: "USDT",
         walletOrMethod: walletAddress
       });
-      return res.json({ ok: true, withdrawal });
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      const matchedAccount = accounts.find((a) => a.id === wdResult.resolvedAccountId) || null;
+      return res.json({
+        ok: true,
+        withdrawal: wdResult.withdrawal,
+        account: matchedAccount,
+        accounts,
+        updatedBalance: wdResult.updatedBalance ?? matchedAccount?.currentBalance ?? null,
+        affiliateCommission: wdResult.affiliateCommission,
+        serverTime: Date.now()
+      });
     } catch (err) {
       console.error("[POST /api/withdrawals] Neon error:", err?.message || err);
-      return res.status(500).json({
+      const statusCode = /insufficient|not found|must be greater/i.test(String(err?.message || "")) ? 400 : 500;
+      return res.status(statusCode).json({
         ok: false,
         error: err?.message || "Failed to record withdrawal in Neon PostgreSQL."
       });
@@ -6698,12 +7020,58 @@ function registerNeonRoutes(app, deps) {
       if (!withdrawalId) {
         return res.status(400).json({ ok: false, error: "Missing withdrawal ID." });
       }
-      const cancelled = await cancelNeonWithdrawal(String(user.id), withdrawalId);
-      return res.json({ ok: true, withdrawal: cancelled });
+      const cancelResult = await cancelNeonWithdrawal(String(user.id), withdrawalId);
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      const matchedAccount = accounts.find((a) => a.id === cancelResult.withdrawal?.account_id) || null;
+      return res.json({
+        ok: true,
+        withdrawal: cancelResult.withdrawal,
+        refundedAmount: cancelResult.refundedAmount,
+        account: matchedAccount,
+        accounts,
+        updatedBalance: cancelResult.updatedBalance ?? matchedAccount?.currentBalance ?? null,
+        serverTime: Date.now()
+      });
     } catch (err) {
       return res.status(400).json({
         ok: false,
         error: err?.message || "Failed to cancel withdrawal."
+      });
+    }
+  });
+  app.post("/api/deposit/submit", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const amount = Number(req.body?.amount);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return res.status(400).json({ ok: false, error: "Valid deposit amount is required." });
+      }
+      const rawType = String(req.body?.accountType || "self_funded").toLowerCase();
+      const accountType = rawType === "challenge" || rawType === "funded" ? "funded" : "self_funded";
+      const status = String(req.body?.status || "pending").toLowerCase() === "completed" ? "completed" : "pending";
+      const { deposit, updatedBalance } = await createNeonDeposit({
+        userId: String(user.id),
+        accountType,
+        accountId: req.body?.accountId ? String(req.body.accountId) : null,
+        amount,
+        currency: String(req.body?.currency || "USDT"),
+        networkOrMethod: String(req.body?.network || "TRC-20"),
+        txHash: req.body?.txHash ? String(req.body.txHash) : null,
+        status
+      });
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      return res.status(201).json({
+        ok: true,
+        deposit,
+        accounts,
+        updatedBalance,
+        serverTime: Date.now()
+      });
+    } catch (err) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to record deposit in Neon PostgreSQL."
       });
     }
   });
@@ -6712,7 +7080,7 @@ function registerNeonRoutes(app, deps) {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.json({ ok: true, deposits: [] });
       const deposits = await getNeonUserDeposits(String(user.id));
-      return res.json({ ok: true, deposits });
+      return res.json({ ok: true, deposits, serverTime: Date.now() });
     } catch (err) {
       return res.status(500).json({
         ok: false,
@@ -6725,11 +7093,39 @@ function registerNeonRoutes(app, deps) {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.json({ ok: true, transactions: [] });
       const transactions = await getNeonUserTransactions(String(user.id));
-      return res.json({ ok: true, transactions });
+      return res.json({ ok: true, transactions, serverTime: Date.now() });
     } catch (err) {
       return res.status(500).json({
         ok: false,
         error: err?.message || "Failed to load transaction history from Neon PostgreSQL."
+      });
+    }
+  });
+  app.get("/api/affiliate/dashboard", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const referrals = await queryNeon(
+        "SELECT id, email, full_name, created_at, funded_balance, self_balance FROM user_profiles WHERE referred_by = $1 OR UPPER(referred_by) = UPPER($2) ORDER BY created_at DESC",
+        [user.id, user.referral_code || ""]
+      );
+      return res.json({
+        ok: true,
+        referralCode: user.referral_code || "",
+        affiliateBalance: Number(user.affiliate_balance ?? 0),
+        totalReferralEarnings: Number(user.total_referral_earnings ?? 0),
+        commissionRates: {
+          fundedPurchasePct: 10,
+          selfCapitalTurnoverPct: 5,
+          fundedWithdrawalPct: 8
+        },
+        referrals,
+        serverTime: Date.now()
+      });
+    } catch (err) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load affiliate dashboard from Neon PostgreSQL."
       });
     }
   });

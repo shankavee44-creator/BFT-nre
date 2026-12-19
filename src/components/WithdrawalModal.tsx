@@ -58,7 +58,14 @@ import {
   validateQuotexPurseAddress,
 } from '../utils/quotexWithdrawalPortal';
 import { soundEngine } from '../utils/soundEffects';
-import { apiCancelWithdrawal, apiValidate2fa, safeJsonResponse } from '../utils/apiClient';
+import {
+  apiSubmitWithdrawal,
+  apiCancelWithdrawal,
+  apiGetWithdrawals,
+  apiValidate2fa,
+  safeJsonResponse,
+} from '../utils/apiClient';
+import { dispatchBalanceSyncEvent } from '../utils/balanceSync';
 import { supabase } from '../utils/supabase';
 import {
   extractProfileBonusState,
@@ -86,7 +93,7 @@ interface WithdrawalModalProps {
   accounts?: TradingAccount[];
   onSelectAccount?: (accountId: string) => void;
   onClose: () => void;
-  onUpdateAccount: (updated: TradingAccount) => void;
+  onUpdateAccount: (updated: TradingAccount, options?: { skipServerPersist?: boolean }) => void;
   withdrawals: WithdrawalRequest[];
   purchases?: NormalizedPurchaseRecord[];
   onAddWithdrawal: (req: WithdrawalRequest) => void;
@@ -234,24 +241,17 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
     return () => clearInterval(timer);
   }, []);
 
-  // Sync user's latest withdrawals from Supabase on mount
+  // Sync user's latest withdrawals from Neon PostgreSQL on mount
   useEffect(() => {
     let isMounted = true;
-    
-    // 1. Force clear stale local cache on mount
-    try {
-      localStorage.removeItem('bft_withdrawals_v1');
-    } catch {}
 
-    fetchSupabaseWithdrawalsForUser({
+    apiGetWithdrawals({
       userId: userProfile?.id || account?.ownerId,
-      userEmail: userProfile?.email,
+      email: userProfile?.email,
     })
-      .then((rows) => {
-        if (!isMounted) return;
-        // Even if rows is empty, we have cleared the cache above.
-        if (!Array.isArray(rows) || rows.length === 0) return;
-        for (const row of rows) {
+      .then((res) => {
+        if (!isMounted || !res?.ok || !Array.isArray(res.withdrawals)) return;
+        for (const row of res.withdrawals) {
           const mapped = mapSupabaseWithdrawalToRequest(row);
           const exists = withdrawals.some((w) => String(w.id) === String(mapped.id));
           if (exists) {
@@ -334,7 +334,9 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
         res.withdrawal?.account_type ||
         (account && isPersonalLiveAccount(account) ? 'self' : 'funded');
 
-      if (refundAmount > 0 && userProfile) {
+      if (res.account && typeof res.account.currentBalance === 'number') {
+        onUpdateAccount(res.account, { skipServerPersist: true });
+      } else if (refundAmount > 0 && userProfile) {
         const refundResult = computeWithdrawalRefund({
           amount: refundAmount,
           accountType: resolvedAccountType,
@@ -343,27 +345,35 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
         });
 
         if (refundResult.updatedAccount) {
-          onUpdateAccount(refundResult.updatedAccount);
+          onUpdateAccount(refundResult.updatedAccount, { skipServerPersist: true });
         }
         if (onUpdateProfile) {
           onUpdateProfile(refundResult.updatedProfile);
         }
+      }
 
-        await commitProfileBalanceToSupabase({
-          userId: userProfile.id || account?.ownerId,
-          userEmail: userProfile.email,
-          column: refundResult.column,
-          newBalance: refundResult.newBalance,
+      if (onUpdateProfile && userProfile && typeof res.updatedBalance === 'number') {
+        onUpdateProfile({
+          ...userProfile,
+          ...(resolvedAccountType === 'self' || resolvedAccountType === 'self_funded'
+            ? { selfBalance: res.updatedBalance }
+            : { fundedBalance: res.updatedBalance }),
         });
       }
 
-      // Refresh withdrawals from Supabase source to ensure UI ledger is in sync
-      const rows = await fetchSupabaseWithdrawalsForUser({
-        userId: userProfile?.id || account?.ownerId,
-        userEmail: userProfile?.email,
+      dispatchBalanceSyncEvent({
+        reason: 'withdrawal_cancelled',
+        accountId: res.account?.id || account?.id,
+        balance: typeof res.updatedBalance === 'number' ? res.updatedBalance : undefined,
       });
-      if (Array.isArray(rows)) {
-        for (const row of rows) {
+
+      // Refresh withdrawals from Neon PostgreSQL source to ensure UI ledger is in sync
+      const latestWdRes = await apiGetWithdrawals({
+        userId: userProfile?.id || account?.ownerId,
+        email: userProfile?.email,
+      });
+      if (latestWdRes?.ok && Array.isArray(latestWdRes.withdrawals)) {
+        for (const row of latestWdRes.withdrawals) {
           onUpdateWithdrawal(mapSupabaseWithdrawalToRequest(row));
         }
       }
@@ -540,35 +550,29 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
       const countdownEndsAtMs = nowMs + 60 * 60 * 1000;
       const countdownEndsAtIso = new Date(countdownEndsAtMs).toISOString();
 
-      // 1. Insert into Supabase `withdrawals` table atomically as the single authoritative source of truth
-      const supaInsertRes = await insertSupabaseWithdrawal({
-        userId: userProfile?.id || account.ownerId,
-        userEmail: userProfile?.email,
-        accountType: accountTypeCol,
+      // 1. Submit atomically to Neon PostgreSQL `/api/withdrawals` (deducts balance + records 8% funded affiliate commission)
+      const neonWdRes = await apiSubmitWithdrawal({
+        accountId: account.id,
         amount: grossVal,
-        fee: feeVal,
-        netAmount: netVal,
-        status: 'pending',
-        countdownEndsAtIso,
-        nowMs,
-        payoutMethod: payoutMethodCol,
-        walletAddress: payoutMethodCol === 'crypto' ? purseAddress.trim() : null,
-        networkType: payoutMethodCol === 'crypto' ? network : null,
-        bankName: payoutMethodCol === 'bank' ? bankName.trim() : null,
-        accountHolderName: payoutMethodCol === 'bank' ? accountHolder.trim() : null,
-        bankAccountNumber: payoutMethodCol === 'bank' ? accountNumber.trim() : null,
-        branchName: payoutMethodCol === 'bank' ? swiftCode.trim() : null,
+        walletAddress: walletAddr,
+        network: payoutMethodCol === 'crypto' ? network : 'BANK',
+        paymentMethod,
+        userId: userProfile?.id || account.ownerId,
+        email: userProfile?.email,
+        accountType: accountTypeCol,
+        accountTier: account.tier,
+        twoFactorCode: withdrawalTotpCode.replace(/\D/g, '').trim() || undefined,
       });
 
-      if (!supaInsertRes.ok) {
-        console.error('Supabase withdrawal insert failed:', supaInsertRes.error, supaInsertRes);
-        setError(`Failed to save withdrawal request: ${supaInsertRes.error || 'Unknown database error'}`);
+      if (!neonWdRes.ok) {
+        console.error('Neon withdrawal insert failed:', neonWdRes.error, neonWdRes);
+        setError(`Failed to save withdrawal request: ${neonWdRes.error || 'Unknown database error'}`);
         soundEngine.playErrorAlert();
         return;
       }
 
-      // Single authoritative record created: keep status 'pending' until admin processes in Supabase
-      const insertedRowId = supaInsertRes.row?.id ? String(supaInsertRes.row.id) : null;
+      // Single authoritative record created in Neon PostgreSQL
+      const insertedRowId = neonWdRes.withdrawal?.id ? String(neonWdRes.withdrawal.id) : null;
       const reqId = insertedRowId || `WD-${Math.floor(1000000 + Math.random() * 8999999)}`;
       const refNum =
         paymentMethod === 'crypto_trc20'
@@ -577,7 +581,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
 
       const newRequest: WithdrawalRequest = {
         id: reqId,
-        userId: supaInsertRes.row?.user_id ? String(supaInsertRes.row.user_id) : userProfile?.id,
+        userId: neonWdRes.withdrawal?.user_id ? String(neonWdRes.withdrawal.user_id) : userProfile?.id,
         accountId: account.id,
         accountType: accountTypeCol,
         amount: grossVal,
@@ -606,7 +610,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
         timeElapsedSeconds: 0,
       };
 
-      // 2. Immediately deduct requested amount from active account balance in local UI and database
+      // 2. Immediately reflect authoritative Neon balance in local UI state
       let bonusForfeitNote = '';
       if (userProfile) {
         const preBonusCheck = isPersonalAcc
@@ -628,26 +632,44 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
           nowMs,
         });
 
-        onUpdateAccount(deductionRes.updatedAccount);
-        if (onUpdateProfile) {
-          onUpdateProfile(deductionRes.updatedProfile);
-        }
+        const serverBalance =
+          typeof neonWdRes.updatedBalance === 'number'
+            ? neonWdRes.updatedBalance
+            : deductionRes.newBalance;
 
-        commitProfileBalanceToSupabase({
-          userId: userProfile?.id || account.ownerId,
-          userEmail: userProfile?.email,
-          column: deductionRes.column,
-          newBalance: deductionRes.newBalance,
-        }).catch((e: any) => console.warn('Supabase profile balance deduction error:', e));
+        onUpdateAccount(
+          neonWdRes.account
+            ? { ...deductionRes.updatedAccount, ...neonWdRes.account, currentBalance: serverBalance, equity: serverBalance }
+            : { ...deductionRes.updatedAccount, currentBalance: serverBalance, equity: serverBalance },
+          { skipServerPersist: true }
+        );
+        if (onUpdateProfile) {
+          onUpdateProfile({
+            ...deductionRes.updatedProfile,
+            ...(isPersonalAcc ? { selfBalance: serverBalance } : { fundedBalance: serverBalance }),
+          });
+        }
       } else {
-        const newBal = Math.max(0, Number((account.currentBalance - grossVal).toFixed(2)));
-        onUpdateAccount({
-          ...account,
-          currentBalance: newBal,
-          equity: newBal,
-          ...(isPersonalAcc ? { bonusBalance: 0, bonus_balance: 0 } : {}),
-        });
+        const newBal =
+          typeof neonWdRes.updatedBalance === 'number'
+            ? neonWdRes.updatedBalance
+            : Math.max(0, Number((account.currentBalance - grossVal).toFixed(2)));
+        onUpdateAccount(
+          {
+            ...account,
+            currentBalance: newBal,
+            equity: newBal,
+            ...(isPersonalAcc ? { bonusBalance: 0, bonus_balance: 0 } : {}),
+          },
+          { skipServerPersist: true }
+        );
       }
+
+      dispatchBalanceSyncEvent({
+        reason: 'withdrawal_submitted',
+        accountId: account.id,
+        balance: typeof neonWdRes.updatedBalance === 'number' ? neonWdRes.updatedBalance : undefined,
+      });
 
       onAddWithdrawal(newRequest);
       soundEngine.playWithdrawalSuccess();

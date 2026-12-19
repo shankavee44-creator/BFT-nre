@@ -939,3 +939,65 @@ button:active:not(:disabled),
 .animate-bft-popup-reveal {
   animation: bftPopupReveal 820ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+
+/* =========================================================================
+   AFFILIATE HERO BANNER — REFINED GPU-COMPOSITED LIGHT SWEEP
+   ========================================================================= */
+@keyframes affiliateBannerSheen {
+  0% {
+    opacity: 0;
+    transform: translate3d(-40%, 0, 0) skewX(-18deg);
+  }
+  12% {
+    opacity: 0.75;
+  }
+  38% {
+    opacity: 0.75;
+  }
+  52%,
+  100% {
+    opacity: 0;
+    transform: translate3d(440%, 0, 0) skewX(-18deg);
+  }
+}
+
+.affiliate-banner-mask {
+  -webkit-mask-image: radial-gradient(
+    ellipse 82% 88% at 50% 50%,
+    #000000 62%,
+    rgba(0, 0, 0, 0.72) 82%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 82% 88% at 50% 50%,
+    #000000 62%,
+    rgba(0, 0, 0, 0.72) 82%,
+    transparent 100%
+  );
+}
+
+.affiliate-banner-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.025) 35%,
+    rgba(34, 197, 94, 0.07) 50%,
+    rgba(255, 255, 255, 0.025) 65%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+  animation: affiliateBannerSheen 8.5s cubic-bezier(0.22, 1, 0.36, 1) 0.9s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .affiliate-banner-sheen {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+}
+
+html.perf-mode-low .affiliate-banner-sheen {
+  animation: none !important;
+  opacity: 0 !important;
+}
+

@@ -1,0 +1,137 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  mergeAuthoritativeNeonAccounts,
+  applyAuthoritativeAccountPatch,
+  computeAffiliateCommission,
+  hasAccountsBalanceChanged,
+} from './balanceSync';
+import type { TradingAccount } from '../types';
+
+function makeAccount(overrides: Partial<TradingAccount> = {}): TradingAccount {
+  return {
+    id: 'BFT-DEMO-001',
+    loginId: 'BFT-DEMO-001',
+    tier: 'demo',
+    tierName: 'Demo Account',
+    size: 10000,
+    initialBalance: 10000,
+    currentBalance: 10000,
+    equity: 10000,
+    startingDayEquity: 10000,
+    status: 'active',
+    phase: 'demo',
+    tradesCount: 0,
+    winRate: 0,
+    dailyLossLimitPercent: 0,
+    maxOverallLossPercent: 100,
+    profitTargetPercent: 0,
+    minTradingDaysRequired: 0,
+    tradingDaysCompleted: 0,
+    createdAt: '2026-01-01',
+    ...overrides,
+  } as TradingAccount;
+}
+
+test('mergeAuthoritativeNeonAccounts updates changed balances immediately from Neon', () => {
+  const local = [
+    makeAccount({ id: 'BFT-DEMO-ABC', currentBalance: 10000, equity: 10000 }),
+    makeAccount({
+      id: 'BFT-LIVE-ABC',
+      tier: 'personal',
+      tierName: 'Live Account',
+      phase: 'personal',
+      currentBalance: 250,
+      equity: 250,
+    }),
+  ];
+  const server = [
+    makeAccount({ id: 'BFT-DEMO-ABC', currentBalance: 9850, equity: 9850 }),
+    makeAccount({
+      id: 'BFT-LIVE-ABC',
+      tier: 'personal',
+      tierName: 'Live Account',
+      phase: 'personal',
+      currentBalance: 500,
+      equity: 500,
+    }),
+  ];
+
+  const merged = mergeAuthoritativeNeonAccounts(local, server);
+  assert.notEqual(merged, local);
+  assert.equal(merged.find((a) => a.id === 'BFT-DEMO-ABC')?.currentBalance, 9850);
+  assert.equal(merged.find((a) => a.id === 'BFT-LIVE-ABC')?.currentBalance, 500);
+});
+
+test('mergeAuthoritativeNeonAccounts preserves referential equality when nothing changed (zero chart flicker)', () => {
+  const local = [
+    makeAccount({ id: 'BFT-DEMO-ABC', currentBalance: 9950, equity: 9950, tradesCount: 1 }),
+  ];
+  const server = [
+    makeAccount({ id: 'BFT-DEMO-ABC', currentBalance: 9950, equity: 9950, tradesCount: 1 }),
+  ];
+
+  const merged = mergeAuthoritativeNeonAccounts(local, server);
+  assert.equal(merged, local);
+  assert.equal(hasAccountsBalanceChanged(local, merged), false);
+});
+
+test('mergeAuthoritativeNeonAccounts protects in-flight local mutation unless forceAuthoritative is true', () => {
+  const local = [makeAccount({ id: 'BFT-DEMO-ABC', currentBalance: 9950, equity: 9950 })];
+  const serverStale = [makeAccount({ id: 'BFT-DEMO-ABC', currentBalance: 10000, equity: 10000 })];
+
+  const protectedResult = mergeAuthoritativeNeonAccounts(local, serverStale, {
+    protectedAccountIds: new Set(['BFT-DEMO-ABC']),
+  });
+  assert.equal(protectedResult.find((a) => a.id === 'BFT-DEMO-ABC')?.currentBalance, 9950);
+
+  const forcedResult = mergeAuthoritativeNeonAccounts(local, serverStale, {
+    protectedAccountIds: new Set(['BFT-DEMO-ABC']),
+    forceAuthoritative: true,
+  });
+  assert.equal(forcedResult.find((a) => a.id === 'BFT-DEMO-ABC')?.currentBalance, 10000);
+});
+
+test('mergeAuthoritativeNeonAccounts preserves hard-breached status from either server or local', () => {
+  const local = [
+    makeAccount({
+      id: 'BFT-99001',
+      tier: 'instant',
+      phase: 'funded',
+      status: 'breached',
+      breachReason: 'under_30s_trade',
+      currentBalance: 9500,
+    }),
+  ];
+  const server = [
+    makeAccount({
+      id: 'BFT-99001',
+      tier: 'instant',
+      phase: 'funded',
+      status: 'active',
+      currentBalance: 9500,
+    }),
+  ];
+
+  const merged = mergeAuthoritativeNeonAccounts(local, server);
+  assert.equal(merged[0].status, 'breached');
+  assert.equal(merged[0].breachReason, 'under_30s_trade');
+});
+
+test('applyAuthoritativeAccountPatch applies immediate trade/deposit balance patch cleanly', () => {
+  const local = [makeAccount({ id: 'BFT-DEMO-ABC', currentBalance: 10000, equity: 10000 })];
+  const next = applyAuthoritativeAccountPatch(local, {
+    accountId: 'BFT-DEMO-ABC',
+    accountBalance: 10046,
+  });
+  assert.equal(next[0].currentBalance, 10046);
+  assert.equal(next[0].equity, 10046);
+});
+
+test('computeAffiliateCommission strictly enforces 10% / 5% / 8% rules', () => {
+  assert.equal(computeAffiliateCommission('funded_purchase', 200), 20);
+  assert.equal(computeAffiliateCommission('self_capital_turnover', 100), 5);
+  assert.equal(computeAffiliateCommission('funded_withdrawal', 500), 40);
+  assert.equal(computeAffiliateCommission('funded_purchase', 0), 0);
+  assert.equal(computeAffiliateCommission('funded_withdrawal', -10), 0);
+});

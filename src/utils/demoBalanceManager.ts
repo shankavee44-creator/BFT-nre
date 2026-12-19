@@ -94,7 +94,12 @@ export async function persistCustomDemoBalance(
     recordDirectBalanceCommit('demo_balance', normalized);
     let token = '';
     try {
-      token = localStorage.getItem('bft_jwt_session') || sessionStorage.getItem('bft_jwt_session') || '';
+      token =
+        localStorage.getItem('bft_jwt_session') ||
+        sessionStorage.getItem('bft_jwt_session') ||
+        localStorage.getItem('bft_neon_token') ||
+        sessionStorage.getItem('bft_neon_token') ||
+        '';
     } catch {
       // ignore
     }
@@ -104,6 +109,8 @@ export async function persistCustomDemoBalance(
     const res = await fetch('/api/profile/demo-balance', {
       method: 'POST',
       headers,
+      credentials: 'include',
+      cache: 'no-store',
       body: JSON.stringify({
         userId: params.userId,
         email: params.userEmail,
@@ -117,6 +124,13 @@ export async function persistCustomDemoBalance(
         balance: normalized,
         error: data?.error || `Failed to save demo balance (${res.status}).`,
       };
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('bft-balance-sync-requested', {
+          detail: { reason: 'demo_balance_updated', balance: normalized },
+        })
+      );
     }
   } catch (err: any) {
     return {

@@ -28,6 +28,7 @@ import { supabase } from '../utils/supabase';
 import { soundEngine } from '../utils/soundEffects';
 import { TablePagination } from './TablePagination';
 import { paginateItems } from '../utils/paginationHelper';
+import { AffiliateHeroBanner } from './AffiliateHeroBanner';
 
 interface AffiliateDashboardProps {
   userProfile: UserProfile;
@@ -515,6 +516,9 @@ export const AffiliateDashboard: React.FC<AffiliateDashboardProps> = ({
 
   return (
     <div data-testid="affiliate-dashboard" className="w-full space-y-5 sm:space-y-6 font-sans">
+      {/* Animated Affiliate Hero Banner */}
+      <AffiliateHeroBanner />
+
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div className="space-y-1">

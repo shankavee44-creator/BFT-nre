@@ -107,6 +107,14 @@ export function registerNeonRoutes(
   app: Express,
   deps: { marketEngine: { getPrice: (symbol: string) => number } }
 ) {
+  // Prevent browser, proxy, and CDN caching of dynamic account/balance/auth API responses
+  app.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    next();
+  });
+
   // 1. Health check (verifies live Neon PostgreSQL connectivity)
   app.get(["/api/health", "/healthz"], async (_req, res) => {
     try {
@@ -350,6 +358,7 @@ export function registerNeonRoutes(
         authenticated: true,
         user: formatNeonUserProfile(userRow, latestKyc),
         accounts,
+        serverTime: Date.now(),
       });
     } catch (err: any) {
       console.error("[GET /api/auth/me] Neon error:", err?.message || err);
@@ -482,11 +491,19 @@ export function registerNeonRoutes(
       }
 
       const { userRow } = await updateNeonDemoBalance(String(user.id), validation.normalized);
-      const latestKyc = await getLatestNeonKycVerification(String(userRow.id));
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestNeonKycVerification(String(userRow.id)),
+        getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
+      ]);
+      const demoAccount = accounts.find((a) => a.tier === "demo") || null;
       return res.json({
         ok: true,
         demoBalance: validation.normalized,
+        updatedBalance: validation.normalized,
+        account: demoAccount,
+        accounts,
         user: formatNeonUserProfile(userRow, latestKyc),
+        serverTime: Date.now(),
       });
     } catch (err: any) {
       console.error("[POST /api/profile/demo-balance] Neon error:", err?.message || err);
@@ -591,8 +608,16 @@ export function registerNeonRoutes(
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
-      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
-      return res.json({ ok: true, accounts });
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestNeonKycVerification(String(user.id)),
+        getNeonAccountsForUser(String(user.id), String(user.email)),
+      ]);
+      return res.json({
+        ok: true,
+        accounts,
+        user: formatNeonUserProfile(user, latestKyc),
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
       return res.status(500).json({
         ok: false,
@@ -611,7 +636,7 @@ export function registerNeonRoutes(
       if (!matched) {
         return res.status(404).json({ ok: false, error: "Account not found." });
       }
-      return res.json({ ok: true, account: matched });
+      return res.json({ ok: true, account: matched, serverTime: Date.now() });
     } catch (err: any) {
       return res.status(500).json({ ok: false, error: err?.message || "Account lookup error." });
     }
@@ -622,8 +647,25 @@ export function registerNeonRoutes(
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
       const accountId = String(req.params.id || "").trim();
-      const updated = await updateNeonAccountState(String(user.id), accountId, req.body || {});
-      return res.json({ ok: true, account: updated });
+      const rawUpdated = await updateNeonAccountState(String(user.id), accountId, req.body || {});
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      const matched =
+        accounts.find((a) => String(a.id) === String(rawUpdated?.id || accountId)) ||
+        accounts.find((a) => String(a.id) === accountId) ||
+        null;
+      const updatedBalance =
+        matched && typeof matched.currentBalance === "number"
+          ? matched.currentBalance
+          : rawUpdated?.balance !== undefined
+          ? Number(rawUpdated.balance)
+          : null;
+      return res.json({
+        ok: true,
+        account: matched || rawUpdated,
+        accounts,
+        updatedBalance,
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
       console.error("[PUT /api/accounts/:id] Neon error:", err?.message || err);
       return res.status(500).json({
@@ -652,13 +694,15 @@ export function registerNeonRoutes(
         status: "completed",
       });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
-      const selfAccount = accounts.find((a) => a.tier === "personal");
+      const selfAccount = accounts.find((a) => a.tier === "personal") || null;
       return res.json({
         ok: true,
         deposit,
         account: selfAccount,
+        accounts,
         creditedAmountUsdt: amount,
-        updatedBalance,
+        updatedBalance: updatedBalance ?? selfAccount?.currentBalance ?? null,
+        serverTime: Date.now(),
       });
     } catch (err: any) {
       return res.status(500).json({
@@ -682,7 +726,13 @@ export function registerNeonRoutes(
         return res.status(400).json({ ok: false, error: "Invalid package price." });
       }
 
-      const currentSelf = Number(user.self_balance ?? 0);
+      const selfRows = await queryNeon(
+        "SELECT id, balance FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1",
+        [user.id]
+      );
+      const currentSelf = selfRows[0]
+        ? Number(selfRows[0].balance ?? 0)
+        : Number(user.self_balance ?? 0);
       if (currentSelf < price) {
         return res.status(400).json({
           ok: false,
@@ -705,6 +755,7 @@ export function registerNeonRoutes(
         tier,
         tierName,
         size,
+        purchasePrice: price,
       });
 
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
@@ -713,6 +764,8 @@ export function registerNeonRoutes(
         account: accounts.find((a) => a.id === funded.id) || funded,
         accounts,
         remainingSelfBalance: nextSelf,
+        updatedBalance: nextSelf,
+        serverTime: Date.now(),
       });
     } catch (err: any) {
       return res.status(500).json({
@@ -771,6 +824,10 @@ export function registerNeonRoutes(
         ok: true,
         trade: result.trade,
         account: matchedAccount,
+        accounts,
+        accountBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
+        updatedBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
+        serverTime: Date.now(),
         message: "Trade saved to Neon PostgreSQL.",
       });
     } catch (err: any) {
@@ -801,7 +858,19 @@ export function registerNeonRoutes(
         statusOverride,
       });
 
-      return res.json({ ok: true, ...result });
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      const resolvedId = (result as any).resolvedAccountId || result.trade?.account_id;
+      const matchedAccount = accounts.find((a) => a.id === resolvedId) || null;
+
+      return res.json({
+        ok: true,
+        ...result,
+        account: matchedAccount,
+        accounts,
+        accountBalance: (result as any).accountBalance ?? matchedAccount?.currentBalance ?? null,
+        updatedBalance: (result as any).accountBalance ?? matchedAccount?.currentBalance ?? null,
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
       console.error("[POST /api/trades/settle] Neon error:", err?.message || err);
       return res.status(500).json({
@@ -873,8 +942,11 @@ export function registerNeonRoutes(
         }
       }
 
-      const accountType = resolveNeonAccountType(accountId, req.body?.accountTier);
-      const withdrawal = await createNeonWithdrawal({
+      const accountType = resolveNeonAccountType(
+        accountId,
+        req.body?.accountTier || req.body?.accountType
+      );
+      const wdResult = await createNeonWithdrawal({
         userId: String(user.id),
         accountType,
         accountId,
@@ -883,10 +955,24 @@ export function registerNeonRoutes(
         walletOrMethod: walletAddress,
       });
 
-      return res.json({ ok: true, withdrawal });
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      const matchedAccount = accounts.find((a) => a.id === wdResult.resolvedAccountId) || null;
+
+      return res.json({
+        ok: true,
+        withdrawal: wdResult.withdrawal,
+        account: matchedAccount,
+        accounts,
+        updatedBalance: wdResult.updatedBalance ?? matchedAccount?.currentBalance ?? null,
+        affiliateCommission: wdResult.affiliateCommission,
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
       console.error("[POST /api/withdrawals] Neon error:", err?.message || err);
-      return res.status(500).json({
+      const statusCode = /insufficient|not found|must be greater/i.test(String(err?.message || ""))
+        ? 400
+        : 500;
+      return res.status(statusCode).json({
         ok: false,
         error: err?.message || "Failed to record withdrawal in Neon PostgreSQL.",
       });
@@ -901,12 +987,60 @@ export function registerNeonRoutes(
       if (!withdrawalId) {
         return res.status(400).json({ ok: false, error: "Missing withdrawal ID." });
       }
-      const cancelled = await cancelNeonWithdrawal(String(user.id), withdrawalId);
-      return res.json({ ok: true, withdrawal: cancelled });
+      const cancelResult = await cancelNeonWithdrawal(String(user.id), withdrawalId);
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      const matchedAccount =
+        accounts.find((a) => a.id === cancelResult.withdrawal?.account_id) || null;
+      return res.json({
+        ok: true,
+        withdrawal: cancelResult.withdrawal,
+        refundedAmount: cancelResult.refundedAmount,
+        account: matchedAccount,
+        accounts,
+        updatedBalance: cancelResult.updatedBalance ?? matchedAccount?.currentBalance ?? null,
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
       return res.status(400).json({
         ok: false,
         error: err?.message || "Failed to cancel withdrawal.",
+      });
+    }
+  });
+
+  app.post("/api/deposit/submit", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const amount = Number(req.body?.amount);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return res.status(400).json({ ok: false, error: "Valid deposit amount is required." });
+      }
+      const rawType = String(req.body?.accountType || "self_funded").toLowerCase();
+      const accountType = rawType === "challenge" || rawType === "funded" ? "funded" : "self_funded";
+      const status = String(req.body?.status || "pending").toLowerCase() === "completed" ? "completed" : "pending";
+      const { deposit, updatedBalance } = await createNeonDeposit({
+        userId: String(user.id),
+        accountType,
+        accountId: req.body?.accountId ? String(req.body.accountId) : null,
+        amount,
+        currency: String(req.body?.currency || "USDT"),
+        networkOrMethod: String(req.body?.network || "TRC-20"),
+        txHash: req.body?.txHash ? String(req.body.txHash) : null,
+        status,
+      });
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      return res.status(201).json({
+        ok: true,
+        deposit,
+        accounts,
+        updatedBalance,
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to record deposit in Neon PostgreSQL.",
       });
     }
   });
@@ -916,7 +1050,7 @@ export function registerNeonRoutes(
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.json({ ok: true, deposits: [] });
       const deposits = await getNeonUserDeposits(String(user.id));
-      return res.json({ ok: true, deposits });
+      return res.json({ ok: true, deposits, serverTime: Date.now() });
     } catch (err: any) {
       return res.status(500).json({
         ok: false,
@@ -930,11 +1064,40 @@ export function registerNeonRoutes(
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.json({ ok: true, transactions: [] });
       const transactions = await getNeonUserTransactions(String(user.id));
-      return res.json({ ok: true, transactions });
+      return res.json({ ok: true, transactions, serverTime: Date.now() });
     } catch (err: any) {
       return res.status(500).json({
         ok: false,
         error: err?.message || "Failed to load transaction history from Neon PostgreSQL.",
+      });
+    }
+  });
+
+  app.get("/api/affiliate/dashboard", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const referrals = await queryNeon(
+        "SELECT id, email, full_name, created_at, funded_balance, self_balance FROM user_profiles WHERE referred_by = $1 OR UPPER(referred_by) = UPPER($2) ORDER BY created_at DESC",
+        [user.id, user.referral_code || ""]
+      );
+      return res.json({
+        ok: true,
+        referralCode: user.referral_code || "",
+        affiliateBalance: Number(user.affiliate_balance ?? 0),
+        totalReferralEarnings: Number(user.total_referral_earnings ?? 0),
+        commissionRates: {
+          fundedPurchasePct: 10,
+          selfCapitalTurnoverPct: 5,
+          fundedWithdrawalPct: 8,
+        },
+        referrals,
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load affiliate dashboard from Neon PostgreSQL.",
       });
     }
   });

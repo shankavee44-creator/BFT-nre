@@ -1,4 +1,4 @@
-import { supabase } from './supabase.ts';
+import { supabase, SUPABASE_URL } from './supabase.ts';
 import type {
   TradingAccount,
   UserProfile,
@@ -799,6 +799,12 @@ export async function commitProfileBalanceToSupabaseWithResult(params: {
       localBalanceMutations[params.column]!.confirmedBySupabase = true;
     }
   };
+
+  // Legacy Supabase is disconnected — authoritative balance persistence runs via Neon PostgreSQL `/api/*`.
+  if (!SUPABASE_URL) {
+    confirmLocalCommit();
+    return { ok: true };
+  }
 
   const candidateUuids = new Set<string>();
   try {

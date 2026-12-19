@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase, ensureSupabaseProfileAndDemoAccount } from './utils/supabase';
 import { Header } from './components/Header';
 import { HeroBanner } from './components/HeroBanner';
@@ -142,6 +142,7 @@ import {
 } from './utils/propRules';
 import {
   apiGetMe,
+  apiGetAccounts,
   apiEmailSessionSync,
   apiLogout,
   apiSubmitKyc,
@@ -155,6 +156,11 @@ import {
   apiSettleTrade,
   apiGetUserTrades,
 } from './utils/apiClient';
+import {
+  mergeAuthoritativeNeonAccounts,
+  applyAuthoritativeAccountPatch,
+  dispatchBalanceSyncEvent,
+} from './utils/balanceSync';
 import { resolveOrBuildUserProfile, isTwoFactorEnabledOnProfile } from './utils/authOtpLogic';
 import { broadcastSyncEvent, subscribeToSyncEvents } from './utils/crossTabSync';
 import { OnboardingTourModal } from './components/OnboardingTourModal';
@@ -950,7 +956,171 @@ export default function App() {
 
   // Neon PostgreSQL session hydration is handled authoritatively via /api/auth/me on mount and auth events.
 
-  const handleUpdateSingleAccount = (updated: TradingAccount) => {
+  // Track in-flight local balance mutations so background polling never overwrites an active trade open/settle
+  const inFlightAccountMutationsRef = useRef<Map<string, number>>(new Map());
+  // Serialize trade open -> trade settle calls per trade ID so Neon always records open before settle
+  const tradeOpenPromisesRef = useRef<Map<string, Promise<any>>>(new Map());
+
+  const markAccountMutationInFlight = useCallback((accountId?: string | null, ttlMs: number = 8000) => {
+    if (!accountId) return;
+    inFlightAccountMutationsRef.current.set(String(accountId), Date.now() + ttlMs);
+  }, []);
+
+  const clearAccountMutationInFlight = useCallback((accountId?: string | null) => {
+    if (!accountId) return;
+    inFlightAccountMutationsRef.current.delete(String(accountId));
+  }, []);
+
+  const getProtectedAccountIds = useCallback((): Set<string> => {
+    const now = Date.now();
+    const active = new Set<string>();
+    for (const [accId, expiresAt] of inFlightAccountMutationsRef.current.entries()) {
+      if (expiresAt > now) {
+        active.add(accId);
+      } else {
+        inFlightAccountMutationsRef.current.delete(accId);
+      }
+    }
+    return active;
+  }, []);
+
+  const applyAuthoritativeNeonBalanceResponse = useCallback(
+    (payload: {
+      accounts?: TradingAccount[] | null;
+      account?: Partial<TradingAccount> | null;
+      accountId?: string | null;
+      accountBalance?: number | null;
+      updatedBalance?: number | null;
+      user?: Record<string, any> | null;
+    }) => {
+      if (!payload) return;
+      const resolvedBalance =
+        typeof payload.accountBalance === 'number' && Number.isFinite(payload.accountBalance)
+          ? payload.accountBalance
+          : typeof payload.updatedBalance === 'number' && Number.isFinite(payload.updatedBalance)
+          ? payload.updatedBalance
+          : typeof payload.account?.currentBalance === 'number' &&
+            Number.isFinite(payload.account.currentBalance)
+          ? payload.account.currentBalance
+          : null;
+
+      let latestDemoBal: number | null = null;
+      let latestSelfBal: number | null = null;
+      let latestFundedBal: number | null = null;
+
+      if (Array.isArray(payload.accounts) && payload.accounts.length > 0) {
+        setAccounts((prev) => {
+          const merged = mergeAuthoritativeNeonAccounts(prev, payload.accounts!, {
+            ownerId: userProfileRef.current.id,
+            ownerEmail: userProfileRef.current.email,
+            forceAuthoritative: true,
+            normalize: sanitizeAccountForAntiBreach,
+          });
+          if (merged !== prev) {
+            saveAccounts(merged);
+          }
+          return merged;
+        });
+
+        const demoAcc = payload.accounts.find((a) => isDemoAccount(a));
+        const personalAcc = payload.accounts.find((a) => isPersonalLiveAccount(a));
+        const fundedAcc = payload.accounts.find(
+          (a) => !isDemoAccount(a) && !isPersonalLiveAccount(a) && a.phase === 'funded'
+        );
+        if (demoAcc) latestDemoBal = Number(demoAcc.currentBalance);
+        if (personalAcc) latestSelfBal = Number(personalAcc.currentBalance);
+        if (fundedAcc) latestFundedBal = Number(fundedAcc.currentBalance);
+      } else if (payload.account || resolvedBalance !== null) {
+        setAccounts((prev) => {
+          const next = applyAuthoritativeAccountPatch(prev, {
+            accountId: payload.accountId || payload.account?.id || null,
+            account: payload.account || null,
+            accountBalance: resolvedBalance,
+          });
+          if (next !== prev) {
+            saveAccounts(next);
+          }
+          return next;
+        });
+      }
+
+      const u = payload.user;
+      if (u || latestDemoBal !== null || latestSelfBal !== null || latestFundedBal !== null) {
+        setUserProfile((prev) => {
+          const nextDemo =
+            latestDemoBal !== null
+              ? latestDemoBal
+              : typeof u?.demoBalance === 'number'
+              ? u.demoBalance
+              : prev.demoBalance;
+          const nextSelf =
+            latestSelfBal !== null
+              ? latestSelfBal
+              : typeof u?.selfBalance === 'number'
+              ? u.selfBalance
+              : prev.selfBalance;
+          const nextFunded =
+            latestFundedBal !== null
+              ? latestFundedBal
+              : typeof u?.fundedBalance === 'number'
+              ? u.fundedBalance
+              : prev.fundedBalance;
+          const nextAffiliate =
+            typeof u?.affiliateBalance === 'number' ? u.affiliateBalance : (prev as any).affiliateBalance;
+          const nextTotalRef =
+            typeof u?.totalReferralEarnings === 'number'
+              ? u.totalReferralEarnings
+              : (prev as any).totalReferralEarnings;
+
+          const unchanged =
+            nextDemo === prev.demoBalance &&
+            nextSelf === prev.selfBalance &&
+            nextFunded === prev.fundedBalance &&
+            nextAffiliate === (prev as any).affiliateBalance &&
+            nextTotalRef === (prev as any).totalReferralEarnings;
+
+          if (unchanged && !u) return prev;
+
+          const next: UserProfile = {
+            ...prev,
+            ...(u
+              ? {
+                  id: u.id || prev.id,
+                  email: u.email || prev.email,
+                  fullName: u.fullName || prev.fullName,
+                  phone: u.phone !== undefined && u.phone !== null ? String(u.phone) : prev.phone,
+                  country: u.country || prev.country,
+                  address: u.address !== undefined && u.address !== null ? String(u.address) : prev.address,
+                  dateOfBirth:
+                    u.dateOfBirth !== undefined && u.dateOfBirth !== null
+                      ? String(u.dateOfBirth)
+                      : prev.dateOfBirth,
+                  avatarUrl:
+                    u.avatarUrl !== undefined && u.avatarUrl !== null ? String(u.avatarUrl) : prev.avatarUrl,
+                  profileLocked: Boolean(u.detailsConfirmed || u.profileLocked || prev.profileLocked),
+                  kycStatus: (u.kycStatus as UserProfile['kycStatus']) || prev.kycStatus,
+                }
+              : {}),
+            demoBalance: nextDemo,
+            selfBalance: nextSelf,
+            fundedBalance: nextFunded,
+            ...(nextAffiliate !== undefined ? { affiliateBalance: nextAffiliate } : {}),
+            ...(nextTotalRef !== undefined ? { totalReferralEarnings: nextTotalRef } : {}),
+          } as UserProfile;
+
+          userProfileRef.current = next;
+          saveProfile(next);
+          return next;
+        });
+      }
+    },
+    []
+  );
+
+  const handleUpdateSingleAccount = (
+    updated: TradingAccount,
+    options?: { skipServerPersist?: boolean }
+  ) => {
     setAccounts((prev) => {
       const exists = prev.some((acc) => acc.id === updated.id);
       const newAccounts = exists
@@ -983,54 +1153,38 @@ export default function App() {
     });
 
     broadcastSyncEvent('ACCOUNT_UPDATED', updated);
-    if (!isDemoAccount(updated) && !isPersonalLiveAccount(updated)) {
+
+    // Persist ALL account tiers (Demo, Self-Funded, and Funded) to Neon PostgreSQL
+    // unless the caller is already persisting via an atomic endpoint (/api/trades, /api/trades/settle, /api/withdrawals)
+    if (!options?.skipServerPersist && userProfileRef.current.isLoggedIn) {
+      markAccountMutationInFlight(updated.id, 6000);
       apiUpdateAccountState(updated.id, {
         supabaseAccountId: updated.supabaseAccountId,
         userId: userProfileRef.current.id || updated.ownerId,
         userEmail: userProfileRef.current.email || updated.ownerEmail,
         accountType: updated.accountType || updated.tier,
+        tier: updated.tier,
         startingBalance: updated.initialBalance || updated.size,
         currentBalance: updated.currentBalance,
         equity: updated.equity,
         startingDayEquity: updated.startingDayEquity,
         status: updated.status,
+        breachReason: updated.breachReason,
         phase: updated.phase,
         tradesCount: updated.tradesCount,
         winRate: updated.winRate,
         tradingDaysCompleted: updated.tradingDaysCompleted,
         certificateId: updated.certificateId,
-      }).catch(() => {});
-
-      updateSupabaseTradingAccountState({
-        accountId: updated.id,
-        supabaseAccountId: updated.supabaseAccountId,
-        userId: userProfileRef.current.id || updated.ownerId,
-        userEmail: userProfileRef.current.email || updated.ownerEmail,
-        accountType: updated.accountType || updated.tier,
-        startingBalance: updated.initialBalance || updated.size,
-        currentBalance: updated.currentBalance,
-        equity: updated.equity,
-        startingDayEquity: updated.startingDayEquity,
-        status: updated.status,
-        phase: updated.phase,
-        tradesCount: updated.tradesCount,
-        winRate: updated.winRate,
-        tradingDaysCompleted: updated.tradingDaysCompleted,
-      }).catch(() => {});
-    }
-
-    // Synchronize account balances with Supabase profiles table for persistence
-    if (
-      balanceColumn &&
-      (userProfileRef.current.id || userProfileRef.current.email) &&
-      userProfileRef.current.isLoggedIn
-    ) {
-      commitProfileBalanceToSupabase({
-        userId: userProfileRef.current.id,
-        userEmail: userProfileRef.current.email,
-        column: balanceColumn,
-        newBalance: updated.currentBalance,
-      }).catch(() => {});
+      })
+        .then((res) => {
+          clearAccountMutationInFlight(updated.id);
+          if (res?.ok && (res.accounts || res.account)) {
+            applyAuthoritativeNeonBalanceResponse(res);
+          }
+        })
+        .catch(() => {
+          clearAccountMutationInFlight(updated.id);
+        });
     }
   };
 
@@ -1075,16 +1229,42 @@ export default function App() {
           equity: newEq,
         };
         if (isPersonal) {
+          markAccountMutationInFlight(acc.id, 6000);
           apiDepositPersonalAccount({
+            userId: userProfileRef.current.id,
+            email: userProfileRef.current.email,
             amount: amountUsdt,
             accountId: acc.id,
-          }).catch(() => {});
+          })
+            .then((res) => {
+              clearAccountMutationInFlight(acc.id);
+              if (res?.ok && (res.accounts || res.account)) {
+                applyAuthoritativeNeonBalanceResponse(res);
+              }
+            })
+            .catch(() => {
+              clearAccountMutationInFlight(acc.id);
+            });
         } else {
+          markAccountMutationInFlight(acc.id, 6000);
           apiUpdateAccountState(acc.id, {
+            userId: userProfileRef.current.id,
+            userEmail: userProfileRef.current.email,
+            accountType: acc.accountType || acc.tier,
+            tier: acc.tier,
             currentBalance: newBal,
             equity: newEq,
             startingDayEquity: newStartEq,
-          }).catch(() => {});
+          })
+            .then((res) => {
+              clearAccountMutationInFlight(acc.id);
+              if (res?.ok && (res.accounts || res.account)) {
+                applyAuthoritativeNeonBalanceResponse(res);
+              }
+            })
+            .catch(() => {
+              clearAccountMutationInFlight(acc.id);
+            });
         }
         return nextAcc;
       });
@@ -1100,10 +1280,22 @@ export default function App() {
           id: accountId || personalAcc.id,
           loginId: accountId || personalAcc.loginId,
         };
+        markAccountMutationInFlight(createdWithId.id, 6000);
         apiDepositPersonalAccount({
+          userId: userProfileRef.current.id,
+          email: userProfileRef.current.email,
           amount: amountUsdt,
           accountId: createdWithId.id,
-        }).catch(() => {});
+        })
+          .then((res) => {
+            clearAccountMutationInFlight(createdWithId.id);
+            if (res?.ok && (res.accounts || res.account)) {
+              applyAuthoritativeNeonBalanceResponse(res);
+            }
+          })
+          .catch(() => {
+            clearAccountMutationInFlight(createdWithId.id);
+          });
         const nextList = [...updated, createdWithId];
         saveAccounts(nextList);
 
@@ -1176,66 +1368,204 @@ export default function App() {
     broadcastSyncEvent('PROFILE_UPDATED', updated);
   };
 
-  // Sync profile and balances from Neon PostgreSQL backend on deposit/transfer events
+  // Real-time Neon PostgreSQL profile & account balance synchronization:
+  // Polls periodically while tab is visible, re-syncs on window focus/visibilitychange,
+  // and immediately re-syncs after deposits, withdrawals, trades, or affiliate events.
+  // Preserves referential equality when unchanged so the synchronized candlestick chart is never disturbed.
   useEffect(() => {
     if (!userProfile.isLoggedIn || (!userProfile.id && !userProfile.email)) return;
     let isMounted = true;
+    let isSyncing = false;
 
-    async function syncNeonProfile() {
+    async function syncNeonBalancesAndProfile() {
+      if (isSyncing || !isMounted) return;
+      isSyncing = true;
       try {
         const res = await apiGetMe({
           userId: userProfileRef.current.id,
           email: userProfileRef.current.email,
         });
         if (!res?.ok || !res.user || !isMounted) return;
+
         const u = res.user;
+        const protectedIds = getProtectedAccountIds();
+
+        let freshDemoBal: number | null = null;
+        let freshSelfBal: number | null = null;
+        let freshFundedBal: number | null = null;
+
+        if (Array.isArray(res.accounts) && res.accounts.length > 0) {
+          setAccounts((prev) => {
+            const merged = mergeAuthoritativeNeonAccounts(prev, res.accounts, {
+              ownerId: u.id || userProfileRef.current.id,
+              ownerEmail: u.email || userProfileRef.current.email,
+              protectedAccountIds: protectedIds,
+              normalize: sanitizeAccountForAntiBreach,
+            });
+            if (merged !== prev) {
+              saveAccounts(merged);
+            }
+            return merged;
+          });
+
+          const demoAcc = res.accounts.find((a: TradingAccount) => isDemoAccount(a));
+          const personalAcc = res.accounts.find((a: TradingAccount) => isPersonalLiveAccount(a));
+          const fundedAcc = res.accounts.find(
+            (a: TradingAccount) => !isDemoAccount(a) && !isPersonalLiveAccount(a) && a.phase === 'funded'
+          );
+          if (demoAcc && !protectedIds.has(demoAcc.id)) freshDemoBal = Number(demoAcc.currentBalance);
+          if (personalAcc && !protectedIds.has(personalAcc.id)) freshSelfBal = Number(personalAcc.currentBalance);
+          if (fundedAcc && !protectedIds.has(fundedAcc.id)) freshFundedBal = Number(fundedAcc.currentBalance);
+        } else {
+          // Fallback to /api/accounts if /api/auth/me did not include accounts
+          const accRes = await apiGetAccounts({
+            userId: userProfileRef.current.id,
+            email: userProfileRef.current.email,
+          }).catch(() => null);
+          if (accRes?.ok && Array.isArray(accRes.accounts) && accRes.accounts.length > 0 && isMounted) {
+            setAccounts((prev) => {
+              const merged = mergeAuthoritativeNeonAccounts(prev, accRes.accounts, {
+                ownerId: u.id || userProfileRef.current.id,
+                ownerEmail: u.email || userProfileRef.current.email,
+                protectedAccountIds: protectedIds,
+                normalize: sanitizeAccountForAntiBreach,
+              });
+              if (merged !== prev) {
+                saveAccounts(merged);
+              }
+              return merged;
+            });
+          }
+        }
+
         setUserProfile((prev) => {
+          const nextDemo =
+            freshDemoBal !== null
+              ? freshDemoBal
+              : typeof u.demoBalance === 'number'
+              ? u.demoBalance
+              : prev.demoBalance;
+          const nextSelf =
+            freshSelfBal !== null
+              ? freshSelfBal
+              : typeof u.selfBalance === 'number'
+              ? u.selfBalance
+              : prev.selfBalance;
+          const nextFunded =
+            freshFundedBal !== null
+              ? freshFundedBal
+              : typeof u.fundedBalance === 'number'
+              ? u.fundedBalance
+              : prev.fundedBalance;
+          const nextAffiliate =
+            typeof u.affiliateBalance === 'number'
+              ? u.affiliateBalance
+              : (prev as any).affiliateBalance;
+          const nextTotalRef =
+            typeof u.totalReferralEarnings === 'number'
+              ? u.totalReferralEarnings
+              : (prev as any).totalReferralEarnings;
+
+          const nextPhone = u.phone !== undefined && u.phone !== null ? String(u.phone) : prev.phone;
+          const nextCountry = u.country || prev.country;
+          const nextAddress = u.address !== undefined && u.address !== null ? String(u.address) : prev.address;
+          const nextDob =
+            u.dateOfBirth !== undefined && u.dateOfBirth !== null ? String(u.dateOfBirth) : prev.dateOfBirth;
+          const nextAvatar =
+            u.avatarUrl !== undefined && u.avatarUrl !== null ? String(u.avatarUrl) : prev.avatarUrl;
+          const nextLocked = Boolean(u.detailsConfirmed || u.profileLocked || prev.profileLocked);
+          const nextKyc = (u.kycStatus as UserProfile['kycStatus']) || prev.kycStatus;
+          const nextFullName = u.fullName || prev.fullName;
+
+          const isUnchanged =
+            prev.id === (u.id || prev.id) &&
+            prev.email === (u.email || prev.email) &&
+            prev.fullName === nextFullName &&
+            prev.phone === nextPhone &&
+            prev.country === nextCountry &&
+            prev.address === nextAddress &&
+            prev.dateOfBirth === nextDob &&
+            prev.avatarUrl === nextAvatar &&
+            prev.profileLocked === nextLocked &&
+            prev.kycStatus === nextKyc &&
+            prev.selfBalance === nextSelf &&
+            prev.demoBalance === nextDemo &&
+            prev.fundedBalance === nextFunded &&
+            (prev as any).affiliateBalance === nextAffiliate &&
+            (prev as any).totalReferralEarnings === nextTotalRef;
+
+          if (isUnchanged) return prev;
+
           const next: UserProfile = {
             ...prev,
             id: u.id || prev.id,
             email: u.email || prev.email,
-            fullName: u.fullName || prev.fullName,
-            phone: u.phone !== undefined && u.phone !== null ? String(u.phone) : prev.phone,
-            country: u.country || prev.country,
-            address: u.address !== undefined && u.address !== null ? String(u.address) : prev.address,
-            dateOfBirth:
-              u.dateOfBirth !== undefined && u.dateOfBirth !== null
-                ? String(u.dateOfBirth)
-                : prev.dateOfBirth,
-            avatarUrl:
-              u.avatarUrl !== undefined && u.avatarUrl !== null ? String(u.avatarUrl) : prev.avatarUrl,
-            profileLocked: Boolean(u.detailsConfirmed || u.profileLocked || prev.profileLocked),
-            kycStatus: (u.kycStatus as UserProfile['kycStatus']) || prev.kycStatus,
-            selfBalance: typeof u.selfBalance === 'number' ? u.selfBalance : prev.selfBalance,
-            demoBalance: typeof u.demoBalance === 'number' ? u.demoBalance : prev.demoBalance,
-            fundedBalance: typeof u.fundedBalance === 'number' ? u.fundedBalance : prev.fundedBalance,
-          };
+            fullName: nextFullName,
+            phone: nextPhone,
+            country: nextCountry,
+            address: nextAddress,
+            dateOfBirth: nextDob,
+            avatarUrl: nextAvatar,
+            profileLocked: nextLocked,
+            kycStatus: nextKyc,
+            selfBalance: nextSelf,
+            demoBalance: nextDemo,
+            fundedBalance: nextFunded,
+            ...(nextAffiliate !== undefined ? { affiliateBalance: nextAffiliate } : {}),
+            ...(nextTotalRef !== undefined ? { totalReferralEarnings: nextTotalRef } : {}),
+          } as UserProfile;
           userProfileRef.current = next;
           saveProfile(next);
           return next;
         });
       } catch {
         // ignore transient network errors during background sync
+      } finally {
+        isSyncing = false;
       }
     }
 
     const handleImmediateSync = () => {
-      syncNeonProfile();
+      syncNeonBalancesAndProfile();
     };
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncNeonBalancesAndProfile();
+      }
+    };
+
+    const pollInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncNeonBalancesAndProfile();
+      }
+    }, 8000);
+
+    window.addEventListener('focus', handleImmediateSync);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('bft-deposit-processed', handleImmediateSync);
     window.addEventListener('bft-deposit-completed', handleImmediateSync);
     window.addEventListener('bft-realtime-profile-update', handleImmediateSync);
     window.addEventListener('bft-user-notification-received', handleImmediateSync);
+    window.addEventListener('bft-balance-sync-requested', handleImmediateSync);
 
     return () => {
       isMounted = false;
+      window.clearInterval(pollInterval);
+      window.removeEventListener('focus', handleImmediateSync);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('bft-deposit-processed', handleImmediateSync);
       window.removeEventListener('bft-deposit-completed', handleImmediateSync);
       window.removeEventListener('bft-realtime-profile-update', handleImmediateSync);
       window.removeEventListener('bft-user-notification-received', handleImmediateSync);
+      window.removeEventListener('bft-balance-sync-requested', handleImmediateSync);
     };
-  }, [userProfile.isLoggedIn, userProfile.id, userProfile.email]);
+  }, [
+    userProfile.isLoggedIn,
+    userProfile.id,
+    userProfile.email,
+    getProtectedAccountIds,
+  ]);
 
   const handleAddWithdrawal = (req: WithdrawalRequest) => {
     setWithdrawals((prev) => {
@@ -1298,8 +1628,46 @@ export default function App() {
     });
     broadcastSyncEvent('TRADE_ADDED', trade);
 
-    // Persist directly to Supabase user_trades for all accounts
-    createSupabaseTrade(trade, userProfileRef.current.id || userProfile.id).catch(() => {});
+    // Authoritatively persist trade open & balance deduction to Neon PostgreSQL
+    if (userProfileRef.current.isLoggedIn) {
+      markAccountMutationInFlight(trade.accountId, 10000);
+      const openPromise = apiPlaceTrade({
+        id: trade.id,
+        userId: userProfileRef.current.id,
+        email: userProfileRef.current.email,
+        accountId: trade.accountId,
+        asset: trade.asset,
+        direction: trade.direction,
+        strikePrice: Number(trade.strikePrice),
+        investment: Number(trade.investment),
+        payoutPercentage: Number(trade.payoutPercentage || 92),
+        durationSeconds: Number(trade.durationSeconds || 30),
+        startTime: trade.startTime,
+        endTime: trade.endTime,
+        accountTier: trade.accountTier,
+      })
+        .then((res) => {
+          clearAccountMutationInFlight(trade.accountId);
+          if (res?.ok) {
+            applyAuthoritativeNeonBalanceResponse({
+              accounts: res.accounts,
+              account: res.account,
+              accountId: trade.accountId,
+              accountBalance: res.accountBalance ?? res.updatedBalance,
+            });
+          }
+          return res;
+        })
+        .catch(() => {
+          clearAccountMutationInFlight(trade.accountId);
+          return null;
+        })
+        .finally(() => {
+          tradeOpenPromisesRef.current.delete(trade.id);
+        });
+
+      tradeOpenPromisesRef.current.set(trade.id, openPromise);
+    }
   };
 
   const handleUpdateTrade = (trade: BinaryTrade) => {
@@ -1348,8 +1716,44 @@ export default function App() {
     });
     broadcastSyncEvent('TRADE_UPDATED', trade);
 
-    // Update directly in database trade history for all accounts
-    updateSupabaseTrade(trade, userProfileRef.current.id || userProfile.id).catch(() => {});
+    // Authoritatively settle trade & sync credited balance in Neon PostgreSQL
+    const isSettledStatus =
+      trade.status === 'won' ||
+      trade.status === 'lost' ||
+      trade.status === 'tie' ||
+      (trade.status as string) === 'draw';
+
+    if (isSettledStatus && userProfileRef.current.isLoggedIn) {
+      markAccountMutationInFlight(trade.accountId, 10000);
+      const pendingOpen = tradeOpenPromisesRef.current.get(trade.id);
+      const settleStatus = trade.status === 'tie' ? 'draw' : trade.status;
+
+      Promise.resolve(pendingOpen)
+        .then(() =>
+          apiSettleTrade({
+            tradeId: trade.id,
+            userId: userProfileRef.current.id,
+            email: userProfileRef.current.email,
+            closePrice: Number(trade.closePrice ?? trade.currentPrice ?? trade.strikePrice),
+            status: settleStatus,
+          })
+        )
+        .then((res) => {
+          clearAccountMutationInFlight(trade.accountId);
+          if (res?.ok) {
+            applyAuthoritativeNeonBalanceResponse({
+              accounts: res.accounts,
+              account: res.account,
+              accountId: trade.accountId,
+              accountBalance: res.accountBalance ?? res.updatedBalance,
+            });
+            dispatchBalanceSyncEvent({ reason: 'trade_settled', accountId: trade.accountId });
+          }
+        })
+        .catch(() => {
+          clearAccountMutationInFlight(trade.accountId);
+        });
+    }
   };
 
   const handleAddAffiliatePayout = (payout: AffiliatePayout) => {
