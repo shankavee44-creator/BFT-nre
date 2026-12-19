@@ -2,7 +2,7 @@ import type { Express, Request, Response } from "express";
 import { verify as verifyTotp } from "otplib";
 import { testAndInitNeonConnection, queryNeon } from "./neonDb.ts";
 import {
-  hashPasswordScrypt,
+  hashPasswordPbkdf2Node,
   verifyPasswordScrypt,
   createNeonSessionToken,
   verifyNeonSessionToken,
@@ -164,7 +164,7 @@ export function registerNeonRoutes(
         });
       }
 
-      const passwordHash = hashPasswordScrypt(password);
+      const passwordHash = hashPasswordPbkdf2Node(password);
       const userRow = await ensureNeonUserProfile({
         email,
         fullName: fullName || undefined,
@@ -234,9 +234,16 @@ export function registerNeonRoutes(
         if (!valid) {
           return res.status(401).json({ ok: false, error: "Invalid email or password." });
         }
+        if (existing.password_hash.startsWith("scrypt$")) {
+          const upgradedHash = hashPasswordPbkdf2Node(password);
+          await queryNeon(
+            "UPDATE user_profiles SET password_hash = $1, updated_at = NOW() WHERE id = $2",
+            [upgradedHash, existing.id]
+          ).catch(() => {});
+        }
       } else {
         // First password sign-in for a migrated profile without password_hash yet
-        const hash = hashPasswordScrypt(password);
+        const hash = hashPasswordPbkdf2Node(password);
         await queryNeon(
           "UPDATE user_profiles SET password_hash = $1, updated_at = NOW() WHERE id = $2",
           [hash, existing.id]

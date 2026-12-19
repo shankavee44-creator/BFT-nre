@@ -5097,79 +5097,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             </div>
           )}
 
-          {/* MOBILE UPPER-LEFT QUICK ACTION FLOATING BUTTONS (Tools, Timeframe, Chart Type, Indicators) */}
-          <div className="flex md:hidden absolute top-[110px] left-2 z-30 items-center gap-1 font-mono text-xs select-none">
-            <button
-              type="button"
-              data-testid="mobile-chart-tools-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
-                setMobileToolbarPopover('none');
-                setIsDrawingDrawerOpen((prev) => !prev);
-              }}
-              className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
-                isDrawingDrawerOpen || activeDrawingTool !== 'none'
-                  ? 'bg-[#22C55E] border-[#22C55E] text-white'
-                  : 'bg-[#11141A]/95 border-white/10 text-[#F5F7FA]'
-              }`}
-              title="Drawing Tools"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
-              data-testid="mobile-chart-type-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
-                const types: ChartType[] = ['candles', 'heikin-ashi', 'line', 'bars'];
-                const next = types[(types.indexOf(chartType) + 1) % types.length] || 'candles';
-                setChartType(next);
-              }}
-              className="w-8 h-8 rounded-lg bg-[#11141A]/95 border border-white/10 flex items-center justify-center text-[#F5F7FA] cursor-pointer"
-              title={`Chart Type: ${chartType}`}
-            >
-              {chartType === 'line' ? (
-                <LineChart className="w-3.5 h-3.5 text-[#F5F7FA]" />
-              ) : (
-                <BarChart2 className="w-3.5 h-3.5 text-[#22C55E]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              data-testid="mobile-chart-indicators-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
-                setIsIndicatorModalOpen(true);
-              }}
-              className="w-8 h-8 rounded-lg bg-[#11141A]/95 border border-white/10 flex items-center justify-center text-[#F5F7FA] cursor-pointer"
-              title="Technical Indicators"
-            >
-              <Sliders className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* LIVE CANDLE EXPIRY COUNTDOWN TIMER BADGE (Visible on Mobile & Desktop Chart Grid) */}
-          <div
-            data-testid="candle-expiry-timer"
-            className="absolute top-2.5 right-18 z-20 px-2.5 py-1 rounded-lg bg-[#11141A]/95 border border-white/[0.12] flex items-center gap-1.5 font-mono text-[11px] pointer-events-none select-none"
-            title="Remaining time until current candle closes"
-          >
-            <Clock className="w-3 h-3 text-[#22C55E] shrink-0" />
-            <span className="text-[9px] uppercase font-bold text-[#9BA3AF] hidden sm:inline">
-              Candle Close:
-            </span>
-            <span
-              data-testid="candle-expiry-timer-value"
-              className="font-bold text-white tracking-wider"
-            >
-              {candleCountdown.formatted}
-            </span>
-          </div>
-
-          {/* Top indicator & drawing toolbar removed from chart canvas; all drawings & indicators live inside the Pencil Side-Drawer */}
-
           {/* Risk Barricade Warning (80% threshold) */}
           {riskBarricade.barricaded && !isBreached && (
             <div className="px-4 py-1.5 bg-[#171B23] border-b border-rose-500/40 flex items-center justify-between text-xs font-mono text-rose-300 z-20">
@@ -5180,7 +5107,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             </div>
           )}
 
-          {/* TradingView Live Symbol Selector Override & OHLCV Hover Inspector Bar */}
+          {/* Minimalist Live Symbol Selector & Quiet OHLC Inspector Bar */}
           {(() => {
             const inspectedCandle =
               hoveredCandle || (candles.length > 0 ? candles[candles.length - 1] : null);
@@ -5198,10 +5125,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             return (
               <div
                 data-testid="chart-ohlc-bar"
-                className="absolute top-11 left-2 md:top-14 md:left-3 z-20 px-2 py-0.5 md:px-2.5 md:py-1 rounded-md md:rounded-lg bg-[#11141A]/92 border border-white/10 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-0.5 sm:gap-1.5 md:gap-3 font-mono text-[9.5px] md:text-[11px] select-none"
+                className="absolute top-[46px] left-2 md:top-[52px] md:left-3 z-20 px-2 py-0.5 md:px-2.5 md:py-1 rounded-md bg-[#0B0D10]/72 backdrop-blur-sm border border-white/[0.06] flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-0.5 sm:gap-2 font-mono text-[9.5px] md:text-[10.5px] select-none"
               >
-                <div className="flex items-center gap-1.5 md:gap-3">
-                  {/* Native Platform Symbol Selector Override for TradingView Chart */}
+                <div className="flex items-center gap-1.5 md:gap-2.5">
                   <button
                     type="button"
                     data-testid="tv-chart-symbol-selector-btn"
@@ -5209,62 +5135,61 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                       soundEngine.playUiClick();
                       setIsAssetModalOpen(true);
                     }}
-                    title="Switch TradingView Chart Market (Forex, Crypto, Stocks, Commodities)"
-                    className="font-bold text-white flex items-center gap-1 md:gap-1.5 hover:text-[#22C55E] transition-colors cursor-pointer pointer-events-auto bft-touch-scale"
+                    title="Switch Market (Forex, Crypto, Stocks, Commodities)"
+                    className="font-semibold text-[#E5E7EB] flex items-center gap-1 hover:text-white transition-colors cursor-pointer pointer-events-auto bft-touch-scale"
                   >
                     <span data-testid="tv-chart-active-symbol">{selectedAsset.symbol}</span>
                     <span
                       data-testid="tv-chart-resolved-symbol"
-                      className="text-[8.5px] md:text-[9px] px-1 md:px-1.5 py-0.2 rounded bg-white/[0.06] text-[#F5F7FA] border border-white/[0.1] font-bold"
+                      className="text-[8.5px] text-[#6E7681] font-medium hidden md:inline"
                     >
                       {tvResolved.tvSymbol}
                     </span>
                     <span
                       data-testid="tv-chart-category-badge"
-                      className="text-[9px] px-1.5 py-0.2 rounded bg-white/5 text-[#F5F7FA] border border-white/10 font-bold hidden sm:inline"
+                      className="sr-only"
                     >
                       {tvResolved.marketCategory}
                     </span>
-                    <span className="text-[8.5px] md:text-[9px] px-1 md:px-1.5 py-0.2 rounded bg-white/[0.06] text-[#F5F7FA] font-bold">
-                      {timeframe}
+                    <span className="text-[8.5px] text-[#9BA3AF] font-medium">
+                      · {timeframe}
                     </span>
-                    <ChevronDown className="w-3 h-3 text-[#9BA3AF]" />
+                    <ChevronDown className="w-3 h-3 text-[#6E7681]" />
                   </button>
-                  <span className="text-[#9BA3AF] pointer-events-none hidden sm:inline">
+                  <span className="text-[#6E7681] pointer-events-none hidden sm:inline tabular-nums">
                     O{' '}
-                    <strong className={isBull ? 'text-[#00e676]' : 'text-[#ff334b]'}>
+                    <strong className={isBull ? 'text-[#1ECB7B] font-semibold' : 'text-[#F6465D] font-semibold'}>
                       {inspectedCandle.open.toFixed(selectedAsset.pipDecimals)}
                     </strong>
                   </span>
-                  <span className="text-[#9BA3AF] pointer-events-none hidden sm:inline">
+                  <span className="text-[#6E7681] pointer-events-none hidden sm:inline tabular-nums">
                     H{' '}
-                    <strong className={isBull ? 'text-[#00e676]' : 'text-[#ff334b]'}>
+                    <strong className={isBull ? 'text-[#1ECB7B] font-semibold' : 'text-[#F6465D] font-semibold'}>
                       {inspectedCandle.high.toFixed(selectedAsset.pipDecimals)}
                     </strong>
                   </span>
-                  <span className="text-[#9BA3AF] pointer-events-none hidden sm:inline">
+                  <span className="text-[#6E7681] pointer-events-none hidden sm:inline tabular-nums">
                     L{' '}
-                    <strong className={isBull ? 'text-[#00e676]' : 'text-[#ff334b]'}>
+                    <strong className={isBull ? 'text-[#1ECB7B] font-semibold' : 'text-[#F6465D] font-semibold'}>
                       {inspectedCandle.low.toFixed(selectedAsset.pipDecimals)}
                     </strong>
                   </span>
-                  <span className="text-[#9BA3AF] pointer-events-none">
+                  <span className="text-[#6E7681] pointer-events-none tabular-nums">
                     C{' '}
-                    <strong className={isBull ? 'text-[#00e676]' : 'text-[#ff334b]'}>
+                    <strong className={isBull ? 'text-[#1ECB7B] font-semibold' : 'text-[#F6465D] font-semibold'}>
                       {inspectedCandle.close.toFixed(selectedAsset.pipDecimals)}
                     </strong>
                   </span>
                   <span
-                    className={`font-bold hidden sm:inline pointer-events-none ${
-                      isBull ? 'text-[#00e676]' : 'text-[#ff334b]'
+                    className={`font-medium hidden md:inline pointer-events-none tabular-nums ${
+                      isBull ? 'text-[#1ECB7B]/90' : 'text-[#F6465D]/90'
                     }`}
                   >
-                    {changeAbs >= 0 ? '+' : ''}
-                    {changeAbs.toFixed(selectedAsset.pipDecimals)} ({changePct >= 0 ? '+' : ''}
-                    {changePct.toFixed(2)}%)
+                    {changePct >= 0 ? '+' : ''}
+                    {changePct.toFixed(2)}%
                   </span>
 
-                  {/* Mobile Collapsible OHLC & Quick Timeframe Accordion Trigger */}
+                  {/* Mobile Collapsible OHLC Accordion Trigger */}
                   <button
                     type="button"
                     data-testid="mobile-ohlc-details-toggle"
@@ -5273,12 +5198,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                       setIsMobileOhlcExpanded((prev) => !prev);
                     }}
                     title="Toggle Detailed Candle Metrics & Timeframes"
-                    className="sm:hidden px-1 py-0.5 rounded bg-white/5 border border-white/10 text-[#F5F7FA] hover:text-white flex items-center gap-0.5 pointer-events-auto cursor-pointer bft-touch-scale"
+                    className="sm:hidden px-1 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[#9BA3AF] hover:text-white flex items-center gap-0.5 pointer-events-auto cursor-pointer bft-touch-scale"
                   >
-                    <span className="text-[8px] font-bold uppercase text-[#9BA3AF]">OHLC</span>
+                    <span className="text-[8px] font-semibold uppercase">OHLC</span>
                     <ChevronDown
                       className={`w-2.5 h-2.5 transition-transform duration-200 ${
-                        isMobileOhlcExpanded ? 'rotate-180 text-[#22C55E]' : ''
+                        isMobileOhlcExpanded ? 'rotate-180 text-[#1ECB7B]' : ''
                       }`}
                     />
                   </button>
@@ -5292,18 +5217,18 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   }`}
                 >
                   <div className="bft-accordion-inner">
-                    <div className="pt-1 mt-0.5 border-t border-white/10 flex flex-col gap-1 pointer-events-auto">
+                    <div className="pt-1 mt-0.5 border-t border-white/[0.08] flex flex-col gap-1 pointer-events-auto">
                       <div className="flex items-center gap-2 text-[9px] tabular-nums">
-                        <span className="text-[#9BA3AF]">
-                          O <strong className={isBull ? 'text-[#00e676]' : 'text-[#ff334b]'}>{inspectedCandle.open.toFixed(selectedAsset.pipDecimals)}</strong>
+                        <span className="text-[#6E7681]">
+                          O <strong className={isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}>{inspectedCandle.open.toFixed(selectedAsset.pipDecimals)}</strong>
                         </span>
-                        <span className="text-[#9BA3AF]">
-                          H <strong className={isBull ? 'text-[#00e676]' : 'text-[#ff334b]'}>{inspectedCandle.high.toFixed(selectedAsset.pipDecimals)}</strong>
+                        <span className="text-[#6E7681]">
+                          H <strong className={isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}>{inspectedCandle.high.toFixed(selectedAsset.pipDecimals)}</strong>
                         </span>
-                        <span className="text-[#9BA3AF]">
-                          L <strong className={isBull ? 'text-[#00e676]' : 'text-[#ff334b]'}>{inspectedCandle.low.toFixed(selectedAsset.pipDecimals)}</strong>
+                        <span className="text-[#6E7681]">
+                          L <strong className={isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}>{inspectedCandle.low.toFixed(selectedAsset.pipDecimals)}</strong>
                         </span>
-                        <span className={`font-bold ${isBull ? 'text-[#00e676]' : 'text-[#ff334b]'}`}>
+                        <span className={`font-semibold ${isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}`}>
                           {changePct >= 0 ? '+' : ''}{changePct.toFixed(2)}%
                         </span>
                       </div>
@@ -5318,7 +5243,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                             }}
                             className={`px-1.5 py-0.5 rounded text-[8.5px] font-bold cursor-pointer bft-touch-scale ${
                               timeframe === tf
-                                ? 'bg-[#22C55E] text-white font-bold'
+                                ? 'bg-[#1ECB7B] text-[#060709]'
                                 : 'bg-[#07080A] text-[#9BA3AF] border border-white/10'
                             }`}
                           >
@@ -5355,6 +5280,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               tradeResultOverlay={tradeResultOverlay}
               indicators={indicators}
               zoomLevel={zoomLevel}
+              tradeDurationSeconds={duration}
               onHoverCandle={setHoveredCandle}
               drawings={drawings}
               activeDrawingTool={activeDrawingTool}
@@ -5367,12 +5293,185 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               onUpdateDrawing={handleUpdateDrawing}
               onCompleteDrawingTool={() => setActiveDrawingTool('none')}
               onLoadMoreHistory={handleLoadMoreHistory}
+              onZoomOut={() => {
+                soundEngine.playUiClick();
+                setZoomLevel((prev) => Number(Math.max(0.2, prev - 0.18).toFixed(2)));
+              }}
+              onZoomIn={() => {
+                soundEngine.playUiClick();
+                setZoomLevel((prev) => Number(Math.min(3.5, prev + 0.22).toFixed(2)));
+              }}
+              onResetView={() => {
+                soundEngine.playUiClick();
+                setPanOffset(0);
+                setZoomLevel(1);
+              }}
             />
-            {/* Quotex-style sleek floating notification pill when trade is opened */}
+
+            {/* Minimal Bottom-Left Vertical Chart Control Stack (Timeframe, Chart Type, Indicators, Drawing Tools) */}
+            <div
+              data-testid="chart-floating-left-controls"
+              className="absolute bottom-7 left-2.5 sm:bottom-8 sm:left-3 z-25 flex flex-col items-start gap-1.5 select-none"
+            >
+              {/* 1. Timeframe Selector Pill */}
+              <div className="relative">
+                <button
+                  type="button"
+                  data-testid="chart-timeframe-btn"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setMobileToolbarPopover((prev) => (prev === 'timeframe' ? 'none' : 'timeframe'));
+                  }}
+                  className={`w-8 h-8 sm:w-9 sm:h-8 rounded-lg backdrop-blur-md border font-mono text-[11px] font-bold flex items-center justify-center transition-colors cursor-pointer ${
+                    mobileToolbarPopover === 'timeframe'
+                      ? 'bg-[#262B34]/95 border-white/25 text-white'
+                      : 'bg-[#1D2026]/75 hover:bg-[#262A32]/90 border-white/[0.08] text-[#E5E7EB]'
+                  }`}
+                  title={`Timeframe: ${timeframe}`}
+                >
+                  {timeframe}
+                </button>
+                {mobileToolbarPopover === 'timeframe' && (
+                  <div
+                    data-testid="chart-timeframe-popover"
+                    className="absolute left-full bottom-0 ml-2 p-1.5 rounded-lg bg-[#14171D]/95 backdrop-blur-md border border-white/[0.1] shadow-2xl flex items-center gap-1 z-40"
+                  >
+                    {(['5s', '15s', '30s', '1m', '5m', '15m'] as Timeframe[]).map((tf) => (
+                      <button
+                        key={tf}
+                        type="button"
+                        data-testid={`chart-timeframe-option-${tf}`}
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          setTimeframe(tf);
+                          setMobileToolbarPopover('none');
+                        }}
+                        className={`px-2 py-1 rounded-md font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                          timeframe === tf
+                            ? 'bg-[#F5F7FA] text-[#090B0E]'
+                            : 'text-[#9BA3AF] hover:text-white hover:bg-white/[0.08]'
+                        }`}
+                      >
+                        {tf}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Chart Type Selector */}
+              <div className="relative">
+                <button
+                  type="button"
+                  data-testid="mobile-chart-type-btn"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setMobileToolbarPopover((prev) => (prev === 'chartType' ? 'none' : 'chartType'));
+                  }}
+                  className={`w-8 h-8 sm:w-9 sm:h-8 rounded-lg backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
+                    mobileToolbarPopover === 'chartType'
+                      ? 'bg-[#262B34]/95 border-white/25 text-white'
+                      : 'bg-[#1D2026]/75 hover:bg-[#262A32]/90 border-white/[0.08] text-[#D1D5DB] hover:text-white'
+                  }`}
+                  title={`Chart Type: ${chartType}`}
+                >
+                  {chartType === 'line' ? (
+                    <LineChart className="w-4 h-4" />
+                  ) : (
+                    <svg className="w-4 h-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M6.5 3.5v2.5M6.5 13v3.5" />
+                      <rect x="4.5" y="6" width="4" height="7" rx="0.8" />
+                      <path d="M13.5 4.5v3M13.5 13.5v3" />
+                      <rect x="11.5" y="7.5" width="4" height="6" rx="0.8" />
+                    </svg>
+                  )}
+                </button>
+                {mobileToolbarPopover === 'chartType' && (
+                  <div
+                    data-testid="chart-type-floating-popover"
+                    className="absolute left-full bottom-0 ml-2 w-36 p-1.5 rounded-lg bg-[#14171D]/95 backdrop-blur-md border border-white/[0.1] shadow-2xl space-y-1 z-40 font-mono"
+                  >
+                    {(
+                      [
+                        { id: 'candles', label: 'Candles' },
+                        { id: 'heikin-ashi', label: 'Heikin-Ashi' },
+                        { id: 'line', label: 'Area / Line' },
+                        { id: 'bars', label: 'OHLC Bars' },
+                      ] as { id: ChartType; label: string }[]
+                    ).map((ct) => (
+                      <button
+                        key={ct.id}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          setChartType(ct.id);
+                          setMobileToolbarPopover('none');
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-md text-[11px] font-semibold text-left flex items-center justify-between transition-colors cursor-pointer ${
+                          chartType === ct.id
+                            ? 'bg-[#F5F7FA] text-[#090B0E]'
+                            : 'text-[#D1D5DB] hover:text-white hover:bg-white/[0.08]'
+                        }`}
+                      >
+                        <span>{ct.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Indicators / Signals Overlay Button */}
+              <button
+                type="button"
+                data-testid="mobile-chart-indicators-btn"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setMobileToolbarPopover('none');
+                  setIsIndicatorModalOpen(true);
+                }}
+                className="relative w-8 h-8 sm:w-9 sm:h-8 rounded-lg bg-[#1D2026]/75 hover:bg-[#262A32]/90 backdrop-blur-md border border-white/[0.08] flex items-center justify-center text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
+                title="Technical Indicators"
+              >
+                <Radio className="w-4 h-4" />
+                {[
+                  indicators.showSma,
+                  indicators.showEma,
+                  indicators.showBollinger,
+                  indicators.showRsi,
+                  indicators.showMacd,
+                ].some(Boolean) && (
+                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#1ECB7B]" />
+                )}
+              </button>
+
+              {/* 4. Drawing Tools Button */}
+              <button
+                type="button"
+                data-testid="mobile-chart-tools-btn"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setMobileToolbarPopover('none');
+                  setIsDrawingDrawerOpen((prev) => !prev);
+                }}
+                className={`relative w-8 h-8 sm:w-9 sm:h-8 rounded-lg backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
+                  isDrawingDrawerOpen || activeDrawingTool !== 'none'
+                    ? 'bg-[#1ECB7B]/20 border-[#1ECB7B]/50 text-[#1ECB7B]'
+                    : 'bg-[#1D2026]/75 hover:bg-[#262A32]/90 border-white/[0.08] text-[#D1D5DB] hover:text-white'
+                }`}
+                title="Drawing Tools"
+              >
+                <PenTool className="w-3.5 h-3.5" />
+                {drawings.length > 0 && (
+                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#1ECB7B]" />
+                )}
+              </button>
+            </div>
+
+            {/* Sleek floating notification pill when trade is opened */}
             {tradeSuccess && (
               <div
                 data-testid="chart-trade-opened-toast"
-                className="absolute top-2.5 left-2.5 sm:top-3.5 sm:left-3.5 max-w-[calc(100%-70px)] sm:max-w-md z-30 flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg bg-[#22C55E] text-[#07080A] font-sans text-[11px] sm:text-xs font-semibold shadow-lg border border-white/20 animate-in fade-in slide-in-from-top-2 duration-200"
+                className="absolute top-2.5 left-1/2 -translate-x-1/2 max-w-[calc(100%-32px)] sm:max-w-md z-30 flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg bg-[#1ECB7B] text-[#060709] font-sans text-[11px] sm:text-xs font-semibold shadow-lg border border-white/20 animate-in fade-in slide-in-from-top-2 duration-200"
               >
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-slate-950" />
                 <span className="truncate">{tradeSuccess}</span>
@@ -5386,49 +5485,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 </button>
               </div>
             )}
-            {/* Mobile Floating Action Controls: Zoom In, Zoom Out, and Center Chart */}
-            <div className="md:hidden absolute bottom-2.5 right-16 z-20 flex items-center gap-1">
-              <button
-                type="button"
-                data-testid="mobile-zoom-out-chart-btn"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  setZoomLevel((prev) => Number(Math.max(0.15, prev - 0.2).toFixed(2)));
-                }}
-                className="w-8 h-8 rounded-lg bg-[#11141A]/95 border border-white/10 flex items-center justify-center text-[#F5F7FA] active:scale-95 cursor-pointer"
-                title="Zoom Out Chart"
-              >
-                <ZoomOut className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                data-testid="mobile-zoom-in-chart-btn"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  setZoomLevel((prev) => Number(Math.min(3.5, prev + 0.25).toFixed(2)));
-                }}
-                className="w-8 h-8 rounded-lg bg-[#11141A]/95 border border-white/10 flex items-center justify-center text-[#F5F7FA] active:scale-95 cursor-pointer"
-                title="Zoom In Chart"
-              >
-                <ZoomIn className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                data-testid="mobile-center-chart-btn"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  setPanOffset(0);
-                  setZoomLevel(1);
-                  if (typeof window !== 'undefined') {
-                    window.dispatchEvent(new CustomEvent('bft-center-chart'));
-                  }
-                }}
-                className="w-8 h-8 rounded-lg bg-[#11141A]/95 border border-white/10 flex items-center justify-center text-[#22C55E] active:scale-95 cursor-pointer"
-                title="Center Chart to Latest Price"
-              >
-                <Target className="w-4 h-4" />
-              </button>
-            </div>
 
             {/* Interactive Chart Trade History Marker Tooltip (Hover / Click on Green/Red Execution & Settlement Dots) */}
             {showHistoryOverlay && activeInspectedMarker && (

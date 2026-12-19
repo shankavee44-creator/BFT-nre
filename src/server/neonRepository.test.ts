@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { testAndInitNeonConnection, queryNeon, closeNeonPool } from "./neonDb.ts";
 import {
   hashPasswordScrypt,
+  hashPasswordPbkdf2Node,
   verifyPasswordScrypt,
   createNeonSessionToken,
   verifyNeonSessionToken,
@@ -270,6 +273,23 @@ test("Cloudflare Worker handleApiRequest handles POST /api/auth/register with Ne
       env
     );
     assert.equal(dupRes.status, 409);
+
+    // 5. Login succeeds with the newly registered PBKDF2 password on Cloudflare Worker
+    const loginRes = await handleApiRequest(
+      new Request("https://app.example.com/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email,
+          password: "SecurePassword123!",
+        }),
+      }),
+      env
+    );
+    assert.equal(loginRes.status, 200);
+    const loginBody = (await loginRes.json()) as any;
+    assert.equal(loginBody.ok, true);
+    assert.equal(loginBody.user.id, createdUserId);
   } finally {
     if (createdUserId) {
       await queryNeon("DELETE FROM user_profiles WHERE id = $1", [createdUserId]).catch(() => {});
@@ -277,4 +297,47 @@ test("Cloudflare Worker handleApiRequest handles POST /api/auth/register with Ne
     }
   }
 });
+
+test("cross-runtime PBKDF2 hashes interoperate between Node Express and Cloudflare Worker", async () => {
+  const { hashPasswordPbkdf2, verifyPasswordWeb } = await import("../worker.ts");
+
+  const webHash = await hashPasswordPbkdf2("CrossRuntime#2026");
+  assert.ok(webHash.startsWith("pbkdf2$100000$"));
+  assert.equal(verifyPasswordScrypt("CrossRuntime#2026", webHash), true);
+  assert.equal(verifyPasswordScrypt("WrongPass!", webHash), false);
+
+  const nodeHash = hashPasswordPbkdf2Node("NodeOrigin#2026");
+  assert.ok(nodeHash.startsWith("pbkdf2$100000$"));
+  assert.equal(await verifyPasswordWeb("NodeOrigin#2026", nodeHash), true);
+  assert.equal(await verifyPasswordWeb("WrongPass!", nodeHash), false);
+});
+
+test("Cloudflare Pages/Worker dist bundle is pure Web Standards and routes /api/*", () => {
+  const distDir = path.resolve(process.cwd(), "dist");
+  const workerBundlePath = path.join(distDir, "_worker.js");
+  const routesJsonPath = path.join(distDir, "_routes.json");
+  const assetsIgnorePath = path.join(distDir, ".assetsignore");
+
+  if (!fs.existsSync(workerBundlePath)) {
+    // Allow running unit tests before build; build verification runs after compile_applet
+    return;
+  }
+
+  const workerCode = fs.readFileSync(workerBundlePath, "utf8");
+  assert.equal(
+    /from\s+["']node:|require\(["']node:/.test(workerCode),
+    false,
+    "dist/_worker.js must not import node:* builtins"
+  );
+  assert.ok(fs.existsSync(routesJsonPath), "dist/_routes.json must exist");
+  const routesConfig = JSON.parse(fs.readFileSync(routesJsonPath, "utf8"));
+  assert.ok(
+    Array.isArray(routesConfig.include) && routesConfig.include.includes("/api/*"),
+    "dist/_routes.json must include /api/*"
+  );
+  assert.ok(fs.existsSync(assetsIgnorePath), "dist/.assetsignore must exist");
+  const assetsIgnore = fs.readFileSync(assetsIgnorePath, "utf8");
+  assert.ok(assetsIgnore.includes("_worker.js"), "dist/.assetsignore must exclude _worker.js");
+});
+
 

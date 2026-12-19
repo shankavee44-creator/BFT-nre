@@ -57,15 +57,43 @@ export function hashPasswordScrypt(password: string): string {
   return `scrypt$${salt}$${derived}`;
 }
 
+const PBKDF2_ITERATIONS = 100000;
+
+export function hashPasswordPbkdf2Node(password: string): string {
+  const saltHex = crypto.randomBytes(16).toString("hex");
+  const derived = crypto
+    .pbkdf2Sync(password, saltHex, PBKDF2_ITERATIONS, 32, "sha256")
+    .toString("hex");
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${saltHex}$${derived}`;
+}
+
 export function verifyPasswordScrypt(password: string, storedHash?: string | null): boolean {
-  if (!storedHash || !storedHash.startsWith("scrypt$")) return false;
-  const parts = storedHash.split("$");
-  if (parts.length !== 3) return false;
-  const [, salt, expectedHex] = parts;
-  const derived = crypto.scryptSync(password, salt, 64);
-  const expected = Buffer.from(expectedHex, "hex");
-  if (derived.length !== expected.length) return false;
-  return crypto.timingSafeEqual(derived, expected);
+  if (!storedHash || typeof storedHash !== "string") return false;
+  if (storedHash.startsWith("pbkdf2$")) {
+    const parts = storedHash.split("$");
+    if (parts.length !== 4) return false;
+    const iterations = Number(parts[1]);
+    const saltHex = parts[2];
+    const expectedHex = parts[3];
+    if (!Number.isFinite(iterations) || iterations < 10000 || !saltHex || !expectedHex) {
+      return false;
+    }
+    const expected = Buffer.from(expectedHex, "hex");
+    if (expected.length === 0) return false;
+    const derived = crypto.pbkdf2Sync(password, saltHex, iterations, expected.length, "sha256");
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+  if (storedHash.startsWith("scrypt$")) {
+    const parts = storedHash.split("$");
+    if (parts.length !== 3) return false;
+    const [, salt, expectedHex] = parts;
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, "hex");
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+  return false;
 }
 
 export function createNeonSessionToken(

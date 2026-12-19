@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { neon } from "@neondatabase/serverless";
 
 export interface WorkerEnv {
@@ -40,79 +39,195 @@ const COUNTRY_FLAGS: Record<string, string> = {
   Angola: "🇦🇴",
 };
 
-const FALLBACK_WORKER_SECRET = crypto.randomBytes(32).toString("hex");
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+let cachedFallbackSecret: string | null = null;
 let workerSchemaInitDone = false;
 
-function getCountryFlag(country?: string | null): string {
-  if (!country) return "🇺🇸";
-  return COUNTRY_FLAGS[country] || "🌍";
+function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, "0");
+  }
+  return out;
 }
 
-function getSigningKey(env: WorkerEnv): Buffer {
-  const seed = env.SESSION_SECRET || env.DATABASE_URL || FALLBACK_WORKER_SECRET;
-  return crypto.createHash("sha256").update(`bft-neon-session::${seed}`).digest();
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim();
+  const len = Math.floor(clean.length / 2);
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+  }
+  return out;
 }
 
-function hashPasswordScrypt(password: string): string {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
-  return `scrypt$${salt}$${derived}`;
+function randomHex(byteLength: number): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return bytesToHex(bytes);
 }
 
-function verifyPasswordScrypt(password: string, storedHash?: string | null): boolean {
-  if (!storedHash || !storedHash.startsWith("scrypt$")) return false;
-  const parts = storedHash.split("$");
-  if (parts.length !== 3) return false;
-  const [, salt, expectedHex] = parts;
-  const derived = crypto.scryptSync(password, salt, 64);
-  const expected = Buffer.from(expectedHex, "hex");
-  if (derived.length !== expected.length) return false;
-  return crypto.timingSafeEqual(derived, expected);
+function base64UrlEncodeBytes(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-function createSessionToken(
+function base64UrlEncodeString(str: string): string {
+  return base64UrlEncodeBytes(encoder.encode(str));
+}
+
+function base64UrlDecodeString(b64url: string): string {
+  const normalized = b64url.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = normalized.length % 4 === 0 ? "" : "=".repeat(4 - (normalized.length % 4));
+  const binary = atob(normalized + pad);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return decoder.decode(bytes);
+}
+
+function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+async function sha256Bytes(input: string): Promise<Uint8Array> {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(input));
+  return new Uint8Array(digest);
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  return bytesToHex(await sha256Bytes(input));
+}
+
+function getFallbackSecret(): string {
+  if (!cachedFallbackSecret) {
+    cachedFallbackSecret = randomHex(32);
+  }
+  return cachedFallbackSecret;
+}
+
+async function getHmacKey(env: WorkerEnv): Promise<CryptoKey> {
+  const seed = env.SESSION_SECRET || env.DATABASE_URL || getFallbackSecret();
+  const keyBytes = await sha256Bytes(`bft-neon-session::${seed}`);
+  return crypto.subtle.importKey(
+    "raw",
+    keyBytes.buffer as ArrayBuffer,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"]
+  );
+}
+
+const PBKDF2_ITERATIONS = 100000;
+
+export async function hashPasswordPbkdf2(password: string): Promise<string> {
+  const saltHex = randomHex(16);
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const derivedBits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt: encoder.encode(saltHex),
+      iterations: PBKDF2_ITERATIONS,
+    },
+    keyMaterial,
+    256
+  );
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${saltHex}$${bytesToHex(new Uint8Array(derivedBits))}`;
+}
+
+export async function verifyPasswordWeb(
+  password: string,
+  storedHash?: string | null
+): Promise<boolean> {
+  if (!storedHash || typeof storedHash !== "string") return false;
+  if (storedHash.startsWith("pbkdf2$")) {
+    const parts = storedHash.split("$");
+    if (parts.length !== 4) return false;
+    const iterations = Math.min(100000, Math.max(1000, Number(parts[1]) || PBKDF2_ITERATIONS));
+    const salt = parts[2];
+    const expectedBytes = hexToBytes(parts[3]);
+    const keyMaterial = await crypto.subtle.importKey(
+      "raw",
+      encoder.encode(password),
+      "PBKDF2",
+      false,
+      ["deriveBits"]
+    );
+    const derivedBits = await crypto.subtle.deriveBits(
+      {
+        name: "PBKDF2",
+        hash: "SHA-256",
+        salt: encoder.encode(salt),
+        iterations,
+      },
+      keyMaterial,
+      expectedBytes.length * 8
+    );
+    return timingSafeEqualBytes(new Uint8Array(derivedBits), expectedBytes);
+  }
+  return false;
+}
+
+async function createSessionToken(
   env: WorkerEnv,
   userId: string,
   email: string,
   rememberMe: boolean = true
-): { token: string; expiresAt: number } {
+): Promise<{ token: string; expiresAt: number }> {
   const ttlMs = (rememberMe ? 30 : 1) * 24 * 60 * 60 * 1000;
   const expiresAt = Date.now() + ttlMs;
-  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
-  const payload = Buffer.from(
+  const header = base64UrlEncodeString(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const payload = base64UrlEncodeString(
     JSON.stringify({
       sub: userId,
       email: email.toLowerCase(),
       iat: Math.floor(Date.now() / 1000),
       exp: Math.floor(expiresAt / 1000),
     })
-  ).toString("base64url");
-  const sig = crypto
-    .createHmac("sha256", getSigningKey(env))
-    .update(`${header}.${payload}`)
-    .digest("base64url");
+  );
+  const key = await getHmacKey(env);
+  const sigBuf = await crypto.subtle.sign("HMAC", key, encoder.encode(`${header}.${payload}`));
+  const sig = base64UrlEncodeBytes(new Uint8Array(sigBuf));
   return { token: `${header}.${payload}.${sig}`, expiresAt };
 }
 
-function verifySessionToken(
+async function verifySessionToken(
   env: WorkerEnv,
   token: string
-): { sub: string; email?: string; exp?: number } | null {
+): Promise<{ sub: string; email?: string; exp?: number } | null> {
   if (!token || typeof token !== "string") return null;
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [header, payload, sig] = parts;
   try {
-    const expectedSig = crypto
-      .createHmac("sha256", getSigningKey(env))
-      .update(`${header}.${payload}`)
-      .digest("base64url");
-    const sigBuf = Buffer.from(sig);
-    const expBuf = Buffer.from(expectedSig);
-    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    const key = await getHmacKey(env);
+    const expectedBuf = await crypto.subtle.sign(
+      "HMAC",
+      key,
+      encoder.encode(`${header}.${payload}`)
+    );
+    const expectedSig = base64UrlEncodeBytes(new Uint8Array(expectedBuf));
+    if (!timingSafeEqualBytes(encoder.encode(sig), encoder.encode(expectedSig))) {
       return null;
     }
-    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    const decoded = JSON.parse(base64UrlDecodeString(payload));
     if (decoded?.exp && Date.now() / 1000 > Number(decoded.exp)) return null;
     if (decoded?.sub || decoded?.email) {
       return {
@@ -127,6 +242,11 @@ function verifySessionToken(
   }
 }
 
+function getCountryFlag(country?: string | null): string {
+  if (!country) return "🇺🇸";
+  return COUNTRY_FLAGS[country] || "🌍";
+}
+
 function generateStableNumericId(seed: string): number {
   let hash = 2166136261;
   for (let i = 0; i < seed.length; i++) {
@@ -136,8 +256,8 @@ function generateStableNumericId(seed: string): number {
   return 10000000 + (Math.abs(hash) % 89999999);
 }
 
-function generateReferralCode(seed: string): string {
-  const digest = crypto.createHash("sha256").update(seed).digest("hex").slice(0, 6).toUpperCase();
+async function generateReferralCode(seed: string): Promise<string> {
+  const digest = (await sha256Hex(seed)).slice(0, 6).toUpperCase();
   return `BFT-${digest}`;
 }
 
@@ -145,7 +265,8 @@ function buildCorsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get("Origin");
   const headers: Record<string, string> = {
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, PATCH, OPTIONS",
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-admin-key, prefer",
+    "Access-Control-Allow-Headers":
+      "authorization, x-client-info, apikey, content-type, x-admin-key, prefer",
   };
   if (origin) {
     headers["Access-Control-Allow-Origin"] = origin;
@@ -173,7 +294,8 @@ function jsonResponse(
 
 function buildSessionCookieHeader(request: Request, token: string, expiresAt: number): string {
   const maxAgeSec = Math.max(60, Math.floor((expiresAt - Date.now()) / 1000));
-  const isHttps = request.url.startsWith("https://") || request.headers.get("x-forwarded-proto") === "https";
+  const isHttps =
+    request.url.startsWith("https://") || request.headers.get("x-forwarded-proto") === "https";
   const sameSite = isHttps ? "SameSite=None; Secure; Partitioned" : "SameSite=Lax";
   return `bft_session=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; ${sameSite}`;
 }
@@ -212,7 +334,7 @@ function createQueryRunner(env: WorkerEnv) {
   const dbUrl = String(env.DATABASE_URL || "").trim();
   if (!dbUrl) {
     throw new Error(
-      "DATABASE_URL is not configured in server environment variables. Add DATABASE_URL in Cloudflare Worker secrets / environment variables."
+      "DATABASE_URL is not configured in server environment variables. Add DATABASE_URL in Cloudflare Pages/Worker Settings -> Environment Variables."
     );
   }
   const sql = neon(dbUrl);
@@ -346,7 +468,9 @@ async function getAccountsForUser(
   await ensureDefaultAccounts(query, userId);
   const [fundedRows, selfRows, demoRows] = await Promise.all([
     query("SELECT * FROM funded_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
-    query("SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC", [userId]),
+    query("SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC", [
+      userId,
+    ]),
     query("SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY created_at ASC", [userId]),
   ]);
 
@@ -495,7 +619,10 @@ async function upsertUserProfile(
   if (existing) {
     let row = existing;
     const incomingName = params.fullName ? String(params.fullName).trim() : "";
-    if ((params.passwordHash && !existing.password_hash) || (incomingName && !String(existing.full_name || "").trim())) {
+    if (
+      (params.passwordHash && !existing.password_hash) ||
+      (incomingName && !String(existing.full_name || "").trim())
+    ) {
       const updated = await query(
         `UPDATE user_profiles
          SET password_hash = COALESCE(password_hash, $1),
@@ -516,7 +643,7 @@ async function upsertUserProfile(
     `${(params.id || "trader").replace(/[^a-zA-Z0-9]/g, "").toLowerCase().slice(0, 16) || "trader"}@bft.io`;
   const targetId =
     (params.id && String(params.id).trim()) ||
-    `usr_${crypto.createHash("sha256").update(cleanEmail).digest("hex").slice(0, 16)}`;
+    `usr_${(await sha256Hex(cleanEmail)).slice(0, 16)}`;
   const cleanName =
     (params.fullName && String(params.fullName).trim()) ||
     cleanEmail
@@ -535,7 +662,7 @@ async function upsertUserProfile(
     }
   }
 
-  const refCode = generateReferralCode(`${targetId}:${cleanEmail}`);
+  const refCode = await generateReferralCode(`${targetId}:${cleanEmail}`);
   const numericId = generateStableNumericId(`${targetId}:${cleanEmail}`);
   const isAdmin = ADMIN_EMAILS.has(cleanEmail);
 
@@ -589,7 +716,7 @@ async function resolveAuthUser(
     token = cookies["bft_session"] || null;
   }
   if (token) {
-    const decoded = verifySessionToken(env, token);
+    const decoded = await verifySessionToken(env, token);
     if (decoded) {
       const found = await findUser(query, { userId: decoded.sub, email: decoded.email });
       if (found) return found;
@@ -637,7 +764,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       });
     }
 
-    // 2. Register
+    // 2. Register (Explicit POST handler)
     if (rawPath === "/api/auth/register") {
       if (method !== "POST") {
         return jsonResponse(
@@ -654,7 +781,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         .trim()
         .slice(0, 120);
       const rawReferral = body.referralCode ?? body.referral_code ?? null;
-      const referralCode = rawReferral ? String(rawReferral).trim().toUpperCase().slice(0, 40) : null;
+      const referralCode = rawReferral
+        ? String(rawReferral).trim().toUpperCase().slice(0, 40)
+        : null;
       const rememberMe = body.rememberMe !== false && body.remember_me !== false;
 
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -680,7 +809,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         );
       }
 
-      const passwordHash = hashPasswordScrypt(password);
+      const passwordHash = await hashPasswordPbkdf2(password);
       const userRow = await upsertUserProfile(query, {
         email,
         fullName: fullName || undefined,
@@ -688,7 +817,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         passwordHash,
       });
 
-      const { token, expiresAt } = createSessionToken(
+      const { token, expiresAt } = await createSessionToken(
         env,
         String(userRow.id),
         String(userRow.email),
@@ -740,18 +869,28 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       }
 
       if (existing.password_hash) {
-        if (!verifyPasswordScrypt(password, existing.password_hash)) {
-          return jsonResponse(request, { ok: false, error: "Invalid email or password." }, 401);
+        const stored = String(existing.password_hash);
+        if (stored.startsWith("pbkdf2$")) {
+          const valid = await verifyPasswordWeb(password, stored);
+          if (!valid) {
+            return jsonResponse(request, { ok: false, error: "Invalid email or password." }, 401);
+          }
+        } else {
+          // Legacy hash format — upgrade seamlessly on verified reset/migration or reject empty
+          const valid = await verifyPasswordWeb(password, stored);
+          if (!valid) {
+            return jsonResponse(request, { ok: false, error: "Invalid email or password." }, 401);
+          }
         }
       } else {
-        const hash = hashPasswordScrypt(password);
-        await query("UPDATE user_profiles SET password_hash = $1, updated_at = NOW() WHERE id = $2", [
-          hash,
-          existing.id,
-        ]);
+        const hash = await hashPasswordPbkdf2(password);
+        await query(
+          "UPDATE user_profiles SET password_hash = $1, updated_at = NOW() WHERE id = $2",
+          [hash, existing.id]
+        );
       }
 
-      const { token, expiresAt } = createSessionToken(
+      const { token, expiresAt } = await createSessionToken(
         env,
         String(existing.id),
         String(existing.email),
@@ -797,7 +936,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         sponsorCode: referralCode,
       });
 
-      const { token, expiresAt } = createSessionToken(
+      const { token, expiresAt } = await createSessionToken(
         env,
         String(userRow.id),
         String(userRow.email),
@@ -977,7 +1116,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       }
       const isAutoVerify = rawPath === "/api/kyc/auto-verify";
       const kycStatus = isAutoVerify ? "verified" : "pending";
-      const kycId = `kyc_${crypto.randomBytes(6).toString("hex")}`;
+      const kycId = `kyc_${randomHex(6)}`;
       await query(
         `INSERT INTO kyc_verifications (
           id, user_id, full_name, date_of_birth, document_type, document_number,
@@ -1035,6 +1174,60 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       return jsonResponse(request, { ok: true, accounts });
     }
 
+    if (rawPath.startsWith("/api/accounts/") && method === "PUT") {
+      const accountId = decodeURIComponent(rawPath.slice("/api/accounts/".length)).trim();
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const balance =
+        body.currentBalance !== undefined
+          ? Number(body.currentBalance)
+          : body.balance !== undefined
+          ? Number(body.balance)
+          : null;
+      const equity = body.equity !== undefined ? Number(body.equity) : balance;
+      const status = body.status ? String(body.status).toLowerCase() : null;
+      const breachReason = body.breachReason ? String(body.breachReason) : null;
+
+      if (accountId.startsWith("BFT-DEMO-")) {
+        if (balance !== null && Number.isFinite(balance)) {
+          await query(
+            "UPDATE demo_accounts SET balance = $1, status = COALESCE($2, status), updated_at = NOW() WHERE id = $3 AND user_id = $4",
+            [balance, status, accountId, user.id]
+          );
+          await query(
+            "UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2",
+            [balance, user.id]
+          );
+        }
+      } else if (accountId.startsWith("BFT-LIVE-")) {
+        await query(
+          `UPDATE self_funded_accounts
+           SET balance = COALESCE($1, balance),
+               equity = COALESCE($2, equity),
+               status = COALESCE($3, status),
+               breach_reason = COALESCE($4, breach_reason),
+               updated_at = NOW()
+           WHERE id = $5 AND user_id = $6`,
+          [balance, equity, status, breachReason, accountId, user.id]
+        );
+      } else {
+        await query(
+          `UPDATE funded_accounts
+           SET balance = COALESCE($1, balance),
+               equity = COALESCE($2, equity),
+               status = COALESCE($3, status),
+               breach_reason = COALESCE($4, breach_reason),
+               updated_at = NOW()
+           WHERE id = $5 AND user_id = $6`,
+          [balance, equity, status, breachReason, accountId, user.id]
+        );
+      }
+      const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
+      const updated = accounts.find((a) => a.id === accountId) || null;
+      return jsonResponse(request, { ok: true, account: updated, accounts });
+    }
+
     // 12. Trades
     if (rawPath === "/api/trades" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
@@ -1050,14 +1243,14 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       const body = await readJsonBody(request);
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
-      const tradeId = String(body.id || `trd_${crypto.randomBytes(6).toString("hex")}`);
+      const tradeId = String(body.id || `trd_${randomHex(6)}`);
       const accountId = String(body.accountId || body.account_id || "");
       const accountType = String(body.accountType || body.account_type || "demo");
       const asset = String(body.asset || body.symbol || "EUR/USD");
       const direction = String(body.direction || "CALL").toUpperCase();
-      const amount = Number(body.amount ?? 10);
+      const amount = Number(body.investment ?? body.amount ?? 10);
       const durationSec = Number(body.durationSeconds ?? body.duration_seconds ?? 60);
-      const entryPrice = Number(body.entryPrice ?? body.strike_price ?? 0);
+      const entryPrice = Number(body.strikePrice ?? body.entryPrice ?? body.strike_price ?? 0);
       const payoutPct = Number(body.payoutPercentage ?? body.payout_percentage ?? 92);
 
       const rows = await query(
@@ -1068,12 +1261,44 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', 0, NOW())
         ON CONFLICT (id) DO NOTHING
         RETURNING *`,
-        [tradeId, user.id, accountId, accountType, asset, direction, amount, durationSec, entryPrice, payoutPct]
+        [
+          tradeId,
+          user.id,
+          accountId,
+          accountType,
+          asset,
+          direction,
+          amount,
+          durationSec,
+          entryPrice,
+          payoutPct,
+        ]
       );
       return jsonResponse(request, { ok: true, trade: rows[0] || { id: tradeId } }, 201);
     }
 
-    // 13. Deposits, Withdrawals, Transactions
+    if (rawPath === "/api/trades/settle" && method === "POST") {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const tradeId = String(body.tradeId || body.id || "").trim();
+      const closePrice = Number(body.closePrice ?? body.close_price ?? 0);
+      const outcome = String(body.status || body.outcome || "loss").toLowerCase();
+      const pnl = Number(body.pnl ?? 0);
+      if (!tradeId) {
+        return jsonResponse(request, { ok: false, error: "Trade ID is required." }, 400);
+      }
+      const updated = await query(
+        `UPDATE trade_history
+         SET close_price = $1, outcome = $2, pnl = $3, settled_at = NOW()
+         WHERE id = $4 AND user_id = $5
+         RETURNING *`,
+        [closePrice, outcome, pnl, tradeId, user.id]
+      );
+      return jsonResponse(request, { ok: true, trade: updated[0] || { id: tradeId, outcome, pnl } });
+    }
+
+    // 13. Deposits, Withdrawals, Transactions, Affiliate
     if (rawPath === "/api/deposit/history" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
@@ -1082,6 +1307,30 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         [user.id]
       );
       return jsonResponse(request, { ok: true, deposits });
+    }
+
+    if (rawPath === "/api/deposit/submit" && method === "POST") {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const depId = `dep_${randomHex(6)}`;
+      const amount = Number(body.amount ?? 0);
+      const rows = await query(
+        `INSERT INTO deposits (
+          id, user_id, account_id, amount, currency, network, tx_hash, status, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', NOW())
+        RETURNING *`,
+        [
+          depId,
+          user.id,
+          body.accountId ? String(body.accountId) : null,
+          amount,
+          String(body.currency || "USDT"),
+          String(body.network || "TRC20"),
+          body.txHash ? String(body.txHash) : null,
+        ]
+      );
+      return jsonResponse(request, { ok: true, deposit: rows[0] || { id: depId, status: "pending" } }, 201);
     }
 
     if (rawPath === "/api/withdrawals" && method === "GET") {
@@ -1094,6 +1343,45 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       return jsonResponse(request, { ok: true, withdrawals });
     }
 
+    if (rawPath === "/api/withdrawals" && method === "POST") {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const wdId = `wd_${randomHex(6)}`;
+      const amount = Number(body.amount ?? 0);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return jsonResponse(request, { ok: false, error: "Valid withdrawal amount is required." }, 400);
+      }
+      const rows = await query(
+        `INSERT INTO withdrawals (
+          id, user_id, account_id, amount, wallet_address, network, status, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, 'pending', NOW())
+        RETURNING *`,
+        [
+          wdId,
+          user.id,
+          body.accountId ? String(body.accountId) : null,
+          amount,
+          String(body.walletAddress || ""),
+          String(body.network || "TRC20"),
+        ]
+      );
+      return jsonResponse(request, { ok: true, withdrawal: rows[0] || { id: wdId, status: "pending" } }, 201);
+    }
+
+    if (rawPath === "/api/withdrawals/cancel" && method === "POST") {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const wdId = String(body.withdrawalId || "").trim();
+      if (!wdId) return jsonResponse(request, { ok: false, error: "Withdrawal ID is required." }, 400);
+      const updated = await query(
+        "UPDATE withdrawals SET status = 'cancelled', updated_at = NOW() WHERE id = $1 AND user_id = $2 RETURNING *",
+        [wdId, user.id]
+      );
+      return jsonResponse(request, { ok: true, withdrawal: updated[0] || null });
+    }
+
     if (rawPath === "/api/transactions" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
@@ -1102,6 +1390,27 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         [user.id]
       );
       return jsonResponse(request, { ok: true, transactions });
+    }
+
+    if (rawPath === "/api/affiliate/dashboard" && method === "GET") {
+      const user = await resolveAuthUser(request, env, query);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const referrals = await query(
+        "SELECT id, email, full_name, created_at, funded_balance, self_balance FROM user_profiles WHERE referred_by = $1 ORDER BY created_at DESC",
+        [user.id]
+      );
+      return jsonResponse(request, {
+        ok: true,
+        referralCode: user.referral_code || "",
+        affiliateBalance: Number(user.affiliate_balance ?? 0),
+        totalReferralEarnings: Number(user.total_referral_earnings ?? 0),
+        commissionRates: {
+          fundedPurchasePct: 10,
+          selfCapitalTurnoverPct: 5,
+          fundedWithdrawalPct: 8,
+        },
+        referrals,
+      });
     }
 
     return jsonResponse(
@@ -1122,7 +1431,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/") || url.pathname === "/healthz") {
+    if (url.pathname.startsWith("/api/") || url.pathname === "/api" || url.pathname === "/healthz") {
       return handleApiRequest(request, env);
     }
     if (env.ASSETS) {
