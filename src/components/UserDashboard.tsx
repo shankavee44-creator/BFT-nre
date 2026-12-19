@@ -132,16 +132,10 @@ import {
   computeUserTradingSummary,
   isAccountEligibleForTradingSummary,
 } from '../utils/supabaseTradeSync';
-import { P2PBalanceTransferModal } from './P2PBalanceTransferModal';
 import { NotificationBellDropdown } from './NotificationBellDropdown';
 import {
   resolveUserNumericId,
-  resolveTransferableLiveBalance,
   extractProfileSelfCapitalBalance,
-  loadLocalP2PTransferHistory,
-  fetchP2PTransfersFromSupabase,
-  deduplicateP2PTransferRecords,
-  type P2PTransferRecord,
 } from '../utils/p2pTransfer';
 import { mapPurchaseOrdersToAccounts } from '../utils/accountLoader';
 import { FundedWalletAnalyticsModal } from './FundedWalletAnalyticsModal';
@@ -371,11 +365,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [cancellingWdId, setCancellingWdId] = useState<string | null>(null);
   const cancellingWdRef = useRef<Set<string>>(new Set());
-  const [isP2PModalOpen, setIsP2PModalOpen] = useState(false);
   const [copiedNumericId, setCopiedNumericId] = useState(false);
   const [fundedWallets, setFundedWallets] = useState<PurchasedFundedWallet[]>([]);
   const [analyticsModalAccount, setAnalyticsModalAccount] = useState<TradingAccount | null>(null);
-  const [p2pDashboardToast, setP2pDashboardToast] = useState<{
+  const [dashboardToast, setDashboardToast] = useState<{
     type: 'success' | 'error';
     title: string;
     message: string;
@@ -386,162 +379,21 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     [userProfile]
   );
 
-  const transferableLiveBalanceInfo = React.useMemo(
-    () => resolveTransferableLiveBalance(userProfile, accounts),
-    [userProfile, accounts]
-  );
-
-  const [dashboardP2PTransfers, setDashboardP2PTransfers] = useState<P2PTransferRecord[]>(() =>
-    loadLocalP2PTransferHistory(userProfile.id, userNumericId)
-  );
-
-  const dedupedP2PTransfers = React.useMemo(() => {
-    return deduplicateP2PTransferRecords(dashboardP2PTransfers);
-  }, [dashboardP2PTransfers]);
-
   useEffect(() => {
-    let isMounted = true;
-    const syncP2PHistory = async () => {
-      const records = await fetchP2PTransfersFromSupabase({
-        userId: userProfile.id,
-        userNumericId,
-      }).catch(() => loadLocalP2PTransferHistory(userProfile.id, userNumericId));
-      if (isMounted && Array.isArray(records)) {
-        setDashboardP2PTransfers(deduplicateP2PTransferRecords(records));
-      }
-    };
-    syncP2PHistory();
-
     const handleDepositOrProfileUpdate = () => {
-      handleRefreshBalanceAfterP2P();
-      syncP2PHistory();
+      handleRefreshLiveBalance();
     };
 
-    window.addEventListener('bft-p2p-history-updated', syncP2PHistory);
     window.addEventListener('bft-user-notification-received', handleDepositOrProfileUpdate);
     window.addEventListener('bft-deposit-processed', handleDepositOrProfileUpdate);
     window.addEventListener('bft-deposit-completed', handleDepositOrProfileUpdate);
     window.addEventListener('bft-realtime-profile-update', handleDepositOrProfileUpdate);
 
-    let profileChannel: any = null;
-    let notifChannel: any = null;
-    let depositChannel: any = null;
-    let balanceTransfersChannel: any = null;
-    if (userProfile.id && typeof supabase?.channel === 'function') {
-      try {
-        profileChannel = supabase
-          .channel(`user-dashboard-profile-${userProfile.id}-${Date.now()}`)
-          .on(
-            'postgres_changes',
-            {
-              event: 'UPDATE',
-              schema: 'public',
-              table: 'profiles',
-              filter: `id=eq.${userProfile.id}`,
-            },
-            () => {
-              if (isMounted) {
-                handleRefreshBalanceAfterP2P();
-              }
-            }
-          )
-          .subscribe();
-
-        notifChannel = supabase
-          .channel(`user-dashboard-notifs-${userProfile.id}-${Date.now()}`)
-          .on(
-            'postgres_changes',
-            {
-              event: 'INSERT',
-              schema: 'public',
-              table: 'user_notifications',
-              filter: `user_id=eq.${userProfile.id}`,
-            },
-            () => {
-              if (isMounted) {
-                handleRefreshBalanceAfterP2P();
-                syncP2PHistory();
-              }
-            }
-          )
-          .subscribe();
-
-        depositChannel = supabase
-          .channel(`user-dashboard-deposits-${userProfile.id}-${Date.now()}`)
-          .on(
-            'postgres_changes',
-            {
-              event: '*',
-              schema: 'public',
-              table: 'crypto_deposits',
-              filter: `user_id=eq.${userProfile.id}`,
-            },
-            () => {
-              if (isMounted) {
-                handleRefreshBalanceAfterP2P();
-                syncP2PHistory();
-              }
-            }
-          )
-          .subscribe();
-
-        balanceTransfersChannel = supabase
-          .channel(`user-dashboard-balance-transfers-${userProfile.id}-${Date.now()}`)
-          .on(
-            'postgres_changes',
-            {
-              event: 'INSERT',
-              schema: 'public',
-              table: 'balance_transfers',
-              filter: `receiver_id=eq.${userProfile.id}`,
-            },
-            () => {
-              if (isMounted) {
-                handleRefreshBalanceAfterP2P();
-                syncP2PHistory();
-              }
-            }
-          )
-          .on(
-            'postgres_changes',
-            {
-              event: 'INSERT',
-              schema: 'public',
-              table: 'balance_transfers',
-              filter: `sender_id=eq.${userProfile.id}`,
-            },
-            () => {
-              if (isMounted) {
-                handleRefreshBalanceAfterP2P();
-                syncP2PHistory();
-              }
-            }
-          )
-          .subscribe();
-      } catch {
-        // ignore
-      }
-    }
-
     return () => {
-      isMounted = false;
-      window.removeEventListener('bft-p2p-history-updated', syncP2PHistory);
       window.removeEventListener('bft-user-notification-received', handleDepositOrProfileUpdate);
       window.removeEventListener('bft-deposit-processed', handleDepositOrProfileUpdate);
       window.removeEventListener('bft-deposit-completed', handleDepositOrProfileUpdate);
       window.removeEventListener('bft-realtime-profile-update', handleDepositOrProfileUpdate);
-      if (profileChannel && typeof profileChannel.unsubscribe === 'function') {
-        profileChannel.unsubscribe();
-      }
-      if (notifChannel && typeof notifChannel.unsubscribe === 'function') {
-        notifChannel.unsubscribe();
-      }
-      if (depositChannel && typeof depositChannel.unsubscribe === 'function') {
-        depositChannel.unsubscribe();
-      }
-      if (balanceTransfersChannel && typeof balanceTransfersChannel.unsubscribe === 'function') {
-        balanceTransfersChannel.unsubscribe();
-      }
     };
   }, [userProfile.id, userNumericId]);
 
@@ -555,7 +407,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       // ignore
     }
     setCopiedNumericId(true);
-    setP2pDashboardToast({
+    setDashboardToast({
       type: 'success',
       title: 'Numeric ID Copied',
       message: `Your unique Trader Numeric ID (#${userNumericId}) has been copied to clipboard.`,
@@ -563,7 +415,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     setTimeout(() => setCopiedNumericId(false), 2500);
   };
 
-  const handleRefreshBalanceAfterP2P = async () => {
+  const handleRefreshLiveBalance = async () => {
     try {
       const currentProfile = userProfileRef.current;
       const supaProfile = await fetchSupabaseProfileRow({
@@ -708,7 +560,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       });
 
       if (!res.ok) {
-        setP2pDashboardToast({
+        setDashboardToast({
           type: 'error',
           title: 'Cancellation Blocked',
           message: res.error || 'Withdrawal request is no longer pending or has already been cancelled.',
@@ -748,7 +600,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           newBalance: refundRes.newBalance,
         }).catch((e) => console.warn('Supabase balance refund error:', e));
 
-        setP2pDashboardToast({
+        setDashboardToast({
           type: 'success',
           title: 'Withdrawal Cancelled',
           message: `Withdrawal request #${wdIdStr.slice(0, 8)} cancelled! $${refundAmount.toFixed(2)} USD refunded to your balance.`,
@@ -2231,7 +2083,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   type="button"
                   data-testid="dashboard-header-numeric-id-badge"
                   onClick={handleCopyUserNumericId}
-                  title="Click to copy your unique Trader Numeric ID (numeric_id) for P2P transfers"
+                  title="Click to copy your unique Trader Numeric ID"
                   className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs font-mono tabular-nums text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 px-2.5 py-0.5 rounded-lg font-black shrink-0 cursor-pointer transition-colors"
                 >
                   <span>Numeric ID: #{userNumericId}</span>
@@ -2552,113 +2404,29 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       {/* Tab 1: My Trading Accounts */}
       {activeTab === 'accounts' && (
         <div className="space-y-4">
-          {/* P2P Balance Transfer & Trader Numeric ID Quick Bar */}
-          <div
-            data-testid="dashboard-p2p-transfer-card"
-            className="p-4 sm:p-5 rounded-2xl bg-[#11141A] border border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 font-mono"
-          >
-            <div className="flex items-start sm:items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-sky-400 shrink-0">
-                <Send className="w-4 h-4 sm:w-5 sm:h-5" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm sm:text-base font-display font-bold text-[#F5F7FA]">
-                    P2P Instant Balance Transfer
-                  </h3>
-                  <span
-                    data-testid="dashboard-card-numeric-id"
-                    className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold tabular-nums"
-                  >
-                    Your Numeric ID: #{userNumericId}
-                  </span>
-                </div>
-                <p className="text-xs text-[#9BA3AF] mt-0.5 font-sans">
-                  Self-Capital Balance:{' '}
-                  <strong
-                    data-testid="dashboard-p2p-live-balance"
-                    className="text-emerald-400 font-mono tabular-nums"
-                  >
-                    ${transferableLiveBalanceInfo.availableLiveBalance.toLocaleString('en-US', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}{' '}
-                    USD
-                  </strong>{' '}
-                  • Transfers are only allowed from your Self-Capital (Live Balance) with 0% fee.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                data-testid="dashboard-copy-trading-btn"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  window.dispatchEvent(new CustomEvent('bft-open-copy-trading-modal'));
-                }}
-                className="px-3.5 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#F5F7FA] text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <UserCheck className="w-3.5 h-3.5 text-sky-400" />
-                <span>Copy Trading</span>
-              </button>
-              <button
-                type="button"
-                data-testid="dashboard-copy-numeric-id-btn"
-                onClick={handleCopyUserNumericId}
-                className="px-3 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#F5F7FA] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                {copiedNumericId ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    <span className="text-emerald-400">Copied #{userNumericId}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-[#9BA3AF]" />
-                    <span>Copy ID</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                data-testid="dashboard-send-p2p-balance-btn"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  setIsP2PModalOpen(true);
-                }}
-                className="px-4 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Send P2P Balance</span>
-              </button>
-            </div>
-          </div>
-
-          {p2pDashboardToast && (
+          {dashboardToast && (
             <div
-              data-testid="dashboard-p2p-toast-banner"
+              data-testid="dashboard-toast-banner"
               className={`p-3.5 rounded-xl border text-xs font-mono flex items-center justify-between gap-3 ${
-                p2pDashboardToast.type === 'success'
+                dashboardToast.type === 'success'
                   ? 'bg-emerald-950/85 border-emerald-500/50 text-emerald-200'
                   : 'bg-rose-950/85 border-rose-500/50 text-rose-200'
               }`}
             >
               <div className="flex items-center gap-2">
-                {p2pDashboardToast.type === 'success' ? (
+                {dashboardToast.type === 'success' ? (
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                 ) : (
                   <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
                 )}
                 <span>
-                  <strong className="text-white">{p2pDashboardToast.title}:</strong>{' '}
-                  {p2pDashboardToast.message}
+                  <strong className="text-white">{dashboardToast.title}:</strong>{' '}
+                  {dashboardToast.message}
                 </span>
               </div>
               <button
                 type="button"
-                onClick={() => setP2pDashboardToast(null)}
+                onClick={() => setDashboardToast(null)}
                 className="text-slate-400 hover:text-white text-xs font-bold cursor-pointer"
               >
                 Dismiss
@@ -3703,93 +3471,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 )}
               </div>
             </div>
-
-            {/* P2P Transfers Payment History Section (Sent & Received) */}
-            <div
-              data-testid="dashboard-p2p-payment-history-section"
-              className="mt-6 p-4 rounded-2xl bg-[#0B0D10] border border-white/[0.08] space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-xs font-bold uppercase text-white flex items-center gap-1.5">
-                  <Send className="w-4 h-4 text-sky-400" /> P2P Transfers Payment History ({dedupedP2PTransfers.length})
-                </h4>
-                <span className="text-[10px] text-[#9BA3AF]">
-                  Self-Capital Ledger (<code className="text-sky-300">transfer_balance_p2p</code>)
-                </span>
-              </div>
-
-              {dedupedP2PTransfers.length === 0 ? (
-                <div className="p-4 rounded-xl bg-[#11141A] text-center text-xs text-[#9BA3AF]">
-                  No P2P Self-Capital transfers recorded yet.
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                  {dedupedP2PTransfers.map((p2p) => {
-                    const isSent = p2p.direction === 'sent' || p2p.type === 'P2P Transfer Sent';
-                    const counterpartyName = isSent ? p2p.receiverName : p2p.senderName;
-                    const counterpartyId = isSent ? p2p.receiverNumericId : p2p.senderNumericId;
-                    const counterpartyDisplay = counterpartyName
-                      ? `${counterpartyName} (#${counterpartyId})`
-                      : `#${counterpartyId}`;
-                    const isFailed = p2p.status === 'failed';
-                    return (
-                      <div
-                        key={`p2p-ledger-${p2p.id}`}
-                        data-testid={`dashboard-p2p-payment-row-${p2p.id}`}
-                        className="p-3 rounded-xl bg-[#16161c] border border-white/10 flex items-center justify-between gap-3 text-xs"
-                      >
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`font-black tabular-nums ${
-                                isSent ? 'text-rose-400' : 'text-[#00e676]'
-                              }`}
-                            >
-                              {isSent ? `-$${p2p.amount.toFixed(2)}` : `+$${p2p.amount.toFixed(2)}`}
-                            </span>
-                            <span className="font-bold text-white">
-                              {isSent ? 'P2P Transfer Sent' : 'P2P Deposit Received'}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${
-                                isSent
-                                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                                  : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                              }`}
-                            >
-                              {isSent
-                                ? `Receiver: ${counterpartyDisplay}`
-                                : `Sender: ${counterpartyDisplay}`}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${
-                                isFailed
-                                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                                  : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                              }`}
-                            >
-                              {isFailed ? 'FAILED' : 'COMPLETED'}
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-slate-400 mt-1">
-                            ID: {p2p.id} • Self-Capital Balance
-                          </div>
-                        </div>
-                        <div className="text-[10px] text-slate-400 shrink-0 tabular-nums">
-                          {new Date(p2p.createdAt).toLocaleString('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
           </div>
         </div>
       )}
@@ -4396,20 +4077,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         </div>
         )
       )}
-
-      {/* P2P Balance Transfer Modal */}
-      <P2PBalanceTransferModal
-        isOpen={isP2PModalOpen}
-        onClose={() => setIsP2PModalOpen(false)}
-        userProfile={userProfile}
-        accounts={accounts}
-        onUpdateProfile={onUpdateProfile}
-        onUpdateAccount={onUpdateAccount}
-        onRefreshBalance={handleRefreshBalanceAfterP2P}
-        onNotifyToast={(toast) => {
-          setP2pDashboardToast(toast);
-        }}
-      />
 
       {/* Funded Wallet Real-Time Analytics Modal */}
       <FundedWalletAnalyticsModal

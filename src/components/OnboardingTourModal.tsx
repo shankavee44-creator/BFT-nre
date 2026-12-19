@@ -2,9 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   Compass,
   TrendingUp,
-  Trophy,
   CreditCard,
-  Users,
   ShieldCheck,
   ChevronLeft,
   ChevronRight,
@@ -28,9 +26,7 @@ interface OnboardingTourModalProps {
   onUpdateProfile: (updated: UserProfile) => void;
   currentTab: string;
   onNavigateTab: (tabId: string) => void;
-  onOpenLeaderboard?: () => void;
   onOpenDepositModal?: () => void;
-  onOpenCopyTrading?: () => void;
 }
 
 interface SpotlightRect {
@@ -43,9 +39,7 @@ interface SpotlightRect {
 const STEP_ICONS: Record<OnboardingStepId, React.ReactNode> = {
   welcome: <Compass className="w-5 h-5 text-sky-300" />,
   terminal: <TrendingUp className="w-5 h-5 text-[#22C55E]" />,
-  leaderboard: <Trophy className="w-5 h-5 text-sky-300" />,
   deposits: <CreditCard className="w-5 h-5 text-[#22C55E]" />,
-  copy_trading: <Users className="w-5 h-5 text-sky-300" />,
   security_kyc: <ShieldCheck className="w-5 h-5 text-[#22C55E]" />,
 };
 
@@ -56,9 +50,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
   onUpdateProfile,
   currentTab,
   onNavigateTab,
-  onOpenLeaderboard,
   onOpenDepositModal,
-  onOpenCopyTrading,
 }) => {
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [spotlightRect, setSpotlightRect] = useState<SpotlightRect | null>(null);
@@ -398,21 +390,6 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
               </button>
             )}
 
-            {currentStep.id === 'leaderboard' && onOpenLeaderboard && (
-              <button
-                type="button"
-                data-testid="onboarding-action-open-leaderboard"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  onOpenLeaderboard();
-                }}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:underline cursor-pointer"
-              >
-                <span>Preview Top 15 Leaderboard</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-
             {currentStep.id === 'deposits' && onOpenDepositModal && (
               <button
                 type="button"
@@ -424,21 +401,6 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#22C55E] hover:underline cursor-pointer"
               >
                 <span>Preview NOWPayments Deposit Modal</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-
-            {currentStep.id === 'copy_trading' && onOpenCopyTrading && (
-              <button
-                type="button"
-                data-testid="onboarding-action-open-copy"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  onOpenCopyTrading();
-                }}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:underline cursor-pointer"
-              >
-                <span>Open Copy Trading Hub</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </button>
             )}

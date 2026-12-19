@@ -18,7 +18,6 @@ import {
   X,
 } from 'lucide-react';
 import { TradingAccount, UserProfile, PromoCodeType } from '../types';
-import { CryptoTickerBar } from './CryptoTickerBar';
 import { soundEngine } from '../utils/soundEffects';
 import {
   isChallengeBadgeAccount,
@@ -31,7 +30,6 @@ import { BUILTIN_AVATARS } from '../utils/storage';
 import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from '../utils/profileAvatar';
 import { BftLogo } from './BftLogo';
 import { QuotexAccountSwitcher } from './QuotexAccountSwitcher';
-import { QuotexLeaderboardModal } from './QuotexLeaderboardModal';
 
 interface HeaderProps {
   currentTab: string;
@@ -75,7 +73,6 @@ export const Header: React.FC<HeaderProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
   const [soundActive, setSoundActive] = useState(soundEngine.isEnabled());
-  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
 
   const ADMIN_EMAILS = ['shankavee44@gmail.com', 'admin@bft.io', 'viktor.v@quant-prop.io'];
   const isUserAdmin = Boolean(
@@ -93,14 +90,9 @@ export const Header: React.FC<HeaderProps> = ({
     const handleToggle = (e: any) => {
       setSoundActive(e.detail.enabled);
     };
-    const handleOpenLeaderboard = () => {
-      setLeaderboardOpen(true);
-    };
     window.addEventListener('bft-sound-toggle', handleToggle);
-    window.addEventListener('bft-open-leaderboard-modal', handleOpenLeaderboard);
     return () => {
       window.removeEventListener('bft-sound-toggle', handleToggle);
-      window.removeEventListener('bft-open-leaderboard-modal', handleOpenLeaderboard);
     };
   }, []);
 
@@ -652,30 +644,6 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       )}
 
-      {/* Global Leaderboard Modal */}
-      <QuotexLeaderboardModal
-        isOpen={leaderboardOpen}
-        onClose={() => setLeaderboardOpen(false)}
-        userProfit={
-          activeAccount
-            ? Number((activeAccount.currentBalance - activeAccount.initialBalance).toFixed(2))
-            : 0
-        }
-        userName={
-          userProfile.fullName ||
-          userProfile.full_name ||
-          userProfile.display_name ||
-          userProfile.username ||
-          userProfile.email ||
-          'Trader'
-        }
-        userProfile={userProfile}
-        userCountry={userProfile.country || 'Sri Lanka'}
-        userAccountId={activeAccount?.id || 'ACTIVE'}
-        activeAccount={activeAccount}
-        accounts={accounts}
-        trades={trades}
-      />
     </header>
   );
 };

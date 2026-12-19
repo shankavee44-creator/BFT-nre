@@ -426,7 +426,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                     setCopiedId(true);
                     setTimeout(() => setCopiedId(false), 2000);
                   }}
-                  title="Click to copy your Trader Numeric ID (numeric_id) for P2P transfers"
+                  title="Click to copy your Trader Numeric ID"
                   className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-emerald-400 cursor-pointer transition-colors"
                 >
                   {copiedId ? (

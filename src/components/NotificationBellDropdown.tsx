@@ -2,22 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Bell,
   CheckCheck,
-  ArrowDownLeft,
-  ArrowUpRight,
   Info,
   Clock,
   X,
 } from 'lucide-react';
-import { supabase } from '../utils/supabase.ts';
 import type { TradingAccount, UserProfile } from '../types/index.ts';
 import {
   fetchUserNotificationsFromSupabase,
   markUserNotificationsRead,
-  normalizeUserNotificationRow,
-  processIncomingP2PTransfer,
-  formatP2PReceivedToastMessage,
-  hasCreditedIncomingP2P,
-  subscribeToRealtimeBalanceTransfers,
   type UserNotificationItem,
 } from '../utils/userNotifications.ts';
 import { resolveUserNumericId } from '../utils/p2pTransfer.ts';
@@ -55,39 +47,13 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
       userId: userProfile.id,
       userNumericId,
     });
-    for (const item of items) {
-      const wasProcessed = processedRealtimeIdsRef.current.has(item.id);
+    const filtered = items.filter(
+      (item) => item.type !== 'p2p_received' && item.type !== 'p2p_sent'
+    );
+    for (const item of filtered) {
       processedRealtimeIdsRef.current.add(item.id);
-
-      // If an unread incoming P2P transfer arrives via polling before realtime, ensure Self-Capital is credited once
-      if (
-        !wasProcessed &&
-        !item.is_read &&
-        item.type === 'p2p_received' &&
-        item.amount &&
-        item.amount > 0 &&
-        !hasCreditedIncomingP2P(userProfile.id, item.id)
-      ) {
-        try {
-          const res = await processIncomingP2PTransfer({
-            userProfile,
-            accounts,
-            amount: item.amount,
-            senderNumericId: item.sender_numeric_id || '100201',
-            notificationId: item.id,
-            createdAt: item.created_at,
-            skipBalanceIncrementIfAlreadySynced: false,
-          });
-          onUpdateProfile(res.updatedProfile);
-          if (res.updatedAccount && onUpdateAccount) {
-            onUpdateAccount(res.updatedAccount);
-          }
-        } catch {
-          // ignore
-        }
-      }
     }
-    setNotifications(items);
+    setNotifications(filtered);
   };
 
   useEffect(() => {
@@ -96,12 +62,13 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
     return () => clearInterval(interval);
   }, [userProfile.id, userNumericId]);
 
-  // Listen for custom incoming P2P notification events and Supabase Realtime `user_notifications` INSERTs
+  // Listen for custom account notification events
   useEffect(() => {
     const handleCustomNotif = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (detail?.notification) {
         const notif = detail.notification as UserNotificationItem;
+        if (notif.type === 'p2p_received' || notif.type === 'p2p_sent') return;
         processedRealtimeIdsRef.current.add(notif.id);
         setNotifications((prev) => [
           notif,
@@ -110,7 +77,7 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
         if (onTriggerInstantToast && detail.toastMessage) {
           onTriggerInstantToast({
             type: 'success',
-            title: detail.toastTitle || 'P2P Funds Received',
+            title: detail.toastTitle || notif.title || 'Account Notification',
             message: detail.toastMessage,
           });
         }
@@ -120,109 +87,8 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
     };
 
     window.addEventListener('bft-user-notification-received', handleCustomNotif);
-
-    let channel: any = null;
-    if (userProfile.id && typeof supabase?.channel === 'function') {
-      try {
-        channel = supabase
-          .channel(`user-notifications-${userProfile.id}`)
-          .on(
-            'postgres_changes',
-            {
-              event: 'INSERT',
-              schema: 'public',
-              table: 'user_notifications',
-              filter: `user_id=eq.${userProfile.id}`,
-            },
-            async (payload: any) => {
-              const rawRow = payload?.new;
-              if (!rawRow) return;
-              const normalized = normalizeUserNotificationRow(rawRow, userProfile.id);
-              if (processedRealtimeIdsRef.current.has(normalized.id)) return;
-              processedRealtimeIdsRef.current.add(normalized.id);
-
-              setNotifications((prev) => [
-                normalized,
-                ...prev.filter((n) => n.id !== normalized.id),
-              ]);
-
-              if (normalized.type === 'p2p_received' && normalized.amount && normalized.amount > 0) {
-                soundEngine.playTradeWin();
-                const res = await processIncomingP2PTransfer({
-                  userProfile,
-                  accounts,
-                  amount: normalized.amount,
-                  senderNumericId: normalized.sender_numeric_id || '100201',
-                  notificationId: normalized.id,
-                  createdAt: normalized.created_at,
-                  skipBalanceIncrementIfAlreadySynced: false,
-                });
-                onUpdateProfile(res.updatedProfile);
-                if (res.updatedAccount && onUpdateAccount) {
-                  onUpdateAccount(res.updatedAccount);
-                }
-                if (onTriggerInstantToast) {
-                  onTriggerInstantToast({
-                    type: 'success',
-                    title: 'P2P Funds Received',
-                    message:
-                      normalized.message ||
-                      formatP2PReceivedToastMessage(
-                        normalized.amount,
-                        normalized.sender_numeric_id || '100201'
-                      ),
-                  });
-                }
-              } else if (onTriggerInstantToast) {
-                soundEngine.playUiClick();
-                onTriggerInstantToast({
-                  type: 'success',
-                  title: normalized.title,
-                  message: normalized.message,
-                });
-              }
-            }
-          )
-          .subscribe();
-      } catch {
-        // ignore channel setup error
-      }
-    }
-
-    const unsubscribeBalanceTransfers = subscribeToRealtimeBalanceTransfers({
-      userProfile,
-      accounts,
-      onIncomingTransfer: (res) => {
-        soundEngine.playTradeWin();
-        processedRealtimeIdsRef.current.add(res.notification.id);
-        setNotifications((prev) => [
-          res.notification,
-          ...prev.filter((n) => n.id !== res.notification.id),
-        ]);
-        onUpdateProfile(res.updatedProfile);
-        if (res.updatedAccount && onUpdateAccount) {
-          onUpdateAccount(res.updatedAccount);
-        }
-        if (onTriggerInstantToast) {
-          onTriggerInstantToast({
-            type: 'success',
-            title: res.toastTitle,
-            message: res.toastMessage,
-          });
-        }
-      },
-    });
-
     return () => {
       window.removeEventListener('bft-user-notification-received', handleCustomNotif);
-      unsubscribeBalanceTransfers();
-      if (channel && typeof supabase?.removeChannel === 'function') {
-        try {
-          supabase.removeChannel(channel);
-        } catch {
-          // ignore
-        }
-      }
     };
   }, [userProfile.id, userProfile.selfBalance, accounts]);
 
@@ -330,71 +196,49 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
               >
                 <p className="font-bold text-slate-300">No notifications yet</p>
                 <p className="text-[11px] text-slate-500">
-                  Incoming P2P transfers and account alerts from <code className="text-slate-400">user_notifications</code> will appear here.
+                  Account alerts, payout updates, and verification notices will appear here.
                 </p>
               </div>
             ) : (
-              notifications.map((notif) => {
-                const isP2PReceived = notif.type === 'p2p_received';
-                const isP2PSent = notif.type === 'p2p_sent';
-                return (
-                  <div
-                    key={notif.id}
-                    data-testid={`notification-item-${notif.id}`}
-                    onClick={() => handleMarkItemRead(notif.id)}
-                    className={`p-3.5 transition-colors cursor-pointer flex items-start gap-3 ${
-                      notif.is_read ? 'bg-[#11141A] hover:bg-white/[0.04]' : 'bg-[#171B23] hover:bg-[#1C212B]'
-                    }`}
-                  >
-                    <div
-                      className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border mt-0.5 ${
-                        isP2PReceived
-                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
-                          : isP2PSent
-                          ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
-                          : 'bg-sky-500/15 border-sky-400/35 text-sky-300'
-                      }`}
-                    >
-                      {isP2PReceived ? (
-                        <ArrowDownLeft className="w-4 h-4" />
-                      ) : isP2PSent ? (
-                        <ArrowUpRight className="w-4 h-4" />
-                      ) : (
-                        <Info className="w-4 h-4" />
+              notifications.map((notif) => (
+                <div
+                  key={notif.id}
+                  data-testid={`notification-item-${notif.id}`}
+                  onClick={() => handleMarkItemRead(notif.id)}
+                  className={`p-3.5 transition-colors cursor-pointer flex items-start gap-3 ${
+                    notif.is_read ? 'bg-[#11141A] hover:bg-white/[0.04]' : 'bg-[#171B23] hover:bg-[#1C212B]'
+                  }`}
+                >
+                  <div className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border mt-0.5 bg-sky-500/15 border-sky-400/35 text-sky-300">
+                    <Info className="w-4 h-4" />
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-white truncate">
+                        {notif.title}
+                      </span>
+                      {!notif.is_read && (
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
                       )}
                     </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-black text-white truncate">
-                          {notif.title}
-                        </span>
-                        {!notif.is_read && (
-                          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                        )}
-                      </div>
-                      <p
-                        className={`text-[11px] mt-0.5 leading-relaxed ${
-                          isP2PReceived ? 'text-emerald-300 font-bold' : 'text-slate-300'
-                        }`}
-                      >
-                        {notif.message}
-                      </p>
-                      <div className="flex items-center gap-1.5 text-[10px] text-slate-500 mt-1">
-                        <Clock className="w-3 h-3" />
-                        <span>
-                          {new Date(notif.created_at).toLocaleString([], {
-                            month: 'short',
-                            day: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      </div>
+                    <p className="text-[11px] mt-0.5 leading-relaxed text-slate-300">
+                      {notif.message}
+                    </p>
+                    <div className="flex items-center gap-1.5 text-[10px] text-slate-500 mt-1">
+                      <Clock className="w-3 h-3" />
+                      <span>
+                        {new Date(notif.created_at).toLocaleString([], {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
                     </div>
                   </div>
-                );
-              })
+                </div>
+              ))
             )}
           </div>
         </div>

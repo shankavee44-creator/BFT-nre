@@ -10,8 +10,8 @@ import {
   persistOnboardingCompletedToSupabase,
 } from './onboardingTour.ts';
 
-test('Onboarding Tour defines the exact 6 required guided steps in sequence', () => {
-  assert.equal(ONBOARDING_TOUR_STEPS.length, 6);
+test('Onboarding Tour defines the 4 core guided steps without Leaderboard or Copy Trading', () => {
+  assert.equal(ONBOARDING_TOUR_STEPS.length, 4);
 
   assert.equal(ONBOARDING_TOUR_STEPS[0].stepNumber, 1);
   assert.equal(ONBOARDING_TOUR_STEPS[0].id, 'welcome');
@@ -22,26 +22,18 @@ test('Onboarding Tour defines the exact 6 required guided steps in sequence', ()
   assert.ok(ONBOARDING_TOUR_STEPS[1].title.includes('Trading Terminal'));
 
   assert.equal(ONBOARDING_TOUR_STEPS[2].stepNumber, 3);
-  assert.equal(ONBOARDING_TOUR_STEPS[2].id, 'leaderboard');
-  assert.ok(ONBOARDING_TOUR_STEPS[2].title.includes('Leaderboard'));
+  assert.equal(ONBOARDING_TOUR_STEPS[2].id, 'deposits');
+  assert.ok(ONBOARDING_TOUR_STEPS[2].title.includes('NOWPayments'));
 
   assert.equal(ONBOARDING_TOUR_STEPS[3].stepNumber, 4);
-  assert.equal(ONBOARDING_TOUR_STEPS[3].id, 'deposits');
-  assert.ok(ONBOARDING_TOUR_STEPS[3].title.includes('NOWPayments'));
-
-  assert.equal(ONBOARDING_TOUR_STEPS[4].stepNumber, 5);
-  assert.equal(ONBOARDING_TOUR_STEPS[4].id, 'copy_trading');
-  assert.ok(ONBOARDING_TOUR_STEPS[4].title.includes('Copy Trading'));
-
-  assert.equal(ONBOARDING_TOUR_STEPS[5].stepNumber, 6);
-  assert.equal(ONBOARDING_TOUR_STEPS[5].id, 'security_kyc');
+  assert.equal(ONBOARDING_TOUR_STEPS[3].id, 'security_kyc');
   assert.ok(
-    ONBOARDING_TOUR_STEPS[5].title.includes('2FA') &&
-      ONBOARDING_TOUR_STEPS[5].title.includes('KYC')
+    ONBOARDING_TOUR_STEPS[3].title.includes('2FA') &&
+      ONBOARDING_TOUR_STEPS[3].title.includes('KYC')
   );
 });
 
-test('resolveNextTourStepIndex advances forward, steps backward, and marks completion after Step 6', () => {
+test('resolveNextTourStepIndex advances forward, steps backward, and marks completion after Step 4', () => {
   // Step 1 (index 0) -> Back stays at 0
   const backAtStart = resolveNextTourStepIndex({ currentIndex: 0, action: 'back' });
   assert.equal(backAtStart.nextIndex, 0);
@@ -52,14 +44,14 @@ test('resolveNextTourStepIndex advances forward, steps backward, and marks compl
   assert.equal(toStep2.nextIndex, 1);
   assert.equal(toStep2.isCompleted, false);
 
-  // Step 5 (index 4) -> Step 6 (index 5)
-  const toStep6 = resolveNextTourStepIndex({ currentIndex: 4, action: 'next' });
-  assert.equal(toStep6.nextIndex, 5);
-  assert.equal(toStep6.isCompleted, false);
+  // Step 3 (index 2) -> Step 4 (index 3)
+  const toStep4 = resolveNextTourStepIndex({ currentIndex: 2, action: 'next' });
+  assert.equal(toStep4.nextIndex, 3);
+  assert.equal(toStep4.isCompleted, false);
 
-  // Step 6 (index 5) -> Next completes the tour
-  const completeFromStep6 = resolveNextTourStepIndex({ currentIndex: 5, action: 'next' });
-  assert.equal(completeFromStep6.isCompleted, true);
+  // Step 4 (index 3) -> Next completes the tour
+  const completeFromStep4 = resolveNextTourStepIndex({ currentIndex: 3, action: 'next' });
+  assert.equal(completeFromStep4.isCompleted, true);
 });
 
 test('shouldShowOnboardingTour triggers on first login and suppresses once onboarding_completed is true', () => {

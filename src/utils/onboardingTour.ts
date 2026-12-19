@@ -4,9 +4,7 @@ import type { UserProfile } from '../types/index.ts';
 export type OnboardingStepId =
   | 'welcome'
   | 'terminal'
-  | 'leaderboard'
   | 'deposits'
-  | 'copy_trading'
   | 'security_kyc';
 
 export interface OnboardingTourStep {
@@ -25,7 +23,7 @@ export const ONBOARDING_TOUR_STEPS: OnboardingTourStep[] = [
   {
     stepNumber: 1,
     id: 'welcome',
-    kicker: 'Step 1 of 6 · Platform Introduction',
+    kicker: 'Step 1 of 4 · Platform Introduction',
     title: 'Welcome to Binary Funded Trader',
     description:
       'Binary Funded Trader (BFT) is an institutional binary options prop firm and personal trading ecosystem. Trade Direct Live Funded Accounts up to $200,000 with zero challenge phase or fund your own Personal Live account with up to 97% contract payouts.',
@@ -44,7 +42,7 @@ export const ONBOARDING_TOUR_STEPS: OnboardingTourStep[] = [
   {
     stepNumber: 2,
     id: 'terminal',
-    kicker: 'Step 2 of 6 · Execution Engine',
+    kicker: 'Step 2 of 4 · Execution Engine',
     title: 'Exploring the Live & Demo Trading Terminal',
     description:
       'Launch the high-speed Trading Terminal to analyze live multi-timeframe charts, apply technical indicators, and switch effortlessly between your $10,000 Demo Practice balance and Live accounts.',
@@ -61,27 +59,8 @@ export const ONBOARDING_TOUR_STEPS: OnboardingTourStep[] = [
   },
   {
     stepNumber: 3,
-    id: 'leaderboard',
-    kicker: 'Step 3 of 6 · Global Rankings',
-    title: 'Checking the Leaderboard (Funded vs Self-Funded)',
-    description:
-      'Track the Top 15 highest-performing traders globally across two dedicated tiers: Funded (Past Week Best) for weekly prop-firm elites and Self-Funded (Daily Active) for live intraday traders.',
-    highlights: [
-      'Funded Tab: Weekly snapshot of the Top 15 verified prop-firm traders',
-      'Self-Funded Tab: Dynamic daily leaderboard updating live as traders profit',
-      'Dedicated "Your Position" card displays your personal rank and net profit',
-    ],
-    targetSelectors: [
-      '[data-testid="header-leaderboard-btn"]',
-      '[data-testid="desktop-leaderboard-btn"]',
-      '[data-testid="mobile-header-leaderboard-btn"]',
-    ],
-    recommendedTab: 'dashboard',
-  },
-  {
-    stepNumber: 4,
     id: 'deposits',
-    kicker: 'Step 4 of 6 · Instant Crypto Funding',
+    kicker: 'Step 3 of 4 · Instant Crypto Funding',
     title: 'Making Deposits via NOWPayments',
     description:
       'Fund your Self-Funded Personal Live account or activate Direct Live Funded packages seamlessly using our integrated NOWPayments cryptocurrency gateway.',
@@ -97,29 +76,9 @@ export const ONBOARDING_TOUR_STEPS: OnboardingTourStep[] = [
     recommendedTab: 'dashboard',
   },
   {
-    stepNumber: 5,
-    id: 'copy_trading',
-    kicker: 'Step 5 of 6 · Social & P2P Network',
-    title: 'Copy Trading & Social Features',
-    description:
-      'Mirror verified Master Traders automatically in real time or transfer live Self-Capital balances instantly to other traders on the platform using your 8-digit Trader Numeric ID.',
-    highlights: [
-      'Browse 200+ ranked Master Traders filtered by 90-day verified win rate',
-      'Configure custom copy risk controls: lot multiplier, max trade cap, and stop-loss',
-      'Send 0%-fee instant P2P Balance Transfers using your unique Numeric ID',
-    ],
-    targetSelectors: [
-      '[data-testid="dashboard-copy-trading-btn"]',
-      '[data-testid="dashboard-p2p-transfer-card"]',
-      '[data-testid="desktop-copy-trading-btn"]',
-    ],
-    recommendedTab: 'dashboard',
-    dashboardSubTab: 'accounts',
-  },
-  {
-    stepNumber: 6,
+    stepNumber: 4,
     id: 'security_kyc',
-    kicker: 'Step 6 of 6 · Account Protection & Compliance',
+    kicker: 'Step 4 of 4 · Account Protection & Compliance',
     title: 'Setting Up 2FA & Verifying KYC',
     description:
       'Protect your trading capital and unlock unrestricted instant withdrawals by completing automated KYC identity verification and enabling Two-Factor Authentication (2FA).',

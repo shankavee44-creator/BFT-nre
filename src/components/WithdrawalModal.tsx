@@ -79,13 +79,6 @@ import {
 } from '../utils/supabaseRealtimeSync';
 import { computeUserTradingSummary, filterTradesForActiveAccount } from '../utils/supabaseTradeSync';
 import type { NormalizedPurchaseRecord } from '../config/directDeposit';
-import {
-  loadLocalP2PTransferHistory,
-  fetchP2PTransfersFromSupabase,
-  resolveUserNumericId,
-  deduplicateP2PTransferRecords,
-  type P2PTransferRecord,
-} from '../utils/p2pTransfer';
 
 
 interface WithdrawalModalProps {
@@ -212,31 +205,8 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
 
   // Payments / History Pagination & Filter State
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [typeFilter, setTypeFilter] = useState<'ALL' | 'Payout' | 'Deposit' | 'P2P'>('ALL');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'Payout' | 'Deposit'>('ALL');
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
-  const [userP2PTransfers, setUserP2PTransfers] = useState<P2PTransferRecord[]>(() =>
-    loadLocalP2PTransferHistory(userProfile?.id, resolveUserNumericId(userProfile))
-  );
-
-  useEffect(() => {
-    let isMounted = true;
-    const syncP2P = async () => {
-      const records = await fetchP2PTransfersFromSupabase({
-        userId: userProfile?.id,
-        userNumericId: resolveUserNumericId(userProfile),
-      }).catch(() => loadLocalP2PTransferHistory(userProfile?.id, resolveUserNumericId(userProfile)));
-
-      if (isMounted && Array.isArray(records)) {
-        setUserP2PTransfers(deduplicateP2PTransferRecords(records));
-      }
-    };
-    syncP2P();
-    window.addEventListener('bft-p2p-history-updated', syncP2P);
-    return () => {
-      isMounted = false;
-      window.removeEventListener('bft-p2p-history-updated', syncP2P);
-    };
-  }, [userProfile?.id, userProfile?.numericId]);
 
   const [error, setError] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
@@ -502,18 +472,13 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
     return Array.from(map.values());
   }, [purchasesProp, userPurchases]);
 
-  // Merged Transaction Ledger & Pagination (payouts + deposits + P2P transfers)
+  // Merged Transaction Ledger & Pagination (payouts + deposits)
   const allTransactions = useMemo(
-    () => buildMergedTransactionLedger(withdrawals, combinedPurchases, false, userP2PTransfers),
-    [withdrawals, combinedPurchases, userP2PTransfers]
+    () => buildMergedTransactionLedger(withdrawals, combinedPurchases, false, []),
+    [withdrawals, combinedPurchases]
   );
   const filteredTransactions = useMemo(() => {
     if (typeFilter === 'ALL') return allTransactions;
-    if (typeFilter === 'P2P') {
-      return allTransactions.filter(
-        (t) => t.type === 'P2P Transfer Sent' || t.type === 'P2P Deposit Received'
-      );
-    }
     return allTransactions.filter((t) => t.type === typeFilter);
   }, [allTransactions, typeFilter]);
 
@@ -2194,7 +2159,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
             {/* Top Bar: Filter Controls + Pagination ("1/2 Next") */}
             <div className="flex flex-wrap items-center justify-between gap-3 bg-[#141720] border border-[#1e2330] rounded-xl px-4 py-3">
               <div className="flex flex-wrap items-center gap-1.5">
-                {(['ALL', 'Payout', 'Deposit', 'P2P'] as const).map((filterOpt) => (
+                {(['ALL', 'Payout', 'Deposit'] as const).map((filterOpt) => (
                   <button
                     key={filterOpt}
                     type="button"
@@ -2211,8 +2176,6 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   >
                     {filterOpt === 'ALL'
                       ? 'All Transactions'
-                      : filterOpt === 'P2P'
-                      ? 'P2P Transfers'
                       : `${filterOpt}s`}
                   </button>
                 ))}

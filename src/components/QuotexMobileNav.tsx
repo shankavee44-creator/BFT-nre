@@ -5,7 +5,6 @@ import {
   MessageSquare,
   User,
   MoreHorizontal,
-  Trophy,
   BookOpen,
   Volume2,
   VolumeX,
@@ -13,9 +12,6 @@ import {
   ExternalLink,
   Shield,
   X,
-  Clock,
-  Sparkles,
-  Users,
 } from 'lucide-react';
 import { soundEngine } from '../utils/soundEffects';
 import { BftLogo } from './BftLogo';
@@ -24,13 +20,11 @@ interface QuotexMobileNavProps {
   activeTab: 'chart' | 'signals' | 'chat' | 'hub';
   onChangeTab: (tab: 'chart' | 'signals' | 'chat' | 'hub') => void;
   onOpenSignalsDrawer: () => void;
-  onOpenLeaderboard: () => void;
   onOpenRules: () => void;
   onNavigateToHub: () => void;
   onResetChartPan: () => void;
   isSoundMuted: boolean;
   onToggleSound: () => void;
-  onOpenCopyTrading: () => void;
   onOpenLiveChat?: () => void;
   unreadChatCount?: number;
   signalsCount?: number;
@@ -40,13 +34,11 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
   activeTab,
   onChangeTab,
   onOpenSignalsDrawer,
-  onOpenLeaderboard,
   onOpenRules,
   onNavigateToHub,
   onResetChartPan,
   isSoundMuted,
   onToggleSound,
-  onOpenCopyTrading,
   onOpenLiveChat,
   unreadChatCount = 0,
   signalsCount = 3,
@@ -149,25 +141,6 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
           <span className="text-[10px] font-medium tracking-tight">Profile/KYC</span>
         </button>
 
-        {/* Leaderboard / Achievements Button */}
-        <button
-          type="button"
-          data-testid="mobile-nav-leaderboard"
-          onClick={() => {
-            onOpenLeaderboard();
-            soundEngine.playUiClick();
-          }}
-          className="flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 relative text-[#9BA3AF] hover:text-white transition-colors cursor-pointer"
-        >
-          <div className="relative">
-            <Trophy className="w-5 h-5 mb-0.5" />
-            <span className="absolute -top-1 -right-2.5 bg-white/90 text-[#07080A] text-[8px] font-black px-1 rounded-full min-w-[14px] text-center leading-3">
-              20
-            </span>
-          </div>
-          <span className="text-[10px] font-medium tracking-tight">Leaders</span>
-        </button>
-
         {/* Signals Quick Tab */}
         <button
           type="button"
@@ -244,48 +217,6 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs">
-              {/* Leaderboard */}
-              <button
-                type="button"
-                data-testid="mobile-sheet-leaderboard"
-                onClick={() => {
-                  setIsMoreMenuOpen(false);
-                  onOpenLeaderboard();
-                  soundEngine.playUiClick();
-                }}
-                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors"
-              >
-                <Trophy className="w-4 h-4 text-[#F5F7FA] shrink-0" />
-                <div>
-                  <div className="font-semibold text-white">Leaderboard</div>
-                  <div className="text-[10px] text-[#9BA3AF]">Top payouts & rank</div>
-                </div>
-              </button>
-
-              {/* Copy Trading */}
-              <button
-                type="button"
-                data-testid="mobile-sheet-copy-trading"
-                onClick={() => {
-                  setIsMoreMenuOpen(false);
-                  onOpenCopyTrading();
-                  soundEngine.playUiClick();
-                }}
-                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors relative group"
-              >
-                <div className="relative">
-                  <Users className="w-4 h-4 text-[#F5F7FA] shrink-0" />
-                  <span className="absolute -top-1 -right-1 w-1.5 h-1.5 bg-[#22C55E] rounded-full" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-white">Copy Trading</span>
-                    <span className="text-[7px] font-black bg-[#22C55E]/15 text-[#22C55E] px-1 py-0.5 rounded border border-[#22C55E]/25 uppercase">Live</span>
-                  </div>
-                  <div className="text-[10px] text-[#9BA3AF]">Institutional Mirror</div>
-                </div>
-              </button>
-
               {/* Trading Rules */}
               <button
                 type="button"

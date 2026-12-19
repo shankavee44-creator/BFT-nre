@@ -19,7 +19,6 @@ import {
   X,
   Plus,
   Radio,
-  Trophy,
   Layers,
   ZoomIn,
   ZoomOut,
@@ -220,8 +219,6 @@ import {
 } from './BreachStatusBadge';
 import { QuotexAssetModal } from './QuotexAssetModal';
 import { QuotexSignalsDrawer } from './QuotexSignalsDrawer';
-import { QuotexLeaderboardModal } from './QuotexLeaderboardModal';
-import { CopyTradingModal } from './CopyTradingModal';
 import { QuotexMobileDock } from './QuotexMobileDock';
 import { QuotexMobileNav } from './QuotexMobileNav';
 import { TerminalLiveChatDrawer } from './TerminalLiveChatDrawer';
@@ -245,12 +242,6 @@ import {
   apiSettleTrade,
   apiUpdateAccountState,
 } from '../utils/apiClient';
-import {
-  executeMirroredMasterTradesCycle,
-  triggerCheckCopyTradeLimits,
-  mapCopyExecutedTradeRowToBinaryTrade,
-  getIsCopyExecutedTradesTableAvailable,
-} from '../utils/copyTradingSync';
 
 import {
   calculateCandleCountdown,
@@ -746,8 +737,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const [isSignalsDrawerOpen, setIsSignalsDrawerOpen] = useState(false);
   const [isLiveChatDrawerOpen, setIsLiveChatDrawerOpen] = useState(false);
   const [unreadLiveChatCount, setUnreadLiveChatCount] = useState(0);
-  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
-  const [isCopyTradingOpen, setIsCopyTradingOpen] = useState(false);
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [isBreachModalOpen, setIsBreachModalOpen] = useState(false);
   const [isIndicatorModalOpen, setIsIndicatorModalOpen] = useState(false);
@@ -936,173 +925,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     };
   }, [rightPanelTab, isTradesDrawerOpen, mobileTradesTab, userProfile?.id, effectiveAccount?.id, onSyncTrades]);
 
-  // Copy Trading Bot Execution Loop: Background poller + Supabase Realtime listener on copy_trading_subscriptions & copy_executed_trades
-  useEffect(() => {
-    if (!userProfile?.isLoggedIn || !userProfile?.id || isDemoAccount(effectiveAccount)) return;
-    let isCancelled = false;
-
-    const runBotCycle = async (cooldownOverrideMs?: number) => {
-      if (isCancelled) return;
-      try {
-        const { newlyExecutedTrades, settledTrades, netFollowerBalanceDelta } =
-          await executeMirroredMasterTradesCycle({
-            userId: userProfile?.id,
-            userEmail: userProfile?.email,
-            activeAccount: effectiveAccount,
-            tradeCooldownMs: cooldownOverrideMs,
-            getLivePrice: (sym: string) => {
-              if (sym === selectedAsset.symbol && currentPrice > 0) return currentPrice;
-              const feedP = liveMarketFeed.getLatestPrice(sym);
-              const mktState = getAssetMarketState(sym);
-              return feedP ?? mktState?.lastPrice;
-            },
-          });
-
-        if (isCancelled) return;
-
-        for (const newTrade of newlyExecutedTrades) {
-          createSupabaseTrade(newTrade, userProfile?.id).catch(() => {});
-        }
-        for (const settled of settledTrades) {
-          updateSupabaseTrade(settled, userProfile?.id).catch(() => {});
-        }
-
-        if (netFollowerBalanceDelta !== 0 && effectiveAccount && onUpdateAccount) {
-          const updatedBal = Math.max(
-            0,
-            Number((Number(effectiveAccount.currentBalance || 0) + netFollowerBalanceDelta).toFixed(2))
-          );
-          onUpdateAccount({
-            ...effectiveAccount,
-            currentBalance: updatedBal,
-            equity: updatedBal,
-          });
-        }
-
-        const allUpdates = [...newlyExecutedTrades, ...settledTrades];
-        if (allUpdates.length > 0 && onSyncTrades) {
-          onSyncTrades(allUpdates);
-        }
-      } catch {
-        // Ignore transient background bot error
-      }
-    };
-
-    // Initial check & periodic 15-second background poller
-    const initialTimer = setTimeout(() => runBotCycle(), 2500);
-    const pollInterval = setInterval(() => runBotCycle(), 15000);
-
-    // Immediate execution when user clicks 'Confirm & Start Mirroring'
-    const handleSubUpdated = (e: Event) => {
-      const detail = (e as CustomEvent)?.detail;
-      if (detail?.type === 'INSERT') {
-        setTimeout(() => runBotCycle(5000), 1200);
-      }
-    };
-    window.addEventListener('bft-copy-subscription-updated', handleSubUpdated);
-
-    // Supabase Realtime subscription listener for copy_trading_subscriptions and copy_executed_trades
-    let builder = supabase
-      .channel(`bft-copy-bot-${userProfile.id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'copy_trading_subscriptions',
-        },
-        () => {
-          runBotCycle(10000);
-        }
-      );
-
-    if (getIsCopyExecutedTradesTableAvailable()) {
-      builder = builder.on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'copy_executed_trades',
-        },
-        (payload: any) => {
-          if (payload?.new && onSyncTrades) {
-            const tier =
-              effectiveAccount?.tier === 'personal' ? 'personal' : 'funded-challenge';
-            const mapped = mapCopyExecutedTradeRowToBinaryTrade(payload.new, tier);
-            onSyncTrades([mapped]);
-          }
-        }
-      );
-    }
-
-    const channel = builder.subscribe();
-
-    return () => {
-      isCancelled = true;
-      clearTimeout(initialTimer);
-      clearInterval(pollInterval);
-      window.removeEventListener('bft-copy-subscription-updated', handleSubUpdated);
-      supabase.removeChannel(channel).catch(() => {});
-    };
-  }, [
-    userProfile?.id,
-    userProfile?.email,
-    effectiveAccount?.id,
-    effectiveAccount?.supabaseAccountId,
-    effectiveAccount?.tier,
-    onSyncTrades,
-  ]);
-
-  // Trigger check_copy_trade_limits database function on live price updates
-  useEffect(() => {
-    if (!userProfile?.id || isDemoAccount(effectiveAccount) || !currentPrice || currentPrice <= 0) {
-      return;
-    }
-    triggerCheckCopyTradeLimits({
-      userId: userProfile.id,
-      accountId: effectiveAccount?.supabaseAccountId || effectiveAccount?.id,
-      assetSymbol: selectedAsset.symbol,
-      currentPrice,
-      accountStartingBalance:
-        effectiveAccount?.initialBalance || effectiveAccount?.size || 50000,
-      accountTier:
-        effectiveAccount?.tier === 'personal' ? 'personal' : 'funded-challenge',
-    })
-      .then((res) => {
-        if (res.liquidatedTrades.length > 0) {
-          for (const liq of res.liquidatedTrades) {
-            updateSupabaseTrade(liq, userProfile.id).catch(() => {});
-          }
-          if (onSyncTrades) {
-            onSyncTrades(res.liquidatedTrades);
-          }
-        }
-        if (res.netFollowerBalanceDelta !== 0 && effectiveAccount && onUpdateAccount) {
-          const updatedBal = Math.max(
-            0,
-            Number(
-              (
-                Number(effectiveAccount.currentBalance || 0) + res.netFollowerBalanceDelta
-              ).toFixed(2)
-            )
-          );
-          onUpdateAccount({
-            ...effectiveAccount,
-            currentBalance: updatedBal,
-            equity: updatedBal,
-          });
-        }
-      })
-      .catch(() => {});
-  }, [
-    currentPrice,
-    selectedAsset.symbol,
-    userProfile?.id,
-    effectiveAccount?.id,
-    effectiveAccount?.supabaseAccountId,
-    effectiveAccount?.initialBalance,
-    effectiveAccount?.size,
-  ]);
+  // Auto-trading bots and mirrored copy-trading execution loops are permanently disabled;
+  // all trades are strictly initiated by explicit user action.
 
   const activeInspectedMarker = hoveredTradeMarker || selectedTradeMarker;
   const effectiveInvestment =
@@ -4347,19 +4171,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            data-testid="mobile-header-leaderboard-btn"
-            onClick={() => {
-              soundEngine.playUiClick();
-              setIsLeaderboardOpen(true);
-            }}
-            className="p-1.5 rounded-lg bg-[#11141A] border border-white/[0.08] text-[#F5F7FA]"
-            title="Top 15 Leaderboard"
-          >
-            <Trophy className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
             data-testid="mobile-alerts-btn"
             onClick={() => {
               soundEngine.playUiClick();
@@ -4419,7 +4230,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               onClick={() => {
                 soundEngine.playUiClick();
                 setIsDrawingDrawerOpen(false);
-                setIsCopyTradingOpen(false);
                 setIsLiveChatDrawerOpen(false);
                 setIsSignalsDrawerOpen(!isSignalsDrawerOpen);
               }}
@@ -4474,7 +4284,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 setLeftToolbarPopover('none');
                 setIsSignalsDrawerOpen(false);
                 setIsDrawingDrawerOpen(false);
-                setIsCopyTradingOpen(false);
                 setUnreadLiveChatCount(0);
                 setIsLiveChatDrawerOpen((prev) => !prev);
               }}
@@ -6365,19 +6174,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           onOpenDepositModal={onOpenDepositModal}
           onUnreadIncrement={() => setUnreadLiveChatCount((c) => c + 1)}
         />
-
-        {/* Copy Trading Side-Over Panel (Docked cleanly inside Trading Workspace on Desktop) */}
-        <CopyTradingModal
-          isOpen={isCopyTradingOpen}
-          onClose={() => setIsCopyTradingOpen(false)}
-          accounts={accounts || []}
-          activeAccount={effectiveAccount}
-          trades={trades}
-          userProfile={userProfile}
-          onNavigateToPricing={onNavigateToPricing}
-          onOpenDepositModal={onOpenDepositModal}
-          dockedInTerminal={true}
-        />
       </div>
 
       {/* 5. LIVE BOTTOM STATUS BAR (Drawdown & Capital Metrics - Desktop Only) */}
@@ -6521,9 +6317,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         activeTab={mobileNavTab}
         onChangeTab={setMobileNavTab}
         onOpenSignalsDrawer={() => setIsSignalsDrawerOpen(true)}
-        onOpenLeaderboard={() => setIsLeaderboardOpen(true)}
         onOpenRules={() => {
-          setIsLeaderboardOpen(false);
           setIsAssetModalOpen(false);
           const rulesBtn = document.querySelector('[data-testid="rules-btn"]') as HTMLButtonElement | null;
           if (rulesBtn) rulesBtn.click();
@@ -6532,10 +6326,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         onResetChartPan={() => setPanOffset(0)}
         isSoundMuted={!soundEnabled}
         onToggleSound={handleToggleSound}
-        onOpenCopyTrading={() => setIsCopyTradingOpen(true)}
         onOpenLiveChat={() => {
           setIsSignalsDrawerOpen(false);
-          setIsCopyTradingOpen(false);
           setIsDrawingDrawerOpen(false);
           setUnreadLiveChatCount(0);
           setIsLiveChatDrawerOpen(true);
@@ -6583,22 +6375,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           activeTrades={activeTrades}
         />
       )}
-
-      {/* Quotex Leaderboard Modal */}
-      <QuotexLeaderboardModal
-        isOpen={isLeaderboardOpen}
-        onClose={() => setIsLeaderboardOpen(false)}
-        userProfit={Number(
-          (effectiveAccount.currentBalance - effectiveAccount.initialBalance).toFixed(2)
-        )}
-        weeklyTradesCount={trades.filter((t) => t.status === 'won' || t.status === 'lost').length}
-        userName={userProfile?.fullName || userProfile?.full_name || userProfile?.display_name || userProfile?.username || userProfile?.email || 'Trader'}
-        userProfile={userProfile}
-        userCountry={userProfile?.country || 'Sri Lanka'}
-        userAccountId={effectiveAccount.id || 'ACTIVE'}
-        activeAccount={effectiveAccount}
-        trades={trades}
-      />
 
       {/* Indicator Settings Modal */}
       <IndicatorSettingsModal

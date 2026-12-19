@@ -95,7 +95,6 @@ import {
   filterTradesForActiveAccount,
   ensureTradeUuid,
 } from './utils/supabaseTradeSync';
-import { syncUserTradeToDailyLeaderboard } from './utils/dailyLeaderboardSync';
 import {
   subscribeUserRealtimeChannels,
   applyRealtimeProfileUpdate,
@@ -159,7 +158,6 @@ import {
 import { resolveOrBuildUserProfile, isTwoFactorEnabledOnProfile } from './utils/authOtpLogic';
 import { broadcastSyncEvent, subscribeToSyncEvents } from './utils/crossTabSync';
 import { OnboardingTourModal } from './components/OnboardingTourModal';
-import { CopyTradingModal } from './components/CopyTradingModal';
 import {
   shouldShowOnboardingTour,
   clearLocalOnboardingCompleted,
@@ -337,7 +335,6 @@ export default function App() {
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
   const [isAdminDashboardOpen, setIsAdminDashboardOpen] = useState(false);
   const [isGitHubSyncOpen, setIsGitHubSyncOpen] = useState(false);
-  const [isGlobalCopyTradingOpen, setIsGlobalCopyTradingOpen] = useState(false);
   const [isOnboardingTourOpen, setIsOnboardingTourOpen] = useState<boolean>(() =>
     shouldShowOnboardingTour({
       profile: userProfile,
@@ -348,12 +345,9 @@ export default function App() {
 
   useEffect(() => {
     const handleOpenTour = () => setIsOnboardingTourOpen(true);
-    const handleOpenCopy = () => setIsGlobalCopyTradingOpen(true);
     window.addEventListener('bft-open-onboarding-tour', handleOpenTour);
-    window.addEventListener('bft-open-copy-trading-modal', handleOpenCopy);
     return () => {
       window.removeEventListener('bft-open-onboarding-tour', handleOpenTour);
-      window.removeEventListener('bft-open-copy-trading-modal', handleOpenCopy);
     };
   }, []);
 
@@ -1233,7 +1227,6 @@ export default function App() {
     window.addEventListener('bft-deposit-completed', handleImmediateSync);
     window.addEventListener('bft-realtime-profile-update', handleImmediateSync);
     window.addEventListener('bft-user-notification-received', handleImmediateSync);
-    window.addEventListener('bft-p2p-history-updated', handleImmediateSync);
 
     return () => {
       isMounted = false;
@@ -1241,7 +1234,6 @@ export default function App() {
       window.removeEventListener('bft-deposit-completed', handleImmediateSync);
       window.removeEventListener('bft-realtime-profile-update', handleImmediateSync);
       window.removeEventListener('bft-user-notification-received', handleImmediateSync);
-      window.removeEventListener('bft-p2p-history-updated', handleImmediateSync);
     };
   }, [userProfile.isLoggedIn, userProfile.id, userProfile.email]);
 
@@ -1356,31 +1348,8 @@ export default function App() {
     });
     broadcastSyncEvent('TRADE_UPDATED', trade);
 
-    // Update directly in Supabase user_trades for all accounts
+    // Update directly in database trade history for all accounts
     updateSupabaseTrade(trade, userProfileRef.current.id || userProfile.id).catch(() => {});
-
-    // Sync settled real Funded / Self-Funded trades to today's UTC daily leaderboard in Supabase
-    if (trade.status === 'won' || trade.status === 'lost') {
-      const currentAccounts = accountsRef.current;
-      const currentActiveAccount =
-        currentAccounts.find((a) => a.id === activeAccountIdRef.current) ||
-        currentAccounts[0] ||
-        null;
-
-      syncUserTradeToDailyLeaderboard({
-        trade,
-        allTrades: resolvedFinalTrades,
-        accounts: currentAccounts,
-        activeAccount: currentActiveAccount,
-        userProfile: userProfileRef.current,
-      })
-        .then((res) => {
-          if (res.ok && !res.skipped && typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('bft-daily-leaderboard-synced'));
-          }
-        })
-        .catch(() => {});
-    }
   };
 
   const handleAddAffiliatePayout = (payout: AffiliatePayout) => {
@@ -2686,7 +2655,7 @@ export default function App() {
         }}
       />
 
-      {/* Interactive 6-Step Onboarding & Platform Demo Tour */}
+      {/* Interactive 4-Step Onboarding & Platform Demo Tour */}
       <OnboardingTourModal
         isOpen={isOnboardingTourOpen}
         onClose={() => setIsOnboardingTourOpen(false)}
@@ -2694,32 +2663,8 @@ export default function App() {
         onUpdateProfile={handleUpdateProfile}
         currentTab={currentTab}
         onNavigateTab={handleNavigateTab}
-        onOpenLeaderboard={() => {
-          window.dispatchEvent(new CustomEvent('bft-open-leaderboard-modal'));
-        }}
         onOpenDepositModal={() => setIsDepositModalOpen(true)}
-        onOpenCopyTrading={() => setIsGlobalCopyTradingOpen(true)}
       />
-
-      {/* Global Copy Trading Modal (Accessible from Dashboard & Onboarding Tour) */}
-      {currentTab !== 'terminal' && (
-        <CopyTradingModal
-          isOpen={isGlobalCopyTradingOpen}
-          onClose={() => setIsGlobalCopyTradingOpen(false)}
-          accounts={userAccounts}
-          activeAccount={activeAccount}
-          trades={trades}
-          userProfile={userProfile}
-          onNavigateToPricing={() => {
-            setIsGlobalCopyTradingOpen(false);
-            handleNavigateToPricingSection();
-          }}
-          onOpenDepositModal={() => {
-            setIsGlobalCopyTradingOpen(false);
-            setIsDepositModalOpen(true);
-          }}
-        />
-      )}
 
       {/* Institutional Admin Dashboard (Protected by RBAC & Key Challenge) */}
       {isAdminDashboardOpen && (

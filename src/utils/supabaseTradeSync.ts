@@ -2,8 +2,6 @@ import { supabase } from './supabase.ts';
 import type { BinaryTrade, BinaryOptionDirection } from '../types/index.ts';
 import { liveMarketFeed } from './liveMarketFeed.ts';
 import { getAssetMarketState } from './priceFeedEngine.ts';
-import { getIsCopyExecutedTradesTableAvailable, setIsCopyExecutedTradesTableAvailable, resolveCopyExecutedTradesSchema } from './copyTradingSync.ts';
-import { invokeUpsertUserLeaderboard } from './leaderboardEngine.ts';
 
 /**
  * UUID validator utility (RFC 4122 standard).
@@ -829,53 +827,6 @@ export async function fetchUserTrades(
       return trade;
     });
 
-    // Also include mirrored copy trades from `copy_executed_trades` so they appear seamlessly in terminal & chart
-    try {
-      const currentAccountType = accountOrType ? resolveSupabaseAccountType(accountOrType) : null;
-      if ((!currentAccountType || currentAccountType !== 'DEMO') && getIsCopyExecutedTradesTableAvailable()) {
-        const { available, userColumn } = await resolveCopyExecutedTradesSchema(supabase);
-        if (available) {
-          const { data: copyRows, error: copyErr } = await supabase
-            .from('copy_executed_trades')
-            .select('*')
-            .limit(100);
-
-          if (copyErr) {
-            const text = `${copyErr.message || ''} ${copyErr.code || ''}`;
-            if (copyErr.code === '42P01' || copyErr.code === 'PGRST204' || text.includes('does not exist') || text.includes('Could not find')) {
-              setIsCopyExecutedTradesTableAvailable(false);
-            }
-          }
-
-          const filteredCopyRows = Array.isArray(copyRows)
-            ? copyRows.filter((cr: any) => {
-                const rowUser = String(cr?.user_id || cr?.copier_user_id || '');
-                return !rowUser || rowUser === effectiveUserId;
-              })
-            : [];
-
-          if (filteredCopyRows.length > 0) {
-            const seenIds = new Set(mapped.map((m) => ensureTradeUuid(m.id)));
-            for (const cr of filteredCopyRows as any[]) {
-              const mappedCopy = mapFromSupabaseRow({
-                ...cr,
-                user_id: cr.user_id || cr.copier_user_id || effectiveUserId,
-                account_id: cr.account_id || cr.copier_account_id,
-                account_type: currentAccountType || 'FUNDED',
-              });
-              const canonId = ensureTradeUuid(mappedCopy.id);
-              if (!seenIds.has(canonId)) {
-                seenIds.add(canonId);
-                mapped.push(mappedCopy);
-              }
-            }
-          }
-        }
-      }
-    } catch {
-      // ignore if copy_executed_trades is empty or unavailable
-    }
-
     return mapped.sort((a, b) => b.startTime - a.startTime);
   } catch (err) {
     console.warn('[SupabaseTradeSync] fetchUserTrades exception:', err);
@@ -926,54 +877,6 @@ export async function fetchActiveOpenTradesFromSupabase(
           updateSupabaseTrade(trade, effectiveUserId).catch(() => {});
         }
       }
-    }
-
-    // Also include active 'OPEN' trades from `copy_executed_trades`
-    try {
-      const currentAccountType = activeAccount ? resolveSupabaseAccountType(activeAccount) : 'FUNDED';
-      if (currentAccountType !== 'DEMO' && getIsCopyExecutedTradesTableAvailable()) {
-        const { available, userColumn } = await resolveCopyExecutedTradesSchema(supabase);
-        if (available) {
-          const { data: openCopyRows, error: openCopyErr } = await supabase
-            .from('copy_executed_trades')
-            .select('*')
-            .limit(100);
-
-          if (openCopyErr) {
-            const text = `${openCopyErr.message || ''} ${openCopyErr.code || ''}`;
-            if (openCopyErr.code === '42P01' || openCopyErr.code === 'PGRST204' || text.includes('does not exist') || text.includes('Could not find')) {
-              setIsCopyExecutedTradesTableAvailable(false);
-            }
-          }
-
-          const filteredOpenCopyRows = Array.isArray(openCopyRows)
-            ? openCopyRows.filter((cr: any) => {
-                const rowUser = String(cr?.user_id || cr?.copier_user_id || '');
-                const st = String(cr?.status || '').toUpperCase();
-                return (!rowUser || rowUser === effectiveUserId) && (st === 'OPEN' || st === 'ACTIVE');
-              })
-            : [];
-
-          if (filteredOpenCopyRows.length > 0) {
-            const seenIds = new Set(activeList.map((t) => ensureTradeUuid(t.id)));
-            for (const cr of filteredOpenCopyRows as any[]) {
-              const trade = mapFromSupabaseRow({
-                ...cr,
-                user_id: cr.user_id || cr.copier_user_id || effectiveUserId,
-                account_id: cr.account_id || cr.copier_account_id,
-                account_type: currentAccountType,
-              });
-              const canonId = ensureTradeUuid(trade.id);
-              if (trade.status === 'active' && !seenIds.has(canonId)) {
-                seenIds.add(canonId);
-                activeList.push(trade);
-              }
-            }
-          }
-        }
-      }
-    } catch {
-      // ignore
     }
 
     return activeAccount ? filterTradesForActiveAccount(activeList, activeAccount) : activeList;
@@ -1155,16 +1058,6 @@ export async function updateSupabaseTrade(
       if (!error) {
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('bft-supabase-trade-synced', { detail: { type: 'UPDATE', trade } }));
-        }
-        const accountType = resolveSupabaseAccountType(trade);
-        if (accountType !== 'DEMO') {
-          const category = accountType === 'SELF_FUNDED' ? 'self_funded' : 'funded';
-          const pnlVal = Number(trade.pnl || 0);
-          invokeUpsertUserLeaderboard({
-            userId: authSessionUid,
-            category,
-            profit: Math.max(0, pnlVal),
-          }).catch(() => {});
         }
         return true;
       }
