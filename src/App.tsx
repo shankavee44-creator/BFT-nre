@@ -5,6 +5,7 @@ import { HeroBanner } from './components/HeroBanner';
 import { FastestPayoutAwardBanner } from './components/FastestPayoutAwardBanner';
 import { PricingTiers } from './components/PricingTiers';
 import { ThreeMinWithdrawalShowcase } from './components/ThreeMinWithdrawalShowcase';
+import { DirectAccountEntryBanner } from './components/DirectAccountEntryBanner';
 import { TradingRules } from './components/TradingRules';
 import { TradingTerminal } from './components/TradingTerminal';
 import { PaymentModal } from './components/PaymentModal';
@@ -225,6 +226,7 @@ export default function App() {
     return reconciledTrades;
   });
   const [protectedRouteNotice, setProtectedRouteNotice] = useState<string | null>(null);
+  const [directBannerDismissed, setDirectBannerDismissed] = useState<boolean>(false);
 
   const userProfileRef = React.useRef<UserProfile>(userProfile);
   userProfileRef.current = userProfile;
@@ -2377,6 +2379,15 @@ export default function App() {
       <main className="flex-1 w-full max-w-full overflow-x-hidden">
         {currentTab === 'home' && !userProfile?.isLoggedIn && (
           <div>
+            {!directBannerDismissed && (
+              <DirectAccountEntryBanner
+                onDismiss={() => setDirectBannerDismissed(true)}
+                onClaimDirectAccount={() => {
+                  const el = document.getElementById('pricing');
+                  if (el) el.scrollIntoView({ behavior: 'smooth' });
+                }}
+              />
+            )}
             <HeroBanner
               activePromoCode={activePromoCode}
               onSelectPromoCode={setActivePromoCode}
