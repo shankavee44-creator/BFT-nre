@@ -1,0 +1,914 @@
+import type { Express, Request, Response } from "express";
+import { verify as verifyTotp } from "otplib";
+import { testAndInitNeonConnection, queryNeon } from "./neonDb.ts";
+import {
+  hashPasswordScrypt,
+  verifyPasswordScrypt,
+  createNeonSessionToken,
+  verifyNeonSessionToken,
+  formatNeonUserProfile,
+  findNeonUser,
+  ensureNeonUserProfile,
+  updateNeonUserProfile,
+  lockNeonUserProfile,
+  getLatestNeonKycVerification,
+  submitNeonKycVerification,
+  getNeonAccountsForUser,
+  updateNeonDemoBalance,
+  createNeonFundedAccount,
+  updateNeonAccountState,
+  recordNeonTrade,
+  settleNeonTrade,
+  getNeonUserTrades,
+  createNeonDeposit,
+  getNeonUserDeposits,
+  createNeonWithdrawal,
+  cancelNeonWithdrawal,
+  getNeonUserWithdrawals,
+  getNeonUserTransactions,
+  resolveNeonAccountType,
+} from "./neonRepository.ts";
+import { validateDemoBalance } from "../utils/serverSharedHelpers.ts";
+
+function parseCookiesHeader(req: Request): Record<string, string> {
+  const list: Record<string, string> = {};
+  const rc = req.headers.cookie;
+  if (!rc) return list;
+  for (const cookie of rc.split(";")) {
+    const parts = cookie.split("=");
+    const key = parts.shift()?.trim();
+    if (key) {
+      try {
+        list[key] = decodeURIComponent(parts.join("="));
+      } catch {
+        list[key] = parts.join("=");
+      }
+    }
+  }
+  return list;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string, expiresAt: number) {
+  const maxAgeSec = Math.max(60, Math.floor((expiresAt - Date.now()) / 1000));
+  const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https";
+  const sameSite = isHttps ? "SameSite=None; Secure; Partitioned" : "SameSite=Lax";
+  res.setHeader(
+    "Set-Cookie",
+    `bft_session=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; ${sameSite}`
+  );
+}
+
+async function resolveAuthenticatedNeonUser(
+  req: Request,
+  options?: { allowAutoProvision?: boolean }
+): Promise<Record<string, any> | null> {
+  const authHeader = req.headers.authorization;
+  let token =
+    authHeader && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
+  if (!token) {
+    const cookies = parseCookiesHeader(req);
+    token = cookies["bft_session"] || null;
+  }
+
+  let tokenSub = "";
+  let tokenEmail = "";
+
+  if (token) {
+    const decoded = verifyNeonSessionToken(token);
+    if (decoded) {
+      tokenSub = decoded.sub || "";
+      tokenEmail = decoded.email || "";
+      const found = await findNeonUser({ userId: tokenSub, email: tokenEmail });
+      if (found) return found;
+    }
+  }
+
+  const fallbackId = String(req.body?.userId || req.query?.userId || tokenSub || "").trim();
+  const fallbackEmail = String(req.body?.email || req.query?.email || tokenEmail || "")
+    .trim()
+    .toLowerCase();
+
+  if (fallbackId || fallbackEmail) {
+    const found = await findNeonUser({ userId: fallbackId, email: fallbackEmail });
+    if (found) return found;
+    if (options?.allowAutoProvision && (fallbackEmail || fallbackId)) {
+      return ensureNeonUserProfile({
+        id: fallbackId || undefined,
+        email: fallbackEmail || undefined,
+        fullName: req.body?.fullName ? String(req.body.fullName) : undefined,
+      });
+    }
+  }
+
+  return null;
+}
+
+export function registerNeonRoutes(
+  app: Express,
+  deps: { marketEngine: { getPrice: (symbol: string) => number } }
+) {
+  // 1. Health check (verifies live Neon PostgreSQL connectivity)
+  app.get(["/api/health", "/healthz"], async (_req, res) => {
+    try {
+      const dbStatus = await testAndInitNeonConnection();
+      return res.status(200).json({
+        ok: true,
+        status: "healthy",
+        database: "neon_postgresql",
+        dbName: dbStatus.database,
+        serverTime: dbStatus.serverTime,
+        timestamp: Date.now(),
+      });
+    } catch (err: any) {
+      return res.status(503).json({
+        ok: false,
+        status: "database_unavailable",
+        error: err?.message || "Failed to connect to Neon PostgreSQL.",
+        timestamp: Date.now(),
+      });
+    }
+  });
+
+  // 2. Register with Email & Password (Neon user_profiles + default demo/self accounts)
+  app.post("/api/auth/register", async (req, res) => {
+    try {
+      const email = String(req.body?.email || "").trim().toLowerCase();
+      const password = String(req.body?.password || "");
+      const fullName = String(req.body?.fullName || req.body?.name || "").trim();
+      const referralCode = req.body?.referralCode
+        ? String(req.body.referralCode).trim().toUpperCase()
+        : null;
+      const rememberMe = req.body?.rememberMe !== false;
+
+      if (!email || !email.includes("@")) {
+        return res.status(400).json({ ok: false, error: "Valid email address is required." });
+      }
+      if (!password || password.length < 6) {
+        return res
+          .status(400)
+          .json({ ok: false, error: "Password must be at least 6 characters." });
+      }
+
+      const existing = await findNeonUser({ email });
+      if (existing && existing.password_hash) {
+        return res.status(409).json({
+          ok: false,
+          error: "An account with this email already exists. Please sign in instead.",
+        });
+      }
+
+      const passwordHash = hashPasswordScrypt(password);
+      const userRow = await ensureNeonUserProfile({
+        email,
+        fullName: fullName || undefined,
+        sponsorCode: referralCode,
+        passwordHash,
+      });
+
+      const { token, expiresAt } = createNeonSessionToken(String(userRow.id), String(userRow.email), rememberMe);
+      setSessionCookie(req, res, token, expiresAt);
+
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestNeonKycVerification(String(userRow.id)),
+        getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
+      ]);
+
+      return res.status(201).json({
+        ok: true,
+        token,
+        user: formatNeonUserProfile(userRow, latestKyc),
+        accounts,
+      });
+    } catch (err: any) {
+      console.error("[POST /api/auth/register] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to register account in Neon PostgreSQL.",
+      });
+    }
+  });
+
+  // 3. Sign In with Email & Password (Neon user_profiles)
+  app.post("/api/auth/login", async (req, res) => {
+    try {
+      const email = String(req.body?.email || "").trim().toLowerCase();
+      const password = String(req.body?.password || "");
+      const rememberMe = req.body?.rememberMe !== false;
+
+      if (!email || !email.includes("@") || !password) {
+        return res
+          .status(400)
+          .json({ ok: false, error: "Please enter a valid email and password." });
+      }
+
+      const existing = await findNeonUser({ email });
+      if (!existing) {
+        return res.status(401).json({
+          ok: false,
+          error: "Invalid email or password. Register a new account if you are new.",
+        });
+      }
+
+      if (existing.password_hash) {
+        const valid = verifyPasswordScrypt(password, existing.password_hash);
+        if (!valid) {
+          return res.status(401).json({ ok: false, error: "Invalid email or password." });
+        }
+      } else {
+        // First password sign-in for a migrated profile without password_hash yet
+        const hash = hashPasswordScrypt(password);
+        await queryNeon(
+          "UPDATE user_profiles SET password_hash = $1, updated_at = NOW() WHERE id = $2",
+          [hash, existing.id]
+        );
+      }
+
+      const { token, expiresAt } = createNeonSessionToken(
+        String(existing.id),
+        String(existing.email),
+        rememberMe
+      );
+      setSessionCookie(req, res, token, expiresAt);
+
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestNeonKycVerification(String(existing.id)),
+        getNeonAccountsForUser(String(existing.id), String(existing.email)),
+      ]);
+
+      return res.json({
+        ok: true,
+        token,
+        is2faRequired: Boolean(existing.is_2fa_enabled),
+        user: formatNeonUserProfile(existing, latestKyc),
+        accounts,
+      });
+    } catch (err: any) {
+      console.error("[POST /api/auth/login] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Authentication error.",
+      });
+    }
+  });
+
+  // 4. Session Sync (Upserts user_profiles in Neon & returns full profile + accounts)
+  app.post("/api/auth/session", async (req, res) => {
+    try {
+      const email = String(req.body?.email || "").trim().toLowerCase();
+      const fullName = String(req.body?.name || req.body?.fullName || "").trim();
+      const userIdInput = req.body?.userId ? String(req.body.userId).trim() : undefined;
+      const referralCode = req.body?.referralCode
+        ? String(req.body.referralCode).trim().toUpperCase()
+        : null;
+      const rememberMe = req.body?.rememberMe !== false;
+
+      if (!email || !email.includes("@")) {
+        return res.status(400).json({ ok: false, error: "Valid email address is required." });
+      }
+
+      const userRow = await ensureNeonUserProfile({
+        id: userIdInput,
+        email,
+        fullName: fullName || undefined,
+        sponsorCode: referralCode,
+      });
+
+      const { token, expiresAt } = createNeonSessionToken(
+        String(userRow.id),
+        String(userRow.email),
+        rememberMe
+      );
+      setSessionCookie(req, res, token, expiresAt);
+
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestNeonKycVerification(String(userRow.id)),
+        getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
+      ]);
+
+      return res.json({
+        ok: true,
+        token,
+        user: formatNeonUserProfile(userRow, latestKyc),
+        accounts,
+      });
+    } catch (err: any) {
+      console.error("[POST /api/auth/session] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Session sync failed.",
+      });
+    }
+  });
+
+  // 5. Current Authenticated User & Accounts (Reads directly from Neon PostgreSQL)
+  app.get("/api/auth/me", async (req, res) => {
+    try {
+      const userRow = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!userRow) {
+        return res.status(200).json({
+          ok: false,
+          authenticated: false,
+          user: null,
+          accounts: [],
+        });
+      }
+
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestNeonKycVerification(String(userRow.id)),
+        getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
+      ]);
+
+      return res.json({
+        ok: true,
+        authenticated: true,
+        user: formatNeonUserProfile(userRow, latestKyc),
+        accounts,
+      });
+    } catch (err: any) {
+      console.error("[GET /api/auth/me] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load authenticated profile from Neon PostgreSQL.",
+      });
+    }
+  });
+
+  // 6. Logout
+  app.post("/api/auth/logout", (_req, res) => {
+    res.setHeader("Set-Cookie", "bft_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
+    return res.json({ ok: true, message: "Logged out successfully." });
+  });
+
+  // 7. Profile Update — writes directly to Neon `user_profiles` with UPSERT + RETURNING *
+  app.post("/api/profile/update", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: true });
+      if (!user) {
+        return res.status(401).json({
+          ok: false,
+          error: "Unauthenticated: please sign in before updating your profile.",
+        });
+      }
+
+      const body = req.body || {};
+      const updatedRow = await updateNeonUserProfile({
+        userId: String(user.id),
+        email: String(user.email),
+        fullName: body.fullName !== undefined ? String(body.fullName) : undefined,
+        phone: body.phone !== undefined ? String(body.phone) : undefined,
+        country: body.country !== undefined ? String(body.country) : undefined,
+        address: body.address !== undefined ? String(body.address) : undefined,
+        dateOfBirth: body.dateOfBirth !== undefined ? String(body.dateOfBirth) : undefined,
+        telegramHandle:
+          body.telegramHandle !== undefined ? String(body.telegramHandle) : undefined,
+        avatarUrl:
+          body.avatarUrl !== undefined
+            ? body.avatarUrl === null
+              ? null
+              : String(body.avatarUrl)
+            : undefined,
+        detailsConfirmed:
+          body.detailsConfirmed !== undefined ? Boolean(body.detailsConfirmed) : undefined,
+        kycStatus: body.kycStatus !== undefined ? String(body.kycStatus) : undefined,
+        demoBalance:
+          body.demoBalance !== undefined ? Number(body.demoBalance) : undefined,
+        selfBalance:
+          body.selfBalance !== undefined ? Number(body.selfBalance) : undefined,
+        fundedBalance:
+          body.fundedBalance !== undefined ? Number(body.fundedBalance) : undefined,
+        onboardingCompleted:
+          body.onboardingCompleted !== undefined
+            ? Boolean(body.onboardingCompleted)
+            : undefined,
+      });
+
+      const latestKyc = await getLatestNeonKycVerification(String(updatedRow.id));
+      return res.json({
+        ok: true,
+        user: formatNeonUserProfile(updatedRow, latestKyc),
+      });
+    } catch (err: any) {
+      console.error("[POST /api/profile/update] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to persist profile update to Neon PostgreSQL.",
+      });
+    }
+  });
+
+  // 8. Lock / Confirm Step 1 Personal Details -> `user_profiles.details_confirmed = TRUE`
+  app.post("/api/profile/lock", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: true });
+      if (!user) {
+        return res.status(401).json({
+          ok: false,
+          error: "Unauthenticated: please sign in before confirming personal details.",
+        });
+      }
+
+      const { fullName, address, dateOfBirth, country, phone, telegramHandle } = req.body || {};
+      if (!fullName || !address || !dateOfBirth) {
+        return res.status(400).json({
+          ok: false,
+          error: "Full Name, Address, Date of Birth, and Country are mandatory to confirm details.",
+        });
+      }
+
+      const updatedRow = await lockNeonUserProfile({
+        userId: String(user.id),
+        email: String(user.email),
+        fullName: String(fullName),
+        address: String(address),
+        dateOfBirth: String(dateOfBirth),
+        country: country ? String(country) : "United States",
+        phone: phone !== undefined ? String(phone) : undefined,
+        telegramHandle: telegramHandle !== undefined ? String(telegramHandle) : undefined,
+      });
+
+      const latestKyc = await getLatestNeonKycVerification(String(updatedRow.id));
+      return res.json({
+        ok: true,
+        user: formatNeonUserProfile(updatedRow, latestKyc),
+        kycSubmission: latestKyc || null,
+      });
+    } catch (err: any) {
+      console.error("[POST /api/profile/lock] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to confirm personal details in Neon PostgreSQL.",
+      });
+    }
+  });
+
+  // 9. Update Demo Balance -> `user_profiles.demo_balance` + `demo_accounts.balance`
+  app.post("/api/profile/demo-balance", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: true });
+      if (!user) {
+        return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      }
+
+      const validation = validateDemoBalance(req.body?.demoBalance);
+      if (!validation.valid) {
+        return res.status(400).json({ ok: false, error: validation.error });
+      }
+
+      const { userRow } = await updateNeonDemoBalance(String(user.id), validation.normalized);
+      const latestKyc = await getLatestNeonKycVerification(String(userRow.id));
+      return res.json({
+        ok: true,
+        demoBalance: validation.normalized,
+        user: formatNeonUserProfile(userRow, latestKyc),
+      });
+    } catch (err: any) {
+      console.error("[POST /api/profile/demo-balance] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to update demo balance in Neon PostgreSQL.",
+      });
+    }
+  });
+
+  // 10. KYC Submission & Auto-Verify -> `kyc_verifications` + `user_profiles.kyc_status`
+  const handleKycSubmission = async (req: Request, res: Response, forceVerify: boolean) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: true });
+      if (!user) {
+        return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      }
+
+      const {
+        docType,
+        documentNumber,
+        frontDocumentUrl,
+        backDocumentUrl,
+        selfieUrl,
+        frontFileName,
+        backFileName,
+        selfieFileName,
+        fullName,
+        address,
+        dateOfBirth,
+        country,
+        status,
+        autoVerify,
+      } = req.body || {};
+
+      const targetStatus: "pending" | "verified" | "rejected" =
+        forceVerify || autoVerify !== false || status === "verified" || status === "approved"
+          ? "verified"
+          : status === "rejected"
+          ? "rejected"
+          : "pending";
+
+      const { userRow, kycRow } = await submitNeonKycVerification({
+        userId: String(user.id),
+        email: String(user.email),
+        fullName: fullName ? String(fullName) : undefined,
+        address: address ? String(address) : undefined,
+        dateOfBirth: dateOfBirth ? String(dateOfBirth) : undefined,
+        country: country ? String(country) : undefined,
+        docType: String(docType || "ID Card").trim(),
+        documentNumber: documentNumber ? String(documentNumber).trim() : undefined,
+        frontDocumentUrl: frontDocumentUrl ? String(frontDocumentUrl).trim() : undefined,
+        backDocumentUrl: backDocumentUrl ? String(backDocumentUrl).trim() : undefined,
+        selfieUrl: selfieUrl ? String(selfieUrl).trim() : undefined,
+        frontFileName: frontFileName ? String(frontFileName).trim() : undefined,
+        backFileName: backFileName ? String(backFileName).trim() : undefined,
+        selfieFileName: selfieFileName ? String(selfieFileName).trim() : undefined,
+        status: targetStatus,
+      });
+
+      return res.json({
+        ok: true,
+        user: formatNeonUserProfile(userRow, kycRow),
+        kycSubmission: kycRow,
+        message:
+          targetStatus === "verified"
+            ? "KYC Verification Completed! Status updated to Verified and withdrawals unlocked."
+            : "KYC Documents submitted! Status updated to Pending Verification.",
+      });
+    } catch (err: any) {
+      console.error("[POST /api/kyc/submit] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to save KYC verification to Neon PostgreSQL.",
+      });
+    }
+  };
+
+  app.post("/api/kyc/submit", (req, res) => handleKycSubmission(req, res, false));
+  app.post("/api/kyc/auto-verify", (req, res) => handleKycSubmission(req, res, true));
+
+  app.get("/api/kyc/status", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const latestKyc = await getLatestNeonKycVerification(String(user.id));
+      return res.json({
+        ok: true,
+        user: formatNeonUserProfile(user, latestKyc),
+        kycSubmission: latestKyc || null,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to fetch KYC status from Neon PostgreSQL.",
+      });
+    }
+  });
+
+  // 11. Accounts (Funded, Self-Funded, Demo)
+  app.get("/api/accounts", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      return res.json({ ok: true, accounts });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load trading accounts from Neon PostgreSQL.",
+      });
+    }
+  });
+
+  app.get("/api/accounts/:id", async (req, res) => {
+    try {
+      const targetId = String(req.params.id || "").trim();
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      const matched = accounts.find((a) => String(a.id) === targetId);
+      if (!matched) {
+        return res.status(404).json({ ok: false, error: "Account not found." });
+      }
+      return res.json({ ok: true, account: matched });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Account lookup error." });
+    }
+  });
+
+  app.put("/api/accounts/:id", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const accountId = String(req.params.id || "").trim();
+      const updated = await updateNeonAccountState(String(user.id), accountId, req.body || {});
+      return res.json({ ok: true, account: updated });
+    } catch (err: any) {
+      console.error("[PUT /api/accounts/:id] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to update account state in Neon PostgreSQL.",
+      });
+    }
+  });
+
+  app.post("/api/accounts/deposit-personal", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const amount = Number(req.body?.amount);
+      if (!Number.isFinite(amount) || amount < 10) {
+        return res.status(400).json({ ok: false, error: "Minimum deposit is $10.00 USDT." });
+      }
+      const { deposit, updatedBalance } = await createNeonDeposit({
+        userId: String(user.id),
+        accountType: "self_funded",
+        accountId: req.body?.accountId ? String(req.body.accountId) : null,
+        amount,
+        currency: "USDT",
+        networkOrMethod: String(req.body?.network || "TRC-20"),
+        txHash: req.body?.txHash ? String(req.body.txHash) : null,
+        status: "completed",
+      });
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      const selfAccount = accounts.find((a) => a.tier === "personal");
+      return res.json({
+        ok: true,
+        deposit,
+        account: selfAccount,
+        creditedAmountUsdt: amount,
+        updatedBalance,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to credit personal deposit in Neon PostgreSQL.",
+      });
+    }
+  });
+
+  app.post("/api/accounts/purchase-from-balance", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+
+      const tier = String(req.body?.tier || "instant");
+      const tierName = String(req.body?.tierName || "$10,000 Direct Funded");
+      const size = Number(req.body?.size || 10000);
+      const price = Number(req.body?.price || 0);
+
+      if (!Number.isFinite(price) || price <= 0) {
+        return res.status(400).json({ ok: false, error: "Invalid package price." });
+      }
+
+      const currentSelf = Number(user.self_balance ?? 0);
+      if (currentSelf < price) {
+        return res.status(400).json({
+          ok: false,
+          error: `Insufficient Self-Funded balance ($${currentSelf.toFixed(2)}). Required: $${price.toFixed(2)}.`,
+        });
+      }
+
+      const nextSelf = Number((currentSelf - price).toFixed(2));
+      await queryNeon(
+        "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+        [nextSelf, user.id]
+      );
+      await queryNeon(
+        "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2",
+        [nextSelf, user.id]
+      );
+
+      const funded = await createNeonFundedAccount({
+        userId: String(user.id),
+        tier,
+        tierName,
+        size,
+      });
+
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      return res.json({
+        ok: true,
+        account: accounts.find((a) => a.id === funded.id) || funded,
+        accounts,
+        remainingSelfBalance: nextSelf,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to purchase funded account from balance.",
+      });
+    }
+  });
+
+  // 12. Trades (`trade_history` + account balances + `transaction_history`)
+  app.post("/api/trades", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+
+      const {
+        id,
+        accountId,
+        asset,
+        direction,
+        strikePrice,
+        investment,
+        payoutPercentage,
+        durationSeconds,
+        accountTier,
+        breachFlag,
+        breachReason,
+      } = req.body || {};
+
+      if (!accountId || !asset || !direction || !investment) {
+        return res.status(400).json({ ok: false, error: "Missing required trade parameters." });
+      }
+
+      const serverPrice = deps.marketEngine.getPrice(String(asset));
+      const executionPrice = Number(strikePrice) || serverPrice || 1;
+
+      const result = await recordNeonTrade({
+        id: id ? String(id) : undefined,
+        userId: String(user.id),
+        accountId: String(accountId),
+        accountTier: accountTier ? String(accountTier) : undefined,
+        asset: String(asset),
+        direction: direction === "CALL" ? "CALL" : "PUT",
+        strikePrice: executionPrice,
+        investment: Number(investment),
+        payoutPercentage: Number(payoutPercentage) || 92,
+        durationSeconds: Number(durationSeconds) || 30,
+        breachFlag: Boolean(breachFlag),
+        breachReason: breachReason ? String(breachReason) : null,
+      });
+
+      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      const matchedAccount = accounts.find((a) => a.id === result.resolvedAccountId) || null;
+
+      return res.json({
+        ok: true,
+        trade: result.trade,
+        account: matchedAccount,
+        message: "Trade saved to Neon PostgreSQL.",
+      });
+    } catch (err: any) {
+      console.error("[POST /api/trades] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to save trade to Neon PostgreSQL.",
+      });
+    }
+  });
+
+  app.post("/api/trades/settle", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+
+      const tradeId = String(req.body?.tradeId || req.body?.id || "").trim();
+      const closePrice = Number(req.body?.closePrice ?? 1);
+      const statusOverride = req.body?.status ? String(req.body.status) : undefined;
+      if (!tradeId) {
+        return res.status(400).json({ ok: false, error: "Trade ID is required." });
+      }
+
+      const result = await settleNeonTrade({
+        userId: String(user.id),
+        tradeId,
+        closePrice,
+        statusOverride,
+      });
+
+      return res.json({ ok: true, ...result });
+    } catch (err: any) {
+      console.error("[POST /api/trades/settle] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to settle trade in Neon PostgreSQL.",
+      });
+    }
+  });
+
+  app.get("/api/trades", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.json({ ok: true, trades: [] });
+      const accountId = req.query.accountId ? String(req.query.accountId).trim() : undefined;
+      const trades = await getNeonUserTrades(String(user.id), accountId);
+      return res.json({ ok: true, trades });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load trade history from Neon PostgreSQL.",
+      });
+    }
+  });
+
+  // 13. Withdrawals, Deposits & Transaction History
+  app.get("/api/withdrawals", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.json({ ok: true, withdrawals: [] });
+      const withdrawals = await getNeonUserWithdrawals(String(user.id));
+      return res.json({ ok: true, withdrawals });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load withdrawals from Neon PostgreSQL.",
+      });
+    }
+  });
+
+  app.post("/api/withdrawals", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+
+      const accountId = String(req.body?.accountId || "").trim();
+      const amount = Number(req.body?.amount);
+      const walletAddress = String(
+        req.body?.walletAddress || req.body?.purseAddress || ""
+      ).trim();
+      const twoFactorCode = String(req.body?.twoFactorCode || "").trim();
+
+      if (!accountId || !Number.isFinite(amount) || amount <= 0 || !walletAddress) {
+        return res
+          .status(400)
+          .json({ ok: false, error: "Missing required withdrawal parameters." });
+      }
+      if (String(user.kyc_status || "").toLowerCase() !== "verified") {
+        return res
+          .status(403)
+          .json({ ok: false, error: "Please complete KYC verification before withdrawing." });
+      }
+      if (user.is_2fa_enabled && user.totp_secret) {
+        if (!twoFactorCode) {
+          return res.status(400).json({ ok: false, error: "2FA verification code required." });
+        }
+        const check = await verifyTotp({ token: twoFactorCode, secret: user.totp_secret });
+        if (!check.valid) {
+          return res.status(400).json({ ok: false, error: "Invalid 2FA verification code." });
+        }
+      }
+
+      const accountType = resolveNeonAccountType(accountId, req.body?.accountTier);
+      const withdrawal = await createNeonWithdrawal({
+        userId: String(user.id),
+        accountType,
+        accountId,
+        amount,
+        currency: "USDT",
+        walletOrMethod: walletAddress,
+      });
+
+      return res.json({ ok: true, withdrawal });
+    } catch (err: any) {
+      console.error("[POST /api/withdrawals] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to record withdrawal in Neon PostgreSQL.",
+      });
+    }
+  });
+
+  app.post(["/api/withdrawals/cancel", "/functions/v1/api/withdrawals/cancel"], async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const withdrawalId = String(req.body?.withdrawalId || "").trim();
+      if (!withdrawalId) {
+        return res.status(400).json({ ok: false, error: "Missing withdrawal ID." });
+      }
+      const cancelled = await cancelNeonWithdrawal(String(user.id), withdrawalId);
+      return res.json({ ok: true, withdrawal: cancelled });
+    } catch (err: any) {
+      return res.status(400).json({
+        ok: false,
+        error: err?.message || "Failed to cancel withdrawal.",
+      });
+    }
+  });
+
+  app.get("/api/deposit/history", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.json({ ok: true, deposits: [] });
+      const deposits = await getNeonUserDeposits(String(user.id));
+      return res.json({ ok: true, deposits });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load deposit history from Neon PostgreSQL.",
+      });
+    }
+  });
+
+  app.get("/api/transactions", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.json({ ok: true, transactions: [] });
+      const transactions = await getNeonUserTransactions(String(user.id));
+      return res.json({ ok: true, transactions });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load transaction history from Neon PostgreSQL.",
+      });
+    }
+  });
+}

@@ -160,6 +160,42 @@ export async function safeJsonResponse(
 }
 
 
+export async function apiRegisterWithPassword(params: {
+  email: string;
+  password: string;
+  fullName?: string;
+  referralCode?: string | null;
+  rememberMe?: boolean;
+}): Promise<Record<string, any>> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    return await safeJsonResponse(res);
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Registration request failed.' };
+  }
+}
+
+export async function apiLoginWithPassword(params: {
+  email: string;
+  password: string;
+  rememberMe?: boolean;
+}): Promise<Record<string, any>> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    return await safeJsonResponse(res);
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Sign-in request failed.' };
+  }
+}
+
 export async function apiEmailSessionSync(params: {
   email: string;
   name: string;
@@ -168,47 +204,12 @@ export async function apiEmailSessionSync(params: {
   rememberMe?: boolean;
 }): Promise<Record<string, any>> {
   try {
-    const cleanEmail = String(params.email || '').trim().toLowerCase();
-    const targetUuid = params.userId && UUID_REGEX.test(params.userId) ? params.userId : null;
-    let profileRow: any = null;
-
-    if (targetUuid) {
-      const { data } = await supabase.from('profiles').select('*').eq('id', targetUuid).maybeSingle();
-      profileRow = data;
-    }
-    if (!profileRow && cleanEmail) {
-      const { data } = await supabase.from('profiles').select('*').ilike('email', cleanEmail).maybeSingle();
-      profileRow = data;
-    }
-
-    const resolvedId = profileRow?.id || targetUuid || params.userId || 'usr_bft_001';
-    const has2fa = isTwoFactorEnabledOnProfile(profileRow);
-    const selfCap = Number(profileRow?.self_capital_balance ?? profileRow?.self_balance ?? 0);
-    const userPayload = {
-      id: resolvedId,
-      email: profileRow?.email || cleanEmail,
-      fullName: profileRow?.full_name || params.name || cleanEmail.split('@')[0],
-      role: profileRow?.role || undefined,
-      referralCode: profileRow?.referral_code || '',
-      referredBy: profileRow?.referred_by || params.referralCode || null,
-      kycStatus: resolveStableKycStatus([profileRow?.kyc_status], {
-        userId: resolvedId,
-        email: profileRow?.email || cleanEmail,
-      }),
-      is2faEnabled: has2fa,
-      twoFactorEnabled: has2fa,
-      totp_secret: profileRow?.totp_secret || null,
-      selfBalance: selfCap,
-      selfCapitalBalance: selfCap,
-      demoBalance: Number(profileRow?.demo_balance ?? 10000),
-      fundedBalance: Number(profileRow?.funded_balance ?? 0),
-    };
-
-    return {
-      ok: true,
-      user: userPayload,
-      accounts: [],
-    };
+    const res = await fetch(`${API_BASE}/api/auth/session`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(params),
+    });
+    return await safeJsonResponse(res);
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Session sync request failed' };
   }
@@ -216,47 +217,15 @@ export async function apiEmailSessionSync(params: {
 
 export async function apiGetMe(params?: { userId?: string; email?: string }): Promise<Record<string, any>> {
   try {
-    const targetUuid = params?.userId && UUID_REGEX.test(params.userId) ? params.userId : null;
-    const cleanEmail = params?.email ? String(params.email).trim().toLowerCase() : '';
-    let profileRow: any = null;
-
-    if (targetUuid) {
-      const { data } = await supabase.from('profiles').select('*').eq('id', targetUuid).maybeSingle();
-      profileRow = data;
-    }
-    if (!profileRow && cleanEmail) {
-      const { data } = await supabase.from('profiles').select('*').ilike('email', cleanEmail).maybeSingle();
-      profileRow = data;
-    }
-
-    if (profileRow) {
-      const has2fa = isTwoFactorEnabledOnProfile(profileRow);
-      const selfCap = Number(profileRow.self_capital_balance ?? profileRow.self_balance ?? 0);
-      return {
-        ok: true,
-        user: {
-          id: profileRow.id,
-          email: profileRow.email,
-          fullName: profileRow.full_name,
-          role: profileRow.role || undefined,
-          referralCode: profileRow.referral_code,
-          referredBy: profileRow.referred_by,
-          kycStatus: resolveStableKycStatus([profileRow.kyc_status], {
-            userId: profileRow.id,
-            email: profileRow.email || cleanEmail,
-          }),
-          is2faEnabled: has2fa,
-          twoFactorEnabled: has2fa,
-          totp_secret: profileRow.totp_secret || null,
-          selfBalance: selfCap,
-          selfCapitalBalance: selfCap,
-          demoBalance: Number(profileRow.demo_balance ?? 10000),
-          fundedBalance: Number(profileRow.funded_balance ?? 0),
-        },
-      };
-    }
-
-    return { ok: false, error: 'Unauthenticated' };
+    const query = new URLSearchParams();
+    if (params?.userId) query.set('userId', params.userId);
+    if (params?.email) query.set('email', params.email);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await fetch(`${API_BASE}/api/auth/me${qs}`, {
+      headers: getAuthHeaders(),
+      cache: 'no-store',
+    });
+    return await safeJsonResponse(res);
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Unauthenticated' };
   }
@@ -264,7 +233,10 @@ export async function apiGetMe(params?: { userId?: string; email?: string }): Pr
 
 export async function apiLogout(): Promise<Record<string, any>> {
   try {
-    await supabase.auth.signOut().catch(() => {});
+    await fetch(`${API_BASE}/api/auth/logout`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    }).catch(() => {});
     try {
       localStorage.removeItem('bft_jwt_session');
       sessionStorage.removeItem('bft_jwt_session');
@@ -284,6 +256,7 @@ export async function apiLockProfile(data: {
   address: string;
   dateOfBirth: string;
   country?: string;
+  phone?: string;
   telegramHandle?: string;
 }) {
   try {
@@ -294,7 +267,7 @@ export async function apiLockProfile(data: {
     });
     return await safeJsonResponse(res);
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Failed to lock profile' };
+    return { ok: false, error: e?.message || 'Failed to confirm personal details' };
   }
 }
 
@@ -302,11 +275,18 @@ export async function apiUpdateProfile(data: {
   userId?: string;
   email?: string;
   fullName?: string;
+  phone?: string;
   address?: string;
   dateOfBirth?: string;
   country?: string;
   telegramHandle?: string;
-  avatarUrl?: string;
+  avatarUrl?: string | null;
+  detailsConfirmed?: boolean;
+  kycStatus?: string;
+  demoBalance?: number;
+  selfBalance?: number;
+  fundedBalance?: number;
+  onboardingCompleted?: boolean;
 }) {
   try {
     const res = await fetch(`${API_BASE}/api/profile/update`, {
@@ -394,55 +374,34 @@ export async function apiCancelWithdrawal(params: {
   refundInSupabase?: boolean;
 }) {
   try {
-    // Direct Supabase client-side table update to cancel withdrawal
-    const cancelRes = await cancelSupabaseWithdrawal({
-      withdrawalId: params.withdrawalId,
-      userId: params.userId,
-      userEmail: params.userEmail,
+    const headers = getAuthHeaders() as Record<string, string>;
+    if (params.token) {
+      headers['Authorization'] = `Bearer ${params.token}`;
+    }
+    const res = await fetch(`${API_BASE}/api/withdrawals/cancel`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        withdrawalId: params.withdrawalId,
+        userId: params.userId,
+        email: params.userEmail,
+      }),
     });
-
-    if (!cancelRes.ok) {
-      return {
-        ok: false,
-        error: cancelRes.error || 'Cannot cancel withdrawal: request is no longer pending.',
-        alreadyCancelled: cancelRes.alreadyCancelled ?? true,
-      };
-    }
-
-    const row = cancelRes.row;
-    const refundAmount = Number(row?.amount ?? row?.gross_amount ?? params.amount ?? 0);
-
-    // Non-blocking sync with local Express backend if running
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const headers = getAuthHeaders() as Record<string, string>;
-      if (params.token) {
-        headers['Authorization'] = `Bearer ${params.token}`;
-      }
-      fetch(`${API_BASE}/api/withdrawals/cancel`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ withdrawalId: params.withdrawalId }),
-      }).catch(() => {});
-    }
-
-    return {
-      ok: true,
-      status: cancelRes.currentStatus || 'cancelled',
-      withdrawal: row || { id: params.withdrawalId, status: 'cancelled' },
-      refundedAmount: refundAmount,
-      alreadyCancelled: false,
-      message: 'Withdrawal request cancelled and balance refunded.',
-    };
+    return await safeJsonResponse(res);
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Withdrawal cancellation failed' };
   }
 }
 
-export async function apiGetWithdrawals() {
-  if (!hasJwtSession()) return { ok: false, withdrawals: [] };
+export async function apiGetWithdrawals(params?: { userId?: string; email?: string }) {
   try {
-    const res = await fetch(`${API_BASE}/api/withdrawals`, {
+    const qs = new URLSearchParams();
+    if (params?.userId) qs.set('userId', params.userId);
+    if (params?.email) qs.set('email', params.email);
+    const query = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(`${API_BASE}/api/withdrawals${query}`, {
       headers: getAuthHeaders(),
+      cache: 'no-store',
     });
     return await safeJsonResponse(res);
   } catch (e: any) {
@@ -498,7 +457,7 @@ export async function apiPurchaseAccount(params: {
 
     // 1. Always log the deposit & purchase attempt as 'pending' in Supabase (`crypto_deposits`)
     const cryptoCoreRow = buildSupabaseCryptoDepositCoreRow({
-      userId: targetUuid,
+      userId: targetUuid || undefined,
       amount: params.price,
       packageName,
       sku: packageSku,
@@ -551,7 +510,7 @@ export async function apiPurchaseAccount(params: {
     }
 
     const verifyRes = await apiVerifyCryptoDeposits({
-      userId: targetUuid,
+      userId: targetUuid || undefined,
       email: params.email,
     });
 
@@ -771,7 +730,7 @@ export async function apiPurchaseAccount(params: {
       lastActiveDate: today,
     });
 
-    await insertPurchasedFundedWallet(fullTradingAccount, targetUuid).catch(() => {});
+    await insertPurchasedFundedWallet(fullTradingAccount, targetUuid || undefined).catch(() => {});
 
     return {
       ok: true,
@@ -1495,6 +1454,7 @@ export async function apiUpdateAccountState(
     equity?: number;
     startingDayEquity?: number;
     status?: string;
+    breachReason?: string;
     phase?: string;
     tradesCount?: number;
     winRate?: number;
@@ -1502,31 +1462,19 @@ export async function apiUpdateAccountState(
     certificateId?: string;
   }
 ) {
-  if (
-    !accountId ||
-    accountId.startsWith('BFT-DEMO') ||
-    accountId.startsWith('BFT-PERS') ||
-    accountId === 'BFT-10000'
-  ) {
-    return { ok: true, localOnly: true };
+  if (!accountId) {
+    return { ok: false, error: 'Missing account ID' };
   }
   try {
-    return await updateSupabaseTradingAccountState({
-      accountId,
-      supabaseAccountId: updates.supabaseAccountId,
-      userId: updates.userId,
-      userEmail: updates.userEmail,
-      accountType: updates.accountType,
-      startingBalance: updates.startingBalance,
-      currentBalance: updates.currentBalance,
-      equity: updates.equity,
-      startingDayEquity: updates.startingDayEquity,
-      status: updates.status,
-      phase: updates.phase,
-      tradesCount: updates.tradesCount,
-      winRate: updates.winRate,
-      tradingDaysCompleted: updates.tradingDaysCompleted,
+    const res = await fetch(`${API_BASE}/api/accounts/${encodeURIComponent(accountId)}`, {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        ...updates,
+        email: updates.userEmail,
+      }),
     });
+    return await safeJsonResponse(res);
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Failed to update account state' };
   }
@@ -1577,28 +1525,16 @@ export async function apiPlaceTrade(params: {
   startTime?: number;
   endTime?: number;
   accountTier?: string;
+  breachFlag?: boolean;
+  breachReason?: string;
 }) {
   try {
-    const startMs = params.startTime || Date.now();
-    const durationSec = Number(params.durationSeconds) || 60;
-    const tradeObj: any = {
-      id: params.id || `TRD-${Date.now()}`,
-      accountId: params.accountId,
-      asset: params.asset,
-      direction: params.direction,
-      strikePrice: Number(params.strikePrice),
-      currentPrice: Number(params.strikePrice),
-      investment: Number(params.investment),
-      payoutPercentage: Number(params.payoutPercentage || 85),
-      potentialPayout: Number((Number(params.investment) * (Number(params.payoutPercentage || 85) / 100)).toFixed(2)),
-      startTime: startMs,
-      durationSeconds: durationSec,
-      endTime: params.endTime || startMs + durationSec * 1000,
-      status: 'active',
-      accountTier: params.accountTier,
-    };
-    await createSupabaseTrade(tradeObj);
-    return { ok: true, trade: tradeObj };
+    const res = await fetch(`${API_BASE}/api/trades`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(params),
+    });
+    return await safeJsonResponse(res);
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Trade placement request failed' };
   }
@@ -1610,41 +1546,35 @@ export async function apiSettleTrade(params: {
   status?: string;
 }) {
   try {
-    const normalizedStatus =
-      params.status === 'won' || params.status === 'WIN'
-        ? 'won'
-        : params.status === 'tie' || params.status === 'TIE'
-        ? 'tie'
-        : 'lost';
-    await updateSupabaseTrade({
-      id: ensureTradeUuid(params.tradeId),
-      accountId: 'BFT-DEMO-001',
-      asset: 'EUR/USD',
-      direction: 'CALL',
-      strikePrice: Number(params.closePrice),
-      currentPrice: Number(params.closePrice),
-      closePrice: Number(params.closePrice),
-      investment: 0,
-      payoutPercentage: 85,
-      potentialPayout: 0,
-      startTime: Date.now(),
-      durationSeconds: 60,
-      endTime: Date.now(),
-      status: normalizedStatus,
+    const res = await fetch(`${API_BASE}/api/trades/settle`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(params),
     });
-    return { ok: true };
+    return await safeJsonResponse(res);
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Trade settlement request failed' };
   }
 }
 
-export async function apiGetUserTrades(accountId?: string) {
+export async function apiGetUserTrades(
+  params?: string | { accountId?: string; userId?: string; email?: string }
+) {
   try {
-    const trades = await fetchUserTrades();
-    const filtered = accountId
-      ? trades.filter((t) => !t.accountId || t.accountId === accountId)
-      : trades;
-    return { ok: true, trades: filtered };
+    const qs = new URLSearchParams();
+    if (typeof params === 'string' && params) {
+      qs.set('accountId', params);
+    } else if (params && typeof params === 'object') {
+      if (params.accountId) qs.set('accountId', params.accountId);
+      if (params.userId) qs.set('userId', params.userId);
+      if (params.email) qs.set('email', params.email);
+    }
+    const query = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(`${API_BASE}/api/trades${query}`, {
+      headers: getAuthHeaders(),
+      cache: 'no-store',
+    });
+    return await safeJsonResponse(res);
   } catch (e: any) {
     return { ok: false, trades: [], error: e?.message || 'Failed to fetch trades' };
   }

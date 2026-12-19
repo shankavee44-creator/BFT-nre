@@ -89,17 +89,41 @@ export async function persistCustomDemoBalance(
     console.warn('[DemoBalanceManager] LocalStorage update warning:', err);
   }
 
-  // 2. Direct Supabase client-side update on profiles table under demo_balance
+  // 2. Persist directly to Neon PostgreSQL via backend API
   try {
     recordDirectBalanceCommit('demo_balance', normalized);
-    await commitProfileBalanceToSupabase({
-      userId: params.userId,
-      userEmail: params.userEmail,
-      column: 'demo_balance',
-      newBalance: normalized,
+    let token = '';
+    try {
+      token = localStorage.getItem('bft_jwt_session') || sessionStorage.getItem('bft_jwt_session') || '';
+    } catch {
+      // ignore
+    }
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch('/api/profile/demo-balance', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        userId: params.userId,
+        email: params.userEmail,
+        demoBalance: normalized,
+      }),
     });
-  } catch (err) {
-    console.warn('[DemoBalanceManager] Supabase direct update non-blocking error:', err);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.ok === false) {
+      return {
+        success: false,
+        balance: normalized,
+        error: data?.error || `Failed to save demo balance (${res.status}).`,
+      };
+    }
+  } catch (err: any) {
+    return {
+      success: false,
+      balance: normalized,
+      error: err?.message || 'Network error saving demo balance.',
+    };
   }
 
   return { success: true, balance: normalized };

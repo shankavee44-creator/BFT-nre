@@ -417,65 +417,100 @@ export default function App() {
               : res.user.kycStatus || (isSameUser ? prev.kycStatus : 'unverified');
 
           const effectiveProfileLocked = Boolean(
-            res.user.profileLocked ||
+            res.user.detailsConfirmed ||
+              res.user.profileLocked ||
               (isSameUser && prev.profileLocked) ||
               effectiveKycStatus === 'verified' ||
               effectiveKycStatus === 'pending'
           );
 
-          if (isSameUser && (localVerified || localPending) && res.user.kycStatus === 'unverified') {
-            apiSubmitKyc({
-              userId: res.user.id || prev.id,
-              email: res.user.email || prev.email,
-              docType: prev.kycDocumentType || 'ID Card',
-              documentNumber: prev.kycDocumentNumber,
-              frontDocumentUrl: prev.kycFrontDocumentUrl,
-              backDocumentUrl: prev.kycBackDocumentUrl,
-              frontFileName: prev.kycDocumentFileName,
-              backFileName: prev.kycBackDocumentFileName,
-              fullName: prev.fullName || res.user.fullName,
-              address: prev.address || res.user.address,
-              dateOfBirth: prev.dateOfBirth || res.user.dateOfBirth,
-              country: prev.country || res.user.country,
-              status: localVerified ? 'verified' : 'pending',
-            }).catch(() => {});
-          }
+          const resolvedAvatarUrl =
+            res.user.avatarUrl !== undefined && res.user.avatarUrl !== null
+              ? String(res.user.avatarUrl)
+              : isSameUser
+              ? prev.avatarUrl || ''
+              : '';
 
-          const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-          const preserveUuid =
-            isSameUser && uuidRegex.test(prev.id || '') && !uuidRegex.test(res.user.id || '');
+          const resolvedNumericId =
+            res.user.numericId !== undefined && res.user.numericId !== null
+              ? String(res.user.numericId)
+              : isSameUser
+              ? prev.numericId
+              : undefined;
 
           const synced: UserProfile = {
             ...prev,
-            id: preserveUuid ? prev.id : res.user.id || prev.id,
+            id: res.user.id || prev.id,
+            numericId: resolvedNumericId,
+            numeric_id: resolvedNumericId,
             email: res.user.email || prev.email,
             fullName: res.user.fullName || (isSameUser ? prev.fullName : ''),
+            phone:
+              res.user.phone !== undefined && res.user.phone !== null
+                ? String(res.user.phone)
+                : isSameUser
+                ? prev.phone || ''
+                : '',
+            avatarUrl: resolvedAvatarUrl,
             referralCode: res.user.referralCode || (isSameUser ? prev.referralCode : ''),
-            referredBy: res.user.referredBy || (isSameUser ? prev.referredBy : undefined),
+            referredBy: res.user.referredBy ?? (isSameUser ? prev.referredBy : undefined),
             kycStatus: effectiveKycStatus,
             kycDocumentType: res.user.kycDocType || (isSameUser ? prev.kycDocumentType : 'ID Card'),
             kycDocumentNumber: res.user.kycDocumentNumber || (isSameUser ? prev.kycDocumentNumber : undefined),
             kycFrontDocumentUrl: res.user.kycFrontDocumentUrl || (isSameUser ? prev.kycFrontDocumentUrl : undefined),
             kycBackDocumentUrl: res.user.kycBackDocumentUrl || (isSameUser ? prev.kycBackDocumentUrl : undefined),
+            kycSelfieUrl: res.user.kycSelfieUrl || (isSameUser ? prev.kycSelfieUrl : undefined),
             kycDocumentFileName: res.user.kycDocumentFileName || (isSameUser ? prev.kycDocumentFileName : undefined),
             kycBackDocumentFileName: res.user.kycBackDocumentFileName || (isSameUser ? prev.kycBackDocumentFileName : undefined),
+            kycSelfieFileName: res.user.kycSelfieFileName || (isSameUser ? prev.kycSelfieFileName : undefined),
             kycSubmittedAt: res.user.kycSubmittedAt || (isSameUser ? prev.kycSubmittedAt : undefined),
             profileLocked: effectiveProfileLocked,
-            address: res.user.address || (isSameUser ? prev.address : ''),
-            dateOfBirth: res.user.dateOfBirth || (isSameUser ? prev.dateOfBirth : ''),
+            address:
+              res.user.address !== undefined && res.user.address !== null
+                ? String(res.user.address)
+                : isSameUser
+                ? prev.address || ''
+                : '',
+            dateOfBirth:
+              res.user.dateOfBirth !== undefined && res.user.dateOfBirth !== null
+                ? String(res.user.dateOfBirth)
+                : isSameUser
+                ? prev.dateOfBirth || ''
+                : '',
             country: res.user.country || (isSameUser ? prev.country : 'United States'),
-            telegramHandle: res.user.telegramHandle || (isSameUser ? prev.telegramHandle : ''),
+            telegramHandle:
+              res.user.telegramHandle !== undefined && res.user.telegramHandle !== null
+                ? String(res.user.telegramHandle)
+                : isSameUser
+                ? prev.telegramHandle || ''
+                : '',
             selfBalance:
-              prev.selfBalance !== undefined
-                ? prev.selfBalance
-                : res.user.selfBalance !== undefined
-                ? res.user.selfBalance
-                : prev.selfBalance,
+              typeof res.user.selfBalance === 'number' ? res.user.selfBalance : prev.selfBalance,
+            demoBalance:
+              typeof res.user.demoBalance === 'number' ? res.user.demoBalance : prev.demoBalance,
+            fundedBalance:
+              typeof res.user.fundedBalance === 'number' ? res.user.fundedBalance : prev.fundedBalance,
+            onboardingCompleted:
+              res.user.onboardingCompleted !== undefined
+                ? Boolean(res.user.onboardingCompleted)
+                : prev.onboardingCompleted,
+            onboarding_completed:
+              res.user.onboardingCompleted !== undefined
+                ? Boolean(res.user.onboardingCompleted)
+                : prev.onboarding_completed,
             isLoggedIn: true,
           };
+          userProfileRef.current = synced;
           saveProfile(synced);
           return synced;
         });
+
+        setIsAuthModalOpen(false);
+        setProtectedRouteNotice(null);
+        if (typeof window !== 'undefined' && window.location.pathname === '/profile') {
+          setDashboardSubTab('profile');
+          setCurrentTab('dashboard');
+        }
 
         if (Array.isArray(res.accounts)) {
           setAccounts((prev) => {
@@ -919,156 +954,7 @@ export default function App() {
     };
   }, [applyProfileRowToState]);
 
-  // Listen for Supabase Auth state changes (Email & Password session persistence)
-  useEffect(() => {
-    const hydrateFromSupabaseSessionUser = async (sessionUser: any) => {
-      if (!sessionUser?.id || !sessionUser?.email) return;
-
-      if (
-        typeof window !== 'undefined' &&
-        sessionStorage.getItem('bft_2fa_login_gate_active') === 'true'
-      ) {
-        return;
-      }
-
-      let existingProfile: any = null;
-      try {
-        const { data: p } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', sessionUser.id)
-          .maybeSingle();
-        existingProfile = p;
-      } catch {
-        // ignore read error
-      }
-
-      // If 2FA is enabled for this profile (two_factor_enabled or is_2fa_enabled), ensure 2FA verification was passed
-      if (isTwoFactorEnabledOnProfile(existingProfile, sessionUser)) {
-        const isPending2fa =
-          typeof window !== 'undefined' &&
-          (sessionStorage.getItem(`bft_2fa_pending_${sessionUser.id}`) === 'true' ||
-            (sessionUser.email &&
-              sessionStorage.getItem(`bft_2fa_pending_${sessionUser.email}`) === 'true'));
-        const isVerified =
-          typeof window !== 'undefined' &&
-          !isPending2fa &&
-          (sessionStorage.getItem(`bft_2fa_verified_${sessionUser.id}`) === 'true' ||
-            localStorage.getItem(`bft_2fa_verified_${sessionUser.id}`) === 'true' ||
-            (sessionUser.email &&
-              sessionStorage.getItem(`bft_2fa_verified_${sessionUser.email}`) === 'true') ||
-            (sessionUser.email &&
-              localStorage.getItem(`bft_2fa_verified_${sessionUser.email}`) === 'true'));
-        if (!isVerified) {
-          return;
-        }
-      }
-
-      const sponsorCode = getStoredReferralCode() || null;
-      const { needsUpsert, upsertPayload, resolvedProfile } = resolveOrBuildUserProfile(
-        sessionUser,
-        existingProfile,
-        sponsorCode
-      );
-
-      if (needsUpsert) {
-        try {
-          await supabase
-            .from('profiles')
-            .upsert(upsertPayload, { onConflict: 'id', ignoreDuplicates: true });
-        } catch {
-          // ignore if trigger or RLS already handled
-        }
-      }
-
-      await ensureSupabaseProfileAndDemoAccount({
-        userId: sessionUser.id,
-        email: resolvedProfile.email,
-        fullName: resolvedProfile.fullName,
-        referralCode: resolvedProfile.referralCode,
-        sponsorCode: resolvedProfile.referredBy,
-      }).catch(() => {});
-
-      const backendSync = await apiEmailSessionSync({
-        email: resolvedProfile.email,
-        name: resolvedProfile.fullName,
-        userId: sessionUser.id,
-        referralCode: resolvedProfile.referredBy,
-        rememberMe: true,
-      }).catch(() => null);
-
-      if (backendSync?.token) {
-        try {
-          localStorage.setItem('bft_jwt_session', backendSync.token);
-        } catch {
-          // ignore
-        }
-      }
-
-      const rawExistingSelfBalance =
-        existingProfile?.self_capital_balance ?? existingProfile?.self_balance;
-      const resolvedSelfBalance =
-        rawExistingSelfBalance !== undefined && rawExistingSelfBalance !== null
-          ? Number(rawExistingSelfBalance)
-          : resolvedProfile.selfBalance !== undefined
-          ? resolvedProfile.selfBalance
-          : backendSync?.user?.selfBalance;
-      const resolvedDemoBalance =
-        existingProfile?.demo_balance !== undefined && existingProfile?.demo_balance !== null
-          ? Number(existingProfile.demo_balance)
-          : resolvedProfile.demoBalance !== undefined
-          ? resolvedProfile.demoBalance
-          : backendSync?.user?.demoBalance;
-      const resolvedFundedBalance =
-        existingProfile?.funded_balance !== undefined && existingProfile?.funded_balance !== null
-          ? Number(existingProfile.funded_balance)
-          : resolvedProfile.fundedBalance !== undefined
-          ? resolvedProfile.fundedBalance
-          : backendSync?.user?.fundedBalance;
-
-      const loaded = loadOrCreateUserProfileByEmail({
-        userId: sessionUser.id,
-        email: resolvedProfile.email,
-        fullName: backendSync?.user?.fullName || resolvedProfile.fullName,
-        referralCode: backendSync?.user?.referralCode || resolvedProfile.referralCode,
-        referredBy: resolvedProfile.referredBy || backendSync?.user?.referredBy || undefined,
-        rememberMe: true,
-        isNewRegistration: false,
-        onboardingCompleted: Boolean(
-          existingProfile?.onboarding_completed === true ||
-            sessionUser?.user_metadata?.onboarding_completed === true
-        ),
-        kycStatus: backendSync?.user?.kycStatus || resolvedProfile.kycStatus,
-        profileLocked: backendSync?.user?.profileLocked ?? resolvedProfile.profileLocked,
-        address: backendSync?.user?.address || resolvedProfile.address,
-        dateOfBirth: backendSync?.user?.dateOfBirth || resolvedProfile.dateOfBirth,
-        country: backendSync?.user?.country || resolvedProfile.country,
-        selfBalance: resolvedSelfBalance,
-        demoBalance: resolvedDemoBalance,
-        fundedBalance: resolvedFundedBalance,
-      });
-
-      setUserProfile(loaded);
-      if (existingProfile) {
-        applyProfileRowToState(existingProfile);
-      }
-      setIsAuthModalOpen(false);
-      setCurrentTab((prev) => (prev === 'home' ? 'terminal' : prev));
-      if (typeof window !== 'undefined' && window.location.pathname === '/') {
-        window.history.replaceState(null, '', '/terminal');
-      }
-    };
-
-    const { data: authSubscription } = supabase.auth.onAuthStateChange((event, session) => {
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user) {
-        hydrateFromSupabaseSessionUser(session.user);
-      }
-    });
-
-    return () => {
-      authSubscription?.subscription?.unsubscribe();
-    };
-  }, []);
+  // Neon PostgreSQL session hydration is handled authoritatively via /api/auth/me on mount and auth events.
 
   const handleUpdateSingleAccount = (updated: TradingAccount) => {
     setAccounts((prev) => {
@@ -1290,34 +1176,57 @@ export default function App() {
   };
 
   const handleUpdateProfile = (updated: UserProfile) => {
+    userProfileRef.current = updated;
     setUserProfile(updated);
     saveProfile(updated);
     broadcastSyncEvent('PROFILE_UPDATED', updated);
   };
 
-  // Immediate and periodic Supabase profile balance sync for deposits, P2P transfers, and admin approvals
+  // Sync profile and balances from Neon PostgreSQL backend on deposit/transfer events
   useEffect(() => {
-    if (!userProfile.isLoggedIn && !userProfile.id && !userProfile.email) return;
+    if (!userProfile.isLoggedIn || (!userProfile.id && !userProfile.email)) return;
     let isMounted = true;
 
-    async function syncSupabaseProfile() {
+    async function syncNeonProfile() {
       try {
-        const p = await fetchSupabaseProfileRow({
+        const res = await apiGetMe({
           userId: userProfileRef.current.id,
-          userEmail: userProfileRef.current.email,
+          email: userProfileRef.current.email,
         });
-        if (p && isMounted) {
-          applyProfileRowToState(p, 'poll');
-        }
+        if (!res?.ok || !res.user || !isMounted) return;
+        const u = res.user;
+        setUserProfile((prev) => {
+          const next: UserProfile = {
+            ...prev,
+            id: u.id || prev.id,
+            email: u.email || prev.email,
+            fullName: u.fullName || prev.fullName,
+            phone: u.phone !== undefined && u.phone !== null ? String(u.phone) : prev.phone,
+            country: u.country || prev.country,
+            address: u.address !== undefined && u.address !== null ? String(u.address) : prev.address,
+            dateOfBirth:
+              u.dateOfBirth !== undefined && u.dateOfBirth !== null
+                ? String(u.dateOfBirth)
+                : prev.dateOfBirth,
+            avatarUrl:
+              u.avatarUrl !== undefined && u.avatarUrl !== null ? String(u.avatarUrl) : prev.avatarUrl,
+            profileLocked: Boolean(u.detailsConfirmed || u.profileLocked || prev.profileLocked),
+            kycStatus: (u.kycStatus as UserProfile['kycStatus']) || prev.kycStatus,
+            selfBalance: typeof u.selfBalance === 'number' ? u.selfBalance : prev.selfBalance,
+            demoBalance: typeof u.demoBalance === 'number' ? u.demoBalance : prev.demoBalance,
+            fundedBalance: typeof u.fundedBalance === 'number' ? u.fundedBalance : prev.fundedBalance,
+          };
+          userProfileRef.current = next;
+          saveProfile(next);
+          return next;
+        });
       } catch {
-        // Fallback
+        // ignore transient network errors during background sync
       }
     }
 
-    syncSupabaseProfile();
-
     const handleImmediateSync = () => {
-      syncSupabaseProfile();
+      syncNeonProfile();
     };
 
     window.addEventListener('bft-deposit-processed', handleImmediateSync);
@@ -1326,72 +1235,15 @@ export default function App() {
     window.addEventListener('bft-user-notification-received', handleImmediateSync);
     window.addEventListener('bft-p2p-history-updated', handleImmediateSync);
 
-    let profileChannel: any = null;
-    let depositChannel: any = null;
-    const currentId = userProfileRef.current.id;
-
-    if (currentId && typeof supabase?.channel === 'function') {
-      try {
-        profileChannel = supabase
-          .channel(`app-global-profile-${currentId}-${Date.now()}`)
-          .on(
-            'postgres_changes',
-            {
-              event: 'UPDATE',
-              schema: 'public',
-              table: 'profiles',
-              filter: `id=eq.${currentId}`,
-            },
-            (payload) => {
-              if (isMounted) {
-                if (payload.new) {
-                  applyProfileRowToState(payload.new, 'realtime');
-                }
-                syncSupabaseProfile();
-              }
-            }
-          )
-          .subscribe();
-
-        depositChannel = supabase
-          .channel(`app-global-deposits-${currentId}-${Date.now()}`)
-          .on(
-            'postgres_changes',
-            {
-              event: '*',
-              schema: 'public',
-              table: 'crypto_deposits',
-              filter: `user_id=eq.${currentId}`,
-            },
-            () => {
-              if (isMounted) {
-                syncSupabaseProfile();
-              }
-            }
-          )
-          .subscribe();
-      } catch {
-        // ignore
-      }
-    }
-
-    const interval = setInterval(syncSupabaseProfile, 4000);
     return () => {
       isMounted = false;
-      clearInterval(interval);
       window.removeEventListener('bft-deposit-processed', handleImmediateSync);
       window.removeEventListener('bft-deposit-completed', handleImmediateSync);
       window.removeEventListener('bft-realtime-profile-update', handleImmediateSync);
       window.removeEventListener('bft-user-notification-received', handleImmediateSync);
       window.removeEventListener('bft-p2p-history-updated', handleImmediateSync);
-      if (profileChannel && typeof profileChannel.unsubscribe === 'function') {
-        profileChannel.unsubscribe();
-      }
-      if (depositChannel && typeof depositChannel.unsubscribe === 'function') {
-        depositChannel.unsubscribe();
-      }
     };
-  }, [userProfile.isLoggedIn, userProfile.id, userProfile.email, applyProfileRowToState]);
+  }, [userProfile.isLoggedIn, userProfile.id, userProfile.email]);
 
   const handleAddWithdrawal = (req: WithdrawalRequest) => {
     setWithdrawals((prev) => {
@@ -2730,6 +2582,7 @@ export default function App() {
           );
           const loadedOrCreatedProfile = loadOrCreateUserProfileByEmail({
             userId,
+            numericId: serverUser?.numericId,
             email,
             fullName,
             referralCode,
@@ -2742,19 +2595,23 @@ export default function App() {
             kycDocumentNumber: serverUser?.kycDocumentNumber,
             kycFrontDocumentUrl: serverUser?.kycFrontDocumentUrl,
             kycBackDocumentUrl: serverUser?.kycBackDocumentUrl,
+            kycSelfieUrl: serverUser?.kycSelfieUrl,
             kycDocumentFileName: serverUser?.kycDocumentFileName,
             kycBackDocumentFileName: serverUser?.kycBackDocumentFileName,
+            kycSelfieFileName: serverUser?.kycSelfieFileName,
             kycSubmittedAt: serverUser?.kycSubmittedAt,
-            profileLocked: serverUser?.profileLocked,
+            profileLocked: serverUser?.detailsConfirmed ?? serverUser?.profileLocked,
             address: serverUser?.address,
             dateOfBirth: serverUser?.dateOfBirth,
             country: serverUser?.country,
+            phone: serverUser?.phone,
             telegramHandle: serverUser?.telegramHandle,
             avatarUrl: serverUser?.avatarUrl,
             selfBalance: serverUser?.selfBalance,
             demoBalance: serverUser?.demoBalance,
             fundedBalance: serverUser?.fundedBalance,
           });
+          userProfileRef.current = loadedOrCreatedProfile;
           setUserProfile(loadedOrCreatedProfile);
 
           if (Array.isArray(serverAccounts)) {

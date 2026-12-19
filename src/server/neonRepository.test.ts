@@ -1,0 +1,196 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { testAndInitNeonConnection, queryNeon, closeNeonPool } from "./neonDb.ts";
+import {
+  hashPasswordScrypt,
+  verifyPasswordScrypt,
+  createNeonSessionToken,
+  verifyNeonSessionToken,
+  formatNeonUserProfile,
+  ensureNeonUserProfile,
+  updateNeonUserProfile,
+  lockNeonUserProfile,
+  submitNeonKycVerification,
+  getLatestNeonKycVerification,
+  getNeonAccountsForUser,
+  updateNeonDemoBalance,
+  createNeonFundedAccount,
+  updateNeonAccountState,
+  recordNeonTrade,
+  settleNeonTrade,
+  getNeonUserTrades,
+  createNeonDeposit,
+  getNeonUserDeposits,
+  createNeonWithdrawal,
+  getNeonUserWithdrawals,
+  getNeonUserTransactions,
+} from "./neonRepository.ts";
+
+test("password hashing and verification with scrypt", () => {
+  const hash = hashPasswordScrypt("S3cur3Pass!");
+  assert.ok(hash.startsWith("scrypt$"));
+  assert.equal(verifyPasswordScrypt("S3cur3Pass!", hash), true);
+  assert.equal(verifyPasswordScrypt("WrongPass!", hash), false);
+});
+
+test("signed HMAC session token roundtrip", () => {
+  const { token, expiresAt } = createNeonSessionToken("usr_test_123", "trader@example.com", true);
+  assert.ok(expiresAt > Date.now());
+  const decoded = verifyNeonSessionToken(token);
+  assert.equal(decoded?.sub, "usr_test_123");
+  assert.equal(decoded?.email, "trader@example.com");
+});
+
+test("Neon PostgreSQL live persistence roundtrip across all 9 tables", async (t) => {
+  if (!process.env.DATABASE_URL) {
+    t.skip("DATABASE_URL not set");
+    return;
+  }
+
+  const testId = `usr_test_${Date.now().toString(36)}`;
+  const testEmail = `${testId}@neon-verify.test`;
+
+  try {
+    const conn = await testAndInitNeonConnection();
+    assert.equal(conn.ok, true);
+
+    // 1. Ensure user_profiles & default demo/self accounts
+    const created = await ensureNeonUserProfile({
+      id: testId,
+      email: testEmail,
+      fullName: "Neon Test Trader",
+      passwordHash: hashPasswordScrypt("TestPass123!"),
+    });
+    assert.equal(created.id, testId);
+    assert.equal(created.email, testEmail);
+
+    // 2. Lock / confirm personal details & update avatar_url + phone
+    const locked = await lockNeonUserProfile({
+      userId: testId,
+      email: testEmail,
+      fullName: "Aarav Patel",
+      address: "100 Market St, Singapore",
+      dateOfBirth: "1996-05-14",
+      country: "Singapore",
+      phone: "+65 9123 4567",
+      telegramHandle: "@aarav_fx",
+    });
+    assert.equal(locked.details_confirmed, true);
+    assert.equal(locked.full_name, "Aarav Patel");
+    assert.equal(locked.phone, "+65 9123 4567");
+    assert.equal(locked.country, "Singapore");
+
+    const avatarData = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const withAvatar = await updateNeonUserProfile({
+      userId: testId,
+      email: testEmail,
+      avatarUrl: avatarData,
+    });
+    assert.equal(withAvatar.avatar_url, avatarData);
+
+    // 3. Submit KYC verification
+    const { userRow: kycUser, kycRow } = await submitNeonKycVerification({
+      userId: testId,
+      email: testEmail,
+      fullName: "Aarav Patel",
+      dateOfBirth: "1996-05-14",
+      docType: "Passport",
+      documentNumber: "SG998877",
+      frontDocumentUrl: "kyc-front://passport.png",
+      selfieUrl: "kyc-selfie://selfie.png",
+      frontFileName: "passport.png",
+      selfieFileName: "selfie.png",
+      status: "verified",
+    });
+    assert.equal(kycUser.kyc_status, "verified");
+    assert.equal(kycRow.document_number, "SG998877");
+
+    const fetchedKyc = await getLatestNeonKycVerification(testId);
+    assert.equal(fetchedKyc?.id, kycRow.id);
+
+    const formatted = formatNeonUserProfile(kycUser, fetchedKyc);
+    assert.equal(formatted.avatarUrl, avatarData);
+    assert.equal(formatted.detailsConfirmed, true);
+    assert.equal(formatted.kycStatus, "verified");
+    assert.equal(formatted.phone, "+65 9123 4567");
+
+    // 4. Demo balance update & Funded account + breach tracking
+    await updateNeonDemoBalance(testId, 5000);
+    const funded = await createNeonFundedAccount({
+      userId: testId,
+      tier: "instant",
+      tierName: "$10,000 Direct Funded",
+      size: 10000,
+    });
+    assert.equal(Number(funded.account_size), 10000);
+
+    // 5. Deposit to self-funded account
+    const depRes = await createNeonDeposit({
+      userId: testId,
+      accountType: "self_funded",
+      amount: 250,
+      networkOrMethod: "TRC-20",
+      status: "completed",
+    });
+    assert.equal(Number(depRes.updatedBalance), 250);
+    const deposits = await getNeonUserDeposits(testId);
+    assert.equal(deposits.length, 1);
+
+    // 6. Record & settle a trade in trade_history
+    const accounts = await getNeonAccountsForUser(testId, testEmail);
+    const demoAcc = accounts.find((a) => a.tier === "demo");
+    assert.ok(demoAcc);
+    assert.equal(demoAcc.currentBalance, 5000);
+
+    const trd = await recordNeonTrade({
+      userId: testId,
+      accountId: demoAcc.id,
+      accountTier: "demo",
+      asset: "EUR/USD (OTC)",
+      direction: "CALL",
+      strikePrice: 1.085,
+      investment: 100,
+      payoutPercentage: 92,
+      durationSeconds: 60,
+    });
+    assert.equal(trd.accountBalance, 4900);
+
+    const settled = await settleNeonTrade({
+      userId: testId,
+      tradeId: trd.trade.id,
+      closePrice: 1.086,
+      statusOverride: "won",
+    });
+    assert.equal(settled.trade.outcome, "won");
+    assert.equal(settled.accountBalance, 5092);
+
+    const trades = await getNeonUserTrades(testId);
+    assert.equal(trades.length, 1);
+
+    // 7. Breach update on funded account
+    const breached = await updateNeonAccountState(testId, funded.id, {
+      status: "breached",
+      breachReason: "under_30s_trade",
+    });
+    assert.equal(breached.status, "breached");
+    assert.equal(breached.breach_reason, "under_30s_trade");
+
+    // 8. Withdrawal & transaction history
+    await createNeonWithdrawal({
+      userId: testId,
+      accountType: "self_funded",
+      accountId: accounts.find((a) => a.tier === "personal")!.id,
+      amount: 50,
+      walletOrMethod: "TTestWalletAddress1234567890",
+    });
+    const withdrawals = await getNeonUserWithdrawals(testId);
+    assert.equal(withdrawals.length, 1);
+
+    const txns = await getNeonUserTransactions(testId);
+    assert.ok(txns.length >= 4);
+  } finally {
+    // Clean up test user (ON DELETE CASCADE removes all child rows across all 9 tables)
+    await queryNeon("DELETE FROM user_profiles WHERE id = $1", [testId]).catch(() => {});
+    await closeNeonPool();
+  }
+});

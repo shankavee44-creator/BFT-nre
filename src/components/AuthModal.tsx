@@ -20,9 +20,14 @@ import {
   validateSponsorReferralCode,
   resolve3TierUplineChain,
 } from '../utils/affiliateEngine';
-import { apiEmailSessionSync, apiValidate2fa, apiSend2faEmailOtp } from '../utils/apiClient';
-import { supabase, ensureSupabaseProfileAndDemoAccount } from '../utils/supabase';
-import { resolveOrBuildUserProfile, isTwoFactorEnabledOnProfile } from '../utils/authOtpLogic';
+import {
+  apiEmailSessionSync,
+  apiLoginWithPassword,
+  apiRegisterWithPassword,
+  apiValidate2fa,
+  apiSend2faEmailOtp,
+} from '../utils/apiClient';
+import { isTwoFactorEnabledOnProfile } from '../utils/authOtpLogic';
 import { BftLogo } from './BftLogo';
 
 interface AuthModalProps {
@@ -130,69 +135,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   }, [isOpen, isPageView, initialReferralCode]);
 
-  // Helper: Check if profile exists in Supabase `profiles` table; if missing, safely upsert without duplicate insert conflict, then hydrate session
-  const ensureSupabaseUserProfileAndLogin = async (
-    user: any,
-    sponsorCodeOverride?: string | null
-  ) => {
-    const sponsorCode =
-      sponsorCodeOverride ||
-      referralCodeInput.trim().toUpperCase() ||
-      getCookie(COOKIE_NAME) ||
-      getStoredReferralCode() ||
-      null;
-
-    let existingProfile: any = null;
-    try {
-      const { data: profileData } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', user.id)
-        .maybeSingle();
-      existingProfile = profileData;
-      if (!existingProfile && user.email) {
-        const { data: byEmail } = await supabase
-          .from('profiles')
-          .select('*')
-          .ilike('email', String(user.email).trim().toLowerCase())
-          .maybeSingle();
-        existingProfile = byEmail;
-      }
-    } catch {
-      // ignore read error
-    }
-
-    const { needsUpsert, upsertPayload, resolvedProfile } = resolveOrBuildUserProfile(
-      user,
-      existingProfile,
-      sponsorCode
-    );
-
-    if (needsUpsert) {
-      try {
-        await supabase
-          .from('profiles')
-          .upsert(upsertPayload, { onConflict: 'id', ignoreDuplicates: true });
-      } catch {
-        // Trigger or RLS may already handle creation
-      }
-    }
-
-    // Sync with backend session so /api/auth/me, /api/profile/lock, and /api/kyc/submit are authenticated
-    const backendSync = await apiEmailSessionSync({
-      email: resolvedProfile.email,
-      name: resolvedProfile.fullName,
-      userId: user.id,
-      referralCode: resolvedProfile.referredBy,
-      rememberMe,
-    }).catch(() => null);
-
+  const completeNeonAuthSession = (params: {
+    serverUser: any;
+    serverAccounts?: TradingAccount[];
+    token: string;
+    isNewRegistration: boolean;
+    sponsorCode?: string | null;
+  }) => {
+    const { serverUser, serverAccounts, token, isNewRegistration, sponsorCode } = params;
     const jwtToken =
-      backendSync?.token ||
+      token ||
       createSessionJwtToken({
-        userId: user.id,
-        email: resolvedProfile.email,
-        referralCode: resolvedProfile.referralCode,
+        userId: serverUser.id,
+        email: serverUser.email,
+        referralCode: serverUser.referralCode || '',
         rememberMe,
       });
 
@@ -203,46 +159,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         sessionStorage.setItem('bft_jwt_session', jwtToken);
       }
     } catch {
-      // ignore
+      // ignore storage quota errors
     }
 
-    const serverUser = {
-      ...(backendSync?.user || {}),
-      id: existingProfile?.id || user.id,
-      email: resolvedProfile.email,
-      fullName: resolvedProfile.fullName || backendSync?.user?.fullName,
-      referralCode: resolvedProfile.referralCode || backendSync?.user?.referralCode,
-      kycStatus: resolvedProfile.kycStatus || backendSync?.user?.kycStatus,
-      profileLocked: resolvedProfile.profileLocked ?? backendSync?.user?.profileLocked,
-      address: resolvedProfile.address || backendSync?.user?.address,
-      dateOfBirth: resolvedProfile.dateOfBirth || backendSync?.user?.dateOfBirth,
-      country: resolvedProfile.country || backendSync?.user?.country,
-      balance: resolvedProfile.balance,
-      selfBalance:
-        resolvedProfile.selfBalance !== undefined
-          ? resolvedProfile.selfBalance
-          : backendSync?.user?.selfBalance,
-      demoBalance:
-        resolvedProfile.demoBalance !== undefined
-          ? resolvedProfile.demoBalance
-          : backendSync?.user?.demoBalance,
-      fundedBalance:
-        resolvedProfile.fundedBalance !== undefined
-          ? resolvedProfile.fundedBalance
-          : backendSync?.user?.fundedBalance,
-    };
-
     onAuthSuccess({
-      userId: existingProfile?.id || user.id,
-      email: resolvedProfile.email,
-      fullName: serverUser.fullName || resolvedProfile.fullName,
-      referralCode: resolvedProfile.referralCode,
-      referredBy: resolvedProfile.referredBy || serverUser.referredBy || null,
+      userId: serverUser.id,
+      email: serverUser.email,
+      fullName: serverUser.fullName || serverUser.email.split('@')[0],
+      referralCode: serverUser.referralCode || '',
+      referredBy: serverUser.referredBy || sponsorCode || null,
       rememberMe,
       jwtToken,
-      isNewRegistration: false,
+      isNewRegistration,
       serverUser,
-      serverAccounts: Array.isArray(backendSync?.accounts) ? backendSync.accounts : undefined,
+      serverAccounts: Array.isArray(serverAccounts) ? serverAccounts : undefined,
     });
     onClose();
   };
@@ -253,7 +183,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const sponsorValidation = validateSponsorReferralCode(effectiveCodeForLookup, affiliateUsers);
   const uplineChain = resolve3TierUplineChain(effectiveCodeForLookup, affiliateUsers);
 
-  // Standard Email & Password Sign-In Handler
+  // Standard Email & Password Sign-In Handler (backed directly by Neon PostgreSQL)
   const handleEmailSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -267,95 +197,54 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
 
     try {
-      // Lock auto-redirect in App.tsx onAuthStateChange while login 2FA check is in progress
-      try {
-        sessionStorage.setItem('bft_2fa_login_gate_active', 'true');
-        sessionStorage.removeItem(`bft_2fa_verified_${cleanEmail}`);
-        localStorage.removeItem(`bft_2fa_verified_${cleanEmail}`);
-      } catch {
-        // ignore
-      }
-
-      const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
+      const loginRes = await apiLoginWithPassword({
         email: cleanEmail,
         password,
+        rememberMe,
       });
 
-      if (signInError || !signInData?.user) {
-        try {
-          sessionStorage.removeItem('bft_2fa_login_gate_active');
-        } catch {}
-        setAuthError(signInError?.message || 'Invalid email or password.');
+      if (!loginRes.ok || !loginRes.user) {
+        setAuthError(loginRes.error || 'Invalid email or password.');
         setIsSubmitting(false);
         return;
       }
 
-      const authUser = signInData.user;
-      let profileRow: any = null;
-      try {
-        const { data: pById } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', authUser.id)
-          .maybeSingle();
-        profileRow = pById;
-        if (!profileRow) {
-          const { data: pByEmail } = await supabase
-            .from('profiles')
-            .select('*')
-            .ilike('email', cleanEmail)
-            .maybeSingle();
-          profileRow = pByEmail;
-        }
-      } catch {
-        // ignore profile lookup error
+      const serverUser = loginRes.user;
+      const userHas2fa = isTwoFactorEnabledOnProfile(serverUser, null);
+
+      if (userHas2fa) {
+        const otpDispatch = await apiSend2faEmailOtp({
+          userId: serverUser.id,
+          email: cleanEmail,
+          purpose: 'login',
+          forceNew: true,
+        });
+
+        setDispatchedEmailOtp(otpDispatch.code);
+        setOtpResendMessage(`6-digit security OTP dispatched to ${cleanEmail}`);
+        setTempUserId(serverUser.id);
+        setPendingAuthUser({
+          serverUser,
+          serverAccounts: loginRes.accounts || [],
+          token: loginRes.token || '',
+          hasTotpConfigured: true,
+          totp_secret: serverUser.totpSecret || undefined,
+        });
+        setIs2faRequired(true);
+        setTotpCode('');
+        setAuthError(null);
+        setIsSubmitting(false);
+        return;
       }
 
-      const userHas2fa = isTwoFactorEnabledOnProfile(profileRow, authUser);
-      const resolvedAuthUserId = profileRow?.id || authUser.id;
-
-      // Always enforce 2FA verification step during login (supports both Email OTP & Authenticator Code)
-      try {
-        sessionStorage.removeItem(`bft_2fa_verified_${authUser.id}`);
-        localStorage.removeItem(`bft_2fa_verified_${authUser.id}`);
-        if (profileRow?.id) {
-          sessionStorage.removeItem(`bft_2fa_verified_${profileRow.id}`);
-          localStorage.removeItem(`bft_2fa_verified_${profileRow.id}`);
-        }
-        sessionStorage.setItem(`bft_2fa_pending_${authUser.id}`, 'true');
-      } catch {
-        // ignore
-      }
-
-      const otpDispatch = await apiSend2faEmailOtp({
-        userId: resolvedAuthUserId,
-        email: cleanEmail,
-        purpose: 'login',
-        forceNew: true,
+      completeNeonAuthSession({
+        serverUser,
+        serverAccounts: loginRes.accounts || [],
+        token: loginRes.token || '',
+        isNewRegistration: false,
       });
-
-      setDispatchedEmailOtp(otpDispatch.code);
-      setOtpResendMessage(`6-digit security OTP dispatched to ${cleanEmail}`);
-      setTempUserId(resolvedAuthUserId);
-      setPendingAuthUser({
-        ...authUser,
-        hasTotpConfigured: userHas2fa,
-        totp_secret:
-          profileRow?.totp_secret ||
-          authUser.user_metadata?.totp_secret ||
-          authUser.user_metadata?.pending_totp_secret ||
-          undefined,
-      });
-      setIs2faRequired(true);
-      setTotpCode('');
-      setAuthError(null);
-      setIsSubmitting(false);
-      return;
-    } catch {
-      try {
-        sessionStorage.removeItem('bft_2fa_login_gate_active');
-      } catch {}
-      setAuthError('An error occurred during sign-in.');
+    } catch (err: any) {
+      setAuthError(err?.message || 'An error occurred during sign-in.');
     } finally {
       setIsSubmitting(false);
     }
@@ -388,25 +277,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
-      const resolvedUser = pendingAuthUser || {
-        id: tempUserId || 'usr_bft_001',
-        email: cleanEmail,
-      };
-
-      try {
-        sessionStorage.removeItem('bft_2fa_login_gate_active');
-        sessionStorage.removeItem(`bft_2fa_pending_${resolvedUser.id}`);
-        sessionStorage.setItem(`bft_2fa_verified_${resolvedUser.id}`, 'true');
-        sessionStorage.setItem(`bft_2fa_verified_${cleanEmail}`, 'true');
-        if (rememberMe) {
-          localStorage.setItem(`bft_2fa_verified_${resolvedUser.id}`, 'true');
-          localStorage.setItem(`bft_2fa_verified_${cleanEmail}`, 'true');
-        }
-      } catch {
-        // ignore
+      const resolvedServerUser = pendingAuthUser?.serverUser;
+      if (resolvedServerUser) {
+        completeNeonAuthSession({
+          serverUser: resolvedServerUser,
+          serverAccounts: pendingAuthUser?.serverAccounts || [],
+          token: pendingAuthUser?.token || '',
+          isNewRegistration: false,
+        });
+        return;
       }
 
-      await ensureSupabaseUserProfileAndLogin(resolvedUser);
+      const backendSync = await apiEmailSessionSync({
+        email: cleanEmail,
+        name: cleanEmail.split('@')[0] || 'Trader',
+        userId: tempUserId,
+        rememberMe,
+      });
+      if (!backendSync.ok || !backendSync.user) {
+        setAuthError(backendSync.error || 'Unable to establish session.');
+        setIsSubmitting(false);
+        return;
+      }
+
+      completeNeonAuthSession({
+        serverUser: backendSync.user,
+        serverAccounts: backendSync.accounts || [],
+        token: backendSync.token || '',
+        isNewRegistration: false,
+      });
     } catch {
       setAuthError('An error occurred during 2FA verification.');
     } finally {
@@ -414,7 +313,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  // Standard Email & Password Registration / Sign-Up Handler
+  // Standard Email & Password Registration / Sign-Up Handler (backed directly by Neon PostgreSQL)
   const handleEmailSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -423,9 +322,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     const cleanEmail = email.trim().toLowerCase();
     const cleanFullName = fullName.trim() || cleanEmail.split('@')[0];
     const sponsorCode = referralCodeInput.trim().toUpperCase() || getStoredReferralCode() || null;
-
-    // Generate 6-character referral code for user metadata
-    const myReferralCode = Math.random().toString(36).substring(2, 8).toUpperCase();
 
     if (!cleanEmail || !password || password.length < 6) {
       setAuthError('Please enter a valid email and password (min 6 characters).');
@@ -442,201 +338,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
 
     try {
-      // 1. Attempt Supabase Auth Sign Up with metadata for the trigger (full_name, referral_code, numeric_id)
-      const generatedNumericId = String(Math.floor(10000000 + Math.random() * 90000000));
-      let { data, error: signUpError } = await supabase.auth.signUp({
+      const registerRes = await apiRegisterWithPassword({
         email: cleanEmail,
         password,
-        options: {
-          data: {
-            full_name: cleanFullName,
-            referral_code: sponsorCode,
-            numeric_id: generatedNumericId,
-          },
-        },
-      });
-
-      // If a database trigger error or 500 occurs, retry without metadata payload first
-      if (
-        signUpError &&
-        ((signUpError as any).status === 500 ||
-          signUpError.message?.includes('Database error') ||
-          signUpError.message?.includes('500') ||
-          signUpError.message?.includes('saving new user') ||
-          signUpError.message?.includes('AuthRetryableFetchError'))
-      ) {
-        try {
-          const retry = await supabase.auth.signUp({
-            email: cleanEmail,
-            password,
-          });
-          if (retry.data?.user && !retry.error) {
-            data = retry.data;
-            signUpError = null;
-          }
-        } catch {
-          // ignore retry error
-        }
-      }
-
-      // If Supabase trigger, database 500, quota, or rate limit still fails, seamlessly provision via backend session
-      const isFallbackRequired =
-        signUpError &&
-        ((signUpError as any).status === 500 ||
-          signUpError.message?.includes('Database error') ||
-          signUpError.message?.includes('500') ||
-          signUpError.message?.includes('Internal Server Error') ||
-          signUpError.message?.includes('saving new user') ||
-          signUpError.message?.includes('trigger') ||
-          signUpError.message?.includes('AuthRetryableFetchError') ||
-          signUpError.message?.toLowerCase().includes('rate limit') ||
-          signUpError.message?.toLowerCase().includes('quota') ||
-          signUpError.message?.toLowerCase().includes('connection'));
-
-      if (isFallbackRequired) {
-        const backendRes = await apiEmailSessionSync({
-          email: cleanEmail,
-          name: cleanFullName,
-          referralCode: sponsorCode,
-          rememberMe,
-        });
-        const fallbackUserId =
-          backendRes?.user?.id || `usr_${Date.now().toString(36)}_${myReferralCode.toLowerCase()}`;
-        const fallbackRef = backendRes?.user?.referralCode || myReferralCode;
-        const jwtToken =
-          backendRes?.token ||
-          createSessionJwtToken({
-            userId: fallbackUserId,
-            email: cleanEmail,
-            referralCode: fallbackRef,
-            rememberMe,
-          });
-        try {
-          if (rememberMe) {
-            localStorage.setItem('bft_jwt_session', jwtToken);
-          } else {
-            sessionStorage.setItem('bft_jwt_session', jwtToken);
-          }
-        } catch {
-          // ignore
-        }
-
-        onAuthSuccess({
-          userId: fallbackUserId,
-          email: cleanEmail,
-          fullName: cleanFullName,
-          referralCode: fallbackRef,
-          referredBy: sponsorCode,
-          rememberMe,
-          jwtToken,
-          isNewRegistration: true,
-          serverUser: backendRes?.user || {
-            id: fallbackUserId,
-            email: cleanEmail,
-            fullName: cleanFullName,
-            referralCode: fallbackRef,
-            kycStatus: 'unverified',
-            profileLocked: false,
-            balance: 0,
-          },
-          serverAccounts: Array.isArray(backendRes?.accounts) ? backendRes.accounts : [],
-        });
-        onClose();
-        setIsSubmitting(false);
-        return;
-      }
-
-      if (signUpError) {
-        let msg = signUpError.message || 'An unexpected error occurred during registration.';
-        if (
-          msg.includes('already registered') ||
-          msg.includes('already exists') ||
-          msg.includes('User already registered')
-        ) {
-          msg = 'An account with this email address already exists. Please sign in with your email and password.';
-        } else if (msg.includes('Failed to fetch')) {
-          msg =
-            'Network Error: Connection to authentication server failed. Please check your internet connection or disable ad-blockers.';
-        }
-        setAuthError(msg);
-        setIsSubmitting(false);
-        return;
-      }
-
-      const user = data?.user;
-      if (!user) {
-        setAuthError(
-          'Registration completed, but no user profile was returned. Please try signing in.'
-        );
-        setIsSubmitting(false);
-        return;
-      }
-
-      // 2. Guarantee user profile and demo trading account exist in Supabase
-      await ensureSupabaseProfileAndDemoAccount({
-        userId: user.id,
-        email: cleanEmail,
         fullName: cleanFullName,
-        referralCode: myReferralCode,
-        sponsorCode,
-      }).catch(() => {});
-
-      // 3. Sync user with backend database session & finalize JWT
-      const backendSync = await apiEmailSessionSync({
-        email: cleanEmail,
-        name: cleanFullName,
-        userId: user.id,
         referralCode: sponsorCode,
         rememberMe,
-      }).catch(() => null);
+      });
 
-      const jwtToken =
-        backendSync?.token ||
-        createSessionJwtToken({
-          userId: user.id,
-          email: cleanEmail,
-          referralCode: myReferralCode,
-          rememberMe,
-        });
-
-      try {
-        if (rememberMe) {
-          localStorage.setItem('bft_jwt_session', jwtToken);
-        } else {
-          sessionStorage.setItem('bft_jwt_session', jwtToken);
-        }
-      } catch {
-        // ignore
+      if (!registerRes.ok || !registerRes.user) {
+        setAuthError(registerRes.error || 'Registration failed. Please try again.');
+        setIsSubmitting(false);
+        return;
       }
 
-      onAuthSuccess({
-        userId: user.id,
-        email: cleanEmail,
-        fullName: cleanFullName,
-        referralCode: myReferralCode,
-        referredBy: sponsorCode,
-        rememberMe,
-        jwtToken,
+      completeNeonAuthSession({
+        serverUser: registerRes.user,
+        serverAccounts: registerRes.accounts || [],
+        token: registerRes.token || '',
         isNewRegistration: true,
-        serverUser: backendSync?.user || {
-          id: user.id,
-          email: cleanEmail,
-          fullName: cleanFullName,
-          referralCode: myReferralCode,
-          kycStatus: 'unverified',
-          profileLocked: false,
-          balance: 0,
-        },
-        serverAccounts: Array.isArray(backendSync?.accounts) ? backendSync.accounts : [],
+        sponsorCode,
       });
-      onClose();
     } catch (err: any) {
       console.error('Auth Error:', err);
-      let msg = err?.message || 'An unexpected error occurred during registration.';
-      if (msg.includes('already registered') || msg.includes('User already registered')) {
-        msg = 'An account with this email address already exists. Please sign in with your email and password.';
-      }
-      setAuthError(msg);
+      setAuthError(err?.message || 'An unexpected error occurred during registration.');
     } finally {
       setIsSubmitting(false);
     }

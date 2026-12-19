@@ -92,12 +92,15 @@ import {
   getPackageSku,
 } from '../utils/propRules';
 import {
+  apiGetMe,
   apiLockProfile,
   apiSubmitKyc,
   apiGetKycStatus,
   apiUpdateProfile,
   apiGetAdminUsers,
   apiGetUserPurchases,
+  apiGetWithdrawals,
+  apiGetUserTrades,
   apiGenerate2fa,
   apiVerify2fa,
   apiDisable2fa,
@@ -759,393 +762,165 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     }
   };
 
-  // Live query Supabase profiles, backend KYC state, deposits, and withdrawals
+  // Live sync profile, KYC state, deposits, withdrawals, and trades from Neon PostgreSQL backend
   useEffect(() => {
     let isMounted = true;
-    const isUuid = (val?: string) =>
-      Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 
-    async function syncLiveSupabaseData() {
+    async function syncNeonDashboardData() {
       try {
         const currentProfile = userProfileRef.current;
-        const { data: { user } } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
-        const targetUserId = user?.id || currentProfile.id;
-        const targetUuid = isUuid(user?.id) ? user!.id : isUuid(currentProfile.id) ? currentProfile.id : undefined;
-        const targetEmail = user?.email || currentProfile.email;
+        const targetUserId = currentProfile.id;
+        const targetEmail = currentProfile.email;
         if (!targetUserId && !targetEmail) return;
 
-        // 1. Sync from backend SQLite KYC endpoint (authoritative across reloads)
-        let backendKyc: any = null;
-        try {
-          const kycRes = await apiGetKycStatus({ userId: targetUserId, email: targetEmail });
-          if (kycRes?.ok) {
-            backendKyc = kycRes;
-          }
-        } catch {
-          // ignore offline
-        }
+        const [meRes, kycRes, wdsRes, tradesRes, depositsRes] = await Promise.all([
+          apiGetMe({ userId: targetUserId, email: targetEmail }).catch(() => null),
+          apiGetKycStatus({ userId: targetUserId, email: targetEmail }).catch(() => null),
+          apiGetWithdrawals({ userId: targetUserId, email: targetEmail }).catch(() => null),
+          apiGetUserTrades({ userId: targetUserId, email: targetEmail }).catch(() => null),
+          fetch(
+            `/api/deposit/history?userId=${encodeURIComponent(targetUserId || '')}&email=${encodeURIComponent(targetEmail || '')}`,
+            { credentials: 'include' }
+          )
+            .then((r) => safeJsonResponse(r, { ok: false, deposits: [] }))
+            .catch(() => ({ ok: false, deposits: [] })),
+        ]);
 
-        // 2. Query Supabase profiles (by UUID or email fallback)
-        let supaProfile: any = await fetchSupabaseProfileRow({
-          userId: targetUserId,
-          userEmail: targetEmail,
-          authUid: targetUuid,
-        });
-
-        if (isMounted && (supaProfile || backendKyc?.user || backendKyc?.kycSubmission || user?.user_metadata)) {
+        if (isMounted && (meRes?.user || kycRes?.user || kycRes?.kycSubmission)) {
           const latest = userProfileRef.current;
-          const bUser = backendKyc?.user;
-          const bSub = backendKyc?.kycSubmission;
-          const meta = user?.user_metadata || {};
+          const bUser = meRes?.user || kycRes?.user;
+          const bSub = kycRes?.kycSubmission;
 
           const resolvedKycStatus: UserProfile['kycStatus'] = resolveStableKycStatus(
-            [
-              bUser?.kycStatus,
-              bSub?.status,
-              supaProfile?.kyc_status,
-              meta.kyc_status,
-              latest.kycStatus,
-            ],
+            [bUser?.kycStatus, bSub?.status, latest.kycStatus],
             { userId: targetUserId, email: targetEmail }
           );
 
-          // Ensure Supabase `profiles.kyc_status` is updated to 'verified' if resolvedKycStatus is 'verified'
-          // so that background profile polling never sees a stale 'unverified' row.
-          if (
-            resolvedKycStatus === 'verified' &&
-            supaProfile &&
-            String(supaProfile.kyc_status || '').toLowerCase() !== 'verified'
-          ) {
-            commitKycVerifiedToSupabase({
-              userId: supaProfile.id || targetUuid || targetUserId,
-              userEmail: targetEmail,
-              fullName: latest.fullName,
-            }).catch(() => {});
-          }
-
-          const resolvedAddress =
-            bSub?.address ||
-            bUser?.address ||
-            meta.address ||
-            supaProfile?.address ||
-            latest.address ||
-            '';
-          const resolvedDob =
-            bSub?.date_of_birth ||
-            bUser?.dateOfBirth ||
-            meta.date_of_birth ||
-            supaProfile?.date_of_birth ||
-            latest.dateOfBirth ||
-            '';
+          const resolvedAddress = bSub?.address || bUser?.address || latest.address || '';
+          const resolvedDob = bSub?.date_of_birth || bUser?.dateOfBirth || latest.dateOfBirth || '';
           const resolvedCountry =
-            bSub?.country ||
-            meta.country ||
-            supaProfile?.country ||
-            (bUser?.profileLocked ? bUser?.country : '') ||
-            latest.country ||
-            'United States';
+            bSub?.country || bUser?.country || latest.country || 'United States';
           const resolvedFullName =
-            bSub?.full_name ||
-            bUser?.fullName ||
-            supaProfile?.full_name ||
-            meta.full_name ||
-            latest.fullName ||
-            '';
-
+            bSub?.full_name || bUser?.fullName || latest.fullName || '';
+          const resolvedPhone = bUser?.phone !== undefined ? String(bUser.phone || '') : (latest.phone || '');
+          const resolvedAvatar =
+            bUser?.avatarUrl !== undefined ? String(bUser.avatarUrl || '') : (latest.avatarUrl || '');
           const resolvedLocked = Boolean(
-            latest.profileLocked ||
+            bUser?.detailsConfirmed ||
               bUser?.profileLocked ||
-              supaProfile?.profile_locked ||
-              meta.profile_locked ||
+              latest.profileLocked ||
               resolvedKycStatus === 'pending' ||
-              resolvedKycStatus === 'verified' ||
-              (resolvedAddress && resolvedDob)
+              resolvedKycStatus === 'verified'
           );
 
-          const resolvedDocType =
-            bUser?.kycDocType ||
-            bSub?.doc_type ||
-            meta.kyc_doc_type ||
-            latest.kycDocumentType;
+          const resolvedDocType = bUser?.kycDocType || bSub?.doc_type || latest.kycDocumentType;
           const resolvedDocNumber =
-            bUser?.kycDocumentNumber ||
-            bSub?.document_number ||
-            meta.kyc_doc_number ||
-            latest.kycDocumentNumber;
+            bUser?.kycDocumentNumber || bSub?.document_number || latest.kycDocumentNumber;
           const resolvedFrontUrl =
-            bUser?.kycFrontDocumentUrl ||
-            bSub?.front_document_url ||
-            meta.front_document_url ||
-            latest.kycFrontDocumentUrl;
+            bUser?.kycFrontDocumentUrl || bSub?.front_document_url || latest.kycFrontDocumentUrl;
           const resolvedBackUrl =
-            bUser?.kycBackDocumentUrl ||
-            bSub?.back_document_url ||
-            meta.back_document_url ||
-            latest.kycBackDocumentUrl;
+            bUser?.kycBackDocumentUrl || bSub?.back_document_url || latest.kycBackDocumentUrl;
+          const resolvedSelfieUrl =
+            bUser?.kycSelfieUrl || bSub?.selfie_url || latest.kycSelfieUrl;
           const resolvedFrontFile =
-            bUser?.kycDocumentFileName ||
-            bSub?.front_file_name ||
-            meta.front_file_name ||
-            latest.kycDocumentFileName;
+            bUser?.kycDocumentFileName || bSub?.front_file_name || latest.kycDocumentFileName;
           const resolvedBackFile =
-            bUser?.kycBackDocumentFileName ||
-            bSub?.back_file_name ||
-            meta.back_file_name ||
-            latest.kycBackDocumentFileName;
+            bUser?.kycBackDocumentFileName || bSub?.back_file_name || latest.kycBackDocumentFileName;
+          const resolvedSelfieFile =
+            bUser?.kycSelfieFileName || bSub?.selfie_file_name || latest.kycSelfieFileName;
 
-          const guardedSync = applyRealtimeProfileUpdate(latest, [], supaProfile, {
-            source: 'poll',
-            userId: latest.id,
-            userEmail: latest.email,
-          });
-          const nextSelfBalance = guardedSync.updatedProfile.selfBalance;
-          const nextDemoBalance = guardedSync.updatedProfile.demoBalance;
-          const nextFundedBalance = guardedSync.updatedProfile.fundedBalance;
+          const nextSelfBalance =
+            typeof bUser?.selfBalance === 'number' ? bUser.selfBalance : latest.selfBalance;
+          const nextDemoBalance =
+            typeof bUser?.demoBalance === 'number' ? bUser.demoBalance : latest.demoBalance;
+          const nextFundedBalance =
+            typeof bUser?.fundedBalance === 'number' ? bUser.fundedBalance : latest.fundedBalance;
           const nextNumericId =
-            supaProfile?.numeric_id !== undefined && supaProfile?.numeric_id !== null
-              ? String(supaProfile.numeric_id).trim()
-              : guardedSync.updatedProfile.numericId ?? latest.numericId ?? latest.numeric_id;
+            bUser?.numericId !== undefined && bUser?.numericId !== null
+              ? String(bUser.numericId).trim()
+              : latest.numericId ?? latest.numeric_id;
 
           const hasChanges =
             resolvedKycStatus !== latest.kycStatus ||
             resolvedLocked !== Boolean(latest.profileLocked) ||
-            (resolvedAddress && resolvedAddress !== latest.address) ||
-            (resolvedDob && resolvedDob !== latest.dateOfBirth) ||
-            (resolvedLocked && resolvedCountry && resolvedCountry !== latest.country) ||
-            (resolvedFullName && resolvedFullName !== latest.fullName) ||
+            resolvedAddress !== (latest.address || '') ||
+            resolvedDob !== (latest.dateOfBirth || '') ||
+            resolvedCountry !== (latest.country || '') ||
+            resolvedFullName !== (latest.fullName || '') ||
+            resolvedPhone !== (latest.phone || '') ||
+            resolvedAvatar !== (latest.avatarUrl || '') ||
             (resolvedFrontUrl && resolvedFrontUrl !== latest.kycFrontDocumentUrl) ||
             (resolvedBackUrl && resolvedBackUrl !== latest.kycBackDocumentUrl) ||
+            (resolvedSelfieUrl && resolvedSelfieUrl !== latest.kycSelfieUrl) ||
             nextSelfBalance !== latest.selfBalance ||
             nextDemoBalance !== latest.demoBalance ||
             nextFundedBalance !== latest.fundedBalance ||
             String(nextNumericId ?? '') !== String(latest.numericId ?? latest.numeric_id ?? '');
 
           if (hasChanges) {
-            onUpdateProfile({
+            const nextProfile: UserProfile = {
               ...latest,
-              id: supaProfile?.id || latest.id,
-              email: supaProfile?.email || latest.email,
+              id: bUser?.id || latest.id,
+              email: bUser?.email || latest.email,
               fullName: resolvedFullName || latest.fullName,
-              address: resolvedAddress || latest.address,
-              dateOfBirth: resolvedDob || latest.dateOfBirth,
-              country: resolvedLocked ? resolvedCountry : latest.country,
+              phone: resolvedPhone,
+              avatarUrl: resolvedAvatar,
+              address: resolvedAddress,
+              dateOfBirth: resolvedDob,
+              country: resolvedCountry,
               profileLocked: resolvedLocked,
-              referralCode: supaProfile?.referral_code || latest.referralCode,
+              referralCode: bUser?.referralCode || latest.referralCode,
               kycStatus: resolvedKycStatus,
-              referredBy: supaProfile?.referred_by || latest.referredBy,
+              referredBy: bUser?.referredBy ?? latest.referredBy,
               kycDocumentType: (resolvedDocType as KYCDocumentType) || latest.kycDocumentType,
               kycDocumentNumber: resolvedDocNumber || latest.kycDocumentNumber,
               kycFrontDocumentUrl: resolvedFrontUrl || latest.kycFrontDocumentUrl,
               kycBackDocumentUrl: resolvedBackUrl || latest.kycBackDocumentUrl,
+              kycSelfieUrl: resolvedSelfieUrl || latest.kycSelfieUrl,
               kycDocumentFileName: resolvedFrontFile || latest.kycDocumentFileName,
               kycBackDocumentFileName: resolvedBackFile || latest.kycBackDocumentFileName,
+              kycSelfieFileName: resolvedSelfieFile || latest.kycSelfieFileName,
               selfBalance: nextSelfBalance,
               demoBalance: nextDemoBalance,
               fundedBalance: nextFundedBalance,
               numericId: nextNumericId,
               numeric_id: nextNumericId,
-            });
+            };
+            userProfileRef.current = nextProfile;
+            onUpdateProfile(nextProfile);
           }
         }
-
-        const effectiveUserUuid =
-          targetUuid || (supaProfile?.id && isUuid(String(supaProfile.id)) ? String(supaProfile.id) : undefined);
 
         let mergedPurchases: NormalizedPurchaseRecord[] = [];
         let mergedDeposits: any[] = [];
 
-        // Fetch from backend /api/purchases and /api/crypto-deposits
-        try {
-          const [apiPurchasesRes, apiCryptoRes] = await Promise.all([
-            apiGetUserPurchases({ userId: targetUserId, email: targetEmail }),
-            fetch(`/api/crypto-deposits${targetUserId ? `?userId=${encodeURIComponent(targetUserId)}` : ''}`).then(
-              (r) => safeJsonResponse(r, { deposits: [] })
-            ),
-          ]);
-          if (Array.isArray(apiPurchasesRes?.purchases)) {
-            for (const row of apiPurchasesRes.purchases) {
-              mergedPurchases = mergeRealtimePurchase(mergedPurchases, row, 'INSERT');
-            }
-          }
-          if (Array.isArray(apiCryptoRes?.deposits)) {
-            mergedDeposits = [...apiCryptoRes.deposits];
-            for (const row of apiCryptoRes.deposits) {
-              mergedPurchases = mergeRealtimePurchase(mergedPurchases, row, 'INSERT');
-            }
-          }
-        } catch {
-          // ignore offline error
-        }
-
-        if (effectiveUserUuid) {
-          await expireStaleSupabaseCryptoDeposits(effectiveUserUuid).catch(() => {});
-          // Query Supabase funded_accounts, deposits, crypto_deposits, withdrawals, and user_trades tables
-          const [fundedRes, depositsRes, cryptoDepsRes, wdsRes, userTradesRes] = await Promise.all([
-            supabase
-              .from('funded_accounts')
-              .select('*')
-              .eq('user_id', effectiveUserUuid)
-              .order('created_at', { ascending: false }),
-            supabase
-              .from('deposits')
-              .select('*')
-              .eq('user_id', effectiveUserUuid)
-              .order('created_at', { ascending: false }),
-            supabase
-              .from('crypto_deposits')
-              .select('*')
-              .eq('user_id', effectiveUserUuid)
-              .order('created_at', { ascending: false }),
-            supabase
-              .from('withdrawals')
-              .select('*')
-              .eq('user_id', effectiveUserUuid)
-              .order('created_at', { ascending: false }),
-            supabase
-              .from('user_trades')
-              .select('*')
-              .eq('user_id', effectiveUserUuid)
-              .order('created_at', { ascending: false }),
-          ]);
-
-          if (Array.isArray(fundedRes.data)) {
-            for (const row of fundedRes.data) {
-              const sizeNum = Number(row.account_size || 5000);
-              const sizeK = sizeNum >= 1000 ? `${Math.round(sizeNum / 1000)}K` : String(sizeNum);
-              mergedPurchases = mergeRealtimePurchase(
-                mergedPurchases,
-                {
-                  id: row.id,
-                  user_id: row.user_id,
-                  account_id: row.id,
-                  package_id: `DLF-${sizeK}`,
-                  package_name: `Direct Live Funded ($${sizeNum.toLocaleString('en-US')})`,
-                  package_sku: `DLF-${sizeK}`,
-                  amount: Number(row.paid_amount || 0),
-                  package_amount: sizeNum,
-                  account_type: 'challenge',
-                  status: 'completed',
-                  created_at: row.created_at,
-                },
-                'INSERT'
-              );
-            }
-          }
-
-          if (Array.isArray(depositsRes.data)) {
-            for (const row of depositsRes.data) {
-              mergedPurchases = mergeRealtimePurchase(mergedPurchases, row, 'INSERT');
-              if (!mergedDeposits.some((d) => String(d.id) === String(row.id))) {
-                mergedDeposits.unshift(row);
-              }
-            }
-          }
-
-          if (Array.isArray(cryptoDepsRes.data)) {
-            for (const row of cryptoDepsRes.data) {
-              mergedPurchases = mergeRealtimePurchase(mergedPurchases, row, 'INSERT');
-              if (!mergedDeposits.some((d) => String(d.id) === String(row.id))) {
-                mergedDeposits.unshift(row);
-              }
-            }
-          }
-
-          mergedDeposits.sort(
-            (a, b) =>
-              new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
-          );
-
-          if (isMounted) {
-            if (wdsRes.data) setSupabaseWithdrawals(wdsRes.data);
-            if (Array.isArray(userTradesRes.data)) {
-              setSupabaseUserTrades(userTradesRes.data.map((row) => mapFromSupabaseRow(row)));
-            }
-          }
-        } else if (targetUserId) {
-          const fetchedTrades = await fetchUserTrades(targetUserId).catch(() => []);
-          if (isMounted && Array.isArray(fetchedTrades)) {
-            setSupabaseUserTrades(fetchedTrades);
+        if (Array.isArray(depositsRes?.deposits)) {
+          mergedDeposits = [...depositsRes.deposits];
+          for (const row of depositsRes.deposits) {
+            mergedPurchases = mergeRealtimePurchase(mergedPurchases, row, 'INSERT');
           }
         }
 
         if (isMounted) {
-          setLivePurchases(mergedPurchases);
-          if (mergedDeposits.length > 0) {
-            setSupabaseDeposits(mergedDeposits);
-          } else if (mergedPurchases.length > 0) {
-            setSupabaseDeposits(mergedPurchases);
+          if (Array.isArray(wdsRes?.withdrawals)) {
+            setSupabaseWithdrawals(wdsRes.withdrawals);
           }
+          if (Array.isArray(tradesRes?.trades)) {
+            setSupabaseUserTrades(tradesRes.trades);
+          }
+          setLivePurchases(mergedPurchases);
+          setSupabaseDeposits(mergedDeposits);
         }
       } catch (err) {
-        console.warn('Live Supabase data sync notice:', err);
+        console.warn('Neon dashboard data sync error:', err);
       }
     }
 
-    syncLiveSupabaseData();
-
-    const realtimeChannel = supabase
-      .channel(`realtime:user_dashboard:${userProfileRef.current.id || 'session'}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'profiles',
-          ...(userProfileRef.current.id ? { filter: `id=eq.${userProfileRef.current.id}` } : {}),
-        },
-        () => {
-          if (isMounted) syncLiveSupabaseData();
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'withdrawals' },
-        () => {
-          if (isMounted) syncLiveSupabaseData();
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'funded_accounts' },
-        () => {
-          if (isMounted) syncLiveSupabaseData();
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'deposits' },
-        () => {
-          if (isMounted) syncLiveSupabaseData();
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'crypto_deposits' },
-        () => {
-          if (isMounted) syncLiveSupabaseData();
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'trading_accounts' },
-        () => {
-          if (isMounted) syncLiveSupabaseData();
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'user_trades' },
-        () => {
-          if (isMounted) syncLiveSupabaseData();
-        }
-      )
-      .subscribe();
-
-    const interval = setInterval(syncLiveSupabaseData, 5000);
+    syncNeonDashboardData();
+    const interval = setInterval(syncNeonDashboardData, 10000);
     return () => {
       isMounted = false;
       clearInterval(interval);
-      supabase.removeChannel(realtimeChannel);
     };
   }, []);
 
@@ -1209,31 +984,42 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   ]);
 
   const handleUpdateCustomAvatar = async (avatarDataUrl: string | '') => {
-    persistCustomAvatarBackup(userProfile, avatarDataUrl || null);
-    const updatedProfile: UserProfile = {
-      ...userProfile,
-      avatarUrl: avatarDataUrl,
-    };
-    userProfileRef.current = updatedProfile;
-    onUpdateProfile(updatedProfile);
-    if (avatarDataUrl) {
-      soundEngine.playTradeWin();
-    } else {
-      soundEngine.playUiClick();
-    }
+    setProfileErrorMessage(null);
+    setProfileSaveMessage(null);
+
     try {
-      await apiUpdateProfile({
+      const apiRes = await apiUpdateProfile({
         userId: userProfile.id,
         email: userProfile.email,
         avatarUrl: avatarDataUrl,
       });
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userProfile.id || '')) {
-        await supabase.auth
-          .updateUser({ data: { avatar_url: avatarDataUrl } })
-          .catch(() => {});
+
+      if (!apiRes?.ok || !apiRes?.user) {
+        const errMsg = apiRes?.error || 'Failed to save profile photo to database.';
+        setProfileErrorMessage(errMsg);
+        soundEngine.playErrorAlert();
+        return;
       }
-    } catch {
-      // fallback already saved locally
+
+      const persistedAvatar = String(apiRes.user.avatarUrl ?? avatarDataUrl ?? '');
+      persistCustomAvatarBackup(userProfile, persistedAvatar || null);
+
+      const updatedProfile: UserProfile = {
+        ...userProfileRef.current,
+        avatarUrl: persistedAvatar,
+      };
+      userProfileRef.current = updatedProfile;
+      onUpdateProfile(updatedProfile);
+      if (persistedAvatar) {
+        setProfileSaveMessage('Profile photo saved.');
+        soundEngine.playTradeWin();
+      } else {
+        setProfileSaveMessage('Profile photo removed.');
+        soundEngine.playUiClick();
+      }
+    } catch (err: any) {
+      setProfileErrorMessage(err?.message || 'Unable to save profile photo. Please try again.');
+      soundEngine.playErrorAlert();
     }
   };
 
@@ -1255,25 +1041,41 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     setProfileSaveMessage(null);
 
     const trimmedPhone = phone.trim();
+    const trimmedTelegram = telegramHandle.trim();
 
-    // If profile is already locked, only allow updating Contact details
+    // If profile is already confirmed/locked, allow updating Contact details directly in Neon
     if (userProfile.profileLocked) {
-      const updatedProfile: UserProfile = {
-        ...userProfile,
-        phone: trimmedPhone,
-        telegramHandle,
-      };
+      setIsSavingDetails(true);
       try {
-        await apiUpdateProfile({
+        const apiRes = await apiUpdateProfile({
+          userId: userProfile.id,
+          email: userProfile.email,
+          phone: trimmedPhone,
           country: userProfile.country,
-          telegramHandle,
+          telegramHandle: trimmedTelegram,
         });
-      } catch {
-        // Fallback
+
+        if (!apiRes?.ok || !apiRes?.user) {
+          setProfileErrorMessage(apiRes?.error || 'Failed to update contact details.');
+          soundEngine.playErrorAlert();
+          return;
+        }
+
+        const updatedProfile: UserProfile = {
+          ...userProfileRef.current,
+          phone: apiRes.user.phone ?? trimmedPhone,
+          telegramHandle: apiRes.user.telegramHandle ?? trimmedTelegram,
+        };
+        userProfileRef.current = updatedProfile;
+        onUpdateProfile(updatedProfile);
+        setProfileSaveMessage('Contact details updated.');
+        soundEngine.playTradeWin();
+      } catch (err: any) {
+        setProfileErrorMessage(err?.message || 'Failed to update contact details.');
+        soundEngine.playErrorAlert();
+      } finally {
+        setIsSavingDetails(false);
       }
-      onUpdateProfile(updatedProfile);
-      setProfileSaveMessage('Contact details updated.');
-      soundEngine.playTradeWin();
       return;
     }
 
@@ -1283,7 +1085,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       dateOfBirth,
       country,
       phone: trimmedPhone,
-      telegramHandle,
+      telegramHandle: trimmedTelegram,
     });
 
     if (!result.success) {
@@ -1298,34 +1100,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     const trimmedAddress = address.trim();
     const trimmedDob = dateOfBirth.trim();
     const trimmedCountry = country.trim();
-    const trimmedTelegram = telegramHandle.trim();
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      userProfile.id || ''
-    );
 
-    // Persist immediately in Supabase (profiles + Auth user_metadata) and backend DB
     try {
-      if (isUuid) {
-        await supabase
-          .from('profiles')
-          .update({ full_name: trimmedName })
-          .eq('id', userProfile.id);
-
-        await supabase.auth
-          .updateUser({
-            data: {
-              full_name: trimmedName,
-              address: trimmedAddress,
-              date_of_birth: trimmedDob,
-              country: trimmedCountry,
-              phone: trimmedPhone,
-              telegram_handle: trimmedTelegram,
-              profile_locked: true,
-            },
-          })
-          .catch(() => {});
-      }
-
       const apiRes = await apiLockProfile({
         userId: userProfile.id,
         email: userProfile.email,
@@ -1333,39 +1109,50 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         address: trimmedAddress,
         dateOfBirth: trimmedDob,
         country: trimmedCountry,
+        phone: trimmedPhone,
         telegramHandle: trimmedTelegram,
       });
 
+      if (!apiRes?.ok || !apiRes?.user) {
+        setProfileErrorMessage(apiRes?.error || 'Failed to save personal details to database.');
+        soundEngine.playErrorAlert();
+        return;
+      }
+
+      const persistedUser = apiRes.user;
       const updated: UserProfile = {
         ...result.updatedProfile,
-        fullName: apiRes?.user?.fullName || trimmedName,
-        address: apiRes?.user?.address || trimmedAddress,
-        dateOfBirth: apiRes?.user?.dateOfBirth || trimmedDob,
-        country: apiRes?.user?.country || trimmedCountry,
-        phone: trimmedPhone,
-        profileLocked: true,
+        id: persistedUser.id || result.updatedProfile.id,
+        email: persistedUser.email || result.updatedProfile.email,
+        fullName: persistedUser.fullName || trimmedName,
+        address: persistedUser.address || trimmedAddress,
+        dateOfBirth: persistedUser.dateOfBirth || trimmedDob,
+        country: persistedUser.country || trimmedCountry,
+        phone: persistedUser.phone ?? trimmedPhone,
+        telegramHandle: persistedUser.telegramHandle ?? trimmedTelegram,
+        avatarUrl: persistedUser.avatarUrl ?? userProfileRef.current.avatarUrl,
+        profileLocked: Boolean(persistedUser.detailsConfirmed ?? persistedUser.profileLocked ?? true),
       };
 
       userProfileRef.current = updated;
       onUpdateProfile(updated);
-    } catch {
-      userProfileRef.current = result.updatedProfile;
-      onUpdateProfile(result.updatedProfile);
+      setExtractedDocName(updated.fullName);
+      setExtractedDocDob(updated.dateOfBirth || trimmedDob);
+      setKycMobileStep(2);
+      setProfileSaveMessage('Personal details confirmed. Proceed with ID and selfie upload.');
+      soundEngine.playTradeWin();
+      setTimeout(() => {
+        const step2El = document.getElementById('kyc-step2-container');
+        if (step2El) {
+          step2El.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 100);
+    } catch (err: any) {
+      setProfileErrorMessage(err?.message || 'Unable to confirm personal details. Please try again.');
+      soundEngine.playErrorAlert();
     } finally {
       setIsSavingDetails(false);
     }
-
-    setExtractedDocName(trimmedName);
-    setExtractedDocDob(trimmedDob);
-    setKycMobileStep(2);
-    setProfileSaveMessage('Personal details confirmed. Proceed with ID and selfie upload.');
-    soundEngine.playTradeWin();
-    setTimeout(() => {
-      const step2El = document.getElementById('kyc-step2-container');
-      if (step2El) {
-        step2El.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    }, 100);
   };
 
   const handleKycSubmit = async (e: React.FormEvent) => {
@@ -1399,126 +1186,44 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
     setIsUploadingKyc(true);
 
+    const readFileAsDataUrl = (file: File | null): Promise<string | null> =>
+      new Promise((resolve) => {
+        if (!file) return resolve(null);
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(file);
+      });
+
     const ts = Date.now();
     const safeUserId = userProfile.id || 'user';
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      userProfile.id || ''
-    );
     const safeFrontName = fName.replace(/[^a-zA-Z0-9._-]/g, '_');
     const safeBackName = (bName || 'back.png').replace(/[^a-zA-Z0-9._-]/g, '_');
     const safeSelfieName = (sName || 'selfie.png').replace(/[^a-zA-Z0-9._-]/g, '_');
 
-    let frontUrl =
-      userProfile.kycFrontDocumentUrl ||
-      `https://kwmjonjcwdwvaijcrtjw.supabase.co/storage/v1/object/public/kyc-documents/${safeUserId}/front_${ts}_${safeFrontName}`;
-    let backUrl =
-      requiresDualSidedUpload(docType) || bName
-        ? userProfile.kycBackDocumentUrl ||
-          `https://kwmjonjcwdwvaijcrtjw.supabase.co/storage/v1/object/public/kyc-documents/${safeUserId}/back_${ts}_${safeBackName}`
-        : '';
-    let selfieUrl =
-      userProfile.kycSelfieUrl ||
-      `https://kwmjonjcwdwvaijcrtjw.supabase.co/storage/v1/object/public/kyc-documents/${safeUserId}/selfie_${ts}_${safeSelfieName}`;
-
     try {
-      // 1. Upload Front Side file to Supabase Storage bucket `kyc-documents`
-      if (selectedFrontFile && userProfile.id) {
-        const frontPath = `${userProfile.id}/front_${ts}_${safeFrontName}`;
-        const { error: frontUploadErr } = await supabase.storage
-          .from('kyc-documents')
-          .upload(frontPath, selectedFrontFile, { upsert: true });
+      const [frontDataUrl, backDataUrl, selfieDataUrl] = await Promise.all([
+        readFileAsDataUrl(selectedFrontFile),
+        readFileAsDataUrl(selectedBackFile),
+        readFileAsDataUrl(selectedSelfieFile),
+      ]);
 
-        const { data: frontPub } = supabase.storage.from('kyc-documents').getPublicUrl(frontPath);
-        if (frontPub?.publicUrl) {
-          frontUrl = frontPub.publicUrl;
-        }
-        if (frontUploadErr) {
-          console.warn('Supabase Storage front upload notice (using public bucket URL):', frontUploadErr.message);
-        }
-      }
+      const frontUrl =
+        frontDataUrl ||
+        userProfile.kycFrontDocumentUrl ||
+        `/uploads/kyc/${safeUserId}/front_${ts}_${safeFrontName}`;
+      const backUrl =
+        requiresDualSidedUpload(docType) || bName
+          ? backDataUrl ||
+            userProfile.kycBackDocumentUrl ||
+            `/uploads/kyc/${safeUserId}/back_${ts}_${safeBackName}`
+          : '';
+      const selfieUrl =
+        selfieDataUrl ||
+        userProfile.kycSelfieUrl ||
+        `/uploads/kyc/${safeUserId}/selfie_${ts}_${safeSelfieName}`;
 
-      // 2. Upload Back Side file to Supabase Storage bucket `kyc-documents`
-      if (selectedBackFile && userProfile.id) {
-        const backPath = `${userProfile.id}/back_${ts}_${safeBackName}`;
-        const { error: backUploadErr } = await supabase.storage
-          .from('kyc-documents')
-          .upload(backPath, selectedBackFile, { upsert: true });
-
-        const { data: backPub } = supabase.storage.from('kyc-documents').getPublicUrl(backPath);
-        if (backPub?.publicUrl) {
-          backUrl = backPub.publicUrl;
-        }
-        if (backUploadErr) {
-          console.warn('Supabase Storage back upload notice (using public bucket URL):', backUploadErr.message);
-        }
-      }
-
-      // 3. Upload Live Selfie Photo to Supabase Storage bucket `kyc-documents`
-      if (selectedSelfieFile && userProfile.id) {
-        const selfiePath = `${userProfile.id}/selfie_${ts}_${safeSelfieName}`;
-        const { error: selfieUploadErr } = await supabase.storage
-          .from('kyc-documents')
-          .upload(selfiePath, selectedSelfieFile, { upsert: true });
-
-        const { data: selfiePub } = supabase.storage.from('kyc-documents').getPublicUrl(selfiePath);
-        if (selfiePub?.publicUrl) {
-          selfieUrl = selfiePub.publicUrl;
-        }
-        if (selfieUploadErr) {
-          console.warn('Supabase Storage selfie upload notice:', selfieUploadErr.message);
-        }
-      }
-
-      // 4. Save KYC submission & public URLs to Supabase tables + Auth metadata with status "verified"
-      if (isUuid) {
-        await supabase
-          .from('kyc_requests')
-          .insert({
-            user_id: userProfile.id,
-            id_photo_url: frontUrl,
-            status: 'verified',
-          })
-          .then(
-            () => {},
-            () => {}
-          );
-
-        await commitKycVerifiedToSupabase({
-          userId: userProfile.id,
-          userEmail: userProfile.email,
-          fullName: userProfile.fullName,
-        });
-
-        await supabase.auth
-          .updateUser({
-            data: {
-              full_name: userProfile.fullName,
-              address: userProfile.address,
-              date_of_birth: userProfile.dateOfBirth,
-              country: userProfile.country,
-              kyc_status: 'verified',
-              profile_locked: true,
-              kyc_doc_type: docType,
-              kyc_doc_number: documentNumber.trim(),
-              front_document_url: frontUrl,
-              back_document_url: backUrl,
-              selfie_url: selfieUrl,
-              front_file_name: fName,
-              back_file_name: bName,
-              selfie_file_name: sName,
-            },
-          })
-          .catch(() => {});
-      } else {
-        await commitKycVerifiedToSupabase({
-          userId: userProfile.id,
-          userEmail: userProfile.email,
-          fullName: userProfile.fullName,
-        });
-      }
-
-      // 5. Persist & Automated verification via backend API (`users`, `kyc_submissions`, `kyc_documents`)
-      await apiSubmitKyc({
+      const apiRes = await apiSubmitKyc({
         userId: userProfile.id,
         email: userProfile.email,
         docType,
@@ -1536,37 +1241,45 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         status: 'verified',
         autoVerify: true,
       });
-    } catch (e) {
-      console.warn('Supabase KYC upload notice:', e);
+
+      if (!apiRes?.ok || !apiRes?.user) {
+        setKycFeedbackError(apiRes?.error || 'Failed to save KYC verification to database.');
+        soundEngine.playErrorAlert();
+        return;
+      }
+
+      markKycVerifiedLock({ userId: userProfile.id, email: userProfile.email });
+
+      const persistedUser = apiRes.user;
+      const verifiedProfile: UserProfile = {
+        ...userProfileRef.current,
+        ...evalResult.updatedProfile,
+        kycStatus: (persistedUser.kycStatus as UserProfile['kycStatus']) || 'verified',
+        profileLocked: true,
+        kycDocumentType: (persistedUser.kycDocType as KYCDocumentType) || docType,
+        kycDocumentNumber: persistedUser.kycDocumentNumber || documentNumber.trim(),
+        kycDocumentFileName: persistedUser.kycDocumentFileName || fName,
+        kycBackDocumentFileName: persistedUser.kycBackDocumentFileName || bName || undefined,
+        kycSelfieFileName: persistedUser.kycSelfieFileName || sName || undefined,
+        kycFrontDocumentUrl: persistedUser.kycFrontDocumentUrl || frontUrl,
+        kycBackDocumentUrl: persistedUser.kycBackDocumentUrl || backUrl || undefined,
+        kycSelfieUrl: persistedUser.kycSelfieUrl || selfieUrl || undefined,
+        kycSubmittedAt: apiRes.kycSubmission?.submitted_at || new Date(ts).toISOString(),
+      };
+
+      userProfileRef.current = verifiedProfile;
+      onUpdateProfile(verifiedProfile);
+      setKycMobileStep(2);
+      setKycFeedbackSuccess(
+        `KYC Documents & Live Selfie verified successfully! Your account is now Verified and withdrawals are fully unlocked.`
+      );
+      soundEngine.playTradeWin();
+    } catch (err: any) {
+      setKycFeedbackError(err?.message || 'Unable to submit KYC verification. Please try again.');
+      soundEngine.playErrorAlert();
     } finally {
       setIsUploadingKyc(false);
     }
-
-    markKycVerifiedLock({ userId: userProfile.id, email: userProfile.email });
-
-    const verifiedProfile: UserProfile = {
-      ...userProfile,
-      ...evalResult.updatedProfile,
-      kycStatus: 'verified',
-      profileLocked: true,
-      kycDocumentType: docType,
-      kycDocumentNumber: documentNumber.trim(),
-      kycDocumentFileName: fName,
-      kycBackDocumentFileName: bName || undefined,
-      kycSelfieFileName: sName || undefined,
-      kycFrontDocumentUrl: frontUrl,
-      kycBackDocumentUrl: backUrl || undefined,
-      kycSelfieUrl: selfieUrl || undefined,
-      kycSubmittedAt: new Date(ts).toISOString(),
-    };
-
-    userProfileRef.current = verifiedProfile;
-    onUpdateProfile(verifiedProfile);
-    setKycMobileStep(2);
-    setKycFeedbackSuccess(
-      `KYC Documents & Live Selfie verified successfully! Your account is now Verified and withdrawals are fully unlocked.`
-    );
-    soundEngine.playTradeWin();
   };
 
   const handleAttemptWithdrawal = (accId?: string) => {

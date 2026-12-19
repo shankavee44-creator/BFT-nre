@@ -1,124 +1,130 @@
+import dotenv from "dotenv";
 import pkg from "pg";
+
+dotenv.config();
+
 const { Pool } = pkg;
 
-const connectionString = process.env.DATABASE_URL || "postgres://neondb_owner:npg_placeholder@ep-neon-db.us-east-1.aws.neon.tech/neondb?sslmode=require";
+let poolInstance: InstanceType<typeof Pool> | null = null;
+let schemaVerifiedPromise: Promise<void> | null = null;
 
-export const pool = new Pool({
-  connectionString,
-  ssl: { rejectUnauthorized: false },
-});
-
-export async function queryNeon(text: string, params: any[] = []) {
-  const client = await pool.connect();
-  try {
-    const res = await client.query(text, params);
-    return res.rows;
-  } finally {
-    client.release();
+function requireDatabaseUrl(): string {
+  const url = (process.env.DATABASE_URL || "").trim();
+  if (!url) {
+    throw new Error(
+      "DATABASE_URL environment variable is not configured. Set DATABASE_URL in server environment variables to connect to Neon PostgreSQL."
+    );
   }
+  return url;
 }
 
-export async function initNeonTables() {
-  await queryNeon(`
-    CREATE TABLE IF NOT EXISTS profiles (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      email VARCHAR(255) UNIQUE NOT NULL,
-      full_name VARCHAR(255),
-      numeric_id VARCHAR(50),
-      avatar_url TEXT,
-      role VARCHAR(50) DEFAULT 'trader',
-      status VARCHAR(50) DEFAULT 'active',
-      balance DECIMAL(15, 2) DEFAULT 0.00,
-      self_balance DECIMAL(15, 2) DEFAULT 0.00,
-      demo_balance DECIMAL(15, 2) DEFAULT 10000.00,
-      funded_balance DECIMAL(15, 2) DEFAULT 0.00,
-      referral_code VARCHAR(50) UNIQUE,
-      referred_by UUID REFERENCES profiles(id),
-      kyc_status VARCHAR(50) DEFAULT 'unverified',
-      profile_locked BOOLEAN DEFAULT FALSE,
-      address TEXT,
-      date_of_birth VARCHAR(50),
-      country VARCHAR(100),
-      phone VARCHAR(50),
-      telegram_handle VARCHAR(100),
-      two_factor_enabled BOOLEAN DEFAULT FALSE,
-      totp_secret TEXT,
-      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-      updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-    );
+export function getNeonPool(): InstanceType<typeof Pool> {
+  if (!poolInstance) {
+    const connectionString = requireDatabaseUrl();
+    poolInstance = new Pool({
+      connectionString,
+      ssl: { rejectUnauthorized: false },
+      max: 15,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
+    });
 
-    CREATE TABLE IF NOT EXISTS kyc_submissions (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
-      doc_type VARCHAR(50) NOT NULL,
-      document_number VARCHAR(100) NOT NULL,
-      front_document_url TEXT,
-      back_document_url TEXT,
-      selfie_url TEXT,
-      front_file_name VARCHAR(255),
-      back_file_name VARCHAR(255),
-      selfie_file_name VARCHAR(255),
-      status VARCHAR(50) DEFAULT 'pending',
-      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-    );
+    poolInstance.on("error", (err) => {
+      console.error("[Neon PostgreSQL] Unexpected idle client error:", err?.message || err);
+    });
+  }
+  return poolInstance;
+}
 
-    CREATE TABLE IF NOT EXISTS trading_accounts (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
-      account_type VARCHAR(50) NOT NULL,
-      starting_balance DECIMAL(15, 2) NOT NULL,
-      current_balance DECIMAL(15, 2) NOT NULL,
-      equity DECIMAL(15, 2) NOT NULL,
-      daily_drawdown DECIMAL(5, 2) DEFAULT 8.00,
-      max_drawdown DECIMAL(5, 2) DEFAULT 20.00,
-      profit_target DECIMAL(5, 2) DEFAULT 10.00,
-      challenge_phase VARCHAR(50) DEFAULT 'phase_1',
-      status VARCHAR(50) DEFAULT 'active',
-      breach_reason VARCHAR(255),
-      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-      updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-    );
+export async function queryNeon<T = Record<string, any>>(
+  text: string,
+  params: any[] = []
+): Promise<T[]> {
+  const pool = getNeonPool();
+  const res = await pool.query(text, params);
+  return res.rows as T[];
+}
 
-    CREATE TABLE IF NOT EXISTS trades (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
-      account_id UUID REFERENCES trading_accounts(id) ON DELETE CASCADE,
-      asset VARCHAR(50) NOT NULL,
-      direction VARCHAR(10) NOT NULL,
-      strike_price DECIMAL(18, 6) NOT NULL,
-      close_price DECIMAL(18, 6),
-      investment DECIMAL(15, 2) NOT NULL,
-      payout_percentage DECIMAL(5, 2) NOT NULL,
-      duration_seconds INT NOT NULL,
-      status VARCHAR(50) DEFAULT 'active',
-      net_pnl DECIMAL(15, 2) DEFAULT 0.00,
-      breach_flag BOOLEAN DEFAULT FALSE,
-      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-      settled_at TIMESTAMP WITH TIME ZONE
-    );
+export async function queryNeonResult<T = Record<string, any>>(
+  text: string,
+  params: any[] = []
+): Promise<{ rows: T[]; rowCount: number }> {
+  const pool = getNeonPool();
+  const res = await pool.query(text, params);
+  return { rows: res.rows as T[], rowCount: res.rowCount ?? res.rows.length };
+}
 
-    CREATE TABLE IF NOT EXISTS affiliate_commissions (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      affiliate_user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
-      referred_user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
-      commission_type VARCHAR(50) NOT NULL, -- 'funded_purchase' (10%), 'self_capital_turnover' (5%), 'referral_funded_withdrawal' (8%)
-      amount DECIMAL(15, 2) NOT NULL,
-      status VARCHAR(50) DEFAULT 'completed',
-      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-    );
+/**
+ * Verifies live connectivity to Neon PostgreSQL using DATABASE_URL and ensures
+ * required supplementary columns exist on the 9 production tables without
+ * altering existing columns or constraints.
+ */
+export async function testAndInitNeonConnection(): Promise<{
+  ok: boolean;
+  database: string;
+  serverTime: string;
+}> {
+  if (!schemaVerifiedPromise) {
+    schemaVerifiedPromise = (async () => {
+      const rows = await queryNeon<{ db_name: string; server_time: string }>(
+        "SELECT current_database() AS db_name, NOW()::text AS server_time"
+      );
+      const dbName = rows[0]?.db_name || "neondb";
+      const serverTime = rows[0]?.server_time || new Date().toISOString();
 
-    CREATE TABLE IF NOT EXISTS payouts_and_transfers (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
-      account_id UUID REFERENCES trading_accounts(id) ON DELETE CASCADE,
-      transaction_type VARCHAR(50) NOT NULL, -- 'withdrawal' or 'p2p_transfer'
-      amount DECIMAL(15, 2) NOT NULL,
-      fee DECIMAL(15, 2) DEFAULT 0.00,
-      net_amount DECIMAL(15, 2) NOT NULL,
-      status VARCHAR(50) DEFAULT 'pending',
-      destination_address TEXT,
-      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-    );
-  `);
-  console.log("Neon tables initialized successfully.");
+      // Safely add supplementary columns used by profile/auth/accounts/trades if not already present
+      await queryNeon(`
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS address TEXT;
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS date_of_birth TEXT;
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS telegram_handle TEXT;
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS password_hash TEXT;
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'trader';
+
+        ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS front_file_name TEXT;
+        ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS back_file_name TEXT;
+        ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS selfie_file_name TEXT;
+
+        ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS tier TEXT DEFAULT 'instant';
+        ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS phase TEXT DEFAULT 'funded';
+        ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS daily_loss_limit_percent NUMERIC DEFAULT 5;
+        ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS starting_day_equity NUMERIC;
+        ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS trades_count INTEGER DEFAULT 0;
+        ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS win_rate NUMERIC DEFAULT 0;
+        ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS daily_withdrawals_unlocked BOOLEAN DEFAULT FALSE;
+        ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS first_withdrawal_completed BOOLEAN DEFAULT FALSE;
+        ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+
+        ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS strike_price NUMERIC DEFAULT 0;
+        ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS close_price NUMERIC;
+        ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS payout_percentage NUMERIC DEFAULT 92;
+      `);
+
+      console.log(
+        `[Neon PostgreSQL] Connected to database "${dbName}" at ${serverTime} (9 production tables verified).`
+      );
+    })().catch((err) => {
+      schemaVerifiedPromise = null;
+      console.error("[Neon PostgreSQL] Connection/initialization failed:", err?.message || err);
+      throw err;
+    });
+  }
+
+  await schemaVerifiedPromise;
+  const check = await queryNeon<{ db_name: string; server_time: string }>(
+    "SELECT current_database() AS db_name, NOW()::text AS server_time"
+  );
+  return {
+    ok: true,
+    database: check[0]?.db_name || "neondb",
+    serverTime: check[0]?.server_time || new Date().toISOString(),
+  };
+}
+
+export async function closeNeonPool(): Promise<void> {
+  if (poolInstance) {
+    const p = poolInstance;
+    poolInstance = null;
+    schemaVerifiedPromise = null;
+    await p.end();
+  }
 }

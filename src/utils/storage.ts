@@ -373,6 +373,7 @@ export function loadOrCreateUserProfileByEmail(params: {
   email: string;
   fullName: string;
   userId?: string;
+  numericId?: string;
   referralCode?: string;
   referredBy?: string;
   kycStatus?: 'verified' | 'pending' | 'unverified';
@@ -380,12 +381,15 @@ export function loadOrCreateUserProfileByEmail(params: {
   kycDocumentNumber?: string;
   kycFrontDocumentUrl?: string;
   kycBackDocumentUrl?: string;
+  kycSelfieUrl?: string;
   kycDocumentFileName?: string;
   kycBackDocumentFileName?: string;
+  kycSelfieFileName?: string;
   kycSubmittedAt?: string;
   address?: string;
   dateOfBirth?: string;
   country?: string;
+  phone?: string;
   telegramHandle?: string;
   avatarUrl?: string;
   rememberMe?: boolean;
@@ -413,6 +417,8 @@ export function loadOrCreateUserProfileByEmail(params: {
           const updated: UserProfile = {
             ...existing,
             id: params.userId || existing.id,
+            numericId: params.numericId || existing.numericId,
+            numeric_id: params.numericId || existing.numeric_id,
             fullName: params.fullName || existing.fullName,
             referralCode: params.referralCode || existing.referralCode,
             referredBy: params.referredBy ?? existing.referredBy,
@@ -426,8 +432,10 @@ export function loadOrCreateUserProfileByEmail(params: {
             kycDocumentNumber: params.kycDocumentNumber || existing.kycDocumentNumber,
             kycFrontDocumentUrl: params.kycFrontDocumentUrl || existing.kycFrontDocumentUrl,
             kycBackDocumentUrl: params.kycBackDocumentUrl || existing.kycBackDocumentUrl,
+            kycSelfieUrl: params.kycSelfieUrl || existing.kycSelfieUrl,
             kycDocumentFileName: params.kycDocumentFileName || existing.kycDocumentFileName,
             kycBackDocumentFileName: params.kycBackDocumentFileName || existing.kycBackDocumentFileName,
+            kycSelfieFileName: params.kycSelfieFileName || existing.kycSelfieFileName,
             kycSubmittedAt: params.kycSubmittedAt || existing.kycSubmittedAt,
             selfBalance: params.selfBalance !== undefined ? params.selfBalance : existing.selfBalance,
             demoBalance: params.demoBalance !== undefined ? params.demoBalance : existing.demoBalance,
@@ -443,8 +451,12 @@ export function loadOrCreateUserProfileByEmail(params: {
             address: params.address || existing.address || '',
             dateOfBirth: params.dateOfBirth || existing.dateOfBirth || '',
             country: params.country || existing.country || 'United States',
+            phone: params.phone !== undefined ? params.phone : (existing.phone || ''),
             telegramHandle: params.telegramHandle || existing.telegramHandle || '',
-            avatarUrl: params.avatarUrl || existing.avatarUrl || BUILTIN_AVATARS[0],
+            avatarUrl:
+              params.avatarUrl !== undefined
+                ? params.avatarUrl
+                : existing.avatarUrl || BUILTIN_AVATARS[0],
             isLoggedIn: true,
             rememberMe: params.rememberMe,
           };
@@ -463,6 +475,8 @@ export function loadOrCreateUserProfileByEmail(params: {
 
   const freshProfile: UserProfile = {
     id: params.userId || 'trader_' + Math.floor(Math.random() * 900000 + 100000),
+    numericId: params.numericId,
+    numeric_id: params.numericId,
     email: params.email.trim(),
     fullName: params.fullName.trim(),
     selfBalance: params.selfBalance,
@@ -470,11 +484,12 @@ export function loadOrCreateUserProfileByEmail(params: {
     fundedBalance: params.fundedBalance,
     address: params.address || '',
     dateOfBirth: params.dateOfBirth || '',
+    phone: params.phone || '',
     profileLocked: Boolean(
       params.profileLocked || params.kycStatus === 'verified' || params.kycStatus === 'pending'
     ),
     country: params.country || 'United States',
-    avatarUrl: params.avatarUrl || BUILTIN_AVATARS[0],
+    avatarUrl: params.avatarUrl !== undefined ? params.avatarUrl : BUILTIN_AVATARS[0],
     telegramHandle: params.telegramHandle || '',
     kycStatus:
       params.kycStatus === 'verified'
@@ -486,8 +501,10 @@ export function loadOrCreateUserProfileByEmail(params: {
     kycDocumentNumber: params.kycDocumentNumber,
     kycFrontDocumentUrl: params.kycFrontDocumentUrl,
     kycBackDocumentUrl: params.kycBackDocumentUrl,
+    kycSelfieUrl: params.kycSelfieUrl,
     kycDocumentFileName: params.kycDocumentFileName,
     kycBackDocumentFileName: params.kycBackDocumentFileName,
+    kycSelfieFileName: params.kycSelfieFileName,
     kycSubmittedAt: params.kycSubmittedAt,
     twoFactorEnabled: false,
     onboarding_completed: initialOnboarding,

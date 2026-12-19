@@ -1,78 +1,180 @@
-import { createClient } from '@supabase/supabase-js';
-
 /**
- * Resiliently resolve environment variables across Vite, Webpack, Next.js, Node, and browser window globals.
+ * Legacy Supabase client has been disconnected.
+ * All application persistence (user_profiles, kyc_verifications, funded_accounts,
+ * self_funded_accounts, demo_accounts, deposits, withdrawals, trade_history,
+ * transaction_history) runs through server-side Neon PostgreSQL API routes (`/api/*`).
+ *
+ * This module provides a zero-network typed compatibility stub so legacy utility imports
+ * never issue external requests to Supabase.
  */
-function resolveEnv(key: string, altKeys: string[] = [], fallback = ''): string {
-  try {
-    const meta = import.meta as any;
-    if (typeof meta !== 'undefined' && meta.env) {
-      if (meta.env[key]) return String(meta.env[key]).trim();
-      for (const alt of altKeys) {
-        if (meta.env[alt]) return String(meta.env[alt]).trim();
-      }
-    }
-  } catch {
-    // ignore
-  }
 
-  try {
-    if (typeof process !== 'undefined' && process.env) {
-      if (process.env[key]) return String(process.env[key]).trim();
-      for (const alt of altKeys) {
-        if (process.env[alt]) return String(process.env[alt]).trim();
-      }
-    }
-  } catch {
-    // ignore
-  }
+export const SUPABASE_URL = '';
+export const SUPABASE_ANON_KEY = '';
+export const getSupabaseUrl = (): string => '';
+export const getSupabaseAnonKey = (): string => '';
 
-  try {
-    if (typeof window !== 'undefined' && (window as any).__ENV__) {
-      const winEnv = (window as any).__ENV__;
-      if (winEnv[key]) return String(winEnv[key]).trim();
-      for (const alt of altKeys) {
-        if (winEnv[alt]) return String(winEnv[alt]).trim();
-      }
-    }
-  } catch {
-    // ignore
-  }
-
-  return fallback;
+export interface NoopQueryResult<T = any> {
+  data: T;
+  error: any;
+  count?: number | null;
 }
 
-export const SUPABASE_URL = resolveEnv(
-  'VITE_SUPABASE_URL',
-  ['SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL', 'REACT_APP_SUPABASE_URL'],
-  'https://kwmjonjcwdwvaijcrtjw.supabase.co'
-).replace(/\/+$/, '');
+export interface NoopQueryBuilder {
+  select: (...args: any[]) => NoopQueryBuilder;
+  insert: (...args: any[]) => NoopQueryBuilder;
+  update: (...args: any[]) => NoopQueryBuilder;
+  upsert: (...args: any[]) => NoopQueryBuilder;
+  delete: (...args: any[]) => NoopQueryBuilder;
+  eq: (...args: any[]) => NoopQueryBuilder;
+  neq: (...args: any[]) => NoopQueryBuilder;
+  gt: (...args: any[]) => NoopQueryBuilder;
+  gte: (...args: any[]) => NoopQueryBuilder;
+  lt: (...args: any[]) => NoopQueryBuilder;
+  lte: (...args: any[]) => NoopQueryBuilder;
+  like: (...args: any[]) => NoopQueryBuilder;
+  ilike: (...args: any[]) => NoopQueryBuilder;
+  is: (...args: any[]) => NoopQueryBuilder;
+  in: (...args: any[]) => NoopQueryBuilder;
+  contains: (...args: any[]) => NoopQueryBuilder;
+  or: (...args: any[]) => NoopQueryBuilder;
+  not: (...args: any[]) => NoopQueryBuilder;
+  filter: (...args: any[]) => NoopQueryBuilder;
+  order: (...args: any[]) => NoopQueryBuilder;
+  limit: (...args: any[]) => NoopQueryBuilder;
+  range: (...args: any[]) => NoopQueryBuilder;
+  single: () => Promise<NoopQueryResult<any>>;
+  maybeSingle: () => Promise<NoopQueryResult<any>>;
+  then: <TResult1 = NoopQueryResult<any[]>, TResult2 = never>(
+    onFulfilled?: ((value: NoopQueryResult<any[]>) => TResult1 | PromiseLike<TResult1>) | null,
+    onRejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null
+  ) => Promise<TResult1 | TResult2>;
+  catch: <TResult = never>(
+    onRejected?: ((reason: any) => TResult | PromiseLike<TResult>) | null
+  ) => Promise<NoopQueryResult<any[]> | TResult>;
+}
 
-export const SUPABASE_ANON_KEY = resolveEnv(
-  'VITE_SUPABASE_ANON_KEY',
-  ['SUPABASE_ANON_KEY', 'NEXT_PUBLIC_SUPABASE_ANON_KEY', 'REACT_APP_SUPABASE_ANON_KEY'],
-  'sb_publishable_G151L79Inh_SPks_HrujZQ_fmaGh-_6'
-);
+export interface NoopRealtimeChannel {
+  on: (event: string, filter: any, callback: (payload: any) => void) => NoopRealtimeChannel;
+  subscribe: (callback?: (status: string, err?: any) => void) => NoopRealtimeChannel;
+  unsubscribe: () => Promise<string>;
+}
 
-export const getSupabaseUrl = (): string => SUPABASE_URL;
-export const getSupabaseAnonKey = (): string => SUPABASE_ANON_KEY;
+function createNoopQueryBuilder(): NoopQueryBuilder {
+  const singleResult: NoopQueryResult<any> = { data: null, error: null, count: 0 };
+  const listResult: NoopQueryResult<any[]> = { data: [], error: null, count: 0 };
+  const builder: NoopQueryBuilder = {
+    select: () => builder,
+    insert: () => builder,
+    update: () => builder,
+    upsert: () => builder,
+    delete: () => builder,
+    eq: () => builder,
+    neq: () => builder,
+    gt: () => builder,
+    gte: () => builder,
+    lt: () => builder,
+    lte: () => builder,
+    like: () => builder,
+    ilike: () => builder,
+    is: () => builder,
+    in: () => builder,
+    contains: () => builder,
+    or: () => builder,
+    not: () => builder,
+    filter: () => builder,
+    order: () => builder,
+    limit: () => builder,
+    range: () => builder,
+    single: () => Promise.resolve(singleResult),
+    maybeSingle: () => Promise.resolve(singleResult),
+    then: (onFulfilled, onRejected) => Promise.resolve(listResult).then(onFulfilled, onRejected),
+    catch: (onRejected) => Promise.resolve(listResult).catch(onRejected),
+  };
+  return builder;
+}
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+function createNoopChannel(): NoopRealtimeChannel {
+  const channel: NoopRealtimeChannel = {
+    on: (_event, _filter, _callback) => channel,
+    subscribe: () => channel,
+    unsubscribe: () => Promise.resolve('ok'),
+  };
+  return channel;
+}
+
+export interface NoopSupabaseClient {
+  from: (table: string) => NoopQueryBuilder;
+  rpc: (fn: string, params?: Record<string, any>) => Promise<NoopQueryResult<any>>;
+  functions: {
+    invoke: (name: string, options?: any) => Promise<NoopQueryResult<any>>;
+  };
+  channel: (name: string, opts?: any) => NoopRealtimeChannel;
+  removeChannel: (channel: any) => Promise<string>;
+  realtime: {
+    setAuth: (token?: string | null) => void;
+  };
+  storage: {
+    from: (bucket: string) => {
+      upload: (...args: any[]) => Promise<NoopQueryResult<any>>;
+      getPublicUrl: (path: string) => { data: { publicUrl: string } };
+    };
+  };
   auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: true,
+    getSession: () => Promise<{ data: { session: any }; error: any }>;
+    getUser: () => Promise<{ data: { user: any }; error: any }>;
+    signOut: () => Promise<{ error: any }>;
+    updateUser: (attrs: any) => Promise<{ data: { user: any }; error: any }>;
+    onAuthStateChange: (
+      callback: (event: string, session: any) => void
+    ) => { data: { subscription: { unsubscribe: () => void } } };
+    signInWithPassword: (creds: any) => Promise<{ data: { user: any; session: any }; error: any }>;
+    signUp: (creds: any) => Promise<{ data: { user: any; session: any }; error: any }>;
+  };
+}
+
+export const supabase: NoopSupabaseClient = {
+  from: () => createNoopQueryBuilder(),
+  rpc: () => Promise.resolve({ data: null, error: null }),
+  functions: {
+    invoke: () => Promise.resolve({ data: null, error: null }),
   },
-});
+  channel: () => createNoopChannel(),
+  removeChannel: () => Promise.resolve('ok'),
+  realtime: {
+    setAuth: () => {},
+  },
+  storage: {
+    from: () => ({
+      upload: () => Promise.resolve({ data: null, error: null }),
+      getPublicUrl: (path: string) => ({ data: { publicUrl: path || '' } }),
+    }),
+  },
+  auth: {
+    getSession: () => Promise.resolve({ data: { session: null }, error: null }),
+    getUser: () => Promise.resolve({ data: { user: null }, error: null }),
+    signOut: () => Promise.resolve({ error: null }),
+    updateUser: () => Promise.resolve({ data: { user: null }, error: null }),
+    onAuthStateChange: () => ({
+      data: {
+        subscription: {
+          unsubscribe: () => {},
+        },
+      },
+    }),
+    signInWithPassword: () =>
+      Promise.resolve({
+        data: { user: null, session: null },
+        error: { message: 'Use /api/auth/login (Neon PostgreSQL).' },
+      }),
+    signUp: () =>
+      Promise.resolve({
+        data: { user: null, session: null },
+        error: { message: 'Use /api/auth/register (Neon PostgreSQL).' },
+      }),
+  },
+};
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * Ensures that the authenticated user has a corresponding row in `public.profiles`
- * and at least one default trading account in `public.trading_accounts`.
- * Seamlessly backs up the database trigger in case the trigger is delayed or restricted by network.
- */
-export async function ensureSupabaseProfileAndDemoAccount(params: {
+export async function ensureSupabaseProfileAndDemoAccount(_params: {
   userId: string;
   email: string;
   fullName?: string;
@@ -80,132 +182,5 @@ export async function ensureSupabaseProfileAndDemoAccount(params: {
   sponsorCode?: string | null;
   numericId?: string;
 }): Promise<{ ok: boolean; profile?: any; error?: string }> {
-  const { userId, email, fullName, referralCode, sponsorCode, numericId } = params;
-  if (!userId || !UUID_REGEX.test(userId)) {
-    return { ok: true };
-  }
-
-  const cleanEmail = String(email || '').trim().toLowerCase();
-  const cleanName = fullName || (cleanEmail ? cleanEmail.split('@')[0] : 'BFT Trader');
-  const genRefCode =
-    referralCode || `BFT-${userId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase()}`;
-  const cleanNumericId =
-    numericId || String(Math.floor(10000000 + Math.random() * 90000000));
-
-  try {
-    // 1. Check if profile already exists
-    const { data: existingProfile, error: readError } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', userId)
-      .maybeSingle();
-
-    if (readError) {
-      console.warn('[Profile Creation] Profile read notice:', readError.message);
-    }
-
-    let profileResult = existingProfile;
-
-    // Look up sponsor UUID if sponsor code provided
-    let sponsorUuid: string | null = existingProfile?.referred_by || null;
-    if (!sponsorUuid && sponsorCode && sponsorCode.trim()) {
-      try {
-        const { data: sp } = await supabase
-          .from('profiles')
-          .select('id')
-          .ilike('referral_code', sponsorCode.trim())
-          .maybeSingle();
-        if (sp?.id && sp.id !== userId) {
-          sponsorUuid = sp.id;
-        }
-      } catch (spErr: any) {
-        console.warn('[Profile Creation] Sponsor lookup warning:', spErr?.message);
-      }
-    }
-
-    const upsertRow: Record<string, any> = {
-      id: userId,
-      email: cleanEmail,
-      full_name: existingProfile?.full_name || cleanName,
-      numeric_id: existingProfile?.numeric_id || cleanNumericId,
-      balance: existingProfile?.balance ?? 0.00,
-      self_balance: existingProfile?.self_balance ?? existingProfile?.self_capital_balance ?? 0.00,
-      self_capital_balance: existingProfile?.self_capital_balance ?? existingProfile?.self_balance ?? 0.00,
-      demo_balance: existingProfile?.demo_balance ?? 10000.00,
-      funded_balance: existingProfile?.funded_balance ?? 0.00,
-      role: existingProfile?.role || 'trader',
-      status: existingProfile?.status || 'active',
-      referral_code: existingProfile?.referral_code || genRefCode,
-      referred_by: sponsorUuid,
-      kyc_status: existingProfile?.kyc_status || 'unverified',
-      onboarding_completed: existingProfile?.onboarding_completed ?? false,
-    };
-
-    console.log('[Profile Creation] Upserting user record into public.profiles for ID:', userId);
-
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const { data: insertedProfile, error: upsertError } = await supabase
-        .from('profiles')
-        .upsert(upsertRow, { onConflict: 'id' })
-        .select('*')
-        .maybeSingle();
-
-      if (!upsertError) {
-        profileResult = insertedProfile;
-        console.log('[Profile Creation] Successfully synced profile in public.profiles:', userId);
-        break;
-      }
-
-      console.warn(`[Profile Creation Attempt ${attempt + 1} Error]:`, upsertError.message);
-
-      const missingColMatch = String(upsertError.message || '').match(/Could not find the '([^']+)' column/i);
-      if (missingColMatch?.[1] && missingColMatch[1] in upsertRow) {
-        delete upsertRow[missingColMatch[1]];
-        continue;
-      }
-      break;
-    }
-
-    // 2. Ensure initial Demo trading account exists in trading_accounts
-    try {
-      const { data: existingAccounts, error: accReadErr } = await supabase
-        .from('trading_accounts')
-        .select('id')
-        .eq('user_id', userId)
-        .limit(1);
-
-      if (accReadErr) {
-        console.warn('[Trading Accounts Read Warning]:', accReadErr.message);
-      }
-
-      if (!existingAccounts || existingAccounts.length === 0) {
-        const { error: accInsertErr } = await supabase
-          .from('trading_accounts')
-          .insert({
-            user_id: userId,
-            account_type: 'demo',
-            starting_balance: 10000.0,
-            current_balance: 10000.0,
-            equity: 10000.0,
-            daily_drawdown: 8.0,
-            max_drawdown: 20.0,
-            profit_target: 0.0,
-            challenge_phase: 'demo',
-            status: 'active',
-          });
-        if (accInsertErr) {
-          console.warn('[Trading Accounts Insert Warning]:', accInsertErr.message);
-        } else {
-          console.log('[Trading Accounts] Demo account created for user:', userId);
-        }
-      }
-    } catch (accErr: any) {
-      console.warn('[Trading Accounts Exception]:', accErr?.message);
-    }
-
-    return { ok: true, profile: profileResult };
-  } catch (err: any) {
-    console.error('[ensureSupabaseProfileAndDemoAccount Exception]:', err?.message || err);
-    return { ok: false, error: err?.message || 'Failed to ensure user profile' };
-  }
+  return { ok: true };
 }

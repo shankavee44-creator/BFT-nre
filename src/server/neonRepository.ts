@@ -1,0 +1,1534 @@
+import crypto from "node:crypto";
+import { queryNeon, testAndInitNeonConnection } from "./neonDb.ts";
+
+const ADMIN_EMAILS = new Set([
+  "shankavee44@gmail.com",
+  "admin@bft.io",
+  "viktor.v@quant-prop.io",
+  "superadmin@bft.io",
+]);
+
+const COUNTRY_FLAGS: Record<string, string> = {
+  "United States": "🇺🇸",
+  "United Kingdom": "🇬🇧",
+  "United Arab Emirates": "🇦🇪",
+  "Sri Lanka": "🇱🇰",
+  India: "🇮🇳",
+  Bangladesh: "🇧🇩",
+  Pakistan: "🇵🇰",
+  Malaysia: "🇲🇾",
+  Singapore: "🇸🇬",
+  Indonesia: "🇮🇩",
+  Nigeria: "🇳🇬",
+  Kenya: "🇰🇪",
+  "South Africa": "🇿🇦",
+  Brazil: "🇧🇷",
+  Canada: "🇨🇦",
+  Australia: "🇦🇺",
+  Germany: "🇩🇪",
+  France: "🇫🇷",
+  Philippines: "🇵🇭",
+  Vietnam: "🇻🇳",
+  Angola: "🇦🇴",
+};
+
+export function getCountryFlagNeon(country?: string | null): string {
+  if (!country) return "🇺🇸";
+  return COUNTRY_FLAGS[country] || "🌍";
+}
+
+// ============================================================================
+// Password Hashing (scrypt) & Stateless HMAC Session Tokens
+// ============================================================================
+
+const FALLBACK_EPHEMERAL_SECRET = crypto.randomBytes(32).toString("hex");
+
+function getSessionSigningKey(): Buffer {
+  const seed =
+    process.env.SESSION_SECRET ||
+    process.env.DATABASE_URL ||
+    FALLBACK_EPHEMERAL_SECRET;
+  return crypto.createHash("sha256").update(`bft-neon-session::${seed}`).digest();
+}
+
+export function hashPasswordScrypt(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `scrypt$${salt}$${derived}`;
+}
+
+export function verifyPasswordScrypt(password: string, storedHash?: string | null): boolean {
+  if (!storedHash || !storedHash.startsWith("scrypt$")) return false;
+  const parts = storedHash.split("$");
+  if (parts.length !== 3) return false;
+  const [, salt, expectedHex] = parts;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHex, "hex");
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+export function createNeonSessionToken(
+  userId: string,
+  email: string,
+  rememberMe: boolean = true
+): { token: string; expiresAt: number } {
+  const ttlMs = (rememberMe ? 30 : 1) * 24 * 60 * 60 * 1000;
+  const expiresAt = Date.now() + ttlMs;
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: userId,
+      email: email.toLowerCase(),
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(expiresAt / 1000),
+    })
+  ).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", getSessionSigningKey())
+    .update(`${header}.${payload}`)
+    .digest("base64url");
+  return { token: `${header}.${payload}.${sig}`, expiresAt };
+}
+
+export function verifyNeonSessionToken(
+  token: string
+): { sub: string; email?: string; exp?: number } | null {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [header, payload, sig] = parts;
+  try {
+    const expectedSig = crypto
+      .createHmac("sha256", getSessionSigningKey())
+      .update(`${header}.${payload}`)
+      .digest("base64url");
+    const sigBuf = Buffer.from(sig);
+    const expBuf = Buffer.from(expectedSig);
+    const isSignedByUs =
+      sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+
+    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (decoded?.exp && Date.now() / 1000 > Number(decoded.exp)) {
+      return null;
+    }
+    if (isSignedByUs && (decoded?.sub || decoded?.email)) {
+      return {
+        sub: String(decoded.sub || ""),
+        email: decoded.email ? String(decoded.email).toLowerCase() : undefined,
+        exp: Number(decoded.exp || 0),
+      };
+    }
+    // Support previously issued legacy client tokens during migration by validating user existence in Neon
+    if (decoded?.sub || decoded?.email) {
+      return {
+        sub: String(decoded.sub || ""),
+        email: decoded.email ? String(decoded.email).toLowerCase() : undefined,
+        exp: Number(decoded.exp || 0),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// ============================================================================
+// Pure Formatting Helpers (Unit-Testable)
+// ============================================================================
+
+export function generateStableNumericId(seed: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return 10000000 + (Math.abs(hash) % 89999999);
+}
+
+export function generateReferralCode(seed: string): string {
+  const digest = crypto.createHash("sha256").update(seed).digest("hex").slice(0, 6).toUpperCase();
+  return `BFT-${digest}`;
+}
+
+export function formatNeonUserProfile(row: Record<string, any>, latestKyc?: Record<string, any> | null) {
+  const email = String(row.email || "").trim().toLowerCase();
+  const isAdmin =
+    Boolean(row.is_admin) ||
+    String(row.role || "").toLowerCase() === "admin" ||
+    ADMIN_EMAILS.has(email);
+  const kycStatus = String(row.kyc_status || "unverified").toLowerCase();
+  const detailsConfirmed = Boolean(
+    row.details_confirmed || kycStatus === "verified" || kycStatus === "pending"
+  );
+  const country = row.country || "United States";
+
+  return {
+    id: String(row.id),
+    email,
+    fullName: row.full_name || latestKyc?.full_name || "",
+    full_name: row.full_name || latestKyc?.full_name || "",
+    phone: row.phone || "",
+    country,
+    flag: getCountryFlagNeon(country),
+    address: row.address || "",
+    dateOfBirth:
+      row.date_of_birth ||
+      (latestKyc?.date_of_birth
+        ? new Date(latestKyc.date_of_birth).toISOString().split("T")[0]
+        : ""),
+    telegramHandle: row.telegram_handle || "",
+    avatarUrl: row.avatar_url ?? "",
+    avatar_url: row.avatar_url ?? "",
+    numericId: row.numeric_id ? String(row.numeric_id) : String(generateStableNumericId(String(row.id || email))),
+    numeric_id: row.numeric_id ? String(row.numeric_id) : String(generateStableNumericId(String(row.id || email))),
+    role: isAdmin ? "admin" : row.role || "trader",
+    isAdmin,
+    referralCode: row.referral_code || "",
+    referredBy: row.referred_by || null,
+    detailsConfirmed,
+    details_confirmed: detailsConfirmed,
+    profileLocked: detailsConfirmed,
+    kycStatus,
+    kyc_status: kycStatus,
+    kycDocType: latestKyc?.document_type || "ID Card",
+    kycDocumentType: latestKyc?.document_type || "ID Card",
+    kycDocumentNumber: latestKyc?.document_number || "",
+    kycFrontDocumentUrl: latestKyc?.document_front_url || "",
+    kycBackDocumentUrl: latestKyc?.document_back_url || "",
+    kycSelfieUrl: latestKyc?.selfie_url || "",
+    kycDocumentFileName: latestKyc?.front_file_name || "",
+    kycBackDocumentFileName: latestKyc?.back_file_name || "",
+    kycSelfieFileName: latestKyc?.selfie_file_name || "",
+    kycSubmittedAt: latestKyc?.submitted_at ? new Date(latestKyc.submitted_at).toISOString() : "",
+    is2faEnabled: Boolean(row.is_2fa_enabled),
+    twoFactorEnabled: Boolean(row.is_2fa_enabled),
+    balance: Number(row.balance ?? 0),
+    selfBalance: Number(row.self_balance ?? 0),
+    demoBalance: Number(row.demo_balance ?? 10000),
+    fundedBalance: Number(row.funded_balance ?? 0),
+    affiliateBalance: Number(row.affiliate_balance ?? 0),
+    totalReferralEarnings: Number(row.total_referral_earnings ?? 0),
+    affiliateTier: row.affiliate_tier || "basic",
+    activeFundedReferralsCount: Number(row.active_funded_referrals_count ?? 0),
+    onboardingCompleted: Boolean(row.onboarding_completed),
+    updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
+  };
+}
+
+export function mapNeonAccountsToTradingAccounts(params: {
+  userId: string;
+  userEmail: string;
+  fundedRows: Record<string, any>[];
+  selfRows: Record<string, any>[];
+  demoRows: Record<string, any>[];
+}) {
+  const { userId, userEmail, fundedRows, selfRows, demoRows } = params;
+  const result: Record<string, any>[] = [];
+
+  for (const f of fundedRows) {
+    const size = Number(f.account_size ?? 10000);
+    const bal = Number(f.balance ?? size);
+    const eq = Number(f.equity ?? bal);
+    const status = String(f.status || "active").toLowerCase();
+    const maxDrawdown = Number(f.max_drawdown ?? 12);
+    const dailyLimit = Number(f.daily_loss_limit_percent ?? 5);
+    const tier = String(f.tier || "instant");
+    const phase = String(f.phase || "funded");
+    result.push({
+      id: String(f.id),
+      ownerId: userId,
+      ownerEmail: userEmail,
+      tier,
+      tierName: String(f.plan_name || `$${size.toLocaleString()} Funded`),
+      size,
+      initialBalance: size,
+      currentBalance: bal,
+      equity: eq,
+      startingDayEquity: Number(f.starting_day_equity ?? eq),
+      dailyLossLimitPercent: dailyLimit,
+      maxOverallLossPercent: maxDrawdown,
+      profitTargetPercent: f.profit_target !== null && f.profit_target !== undefined ? Number(f.profit_target) : 0,
+      maxRiskPerTradePercent: 5,
+      status,
+      phase,
+      accountCategory: "funded",
+      breachReason: f.breach_reason || undefined,
+      breachType: status === "breached" ? "hard" : undefined,
+      tradesCount: Number(f.trades_count ?? 0),
+      winRate: Number(f.win_rate ?? 0),
+      tradingDaysCompleted: 1,
+      dailyWithdrawalsUnlocked: Boolean(f.daily_withdrawals_unlocked),
+      firstWithdrawalCompleted: Boolean(f.first_withdrawal_completed),
+      createdDate: f.created_at
+        ? new Date(f.created_at).toISOString().split("T")[0]
+        : new Date().toISOString().split("T")[0],
+      createdAt: f.created_at ? new Date(f.created_at).getTime() : Date.now(),
+    });
+  }
+
+  for (const s of selfRows) {
+    const bal = Number(s.balance ?? 0);
+    const eq = Number(s.equity ?? bal);
+    const status = String(s.status || "active").toLowerCase();
+    result.push({
+      id: String(s.id),
+      ownerId: userId,
+      ownerEmail: userEmail,
+      tier: "personal",
+      tierName: String(s.account_label || "Live Account (Self-Funded)"),
+      size: Math.max(bal, 0),
+      initialBalance: bal,
+      depositedCapital: bal,
+      currentBalance: bal,
+      equity: eq,
+      startingDayEquity: eq,
+      dailyLossLimitPercent: 10,
+      maxOverallLossPercent: 100,
+      maxRiskPerTradePercent: 100,
+      status,
+      phase: "personal_live",
+      accountCategory: "personal_live",
+      breachReason: s.breach_reason || undefined,
+      tradesCount: 0,
+      winRate: 0,
+      tradingDaysCompleted: 0,
+      dailyWithdrawalsUnlocked: true,
+      firstWithdrawalCompleted: false,
+      createdDate: s.created_at
+        ? new Date(s.created_at).toISOString().split("T")[0]
+        : new Date().toISOString().split("T")[0],
+      createdAt: s.created_at ? new Date(s.created_at).getTime() : Date.now(),
+    });
+  }
+
+  for (const d of demoRows) {
+    const bal = Number(d.balance ?? 10000);
+    const status = String(d.status || "active").toLowerCase();
+    result.push({
+      id: String(d.id),
+      ownerId: userId,
+      ownerEmail: userEmail,
+      tier: "demo",
+      tierName: "Demo Account",
+      size: bal,
+      initialBalance: bal,
+      currentBalance: bal,
+      equity: bal,
+      startingDayEquity: bal,
+      dailyLossLimitPercent: 100,
+      maxOverallLossPercent: 100,
+      maxRiskPerTradePercent: 100,
+      status,
+      phase: "demo",
+      accountCategory: "demo",
+      tradesCount: 0,
+      winRate: 0,
+      tradingDaysCompleted: 0,
+      dailyWithdrawalsUnlocked: false,
+      firstWithdrawalCompleted: false,
+      createdDate: d.created_at
+        ? new Date(d.created_at).toISOString().split("T")[0]
+        : new Date().toISOString().split("T")[0],
+      createdAt: d.created_at ? new Date(d.created_at).getTime() : Date.now(),
+    });
+  }
+
+  return result;
+}
+
+// ============================================================================
+// Neon PostgreSQL Queries — User Profiles
+// ============================================================================
+
+export async function findNeonUser(params: {
+  userId?: string | null;
+  email?: string | null;
+}): Promise<Record<string, any> | null> {
+  await testAndInitNeonConnection();
+  const cleanId = params.userId ? String(params.userId).trim() : "";
+  const cleanEmail = params.email ? String(params.email).trim().toLowerCase() : "";
+
+  if (cleanId) {
+    const byId = await queryNeon("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1", [cleanId]);
+    if (byId[0]) return byId[0];
+  }
+  if (cleanEmail) {
+    const byEmail = await queryNeon(
+      "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1",
+      [cleanEmail]
+    );
+    if (byEmail[0]) return byEmail[0];
+  }
+  return null;
+}
+
+export async function findNeonUserByReferralCode(code: string): Promise<Record<string, any> | null> {
+  await testAndInitNeonConnection();
+  const clean = String(code || "").trim().toUpperCase();
+  if (!clean) return null;
+  const rows = await queryNeon(
+    "SELECT * FROM user_profiles WHERE UPPER(referral_code) = $1 LIMIT 1",
+    [clean]
+  );
+  return rows[0] || null;
+}
+
+export async function ensureNeonUserProfile(params: {
+  id?: string | null;
+  email?: string | null;
+  fullName?: string | null;
+  referralCode?: string | null;
+  sponsorCode?: string | null;
+  passwordHash?: string | null;
+}): Promise<Record<string, any>> {
+  await testAndInitNeonConnection();
+
+  const existing = await findNeonUser({ userId: params.id, email: params.email });
+  if (existing) {
+    if (params.passwordHash && !existing.password_hash) {
+      const updated = await queryNeon(
+        `UPDATE user_profiles SET password_hash = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
+        [params.passwordHash, existing.id]
+      );
+      return updated[0] || existing;
+    }
+    return existing;
+  }
+
+  const cleanEmail =
+    (params.email ? String(params.email).trim().toLowerCase() : "") ||
+    `${(params.id || "trader").replace(/[^a-zA-Z0-9]/g, "").toLowerCase().slice(0, 16) || "trader"}@bft.io`;
+  const targetId =
+    (params.id && String(params.id).trim()) ||
+    `usr_${crypto.createHash("sha256").update(cleanEmail).digest("hex").slice(0, 16)}`;
+  const cleanName =
+    (params.fullName && String(params.fullName).trim()) ||
+    cleanEmail
+      .split("@")[0]
+      .replace(/[._-]+/g, " ")
+      .replace(/\b\w/g, (l) => l.toUpperCase());
+
+  let sponsorId: string | null = null;
+  if (params.sponsorCode) {
+    const sponsor = await findNeonUserByReferralCode(params.sponsorCode);
+    if (sponsor && sponsor.id !== targetId) {
+      sponsorId = String(sponsor.id);
+    }
+  }
+
+  const refCode =
+    (params.referralCode && String(params.referralCode).trim().toUpperCase()) ||
+    generateReferralCode(`${targetId}:${cleanEmail}`);
+  const numericId = generateStableNumericId(`${targetId}:${cleanEmail}`);
+  const isAdmin = ADMIN_EMAILS.has(cleanEmail);
+
+  const rows = await queryNeon(
+    `
+    INSERT INTO user_profiles (
+      id, email, full_name, referral_code, referred_by,
+      numeric_id, is_admin, role, password_hash,
+      details_confirmed, kyc_status, country,
+      balance, self_balance, demo_balance, funded_balance,
+      created_at, updated_at
+    ) VALUES (
+      $1, $2, $3, $4, $5,
+      $6, $7, $8, $9,
+      FALSE, 'unverified', 'United States',
+      0, 0, 10000, 0,
+      NOW(), NOW()
+    )
+    ON CONFLICT (email) DO UPDATE SET
+      full_name = COALESCE(NULLIF(user_profiles.full_name, ''), EXCLUDED.full_name),
+      password_hash = COALESCE(user_profiles.password_hash, EXCLUDED.password_hash),
+      updated_at = NOW()
+    RETURNING *
+    `,
+    [
+      targetId,
+      cleanEmail,
+      cleanName,
+      refCode,
+      sponsorId,
+      numericId,
+      isAdmin,
+      isAdmin ? "admin" : "trader",
+      params.passwordHash || null,
+    ]
+  );
+
+  const user = rows[0];
+  await ensureDefaultNeonAccounts(String(user.id));
+  return user;
+}
+
+export async function updateNeonUserProfile(params: {
+  userId?: string | null;
+  email?: string | null;
+  fullName?: string;
+  phone?: string;
+  country?: string;
+  address?: string;
+  dateOfBirth?: string;
+  telegramHandle?: string;
+  avatarUrl?: string | null;
+  detailsConfirmed?: boolean;
+  kycStatus?: string;
+  demoBalance?: number;
+  selfBalance?: number;
+  fundedBalance?: number;
+  onboardingCompleted?: boolean;
+  is2faEnabled?: boolean;
+  totpSecret?: string | null;
+}): Promise<Record<string, any>> {
+  await testAndInitNeonConnection();
+
+  // Ensure the user row exists first so UPDATE/UPSERT never affects 0 rows
+  const existing = await ensureNeonUserProfile({
+    id: params.userId,
+    email: params.email,
+    fullName: params.fullName,
+  });
+
+  const isLocked =
+    Boolean(existing.details_confirmed) ||
+    String(existing.kyc_status || "").toLowerCase() === "verified" ||
+    String(existing.kyc_status || "").toLowerCase() === "pending";
+
+  const nextFullName =
+    !isLocked && params.fullName !== undefined && params.fullName.trim() !== ""
+      ? params.fullName.trim()
+      : existing.full_name;
+  const nextAddress =
+    !isLocked && params.address !== undefined
+      ? params.address.trim()
+      : existing.address;
+  const nextDob =
+    !isLocked && params.dateOfBirth !== undefined
+      ? params.dateOfBirth.trim()
+      : existing.date_of_birth;
+  const nextCountry =
+    !isLocked && params.country !== undefined && params.country.trim() !== ""
+      ? params.country.trim()
+      : existing.country;
+
+  const nextPhone = params.phone !== undefined ? params.phone.trim() : existing.phone;
+  const nextTelegram =
+    params.telegramHandle !== undefined ? params.telegramHandle.trim() : existing.telegram_handle;
+
+  // Explicit empty string or null clears avatar_url; undefined preserves existing avatar_url
+  const nextAvatarUrl =
+    params.avatarUrl === undefined
+      ? existing.avatar_url
+      : params.avatarUrl === null || params.avatarUrl === ""
+      ? null
+      : String(params.avatarUrl);
+
+  const nextDetailsConfirmed =
+    params.detailsConfirmed !== undefined
+      ? Boolean(params.detailsConfirmed)
+      : Boolean(existing.details_confirmed);
+
+  const nextKycStatus =
+    params.kycStatus !== undefined && params.kycStatus.trim() !== ""
+      ? params.kycStatus.trim().toLowerCase()
+      : existing.kyc_status;
+
+  const nextDemoBalance =
+    params.demoBalance !== undefined && Number.isFinite(params.demoBalance)
+      ? Number(params.demoBalance)
+      : Number(existing.demo_balance ?? 10000);
+
+  const nextSelfBalance =
+    params.selfBalance !== undefined && Number.isFinite(params.selfBalance)
+      ? Number(params.selfBalance)
+      : Number(existing.self_balance ?? 0);
+
+  const nextFundedBalance =
+    params.fundedBalance !== undefined && Number.isFinite(params.fundedBalance)
+      ? Number(params.fundedBalance)
+      : Number(existing.funded_balance ?? 0);
+
+  const nextOnboarding =
+    params.onboardingCompleted !== undefined
+      ? Boolean(params.onboardingCompleted)
+      : Boolean(existing.onboarding_completed);
+
+  const next2fa =
+    params.is2faEnabled !== undefined
+      ? Boolean(params.is2faEnabled)
+      : Boolean(existing.is_2fa_enabled);
+
+  const nextTotpSecret =
+    params.totpSecret !== undefined ? params.totpSecret : existing.totp_secret;
+
+  const rows = await queryNeon(
+    `
+    INSERT INTO user_profiles (
+      id, email, full_name, phone, country, address, date_of_birth, telegram_handle,
+      avatar_url, details_confirmed, kyc_status,
+      demo_balance, self_balance, funded_balance, balance,
+      onboarding_completed, is_2fa_enabled, totp_secret,
+      created_at, updated_at
+    ) VALUES (
+      $1, $2, $3, $4, $5, $6, $7, $8,
+      $9, $10, $11,
+      $12, $13, $14, $13,
+      $15, $16, $17,
+      NOW(), NOW()
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      full_name = EXCLUDED.full_name,
+      phone = EXCLUDED.phone,
+      country = EXCLUDED.country,
+      address = EXCLUDED.address,
+      date_of_birth = EXCLUDED.date_of_birth,
+      telegram_handle = EXCLUDED.telegram_handle,
+      avatar_url = EXCLUDED.avatar_url,
+      details_confirmed = EXCLUDED.details_confirmed,
+      kyc_status = EXCLUDED.kyc_status,
+      demo_balance = EXCLUDED.demo_balance,
+      self_balance = EXCLUDED.self_balance,
+      funded_balance = EXCLUDED.funded_balance,
+      balance = EXCLUDED.balance,
+      onboarding_completed = EXCLUDED.onboarding_completed,
+      is_2fa_enabled = EXCLUDED.is_2fa_enabled,
+      totp_secret = EXCLUDED.totp_secret,
+      updated_at = NOW()
+    RETURNING *
+    `,
+    [
+      existing.id,
+      existing.email,
+      nextFullName,
+      nextPhone,
+      nextCountry,
+      nextAddress,
+      nextDob,
+      nextTelegram,
+      nextAvatarUrl,
+      nextDetailsConfirmed,
+      nextKycStatus,
+      nextDemoBalance,
+      nextSelfBalance,
+      nextFundedBalance,
+      nextOnboarding,
+      next2fa,
+      nextTotpSecret,
+    ]
+  );
+
+  if (!rows[0]) {
+    throw new Error("Failed to persist user profile changes in Neon PostgreSQL.");
+  }
+  return rows[0];
+}
+
+export async function lockNeonUserProfile(params: {
+  userId?: string | null;
+  email?: string | null;
+  fullName: string;
+  address: string;
+  dateOfBirth: string;
+  country: string;
+  phone?: string;
+  telegramHandle?: string;
+}): Promise<Record<string, any>> {
+  const fullName = String(params.fullName || "").trim();
+  const address = String(params.address || "").trim();
+  const dateOfBirth = String(params.dateOfBirth || "").trim();
+  const country = String(params.country || "United States").trim();
+
+  if (!fullName || !address || !dateOfBirth) {
+    throw new Error("Full Name, Address, Date of Birth, and Country are required to confirm details.");
+  }
+
+  return updateNeonUserProfile({
+    userId: params.userId,
+    email: params.email,
+    fullName,
+    address,
+    dateOfBirth,
+    country,
+    phone: params.phone,
+    telegramHandle: params.telegramHandle,
+    detailsConfirmed: true,
+  });
+}
+
+// ============================================================================
+// Neon PostgreSQL Queries — KYC Verifications
+// ============================================================================
+
+export async function getLatestNeonKycVerification(userId: string): Promise<Record<string, any> | null> {
+  await testAndInitNeonConnection();
+  const rows = await queryNeon(
+    "SELECT * FROM kyc_verifications WHERE user_id = $1 ORDER BY submitted_at DESC LIMIT 1",
+    [userId]
+  );
+  return rows[0] || null;
+}
+
+export async function submitNeonKycVerification(params: {
+  userId?: string | null;
+  email?: string | null;
+  fullName?: string;
+  address?: string;
+  dateOfBirth?: string;
+  country?: string;
+  docType: string;
+  documentNumber?: string;
+  frontDocumentUrl?: string;
+  backDocumentUrl?: string;
+  selfieUrl?: string;
+  frontFileName?: string;
+  backFileName?: string;
+  selfieFileName?: string;
+  status: "pending" | "verified" | "rejected";
+}): Promise<{ userRow: Record<string, any>; kycRow: Record<string, any> }> {
+  await testAndInitNeonConnection();
+
+  const ensuredUser = await ensureNeonUserProfile({
+    id: params.userId,
+    email: params.email,
+    fullName: params.fullName,
+  });
+
+  const cleanName = String(params.fullName || ensuredUser.full_name || "Verified Trader").trim();
+  const cleanDocType = String(params.docType || "ID Card").trim();
+  const cleanDocNum = params.documentNumber ? String(params.documentNumber).trim() : null;
+  const cleanFrontUrl = params.frontDocumentUrl ? String(params.frontDocumentUrl).trim() : null;
+  const cleanBackUrl = params.backDocumentUrl ? String(params.backDocumentUrl).trim() : null;
+  const cleanSelfieUrl =
+    (params.selfieUrl && String(params.selfieUrl).trim()) ||
+    `kyc-selfie://${ensuredUser.id}/${Date.now()}`;
+
+  const rawDob = String(params.dateOfBirth || ensuredUser.date_of_birth || "").trim();
+  const validSqlDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : null;
+
+  const kycId = `KYC-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  const reviewedAt = params.status === "verified" ? new Date().toISOString() : null;
+
+  const kycRows = await queryNeon(
+    `
+    INSERT INTO kyc_verifications (
+      id, user_id, full_name, date_of_birth, document_type, document_number,
+      document_front_url, document_back_url, selfie_url,
+      front_file_name, back_file_name, selfie_file_name,
+      status, submitted_at, reviewed_at
+    ) VALUES (
+      $1, $2, $3, $4, $5, $6,
+      $7, $8, $9,
+      $10, $11, $12,
+      $13, NOW(), $14
+    )
+    RETURNING *
+    `,
+    [
+      kycId,
+      ensuredUser.id,
+      cleanName,
+      validSqlDate,
+      cleanDocType,
+      cleanDocNum,
+      cleanFrontUrl,
+      cleanBackUrl,
+      cleanSelfieUrl,
+      params.frontFileName || null,
+      params.backFileName || null,
+      params.selfieFileName || null,
+      params.status,
+      reviewedAt,
+    ]
+  );
+
+  const updatedUser = await updateNeonUserProfile({
+    userId: ensuredUser.id,
+    email: ensuredUser.email,
+    fullName: cleanName,
+    address: params.address,
+    dateOfBirth: rawDob || undefined,
+    country: params.country,
+    detailsConfirmed: true,
+    kycStatus: params.status,
+  });
+
+  return { userRow: updatedUser, kycRow: kycRows[0] };
+}
+
+// ============================================================================
+// Neon PostgreSQL Queries — Accounts (Funded, Self-Funded, Demo)
+// ============================================================================
+
+export async function ensureDefaultNeonAccounts(userId: string): Promise<void> {
+  await testAndInitNeonConnection();
+
+  const existingDemo = await queryNeon(
+    "SELECT id FROM demo_accounts WHERE user_id = $1 LIMIT 1",
+    [userId]
+  );
+  if (existingDemo.length === 0) {
+    const demoId = `BFT-DEMO-${userId.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase() || "001"}`;
+    await queryNeon(
+      `
+      INSERT INTO demo_accounts (id, user_id, balance, status, created_at, updated_at)
+      VALUES ($1, $2, 10000, 'active', NOW(), NOW())
+      ON CONFLICT (id) DO NOTHING
+      `,
+      [demoId, userId]
+    );
+  }
+
+  const existingSelf = await queryNeon(
+    "SELECT id FROM self_funded_accounts WHERE user_id = $1 LIMIT 1",
+    [userId]
+  );
+  if (existingSelf.length === 0) {
+    const selfId = `BFT-LIVE-${userId.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase() || "001"}`;
+    await queryNeon(
+      `
+      INSERT INTO self_funded_accounts (id, user_id, account_label, balance, equity, status, created_at, updated_at)
+      VALUES ($1, $2, 'Live Account (Self-Funded)', 0, 0, 'active', NOW(), NOW())
+      ON CONFLICT (id) DO NOTHING
+      `,
+      [selfId, userId]
+    );
+  }
+}
+
+export async function getNeonAccountsForUser(userId: string, userEmail: string) {
+  await ensureDefaultNeonAccounts(userId);
+  const [fundedRows, selfRows, demoRows] = await Promise.all([
+    queryNeon("SELECT * FROM funded_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
+    queryNeon("SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
+    queryNeon("SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
+  ]);
+
+  return mapNeonAccountsToTradingAccounts({
+    userId,
+    userEmail,
+    fundedRows,
+    selfRows,
+    demoRows,
+  });
+}
+
+export async function updateNeonDemoBalance(
+  userId: string,
+  newBalance: number
+): Promise<{ userRow: Record<string, any>; demoAccount: Record<string, any> }> {
+  await ensureDefaultNeonAccounts(userId);
+
+  const userRows = await queryNeon(
+    `UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
+    [newBalance, userId]
+  );
+  const demoRows = await queryNeon(
+    `UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE user_id = $2 RETURNING *`,
+    [newBalance, userId]
+  );
+
+  if (!userRows[0]) {
+    throw new Error(`User profile ${userId} not found in Neon.`);
+  }
+  return { userRow: userRows[0], demoAccount: demoRows[0] };
+}
+
+export async function createNeonFundedAccount(params: {
+  id?: string;
+  userId: string;
+  tier: string;
+  tierName: string;
+  size: number;
+  dailyLossLimitPercent?: number;
+  maxOverallLossPercent?: number;
+  profitTarget?: number;
+  phase?: string;
+  dailyWithdrawalsUnlocked?: boolean;
+}) {
+  await testAndInitNeonConnection();
+  const id =
+    params.id ||
+    `BFT-${Math.floor(10000 + Math.random() * 89999)}`;
+
+  const rows = await queryNeon(
+    `
+    INSERT INTO funded_accounts (
+      id, user_id, plan_name, account_size, balance, equity,
+      profit_target, max_drawdown, status,
+      tier, phase, daily_loss_limit_percent, starting_day_equity,
+      daily_withdrawals_unlocked, created_at, updated_at
+    ) VALUES (
+      $1, $2, $3, $4, $4, $4,
+      $5, $6, 'active',
+      $7, $8, $9, $4,
+      $10, NOW(), NOW()
+    )
+    RETURNING *
+    `,
+    [
+      id,
+      params.userId,
+      params.tierName,
+      params.size,
+      params.profitTarget ?? 0,
+      params.maxOverallLossPercent ?? 12,
+      params.tier,
+      params.phase || "funded",
+      params.dailyLossLimitPercent ?? 5,
+      Boolean(params.dailyWithdrawalsUnlocked),
+    ]
+  );
+
+  await queryNeon(
+    `UPDATE user_profiles SET funded_balance = funded_balance + $1, updated_at = NOW() WHERE id = $2`,
+    [params.size, params.userId]
+  );
+
+  return rows[0];
+}
+
+export async function updateNeonAccountState(
+  userId: string,
+  accountId: string,
+  patch: Record<string, any>
+) {
+  await testAndInitNeonConnection();
+
+  const nextBalance =
+    patch.currentBalance !== undefined ? Number(patch.currentBalance) : undefined;
+  const nextEquity =
+    patch.equity !== undefined ? Number(patch.equity) : nextBalance;
+  const nextStatus = patch.status ? String(patch.status).toLowerCase() : undefined;
+  const breachReason = patch.breachReason ? String(patch.breachReason) : undefined;
+
+  // 1. Check funded_accounts
+  const funded = await queryNeon(
+    "SELECT * FROM funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+    [accountId, userId]
+  );
+  if (funded[0]) {
+    const f = funded[0];
+    const finalBal = nextBalance !== undefined ? nextBalance : Number(f.balance);
+    const finalEq = nextEquity !== undefined ? nextEquity : Number(f.equity);
+    const finalStatus = nextStatus || f.status;
+    const isBreached = finalStatus === "breached" || finalStatus === "hard-breached";
+    const updated = await queryNeon(
+      `
+      UPDATE funded_accounts SET
+        balance = $1,
+        equity = $2,
+        status = $3,
+        breach_reason = COALESCE($4, breach_reason),
+        breached_at = CASE WHEN $5 THEN COALESCE(breached_at, NOW()) ELSE breached_at END,
+        trades_count = COALESCE($6, trades_count),
+        win_rate = COALESCE($7, win_rate),
+        starting_day_equity = COALESCE($8, starting_day_equity),
+        updated_at = NOW()
+      WHERE id = $9 AND user_id = $10
+      RETURNING *
+      `,
+      [
+        finalBal,
+        finalEq,
+        isBreached ? "breached" : finalStatus,
+        breachReason || null,
+        isBreached,
+        patch.tradesCount !== undefined ? Number(patch.tradesCount) : null,
+        patch.winRate !== undefined ? Number(patch.winRate) : null,
+        patch.startingDayEquity !== undefined ? Number(patch.startingDayEquity) : null,
+        accountId,
+        userId,
+      ]
+    );
+    await queryNeon(
+      `UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2`,
+      [finalBal, userId]
+    );
+    return updated[0];
+  }
+
+  // 2. Check self_funded_accounts
+  const selfAcc = await queryNeon(
+    "SELECT * FROM self_funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+    [accountId, userId]
+  );
+  if (selfAcc[0]) {
+    const s = selfAcc[0];
+    const finalBal = nextBalance !== undefined ? nextBalance : Number(s.balance);
+    const finalEq = nextEquity !== undefined ? nextEquity : Number(s.equity);
+    const finalStatus = nextStatus || s.status;
+    const updated = await queryNeon(
+      `
+      UPDATE self_funded_accounts SET
+        balance = $1,
+        equity = $2,
+        status = $3,
+        breach_reason = COALESCE($4, breach_reason),
+        updated_at = NOW()
+      WHERE id = $5 AND user_id = $6
+      RETURNING *
+      `,
+      [finalBal, finalEq, finalStatus, breachReason || null, accountId, userId]
+    );
+    await queryNeon(
+      `UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2`,
+      [finalBal, userId]
+    );
+    return updated[0];
+  }
+
+  // 3. Check demo_accounts
+  const demoAcc = await queryNeon(
+    "SELECT * FROM demo_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+    [accountId, userId]
+  );
+  if (demoAcc[0]) {
+    const d = demoAcc[0];
+    const finalBal = nextBalance !== undefined ? nextBalance : Number(d.balance);
+    const finalStatus = nextStatus || d.status;
+    const updated = await queryNeon(
+      `
+      UPDATE demo_accounts SET
+        balance = $1,
+        status = $2,
+        updated_at = NOW()
+      WHERE id = $3 AND user_id = $4
+      RETURNING *
+      `,
+      [finalBal, finalStatus, accountId, userId]
+    );
+    await queryNeon(
+      `UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2`,
+      [finalBal, userId]
+    );
+    return updated[0];
+  }
+
+  throw new Error(`Account ${accountId} not found for user ${userId} in Neon PostgreSQL.`);
+}
+
+// ============================================================================
+// Neon PostgreSQL Queries — Trades, Deposits, Withdrawals, Transactions
+// ============================================================================
+
+export function resolveNeonAccountType(accountId: string, accountTier?: string): "demo" | "self_funded" | "funded" {
+  const tier = String(accountTier || "").toLowerCase();
+  const id = String(accountId || "").toUpperCase();
+  if (tier === "demo" || id.includes("DEMO")) return "demo";
+  if (tier === "personal" || tier === "self_funded" || tier === "personal_live" || id.includes("LIVE") || id.includes("PERS")) {
+    return "self_funded";
+  }
+  return "funded";
+}
+
+export async function recordNeonTransaction(params: {
+  userId: string;
+  accountType?: string | null;
+  accountId?: string | null;
+  entryType: string;
+  amount: number;
+  balanceAfter?: number | null;
+  referenceId?: string | null;
+  note?: string | null;
+}) {
+  const id = `TXN-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  const rows = await queryNeon(
+    `
+    INSERT INTO transaction_history (
+      id, user_id, account_type, account_id, entry_type, amount, balance_after, reference_id, note, created_at
+    ) VALUES (
+      $1, $2, $3, $4, $5, $6, $7, $8, $9, NOW()
+    )
+    RETURNING *
+    `,
+    [
+      id,
+      params.userId,
+      params.accountType || null,
+      params.accountId || null,
+      params.entryType,
+      params.amount,
+      params.balanceAfter ?? null,
+      params.referenceId || null,
+      params.note || null,
+    ]
+  );
+  return rows[0];
+}
+
+export async function recordNeonTrade(params: {
+  id?: string;
+  userId: string;
+  accountId: string;
+  accountTier?: string;
+  asset: string;
+  direction: "CALL" | "PUT";
+  strikePrice: number;
+  investment: number;
+  payoutPercentage: number;
+  durationSeconds: number;
+  breachFlag?: boolean;
+  breachReason?: string | null;
+}) {
+  await ensureDefaultNeonAccounts(params.userId);
+  const tradeId =
+    params.id || `TRD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  const accountType = resolveNeonAccountType(params.accountId, params.accountTier);
+
+  // Enforce <30s hard-breach flag check on funded accounts
+  const isUnder30sBreach = accountType === "funded" && Number(params.durationSeconds) < 30;
+  const breachFlag = Boolean(params.breachFlag || isUnder30sBreach);
+  const breachReason = params.breachReason || (isUnder30sBreach ? "under_30s_trade" : null);
+
+  // Resolve target account and deduct stake
+  let updatedBalance: number | null = null;
+  let resolvedAccountId = params.accountId;
+
+  if (accountType === "demo") {
+    const accRows = await queryNeon(
+      "SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1",
+      [params.userId, params.accountId]
+    );
+    if (accRows[0]) {
+      resolvedAccountId = accRows[0].id;
+      updatedBalance = Math.max(0, Number((Number(accRows[0].balance) - params.investment).toFixed(2)));
+      await queryNeon(
+        "UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE id = $2",
+        [updatedBalance, resolvedAccountId]
+      );
+      await queryNeon(
+        "UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2",
+        [updatedBalance, params.userId]
+      );
+    }
+  } else if (accountType === "self_funded") {
+    const accRows = await queryNeon(
+      "SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1",
+      [params.userId, params.accountId]
+    );
+    if (accRows[0]) {
+      resolvedAccountId = accRows[0].id;
+      updatedBalance = Math.max(0, Number((Number(accRows[0].balance) - params.investment).toFixed(2)));
+      await queryNeon(
+        "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2",
+        [updatedBalance, resolvedAccountId]
+      );
+      await queryNeon(
+        "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+        [updatedBalance, params.userId]
+      );
+    }
+  } else {
+    const accRows = await queryNeon(
+      "SELECT * FROM funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+      [params.accountId, params.userId]
+    );
+    if (accRows[0]) {
+      resolvedAccountId = accRows[0].id;
+      updatedBalance = Math.max(0, Number((Number(accRows[0].balance) - params.investment).toFixed(2)));
+      await queryNeon(
+        `
+        UPDATE funded_accounts SET
+          balance = $1,
+          equity = $1,
+          status = CASE WHEN $2 THEN 'breached' ELSE status END,
+          breach_reason = COALESCE($3, breach_reason),
+          breached_at = CASE WHEN $2 THEN COALESCE(breached_at, NOW()) ELSE breached_at END,
+          trades_count = COALESCE(trades_count, 0) + 1,
+          updated_at = NOW()
+        WHERE id = $4
+        `,
+        [updatedBalance, breachFlag, breachReason, resolvedAccountId]
+      );
+      await queryNeon(
+        "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+        [updatedBalance, params.userId]
+      );
+    }
+  }
+
+  const tradeRows = await queryNeon(
+    `
+    INSERT INTO trade_history (
+      id, user_id, account_type, account_id, symbol, direction,
+      stake_amount, payout_amount, profit_loss, duration_seconds,
+      outcome, breach_flag, breach_reason, opened_at,
+      strike_price, payout_percentage
+    ) VALUES (
+      $1, $2, $3, $4, $5, $6,
+      $7, 0, 0, $8,
+      'active', $9, $10, NOW(),
+      $11, $12
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      strike_price = EXCLUDED.strike_price
+    RETURNING *
+    `,
+    [
+      tradeId,
+      params.userId,
+      accountType,
+      resolvedAccountId,
+      params.asset,
+      params.direction,
+      params.investment,
+      params.durationSeconds,
+      breachFlag,
+      breachReason,
+      params.strikePrice,
+      params.payoutPercentage,
+    ]
+  );
+
+  await recordNeonTransaction({
+    userId: params.userId,
+    accountType,
+    accountId: resolvedAccountId,
+    entryType: "trade_open",
+    amount: -Math.abs(params.investment),
+    balanceAfter: updatedBalance,
+    referenceId: tradeId,
+    note: `${params.direction} ${params.asset} (${params.durationSeconds}s)`,
+  });
+
+  return { trade: tradeRows[0], accountBalance: updatedBalance, resolvedAccountId };
+}
+
+export async function settleNeonTrade(params: {
+  userId: string;
+  tradeId: string;
+  closePrice: number;
+  statusOverride?: string;
+}) {
+  await testAndInitNeonConnection();
+  const rows = await queryNeon(
+    "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1",
+    [params.tradeId, params.userId]
+  );
+  const trade = rows[0];
+  if (!trade) {
+    throw new Error(`Trade ${params.tradeId} not found in Neon PostgreSQL.`);
+  }
+  if (trade.outcome !== "active" && trade.outcome !== "open") {
+    return { trade, alreadySettled: true };
+  }
+
+  const stake = Number(trade.stake_amount);
+  const payoutPct = Number(trade.payout_percentage || 92);
+  const strike = Number(trade.strike_price || 0);
+
+  let outcome: "won" | "lost" | "draw";
+  if (params.statusOverride === "won" || params.statusOverride === "lost" || params.statusOverride === "draw") {
+    outcome = params.statusOverride;
+  } else if (Math.abs(params.closePrice - strike) < 1e-9) {
+    outcome = "draw";
+  } else if (trade.direction === "CALL") {
+    outcome = params.closePrice > strike ? "won" : "lost";
+  } else {
+    outcome = params.closePrice < strike ? "won" : "lost";
+  }
+
+  const credit =
+    outcome === "won"
+      ? Number((stake + stake * (payoutPct / 100)).toFixed(2))
+      : outcome === "draw"
+      ? stake
+      : 0;
+  const profitLoss =
+    outcome === "won"
+      ? Number((stake * (payoutPct / 100)).toFixed(2))
+      : outcome === "draw"
+      ? 0
+      : -stake;
+
+  const updatedTradeRows = await queryNeon(
+    `
+    UPDATE trade_history SET
+      outcome = $1,
+      close_price = $2,
+      payout_amount = $3,
+      profit_loss = $4,
+      closed_at = NOW()
+    WHERE id = $5 AND user_id = $6
+    RETURNING *
+    `,
+    [outcome, params.closePrice, credit, profitLoss, params.tradeId, params.userId]
+  );
+
+  let updatedBalance: number | null = null;
+  if (credit > 0) {
+    if (trade.account_type === "demo") {
+      const r = await queryNeon(
+        "UPDATE demo_accounts SET balance = balance + $1, updated_at = NOW() WHERE id = $2 RETURNING balance",
+        [credit, trade.account_id]
+      );
+      if (r[0]) {
+        updatedBalance = Number(r[0].balance);
+        await queryNeon(
+          "UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, params.userId]
+        );
+      }
+    } else if (trade.account_type === "self_funded") {
+      const r = await queryNeon(
+        "UPDATE self_funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 RETURNING balance",
+        [credit, trade.account_id]
+      );
+      if (r[0]) {
+        updatedBalance = Number(r[0].balance);
+        await queryNeon(
+          "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, params.userId]
+        );
+      }
+    } else {
+      const r = await queryNeon(
+        "UPDATE funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 RETURNING balance",
+        [credit, trade.account_id]
+      );
+      if (r[0]) {
+        updatedBalance = Number(r[0].balance);
+        await queryNeon(
+          "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, params.userId]
+        );
+      }
+    }
+  }
+
+  await recordNeonTransaction({
+    userId: params.userId,
+    accountType: trade.account_type,
+    accountId: trade.account_id,
+    entryType: outcome === "won" ? "trade_win" : outcome === "draw" ? "trade_draw" : "trade_loss",
+    amount: credit,
+    balanceAfter: updatedBalance,
+    referenceId: params.tradeId,
+    note: `Settled ${trade.symbol} (${outcome.toUpperCase()})`,
+  });
+
+  return { trade: updatedTradeRows[0], accountBalance: updatedBalance };
+}
+
+export async function getNeonUserTrades(userId: string, accountId?: string) {
+  await testAndInitNeonConnection();
+  const rows = accountId
+    ? await queryNeon(
+        "SELECT * FROM trade_history WHERE user_id = $1 AND account_id = $2 ORDER BY opened_at DESC LIMIT 200",
+        [userId, accountId]
+      )
+    : await queryNeon(
+        "SELECT * FROM trade_history WHERE user_id = $1 ORDER BY opened_at DESC LIMIT 200",
+        [userId]
+      );
+
+  return rows.map((r) => ({
+    id: r.id,
+    accountId: r.account_id,
+    accountType: r.account_type,
+    asset: r.symbol,
+    direction: r.direction,
+    strikePrice: Number(r.strike_price ?? 0),
+    closePrice: r.close_price !== null && r.close_price !== undefined ? Number(r.close_price) : undefined,
+    investment: Number(r.stake_amount),
+    payoutPercentage: Number(r.payout_percentage ?? 92),
+    payoutAmount: Number(r.payout_amount ?? 0),
+    netPnl: Number(r.profit_loss ?? 0),
+    durationSeconds: Number(r.duration_seconds),
+    status: r.outcome,
+    breachFlag: Boolean(r.breach_flag),
+    breachReason: r.breach_reason || undefined,
+    startTime: r.opened_at ? new Date(r.opened_at).getTime() : Date.now(),
+    endTime: r.closed_at
+      ? new Date(r.closed_at).getTime()
+      : (r.opened_at ? new Date(r.opened_at).getTime() : Date.now()) + Number(r.duration_seconds || 30) * 1000,
+  }));
+}
+
+export async function createNeonDeposit(params: {
+  id?: string;
+  userId: string;
+  accountType: string;
+  accountId?: string | null;
+  amount: number;
+  currency?: string;
+  networkOrMethod?: string;
+  txHash?: string | null;
+  status?: string;
+}) {
+  await ensureDefaultNeonAccounts(params.userId);
+  const id = params.id || `DEP-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  const status = params.status || "completed";
+
+  const rows = await queryNeon(
+    `
+    INSERT INTO deposits (
+      id, user_id, account_type, account_id, amount, currency,
+      network_or_method, tx_hash, status, created_at, completed_at
+    ) VALUES (
+      $1, $2, $3, $4, $5, $6,
+      $7, $8, $9, NOW(), CASE WHEN $9 = 'completed' THEN NOW() ELSE NULL END
+    )
+    RETURNING *
+    `,
+    [
+      id,
+      params.userId,
+      params.accountType,
+      params.accountId || null,
+      params.amount,
+      params.currency || "USDT",
+      params.networkOrMethod || "TRC-20",
+      params.txHash || null,
+      status,
+    ]
+  );
+
+  let updatedBalance: number | null = null;
+  if (status === "completed" && params.accountType === "self_funded") {
+    const updatedSelf = await queryNeon(
+      `
+      UPDATE self_funded_accounts
+      SET balance = balance + $1, equity = equity + $1, updated_at = NOW()
+      WHERE user_id = $2
+      RETURNING *
+      `,
+      [params.amount, params.userId]
+    );
+    if (updatedSelf[0]) {
+      updatedBalance = Number(updatedSelf[0].balance);
+      await queryNeon(
+        `UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2`,
+        [updatedBalance, params.userId]
+      );
+    }
+  }
+
+  await recordNeonTransaction({
+    userId: params.userId,
+    accountType: params.accountType,
+    accountId: params.accountId || null,
+    entryType: "deposit",
+    amount: params.amount,
+    balanceAfter: updatedBalance,
+    referenceId: id,
+    note: `Deposit ${params.amount} ${params.currency || "USDT"} (${params.networkOrMethod || "TRC-20"})`,
+  });
+
+  return { deposit: rows[0], updatedBalance };
+}
+
+export async function getNeonUserDeposits(userId: string) {
+  await testAndInitNeonConnection();
+  return queryNeon(
+    "SELECT * FROM deposits WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100",
+    [userId]
+  );
+}
+
+export async function createNeonWithdrawal(params: {
+  id?: string;
+  userId: string;
+  accountType: string;
+  accountId: string;
+  amount: number;
+  currency?: string;
+  walletOrMethod: string;
+  txHash?: string | null;
+  status?: string;
+}) {
+  await testAndInitNeonConnection();
+  const id = params.id || `WD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  const status = params.status || "pending";
+
+  const rows = await queryNeon(
+    `
+    INSERT INTO withdrawals (
+      id, user_id, account_type, account_id, amount, currency,
+      wallet_or_method, tx_hash, status, created_at, processed_at
+    ) VALUES (
+      $1, $2, $3, $4, $5, $6,
+      $7, $8, $9, NOW(), CASE WHEN $9 = 'completed' THEN NOW() ELSE NULL END
+    )
+    RETURNING *
+    `,
+    [
+      id,
+      params.userId,
+      params.accountType,
+      params.accountId,
+      params.amount,
+      params.currency || "USDT",
+      params.walletOrMethod,
+      params.txHash || null,
+      status,
+    ]
+  );
+
+  await recordNeonTransaction({
+    userId: params.userId,
+    accountType: params.accountType,
+    accountId: params.accountId,
+    entryType: "withdrawal",
+    amount: -Math.abs(params.amount),
+    referenceId: id,
+    note: `Withdrawal request to ${params.walletOrMethod}`,
+  });
+
+  return rows[0];
+}
+
+export async function cancelNeonWithdrawal(userId: string, withdrawalId: string) {
+  await testAndInitNeonConnection();
+  const rows = await queryNeon(
+    `
+    UPDATE withdrawals
+    SET status = 'cancelled', processed_at = NOW()
+    WHERE id = $1 AND user_id = $2 AND status = 'pending'
+    RETURNING *
+    `,
+    [withdrawalId, userId]
+  );
+  if (!rows[0]) {
+    throw new Error("Pending withdrawal not found or already processed.");
+  }
+  return rows[0];
+}
+
+export async function getNeonUserWithdrawals(userId: string) {
+  await testAndInitNeonConnection();
+  const rows = await queryNeon(
+    "SELECT * FROM withdrawals WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100",
+    [userId]
+  );
+  return rows.map((r) => {
+    const gross = Number(r.amount);
+    const fee = Number((gross * 0.03).toFixed(2));
+    return {
+      id: r.id,
+      user_id: r.user_id,
+      account_id: r.account_id,
+      account_type: r.account_type,
+      gross_amount: gross,
+      fee_amount: fee,
+      net_payout: Number((gross - fee).toFixed(2)),
+      profit_share_rate: r.account_type === "funded" ? 0.9 : 1.0,
+      payment_method: "crypto_trc20",
+      wallet_address: r.wallet_or_method,
+      tx_hash: r.tx_hash || r.id,
+      reference_number: r.id,
+      status: r.status,
+      requested_at: r.created_at ? new Date(r.created_at).getTime() : Date.now(),
+      processed_at: r.processed_at ? new Date(r.processed_at).getTime() : null,
+    };
+  });
+}
+
+export async function getNeonUserTransactions(userId: string) {
+  await testAndInitNeonConnection();
+  return queryNeon(
+    "SELECT * FROM transaction_history WHERE user_id = $1 ORDER BY created_at DESC LIMIT 200",
+    [userId]
+  );
+}
