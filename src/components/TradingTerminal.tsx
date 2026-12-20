@@ -6429,15 +6429,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       )}
 
       {/* Quotex Asset Selector Modal */}
-      {isAssetModalOpen && (
-        <QuotexAssetModal
-          isOpen={isAssetModalOpen}
-          onClose={() => setIsAssetModalOpen(false)}
-          onSelectAsset={handleSelectTabAsset}
-          currentAssetSymbol={selectedAsset.symbol}
-          activeTrades={activeTrades}
-        />
-      )}
+      <QuotexAssetModal
+        isOpen={isAssetModalOpen}
+        onClose={() => setIsAssetModalOpen(false)}
+        onSelectAsset={handleSelectTabAsset}
+        currentAssetSymbol={selectedAsset.symbol}
+        activeTrades={activeTrades}
+      />
 
       {/* Indicator Settings Modal */}
       <IndicatorSettingsModal

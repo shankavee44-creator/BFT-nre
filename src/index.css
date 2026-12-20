@@ -1062,4 +1062,82 @@ html.perf-mode-low .fast-payout-sheen {
   opacity: 0 !important;
 }
 
+/* =========================================================================
+   SELECT MARKET MODAL — GPU POPUP ENTRANCE / EXIT & BLURRED BACKDROP
+   ========================================================================= */
+@keyframes bftMarketBackdropIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
 
+@keyframes bftMarketBackdropOut {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes bftMarketPopupIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes bftMarketPopupOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.96);
+  }
+}
+
+.market-modal-backdrop {
+  background-color: rgba(5, 7, 10, 0.74);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  will-change: opacity;
+}
+
+.animate-market-backdrop-in {
+  animation: bftMarketBackdropIn 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-market-backdrop-out {
+  animation: bftMarketBackdropOut 150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.market-modal-panel {
+  will-change: transform, opacity;
+  transform-origin: center center;
+}
+
+.animate-market-popup-in {
+  animation: bftMarketPopupIn 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-market-popup-out {
+  animation: bftMarketPopupOut 155ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-market-backdrop-in,
+  .animate-market-backdrop-out,
+  .animate-market-popup-in,
+  .animate-market-popup-out {
+    animation-duration: 0.01ms !important;
+  }
+}
