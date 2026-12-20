@@ -6,6 +6,8 @@
 
 export const HAPTIC_PATTERNS = {
   uiTap: 10,
+  cardHover: 8,
+  cardSelect: 15,
   tradeEntryCall: [22, 30, 35] as number[],
   tradeEntryPut: [35, 30, 22] as number[],
   withdrawalRequest: [20, 40, 25] as number[],
@@ -113,24 +115,31 @@ class SoundEffectsEngine {
   }
 
   /**
-   * Soft, subtle Web Audio UI hover tick/chime for overlapping package cards.
-   * Respects browser autoplay policies: silently skips before user interaction
-   * or whenever audio is muted/blocked.
+   * Soft, ultra-subtle Web Audio hover tick/blip + light 8ms micro-pulse haptic
+   * for funded package cards. Respects autoplay policies and mute toggles.
    */
-  public playCardHover(index: number = 0): void {
-    if (!this.soundEnabled || !this.userGestureUnlocked) return;
-    if (typeof window === 'undefined') return;
+  public playCardHover(index: number = 0, fromUserGesture: boolean = false): void {
+    if (fromUserGesture) {
+      this.userGestureUnlocked = true;
+    }
 
-    const nowMs = performance.now();
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (nowMs - this.lastHoverPlayedAt < 55) return;
     this.lastHoverPlayedAt = nowMs;
 
+    if (this.userGestureUnlocked) {
+      this.vibrate(HAPTIC_PATTERNS.cardHover);
+    }
+
+    if (!this.soundEnabled || !this.userGestureUnlocked) return;
+    if (typeof window === 'undefined') return;
+
     try {
-      const ctx = this.audioCtx;
-      if (!ctx || ctx.state !== 'running') return;
+      const ctx = this.getContext();
+      if (!ctx) return;
 
       const t = ctx.currentTime;
-      // Soft ascending harmonic steps across the 6 cards
+      // Soft ascending harmonic steps across the 6 package tiers
       const scaleHz = [392, 440, 493.88, 523.25, 587.33, 659.25];
       const baseFreq = scaleHz[Math.max(0, Math.min(scaleHz.length - 1, index))];
 
@@ -138,20 +147,74 @@ class SoundEffectsEngine {
       const gain = ctx.createGain();
 
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(baseFreq * 0.96, t);
-      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.04, t + 0.055);
+      osc.frequency.setValueAtTime(baseFreq * 0.97, t);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.04, t + 0.05);
 
       gain.gain.setValueAtTime(0.0001, t);
       gain.gain.linearRampToValueAtTime(0.022, t + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
 
       osc.start(t);
-      osc.stop(t + 0.09);
+      osc.stop(t + 0.085);
     } catch {
       // Fail silently if browser blocks audio
+    }
+  }
+
+  /**
+   * Crisp confirmation chime + 15ms confirmation haptic pulse when selecting a package card.
+   */
+  public playCardSelect(index: number = 0): void {
+    this.userGestureUnlocked = true;
+    this.lastHoverPlayedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.vibrate(HAPTIC_PATTERNS.cardSelect);
+
+    if (!this.soundEnabled || typeof window === 'undefined') return;
+
+    try {
+      const ctx = this.getContext();
+      if (!ctx) return;
+
+      const t = ctx.currentTime;
+      const rootScaleHz = [523.25, 587.33, 659.25, 698.46, 783.99, 880];
+      const rootFreq = rootScaleHz[Math.max(0, Math.min(rootScaleHz.length - 1, index))];
+
+      // Fundamental confirmation tone
+      const osc1 = ctx.createOscillator();
+      const gain1 = ctx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(rootFreq, t);
+      osc1.frequency.exponentialRampToValueAtTime(rootFreq * 1.02, t + 0.08);
+
+      gain1.gain.setValueAtTime(0.0001, t);
+      gain1.gain.linearRampToValueAtTime(0.055, t + 0.01);
+      gain1.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+
+      osc1.connect(gain1);
+      gain1.connect(ctx.destination);
+      osc1.start(t);
+      osc1.stop(t + 0.15);
+
+      // Soft fifth harmonic overtone for crisp confirmation
+      const osc2 = ctx.createOscillator();
+      const gain2 = ctx.createGain();
+      const secondStart = t + 0.024;
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(rootFreq * 1.5, secondStart);
+
+      gain2.gain.setValueAtTime(0.0001, secondStart);
+      gain2.gain.linearRampToValueAtTime(0.032, secondStart + 0.01);
+      gain2.gain.exponentialRampToValueAtTime(0.0001, secondStart + 0.13);
+
+      osc2.connect(gain2);
+      gain2.connect(ctx.destination);
+      osc2.start(secondStart);
+      osc2.stop(secondStart + 0.14);
+    } catch {
+      // AudioContext policy fallback
     }
   }
 

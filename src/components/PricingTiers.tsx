@@ -117,21 +117,21 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
     (a, b) => a.size - b.size
   );
 
-  const handleStartNow = (spec: BftPricingCardSpec) => {
-    soundEngine.playUiClick();
+  const handleStartNow = (spec: BftPricingCardSpec, idx: number) => {
+    soundEngine.playCardSelect(idx);
     onSelectPackage(spec.pkg, dailyWithdrawalsAddOn);
   };
 
-  const handleCardEnter = (idx: number) => {
+  const handleCardEnter = (idx: number, fromUserGesture: boolean = false) => {
     if (activeCardIndex !== idx) {
-      soundEngine.playCardHover(idx);
+      soundEngine.playCardHover(idx, fromUserGesture);
     }
     setActiveCardIndex(idx);
     setMobileSelectedIdx(idx);
   };
 
   const handleMobileJump = (idx: number) => {
-    soundEngine.playCardHover(idx);
+    soundEngine.playCardHover(idx, true);
     setMobileSelectedIdx(idx);
     setActiveCardIndex(idx);
     const el = cardRefs.current[idx];
@@ -405,11 +405,12 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                 data-best-value={spec.isBestValue ? 'true' : 'false'}
                 data-active={isActive ? 'true' : 'false'}
                 data-shift={shiftState}
-                onMouseEnter={() => handleCardEnter(idx)}
-                onFocus={() => handleCardEnter(idx)}
+                onMouseEnter={() => handleCardEnter(idx, false)}
+                onTouchStart={() => handleCardEnter(idx, true)}
+                onFocus={() => handleCardEnter(idx, false)}
                 onClick={() => {
                   if (activeCardIndex !== idx) {
-                    handleCardEnter(idx);
+                    handleCardEnter(idx, true);
                   }
                 }}
                 className={`bft-package-card shrink-0 lg:shrink snap-center w-[256px] sm:w-[264px] lg:w-auto first:ml-0 lg:-ml-3.5 xl:-ml-4 focus:outline-none ${
@@ -504,7 +505,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                     data-testid={`start-now-btn-${spec.size}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleStartNow(spec);
+                      handleStartNow(spec, idx);
                     }}
                     className={`mt-5 w-full py-2.5 px-4 rounded-xl active:scale-[0.98] font-bold text-xs sm:text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
                       spec.isBestValue || isActive

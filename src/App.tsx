@@ -4,6 +4,7 @@ import { Header } from './components/Header';
 import { HeroBanner } from './components/HeroBanner';
 import { FastestPayoutAwardBanner } from './components/FastestPayoutAwardBanner';
 import { PricingTiers } from './components/PricingTiers';
+import { RegulatedBrokerBanner } from './components/RegulatedBrokerBanner';
 import { ThreeMinWithdrawalShowcase } from './components/ThreeMinWithdrawalShowcase';
 import { YouthChoiceShowcase } from './components/YouthChoiceShowcase';
 import { DirectAccountEntryBanner } from './components/DirectAccountEntryBanner';
@@ -2740,6 +2741,7 @@ export default function App() {
               onSelectPackage={(pkg, unlockDaily) => handleStartNowPackage(pkg, unlockDaily)}
               onOpenRules={() => setCurrentTab('rules')}
             />
+            <RegulatedBrokerBanner />
             <TradingRules />
             <FAQSection />
           </div>
@@ -2753,6 +2755,7 @@ export default function App() {
               onSelectPackage={(pkg, unlockDaily) => handleStartNowPackage(pkg, unlockDaily)}
               onOpenRules={() => handleNavigateTab('rules')}
             />
+            <RegulatedBrokerBanner />
             <TradingRules />
           </div>
         )}

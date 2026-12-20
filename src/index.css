@@ -1179,3 +1179,65 @@ html.perf-mode-low .fast-payout-sheen {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* =========================================================================
+   REGULATED BROKER TRUST BANNER — MATTE-DARK VIGNETTE & AMBIENT SHEEN
+   ========================================================================= */
+@keyframes trustBrokerSheen {
+  0% {
+    opacity: 0;
+    transform: translate3d(-45%, 0, 0) skewX(-18deg);
+  }
+  14% {
+    opacity: 0.6;
+  }
+  38% {
+    opacity: 0.6;
+  }
+  52%,
+  100% {
+    opacity: 0;
+    transform: translate3d(440%, 0, 0) skewX(-18deg);
+  }
+}
+
+.trust-broker-banner-mask {
+  -webkit-mask-image: radial-gradient(
+    ellipse 94% 92% at 50% 52%,
+    #000000 68%,
+    rgba(0, 0, 0, 0.78) 86%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 94% 92% at 50% 52%,
+    #000000 68%,
+    rgba(0, 0, 0, 0.78) 86%,
+    transparent 100%
+  );
+}
+
+.trust-broker-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.018) 38%,
+    rgba(255, 255, 255, 0.055) 50%,
+    rgba(34, 197, 94, 0.025) 58%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+  animation: trustBrokerSheen 9.5s cubic-bezier(0.22, 1, 0.36, 1) 0.9s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trust-broker-sheen {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+}
+
+html.perf-mode-low .trust-broker-sheen {
+  animation: none !important;
+  opacity: 0 !important;
+}
+
