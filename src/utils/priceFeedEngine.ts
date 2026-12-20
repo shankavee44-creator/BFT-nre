@@ -172,15 +172,12 @@ function getCategoryParameters(category: string, symbol: string = '') {
 }
 
 /**
- * Calculates a deterministic time phase shift for an asset pair in milliseconds.
+ * All timeframes align strictly to clean UTC epoch boundaries:
+ * `Math.floor(timestampMs / timeframeMs) * timeframeMs`
+ * so 15s, 30s, 1m, 5m, 15m, 1h, 4h, and 1D candles nest seamlessly.
  */
-export function getAssetTimeOffsetMs(symbol: string, timeframeSeconds: number): number {
-  const canonical = normalizeAssetSymbol(symbol);
-  const hash = hashSymbol(canonical);
-  const tfSeconds = Math.max(5, timeframeSeconds);
-  const subSteps = Math.max(1, Math.floor(tfSeconds / 5));
-  const stepIndex = (hash >>> 3) % subSteps;
-  return stepIndex * 5000;
+export function getAssetTimeOffsetMs(_symbol: string, _timeframeSeconds: number): number {
+  return 0;
 }
 
 /**
@@ -237,7 +234,7 @@ interface Bucket5sExtremes {
   close: number;
 }
 
-const COMPLETED_5S_CACHE_MAX = 25000;
+const COMPLETED_5S_CACHE_MAX = 80000;
 const completed5sBucketCache = new Map<string, Bucket5sExtremes>();
 
 /**
@@ -435,21 +432,16 @@ export function computeDeterministicCandleForBucket(
   let high = open;
   let low = open;
 
-  // Use exact 5s sub-bucket + 250ms prefix sweep for:
-  // - All candles on <= 30s timeframes AND recent 1m candles (plus active candle on ANY timeframe)
-  // - Recently closed candles near the active window so candle close never jumps
+  // Use exact 5s sub-bucket + 250ms prefix sweep across all short/intraday timeframes:
+  // - All 5s, 15s, 30s, 1m candles always aggregate the exact 5s base series
+  // - 5m / 15m / 1h / 4h / 1D aggregate exact 5s buckets across the full 48h active/recent window
+  //   (so 100% of overlapping 1m/5m/15m history shares identical OHLC extremes)
   const exactWindowMs =
-    tf >= 86400
-      ? tfMs * 2
-      : tf >= 14400
-      ? tfMs * 2
-      : tf >= 300
-      ? tfMs * 4
-      : tf === 60
-      ? 360 * 60 * 1000 // last 6 hours of 1m candles exact 5s sweep, older 1m candles use 12x 5s boundary checkpoints
-      : Number.MAX_SAFE_INTEGER;
+    tf <= 60
+      ? Number.MAX_SAFE_INTEGER
+      : 48 * 3600 * 1000;
   const useExact5sSweep =
-    tf <= 30 ||
+    tf <= 60 ||
     isCurrentActiveBucket ||
     nowMs - candleTime <= exactWindowMs;
 
@@ -477,7 +469,7 @@ export function computeDeterministicCandleForBucket(
         minPip,
         rollingOpen5,
         subCloseOverride,
-        tf <= 30 && !isCurrentActiveBucket
+        false
       );
 
       if (subExt.high > high) high = subExt.high;
@@ -495,10 +487,10 @@ export function computeDeterministicCandleForBucket(
       if (close < low) low = close;
     }
   } else {
-    // Fast deterministic macro checkpoint sweep for deep historical candles
-    const macroSteps = tf >= 14400 ? 48 : tf >= 300 ? 24 : 12;
+    // Deterministic multi-checkpoint sweep for deep multi-day historical bars beyond 48h
+    // Uses the exact same underlying global price trajectory without artificial random wick offsets.
+    const macroSteps = tf >= 86400 ? 144 : tf >= 14400 ? 96 : 48;
     const stepMs = Math.max(BASE_5S_MS, Math.floor(tfMs / macroSteps));
-    const macroVol = unitVol5s * Math.pow(Math.max(1, stepMs / BASE_5S_MS), 0.34);
 
     for (let t = candleTime + stepMs; t < endMs; t += stepMs) {
       const p = evalGlobalPriceAtTime(asset, t);
@@ -509,12 +501,6 @@ export function computeDeterministicCandleForBucket(
     close = typeof knownClose5 === 'number' ? knownClose5 : evalGlobalPriceAtTime(asset, endMs);
     if (close > high) high = close;
     if (close < low) low = close;
-
-    const wickHash = mixHash(symSeed, Math.floor((candleTime - GLOBAL_EPOCH) / 1000), tf);
-    const uUpper = ((wickHash % 1000) / 1000) * 0.45;
-    const uLower = (((wickHash >>> 10) % 1000) / 1000) * 0.45;
-    high = Number((high + macroVol * uUpper * catParams.wickMultiplier).toFixed(asset.pipDecimals));
-    low = Number(Math.max(minPip * 5, low - macroVol * uLower * catParams.wickMultiplier).toFixed(asset.pipDecimals));
   }
 
   if (hasLiveOverride) {
@@ -542,23 +528,21 @@ export function computeDeterministicCandleForBucket(
 }
 
 /**
- * Deterministically generates a sequence of timeframe candles anchored to the global UTC timeline.
+ * Deterministically generates a sequence of timeframe candles anchored to the clean UTC epoch timeline.
  * Ensures that any user joining at any time sees the exact same historical and live candles
- * with zero array shifting.
+ * across every timeframe with zero drift.
  */
-function generateDeterministicTimeframeCandles(
+export function generateDeterministicTimeframeCandles(
   asset: AssetInfo,
   timeframeSeconds: number,
   count: number = INITIAL_CANDLE_HISTORY_COUNT,
   anchorEndPrice?: number,
   referenceNowMs: number = getSynchronizedNowMs()
 ): Candle[] {
-  const canonical = normalizeAssetSymbol(asset.symbol);
   const tf = Math.max(5, timeframeSeconds);
   const tfMs = tf * 1000;
-  const offsetMs = getAssetTimeOffsetMs(canonical, tf);
 
-  const currentBucketTime = Math.floor((referenceNowMs + offsetMs) / tfMs) * tfMs - offsetMs;
+  const currentBucketTime = Math.floor(referenceNowMs / tfMs) * tfMs;
   const startBucketTime = currentBucketTime - (count - 1) * tfMs;
 
   const liveEndPrice =
@@ -589,6 +573,49 @@ function generateDeterministicTimeframeCandles(
   }
 
   return result;
+}
+
+/**
+ * Folds observed 5s base tick extremes (e.g. external Deriv WebSocket ticks or active intrabar highs/lows)
+ * into matching aligned buckets of a higher-timeframe series so switching timeframes preserves wicks and live close.
+ */
+function foldBaseTicksIntoTimeframeSeries(
+  store: AssetMarketState,
+  series: Candle[],
+  tfSeconds: number,
+  livePrice?: number
+): void {
+  if (!series || series.length === 0) return;
+
+  if (store.baseTicks && store.baseTicks.length > 0) {
+    const tfMs = Math.max(5, tfSeconds) * 1000;
+    const tailLimit = Math.max(
+      0,
+      store.baseTicks.length - Math.max(48, Math.ceil(tfMs / BASE_5S_MS) * 6)
+    );
+    const bucketIdx = new Map<number, Candle>();
+    const scanStart = Math.max(0, series.length - 60);
+    for (let i = scanStart; i < series.length; i++) {
+      bucketIdx.set(series[i].time, series[i]);
+    }
+    for (let i = tailLimit; i < store.baseTicks.length; i++) {
+      const b5c = store.baseTicks[i];
+      if (!b5c) continue;
+      const parentTime = Math.floor(b5c.time / tfMs) * tfMs;
+      const parent = bucketIdx.get(parentTime);
+      if (parent) {
+        if (b5c.high > parent.high) parent.high = b5c.high;
+        if (b5c.low < parent.low) parent.low = b5c.low;
+      }
+    }
+  }
+
+  if (typeof livePrice === 'number' && Number.isFinite(livePrice) && livePrice > 0) {
+    const active = series[series.length - 1];
+    active.close = livePrice;
+    if (livePrice > active.high) active.high = livePrice;
+    if (livePrice < active.low) active.low = livePrice;
+  }
 }
 
 const lastSteppedTimeBySymbol: Map<string, number> = new Map();
@@ -683,9 +710,18 @@ export function syncAssetStoreWithServerTime(
   const store = getOrCreateMasterHistory(asset);
 
   const liveSnap = computeSynchronizedTickAtTime(asset, nowMs);
+  const isDerivAsset =
+    asset.symbol.includes('R_') || (asset.category || '').toLowerCase().includes('deriv');
+  const hasRecentExternalDerivPrice =
+    isDerivAsset &&
+    isValidPriceForAsset(asset, store.lastPrice) &&
+    nowMs - (lastSteppedTimeBySymbol.get(symbolKey) || 0) < 5000;
+
   const resolvedPrice =
     typeof authoritativePrice === 'number' && isValidPriceForAsset(asset, authoritativePrice)
       ? authoritativePrice
+      : hasRecentExternalDerivPrice
+      ? store.lastPrice
       : liveSnap.price;
 
   store.prevPrice = liveSnap.open;
@@ -699,7 +735,11 @@ export function syncAssetStoreWithServerTime(
     Math.max(INITIAL_CANDLE_HISTORY_COUNT, existingSeries?.length || 0)
   );
   const freshSeries = generateDeterministicTimeframeCandles(asset, tf, preservedCount, resolvedPrice, nowMs);
+  foldBaseTicksIntoTimeframeSeries(store, freshSeries, tf, resolvedPrice);
   store.timeframeSeries.set(tf, freshSeries);
+  if (tf === 5) {
+    store.baseTicks = freshSeries;
+  }
 
   return [...freshSeries];
 }
@@ -742,20 +782,22 @@ export function validateCandlesForAsset(asset: AssetInfo, candles: Candle[]): bo
 
   for (let i = checkStart; i < candles.length; i++) {
     const c = candles[i];
-    if (!c || !isValidPriceForAsset(asset, c.close)) return false;
+    if (!c || !isValidPriceForAsset(asset, c.close) || c.low <= 0 || c.high < c.low) return false;
     if (c.low < minLow) minLow = c.low;
     if (c.high > maxHigh) maxHigh = c.high;
     const barRange = Math.max(0, c.high - c.low);
     sumBarRange += barRange;
     if (barRange > maxBarRange) maxBarRange = barRange;
   }
-  if (minLow <= 0 || maxHigh / minLow > 1.15) {
+  if (minLow <= 0 || maxHigh / minLow > 1.35) {
     return false;
   }
-  const avgBarRange = windowCount > 0 ? sumBarRange / windowCount : 0;
-  if (windowCount >= 10 && avgBarRange > 0 && maxBarRange > avgBarRange * 8.5) {
+  const maxSafeBarSpan = Math.max(asset.volatility * 150, asset.basePrice * 0.2);
+  if (maxBarRange > maxSafeBarSpan) {
     return false;
   }
+  void sumBarRange;
+  void windowCount;
   return true;
 }
 
@@ -1016,7 +1058,14 @@ export function appendLiveTick(
     typeof explicitNowMs === 'number'
       ? explicitNowMs
       : Math.max(getSynchronizedNowMs(), lastSteppedTimeBySymbol.get(store.symbol) || 0);
+  lastSteppedTimeBySymbol.set(store.symbol, now);
   const activeSym = loadSelectedAssetSymbol();
+
+  // Always update the underlying 5s base series first so all higher timeframes share identical extremes
+  const base5sInMap = store.timeframeSeries.get(5);
+  if (store.baseTicks && store.baseTicks !== base5sInMap) {
+    updateCandleArrayWithTick(store.baseTicks, asset, 5, newPrice, now);
+  }
 
   store.timeframeSeries.forEach((series, tfSeconds) => {
     updateCandleArrayWithTick(series, asset, tfSeconds, newPrice, now);
@@ -1151,30 +1200,14 @@ export function aggregateCandlesForTimeframe(
 
   if (!series || series.length === 0 || !validateCandlesForAsset(asset, series)) {
     series = generateDeterministicTimeframeCandles(asset, tf, INITIAL_CANDLE_HISTORY_COUNT, store.lastPrice, now);
-
-    // Fold any observed 5s live tick extremes (e.g. external WebSocket spikes) into matching timeframe buckets
-    if (tf > 5 && store.baseTicks && store.baseTicks.length > 0 && series.length > 0) {
-      const tfMs = tf * 1000;
-      const tailLimit = Math.max(0, store.baseTicks.length - Math.ceil(tfMs / BASE_5S_MS) * 4);
-      const bucketIdx = new Map<number, Candle>();
-      for (let i = Math.max(0, series.length - 6); i < series.length; i++) {
-        bucketIdx.set(series[i].time, series[i]);
-      }
-      const offsetMs = getAssetTimeOffsetMs(asset.symbol, tf);
-      for (let i = tailLimit; i < store.baseTicks.length; i++) {
-        const b5c = store.baseTicks[i];
-        const parentTime = Math.floor((b5c.time + offsetMs) / tfMs) * tfMs - offsetMs;
-        const parent = bucketIdx.get(parentTime);
-        if (parent) {
-          if (b5c.high > parent.high) parent.high = b5c.high;
-          if (b5c.low < parent.low) parent.low = b5c.low;
-        }
-      }
-    }
-
+    foldBaseTicksIntoTimeframeSeries(store, series, tf, store.lastPrice);
     store.timeframeSeries.set(tf, series);
+    if (tf === 5) {
+      store.baseTicks = series;
+    }
   } else {
     updateCandleArrayWithTick(series, asset, tf, store.lastPrice, now);
+    foldBaseTicksIntoTimeframeSeries(store, series, tf, store.lastPrice);
   }
 
   store.timeframeSeries.set(tf, series);

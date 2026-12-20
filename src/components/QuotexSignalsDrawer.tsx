@@ -5,33 +5,22 @@ import {
   TrendingUp,
   TrendingDown,
   Zap,
-  Clock,
-  ShieldCheck,
-  Activity,
-  Cpu,
-  Sparkles,
-  BarChart2,
   RefreshCw,
-  Flame,
 } from 'lucide-react';
 import { AssetInfo } from '../types';
 import { DEFAULT_ASSETS } from '../utils/storage';
 import { soundEngine } from '../utils/soundEffects';
 import { AssetFlagIcon } from './CountryFlagIcon';
+import {
+  type BFTSignalItem,
+  type SignalFilter,
+  filterBftSignals,
+  formatSignalIndicatorLine,
+  pulseSignalConfidence,
+  resolveSignalAsset,
+} from '../utils/signalsHelpers';
 
-export interface BFTSignalItem {
-  id: string;
-  symbol: string;
-  direction: 'CALL' | 'PUT';
-  timeframe: string;
-  durationSeconds: number;
-  confidence: number;
-  strength: 'Strong' | 'Ultra' | 'High';
-  volatilityIndex: string;
-  indicator: string;
-  aiRationale: string;
-  createdAgo: string;
-}
+export type { BFTSignalItem };
 
 const INITIAL_BFT_SIGNALS: BFTSignalItem[] = [
   {
@@ -43,8 +32,8 @@ const INITIAL_BFT_SIGNALS: BFTSignalItem[] = [
     confidence: 93.4,
     strength: 'Ultra',
     volatilityIndex: 'Low (Ideal Scalp)',
-    indicator: 'RSI Oversold (27.2) + MACD Golden Crossover',
-    aiRationale: 'Multi-timeframe momentum convergence with aggressive volume absorption at key support level.',
+    indicator: 'RSI Oversold (27.2) • MACD Golden Crossover',
+    aiRationale: 'Multi-timeframe momentum convergence at key support.',
     createdAgo: 'Just now',
   },
   {
@@ -56,8 +45,8 @@ const INITIAL_BFT_SIGNALS: BFTSignalItem[] = [
     confidence: 89.8,
     strength: 'High',
     volatilityIndex: 'Medium (Trend Reversal)',
-    indicator: 'Bollinger Upper Band Rejection + Bearish Exhaustion Wick',
-    aiRationale: 'Heavy resistance ceiling confirmed by 3 consecutive failed breakout wicks.',
+    indicator: 'Bollinger Upper Rejection • Bearish Exhaustion Wick',
+    aiRationale: 'Resistance ceiling confirmed by failed breakout wicks.',
     createdAgo: '1m ago',
   },
   {
@@ -69,8 +58,8 @@ const INITIAL_BFT_SIGNALS: BFTSignalItem[] = [
     confidence: 91.5,
     strength: 'Ultra',
     volatilityIndex: 'High Momentum',
-    indicator: 'EMA (9) > SMA (14) Expansion + Heikin-Ashi Green Trend',
-    aiRationale: 'Breakout above 194.30 psychological barrier with strong institutional order flow.',
+    indicator: 'EMA (9) > SMA (14) • Heikin-Ashi Green Trend',
+    aiRationale: 'Breakout above 194.30 with institutional order flow.',
     createdAgo: '2m ago',
   },
   {
@@ -82,8 +71,8 @@ const INITIAL_BFT_SIGNALS: BFTSignalItem[] = [
     confidence: 87.2,
     strength: 'Strong',
     volatilityIndex: 'High Volatility',
-    indicator: 'Bullish Engulfing on $68,200 Major Support + Volume Spike',
-    aiRationale: 'High-frequency algorithmic accumulation detected on 5m timeframe.',
+    indicator: 'Bullish Engulfing • Support Volume Spike',
+    aiRationale: 'Algorithmic accumulation detected on 5m timeframe.',
     createdAgo: '3m ago',
   },
   {
@@ -95,8 +84,8 @@ const INITIAL_BFT_SIGNALS: BFTSignalItem[] = [
     confidence: 90.1,
     strength: 'Ultra',
     volatilityIndex: 'Medium Volatility',
-    indicator: 'RSI Overbought (78.9) + Bearish Divergence',
-    aiRationale: 'Immediate mean-reversion wave expected after parabolic liquidity sweep.',
+    indicator: 'RSI Overbought (78.9) • Bearish Divergence',
+    aiRationale: 'Mean-reversion wave expected after liquidity sweep.',
     createdAgo: '4m ago',
   },
   {
@@ -108,8 +97,8 @@ const INITIAL_BFT_SIGNALS: BFTSignalItem[] = [
     confidence: 94.6,
     strength: 'Ultra',
     volatilityIndex: 'Surge Momentum',
-    indicator: 'Gold Institutional Bid + Fibonacci 61.8% Golden Bounce',
-    aiRationale: 'Bullish defense of $2,735 liquidity shelf with immediate upside continuation.',
+    indicator: 'Institutional Bid • Fibonacci 61.8% Bounce',
+    aiRationale: 'Liquidity shelf defense with upside continuation.',
     createdAgo: 'Just now',
   },
 ];
@@ -126,26 +115,19 @@ export const QuotexSignalsDrawer: React.FC<QuotexSignalsDrawerProps> = ({
   onApplySignal,
 }) => {
   const [signals, setSignals] = useState<BFTSignalItem[]>(INITIAL_BFT_SIGNALS);
-  const [filter, setFilter] = useState<'ALL' | 'CALL' | 'PUT'>('ALL');
+  const [filter, setFilter] = useState<SignalFilter>('ALL');
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [expandedSignalId, setExpandedSignalId] = useState<string | null>('BFT-SIG-01');
 
   const handleRefresh = () => {
     soundEngine.playUiClick();
     setIsRefreshing(true);
     setTimeout(() => {
-      // Small simulated pulse
-      setSignals((prev) =>
-        prev.map((s) => ({
-          ...s,
-          confidence: Math.min(96, Math.max(86, Number((s.confidence + (Math.random() - 0.48) * 1.5).toFixed(1)))),
-        }))
-      );
+      setSignals((prev) => pulseSignalConfidence(prev));
       setIsRefreshing(false);
-    }, 400);
+    }, 360);
   };
 
-  const filteredSignals = signals.filter((s) => (filter === 'ALL' ? true : s.direction === filter));
+  const filteredSignals = filterBftSignals(signals, filter);
 
   return (
     <AnimatePresence>
@@ -155,187 +137,205 @@ export const QuotexSignalsDrawer: React.FC<QuotexSignalsDrawerProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-          className="fixed inset-0 md:absolute md:inset-y-0 md:left-14 md:right-0 z-40 flex items-stretch justify-start bg-black/50 font-sans overflow-hidden select-none"
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed inset-0 md:absolute md:inset-y-0 md:left-14 md:right-0 z-50 md:z-40 flex items-stretch justify-start bg-black/55 font-sans overflow-hidden select-none"
           onClick={onClose}
         >
           <motion.div
             key="signals-drawer-panel"
             data-testid="quotex-signals-drawer"
-            initial={{ x: '-100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '-100%' }}
-            transition={{ type: 'tween', duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+            initial={{ x: '-100%', opacity: 0.92 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: '-100%', opacity: 0.92 }}
+            transition={{ type: 'tween', duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:w-80 md:w-[340px] h-full bg-[#0B0D10] border-r border-white/[0.08] shadow-[16px_0_48px_rgba(0,0,0,0.8)] flex flex-col will-change-transform"
+            className="w-full sm:w-[328px] md:w-[336px] h-full bg-[#090b0f] border-r border-white/10 shadow-[12px_0_36px_rgba(0,0,0,0.65)] flex flex-col will-change-transform"
           >
-            {/* Header */}
-            <div className="p-3 sm:p-4 bg-[#11141A] border-b border-white/[0.08] flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E]">
-            <Cpu className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#22C55E]" />
-          </div>
-          <div>
-            <h3 className="text-xs sm:text-sm font-black text-[#F5F7FA] font-display flex items-center gap-1.5">
-              BFT Trading Signals
-              <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
-            </h3>
-            <p className="text-[9.5px] sm:text-[10px] text-[#9BA3AF] font-mono">Algorithmic OTC Market Insights</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={handleRefresh}
-            className={`p-1.5 rounded-lg hover:bg-[#171B23] text-[#9BA3AF] hover:text-white transition-all cursor-pointer bft-touch-scale ${
-              isRefreshing ? 'animate-spin text-[#22C55E]' : ''
-            }`}
-            title="Refresh Signals"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={() => {
-              soundEngine.playUiClick();
-              onClose();
-            }}
-            className="p-1.5 rounded-lg hover:bg-[#171B23] text-[#9BA3AF] hover:text-white transition-colors cursor-pointer bft-touch-scale"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Accuracy & Metric Banner */}
-      <div className="px-3 py-2 sm:p-3 bg-[#171B23] border-b border-white/[0.08] text-[11px] sm:text-xs font-mono flex items-center justify-between">
-        <div className="flex items-center gap-1.5 text-[#22C55E] font-bold">
-          <ShieldCheck className="w-3.5 h-3.5" />
-          <span>91.2% Backtested Win Rate</span>
-        </div>
-        <span className="text-[10px] text-[#9BA3AF] font-bold flex items-center gap-1">
-          <Sparkles className="w-3 h-3 text-[#22C55E]" /> Real-Time OTC
-        </span>
-      </div>
-
-      {/* Filter Tabs */}
-      <div className="p-2 sm:p-2.5 bg-[#11141A] border-b border-white/[0.08] flex gap-1.5 font-mono text-[10.5px] sm:text-[11px]">
-        {(['ALL', 'CALL', 'PUT'] as const).map((t) => (
-          <button
-            key={t}
-            onClick={() => {
-              soundEngine.playUiClick();
-              setFilter(t);
-            }}
-            className={`flex-1 py-1 rounded-lg font-bold transition-all cursor-pointer bft-touch-scale ${
-              filter === t
-                ? 'bg-[#22C55E] text-[#07080A] font-black'
-                : 'bg-[#171B23] text-[#9BA3AF] hover:text-white border border-white/[0.08]'
-            }`}
-          >
-            {t === 'ALL' ? 'All Signals' : t === 'CALL' ? '▲ Calls (Up)' : '▼ Puts (Down)'}
-          </button>
-        ))}
-      </div>
-
-      {/* Signals List */}
-      <div className="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-2 font-mono">
-        {filteredSignals.map((sig) => {
-          const asset = DEFAULT_ASSETS.find((a) => a.symbol === sig.symbol) || DEFAULT_ASSETS[0];
-          const isExpanded = expandedSignalId === sig.id;
-
-          return (
-            <div
-              key={sig.id}
-              className="p-2.5 sm:p-3 rounded-xl bg-[#11141A] border border-white/[0.08] hover:border-white/20 transition-all text-xs space-y-1.5 sm:space-y-2 group"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <AssetFlagIcon symbol={asset.symbol} category={asset.category} flagEmoji={asset.flag} size="xs" />
-                  <span className="font-black text-white text-xs sm:text-sm">{sig.symbol}</span>
-                  <span className="text-[9.5px] sm:text-[10px] px-1.5 py-0.2 rounded bg-emerald-950/80 text-[#00e676] font-bold border border-[#00e676]/30">
-                    +{asset.payout}%
-                  </span>
-                </div>
-                <span className="text-[10px] text-slate-400 flex items-center gap-1">
-                  <Clock className="w-3 h-3 text-slate-500" /> {sig.createdAgo}
-                </span>
+            {/* Slim Matte-Dark Header */}
+            <div className="px-3.5 py-2.5 bg-[#0d1016] border-b border-white/10 flex items-center justify-between">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
+                />
+                <h3 className="text-[13px] font-semibold tracking-tight text-[#F5F7FA] truncate">
+                  BFT Trading Signals
+                </h3>
               </div>
 
-              {/* Direction & Confidence + Mobile Rationale Toggle */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  <span
-                    className={`px-2 py-0.5 rounded text-[10.5px] sm:text-[11px] font-black flex items-center gap-1 ${
-                      sig.direction === 'CALL'
-                        ? 'bg-emerald-950/80 text-[#00e676] border border-[#00e676]/40'
-                        : 'bg-rose-950/80 text-[#ff334b] border border-[#ff334b]/40'
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleRefresh}
+                  aria-label="Refresh signals"
+                  title="Refresh signals"
+                  className="w-7 h-7 rounded-md border border-transparent hover:border-white/10 hover:bg-white/[0.05] text-slate-400 hover:text-white flex items-center justify-center transition-[transform,opacity,background-color,border-color,color] duration-150 hover:scale-[1.04] active:scale-95 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      isRefreshing ? 'animate-spin text-emerald-400' : ''
                     }`}
-                  >
-                    {sig.direction === 'CALL' ? (
-                      <TrendingUp className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[3]" />
-                    ) : (
-                      <TrendingDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[3]" />
-                    )}
-                    {sig.direction === 'CALL' ? 'CALL (UP)' : 'PUT (DOWN)'}
-                  </span>
-                  <span className="text-[10px] text-slate-300 bg-[#1e222d] px-1.5 py-0.5 rounded border border-[#2a2e39]">
-                    {sig.timeframe}
-                  </span>
-                </div>
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    onClose();
+                  }}
+                  aria-label="Close signals panel"
+                  title="Close"
+                  className="w-7 h-7 rounded-md border border-transparent hover:border-white/10 hover:bg-white/[0.05] text-slate-400 hover:text-white flex items-center justify-center transition-[transform,opacity,background-color,border-color,color] duration-150 hover:scale-[1.04] active:scale-95 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
 
-                <div className="flex items-center gap-2">
-                  <div className="text-right">
-                    <span className="text-[11px] font-black text-[#22C55E]">
-                      {sig.confidence}%
-                    </span>
-                    <span className="text-[8.5px] sm:text-[9px] text-[#9BA3AF] block uppercase">Confidence</span>
-                  </div>
+            {/* Compact Summary Strip */}
+            <div className="px-3.5 py-1.5 bg-[#090b0f] border-b border-white/[0.07] flex items-center justify-between text-[11px] font-mono tabular-nums">
+              <span className="text-emerald-400 font-medium">
+                91.2% Backtested Win Rate
+              </span>
+              <span className="text-slate-400">Real-Time OTC</span>
+            </div>
+
+            {/* Compact Filter Strip */}
+            <div
+              role="tablist"
+              aria-label="Filter trading signals"
+              className="px-3.5 py-2 bg-[#0b0e13] border-b border-white/10 grid grid-cols-3 gap-1.5"
+            >
+              {(['ALL', 'CALL', 'PUT'] as const).map((t) => {
+                const isActive = filter === t;
+                const activeClasses =
+                  t === 'PUT'
+                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40';
+                return (
                   <button
+                    key={t}
                     type="button"
+                    role="tab"
+                    aria-selected={isActive}
                     onClick={() => {
                       soundEngine.playUiClick();
-                      setExpandedSignalId((prev) => (prev === sig.id ? null : sig.id));
+                      setFilter(t);
                     }}
-                    className="sm:hidden px-1.5 py-1 rounded bg-[#171B23] border border-white/[0.08] text-[9.5px] text-[#F5F7FA] font-bold bft-touch-scale cursor-pointer"
+                    className={`h-7 px-2 rounded-md border text-[11px] font-medium whitespace-nowrap transition-[transform,opacity,background-color,border-color,color] duration-150 hover:-translate-y-[0.5px] active:scale-[0.98] cursor-pointer ${
+                      isActive
+                        ? activeClasses
+                        : 'bg-[#11151d] text-slate-400 border-white/10 hover:text-slate-200 hover:border-white/20 hover:bg-white/[0.04]'
+                    }`}
                   >
-                    {isExpanded ? 'Hide' : 'Basis'}
+                    {t === 'ALL'
+                      ? 'All Signals'
+                      : t === 'CALL'
+                      ? 'Calls (Up)'
+                      : 'Puts (Down)'}
                   </button>
-                </div>
-              </div>
-
-              {/* Technical Indicator Basis (Collapsible on Mobile, Always Open on Desktop) */}
-              <div
-                className={`bft-accordion-grid bft-accordion-sm-always-open ${
-                  isExpanded ? 'bft-accordion-open' : 'bft-accordion-closed'
-                }`}
-              >
-                <div className="bft-accordion-inner">
-                  <div className="p-2 rounded-lg bg-[#07080A] border border-white/[0.08] space-y-1">
-                    <div className="text-[10px] text-[#F5F7FA] font-bold">
-                      {sig.indicator}
-                    </div>
-                    <div className="text-[10px] text-[#9BA3AF] leading-relaxed font-sans">
-                      {sig.aiRationale}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Execution CTA Button */}
-              <button
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  onApplySignal(asset, sig.direction, sig.durationSeconds);
-                  onClose();
-                }}
-                className="w-full py-1.5 sm:py-2 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#07080A] font-black text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 bft-touch-scale"
-              >
-                <Zap className="w-3.5 h-3.5 fill-[#07080A]" />
-                <span>Trade BFT Signal ({sig.direction} {sig.timeframe})</span>
-              </button>
+                );
+              })}
             </div>
-          );
-        })}
-      </div>
+
+            {/* Compact Signal Cards Feed */}
+            <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-2">
+              {filteredSignals.map((sig) => {
+                const asset = resolveSignalAsset(sig.symbol, DEFAULT_ASSETS);
+                const isCall = sig.direction === 'CALL';
+                const indicatorLine = formatSignalIndicatorLine(sig.indicator);
+
+                return (
+                  <div
+                    key={sig.id}
+                    data-testid={`signal-card-${sig.id}`}
+                    className="px-3 py-2.5 rounded-lg bg-[#10131a] border border-white/10 hover:border-white/20 hover:bg-[#131720] transition-[transform,opacity,background-color,border-color] duration-150 hover:-translate-y-[1px] space-y-2 will-change-transform"
+                  >
+                    {/* Top Row: Asset + Payout + Timestamp */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <AssetFlagIcon
+                          symbol={asset.symbol}
+                          category={asset.category}
+                          flagEmoji={asset.flag}
+                          size="xs"
+                        />
+                        <span className="text-[12.5px] font-semibold text-[#F5F7FA] tracking-tight truncate">
+                          {sig.symbol}
+                        </span>
+                        <span className="px-1.5 py-[1px] rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 font-mono text-[10px] font-semibold tabular-nums shrink-0">
+                          +{asset.payout}%
+                        </span>
+                      </div>
+                      <span className="text-[10.5px] text-slate-400 font-mono tabular-nums whitespace-nowrap shrink-0">
+                        {sig.createdAgo}
+                      </span>
+                    </div>
+
+                    {/* Middle Row: Direction Pill + Timeframe | Confidence */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-[2px] rounded border text-[10.5px] font-semibold tracking-tight whitespace-nowrap ${
+                            isCall
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                              : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                          }`}
+                        >
+                          {isCall ? (
+                            <TrendingUp className="w-3 h-3 stroke-[2.5]" />
+                          ) : (
+                            <TrendingDown className="w-3 h-3 stroke-[2.5]" />
+                          )}
+                          <span>{isCall ? 'CALL (UP)' : 'PUT (DOWN)'}</span>
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-300 tabular-nums">
+                          {sig.timeframe}
+                        </span>
+                      </div>
+
+                      <div className="text-[11px] font-mono tabular-nums whitespace-nowrap">
+                        <span className="font-semibold text-emerald-400">
+                          {sig.confidence.toFixed(1)}%
+                        </span>{' '}
+                        <span className="text-slate-400 font-sans">Confidence</span>
+                      </div>
+                    </div>
+
+                    {/* Single Concise Indicator Line (No nested box) */}
+                    <div className="pt-1.5 border-t border-white/[0.06] text-[11px] text-slate-400 truncate">
+                      {indicatorLine}
+                    </div>
+
+                    {/* Sleek Action Button */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onApplySignal(asset, sig.direction, sig.durationSeconds);
+                        onClose();
+                      }}
+                      className={`w-full h-8 px-3 rounded-md border text-[11.5px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-[transform,opacity,background-color,border-color] duration-150 hover:opacity-95 active:scale-[0.985] cursor-pointer ${
+                        isCall
+                          ? 'bg-emerald-500/[0.14] hover:bg-emerald-500/[0.22] text-emerald-300 border-emerald-500/30 hover:border-emerald-500/50'
+                          : 'bg-rose-500/[0.12] hover:bg-rose-500/[0.2] text-rose-300 border-rose-500/30 hover:border-rose-500/50'
+                      }`}
+                    >
+                      <Zap className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Trade Signal ({sig.direction} {sig.timeframe})
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
+
+              {filteredSignals.length === 0 && (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  No signals match this filter.
+                </div>
+              )}
+            </div>
           </motion.div>
         </motion.div>
       )}

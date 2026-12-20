@@ -166,3 +166,89 @@ test('historical generation performance remains fast across all timeframes inclu
   const elapsedMs = performance.now() - start;
   assert.ok(elapsedMs < 2000, `expected all 5 timeframes (12,500 candles) under 2000ms, took ${elapsedMs.toFixed(1)}ms`);
 });
+
+test('all timeframes align strictly to clean epoch boundaries and aggregate identically from the 5s base feed', async () => {
+  const { generateDeterministicTimeframeCandles } = await import('./priceFeedEngine');
+  const symbols = ['EUR/USD (OTC)', 'BTC/USD (OTC)', 'XAU/USD (OTC)', 'R_100'];
+  const timeframes = [5, 15, 30, 60, 300, 900];
+  // Fixed mid-bucket timestamp across all timeframes (123.4s past a 15m boundary)
+  const fixedNowMs = Math.floor(Date.now() / 900000) * 900000 - 900000 + 123400;
+
+  for (const sym of symbols) {
+    const asset = findAssetBySymbol(sym);
+    resetAssetMarketState(asset.symbol);
+
+    const seriesByTf = new Map<number, ReturnType<typeof generateDeterministicTimeframeCandles>>();
+    for (const tf of timeframes) {
+      const candles = generateDeterministicTimeframeCandles(asset, tf, 2500, undefined, fixedNowMs);
+      seriesByTf.set(tf, candles);
+
+      // Every candle timestamp must be strictly aligned to Math.floor(ts / tfMs) * tfMs
+      const tfMs = tf * 1000;
+      for (const c of candles.slice(-25)) {
+        assert.equal(c.time % tfMs, 0, `${sym} ${tf}s candle ${c.time} must align to clean epoch boundary`);
+      }
+    }
+
+    // Active candle close across every timeframe must equal exact live synchronized price
+    const live5s = seriesByTf.get(5)!;
+    const expectedLivePrice = live5s[live5s.length - 1].close;
+    for (const tf of timeframes) {
+      const s = seriesByTf.get(tf)!;
+      assert.equal(
+        s[s.length - 1].close,
+        expectedLivePrice,
+        `${sym} ${tf}s active close must match 5s live price`
+      );
+    }
+
+    // Every higher timeframe bucket (15s, 30s, 1m, 5m, 15m) must match exact aggregation of 5s candles
+    const base5sMap = new Map(live5s.map((c) => [c.time, c]));
+    for (const tf of [15, 30, 60, 300, 900]) {
+      const tfMs = tf * 1000;
+      const subCount = tfMs / 5000;
+      const higher = seriesByTf.get(tf)!;
+      // Check recent completed + active candles covered by the 2,500 5s history (~3.47h = 13+ 15m candles)
+      const checkTail = higher.slice(-10);
+      for (let idx = 0; idx < checkTail.length; idx++) {
+        const parent = checkTail[idx];
+        const isLast = idx === checkTail.length - 1;
+        const children = [];
+        for (let k = 0; k < subCount; k++) {
+          const child = base5sMap.get(parent.time + k * 5000);
+          if (child) children.push(child);
+        }
+        assert.ok(children.length > 0, `expected 5s children for ${sym} ${tf}s bucket ${parent.time}`);
+        assert.equal(parent.open, children[0].open, `${sym} ${tf}s open must match first 5s child open`);
+        assert.equal(
+          parent.close,
+          children[children.length - 1].close,
+          `${sym} ${tf}s close must match last 5s child close`
+        );
+        const maxChildHigh = Math.max(...children.map((c) => c.high));
+        const minChildLow = Math.min(...children.map((c) => c.low));
+        assert.equal(parent.high, maxChildHigh, `${sym} ${tf}s high must equal max 5s child high (active=${isLast})`);
+        assert.equal(parent.low, minChildLow, `${sym} ${tf}s low must equal min 5s child low (active=${isLast})`);
+      }
+    }
+  }
+});
+
+test('server snapshots match client candles across all intraday timeframes (5s, 15s, 30s, 1m, 5m, 15m)', () => {
+  const asset = findAssetBySymbol('EUR/USD (OTC)');
+  const backend = new BackendMarketEngine();
+  try {
+    for (const tf of [5, 15, 30, 60, 300, 900]) {
+      resetAssetMarketState(asset.symbol);
+      const snap = backend.getMarketSnapshot('EUR/USD (OTC)', tf, 100);
+      const client = syncAssetStoreWithServerTime(asset, tf, snap.serverTime, snap.price);
+      assert.deepEqual(
+        client.slice(-30),
+        snap.candles.slice(-30),
+        `client and server candles must match identically for ${tf}s`
+      );
+    }
+  } finally {
+    backend.stop();
+  }
+});

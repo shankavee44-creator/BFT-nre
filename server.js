@@ -4006,6 +4006,7 @@ function getSynchronizedNowMs() {
   return Date.now() + serverTimeOffsetMs;
 }
 var GLOBAL_EPOCH = 17040672e5;
+var INITIAL_CANDLE_HISTORY_COUNT = 2500;
 var GLOBAL_OCTAVE_PERIODS_SEC = [5, 15, 30, 60, 180, 300, 900, 1800, 3600];
 function hashSymbol(str) {
   let h = 2166136261 >>> 0;
@@ -4014,6 +4015,17 @@ function hashSymbol(str) {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
+}
+function mixHash(seed, a, b, c = 0) {
+  let h = (seed ^ Math.imul(a | 0, 374761393)) >>> 0;
+  h = Math.imul(h ^ h >>> 13, 1274126177) >>> 0;
+  h = (h ^ Math.imul(b | 0, 668265263)) >>> 0;
+  h = Math.imul(h ^ h >>> 13, 1274126177) >>> 0;
+  if (c !== 0) {
+    h = (h ^ Math.imul(c | 0, 2246822519)) >>> 0;
+    h = Math.imul(h ^ h >>> 13, 1274126177) >>> 0;
+  }
+  return (h ^ h >>> 16) >>> 0;
 }
 function getCategoryParameters(category, symbol = "") {
   const cat = (category || "").toLowerCase();
@@ -4062,13 +4074,8 @@ function getCategoryParameters(category, symbol = "") {
     maxRunCandles: 5
   };
 }
-function getAssetTimeOffsetMs(symbol, timeframeSeconds) {
-  const canonical = normalizeAssetSymbol(symbol);
-  const hash = hashSymbol(canonical);
-  const tfSeconds = Math.max(5, timeframeSeconds);
-  const subSteps = Math.max(1, Math.floor(tfSeconds / 5));
-  const stepIndex = (hash >>> 3) % subSteps;
-  return stepIndex * 5e3;
+function getAssetTimeOffsetMs(_symbol, _timeframeSeconds) {
+  return 0;
 }
 function evalGlobalPriceAtTime(asset, tMs) {
   const canonical = normalizeAssetSymbol(asset.symbol);
@@ -4084,8 +4091,8 @@ function evalGlobalPriceAtTime(asset, tMs) {
     const gridCoord = (tSec + phaseShiftSec) / periodSec;
     const idx0 = Math.floor(gridCoord);
     const frac = gridCoord - idx0;
-    const h0 = hashSymbol(`${canonical}:oct:${periodSec}:${idx0}`);
-    const h1 = hashSymbol(`${canonical}:oct:${periodSec}:${idx0 + 1}`);
+    const h0 = mixHash(symSeed, periodSec, idx0);
+    const h1 = mixHash(symSeed, periodSec, idx0 + 1);
     const v0 = (h0 % 20001 - 1e4) / 1e4;
     const v1 = (h1 % 20001 - 1e4) / 1e4;
     const interp = v0 + (v1 - v0) * frac;
@@ -4100,46 +4107,47 @@ function evalGlobalPriceAtTime(asset, tMs) {
 var SUBTICK_MS = 250;
 var BASE_5S_MS = 5e3;
 var BASE_SUBTICK_STEPS = BASE_5S_MS / SUBTICK_MS;
-var COMPLETED_5S_CACHE_MAX = 4e4;
+var COMPLETED_5S_CACHE_MAX = 8e4;
 var completed5sBucketCache = /* @__PURE__ */ new Map();
-function eval5sSubTickPrice(asset, canonical, catParams, b5, open5, close5, stepIdx, unitVol, minPip) {
+function eval5sSubTickPrice(asset, symSeed, catParams, b5Sec, open5, close5, stepIdx, unitVol, minPip) {
   const clampedStep = Math.max(0, Math.min(BASE_SUBTICK_STEPS, stepIdx));
   if (clampedStep === 0) return open5;
   if (clampedStep === BASE_SUBTICK_STEPS) return close5;
   const progress = clampedStep / BASE_SUBTICK_STEPS;
   const bridge = open5 + (close5 - open5) * progress;
   const env = Math.sin(progress * Math.PI);
-  const bHash = hashSymbol(`${canonical}:intra5s:${b5}`);
+  const bHash = mixHash(symSeed, b5Sec, 5e3);
   const phase1 = bHash % 628 / 100;
   const freq1 = 1 + (bHash >>> 10) % 3 * 0.5;
   const amp1 = unitVol * (0.42 + (bHash >>> 14) % 1e3 / 1e3 * 0.68) * catParams.wickMultiplier;
   const swing = Math.sin(progress * Math.PI * freq1 + phase1) * env * amp1;
-  const hCur = hashSymbol(`${canonical}:sub:${b5}:${clampedStep}`);
-  const hPrev = hashSymbol(`${canonical}:sub:${b5}:${clampedStep - 1}`);
+  const hCur = mixHash(symSeed, b5Sec, clampedStep, 17);
+  const hPrev = mixHash(symSeed, b5Sec, clampedStep - 1, 17);
   const rCur = (hCur % 2001 - 1e3) / 1e3;
   const rPrev = clampedStep === 1 ? 0 : (hPrev % 2001 - 1e3) / 1e3;
   const smoothJitter = (rPrev * 0.4 + rCur * 0.6) * env * unitVol * 0.24 * catParams.wickMultiplier;
   const rawPrice = bridge + swing + smoothJitter;
   return Number(Math.max(minPip * 10, rawPrice).toFixed(asset.pipDecimals));
 }
-function eval5sBucketExtremes(asset, canonical, catParams, b5, maxStep, unitVol, minPip, knownOpen5, knownClose5) {
+function eval5sBucketExtremes(asset, canonical, symSeed, catParams, b5, maxStep, unitVol, minPip, knownOpen5, knownClose5, skipCache = false) {
   const clampedMax = Math.max(0, Math.min(BASE_SUBTICK_STEPS, maxStep));
-  const cacheKey = `${canonical}:${asset.pipDecimals}:${b5}`;
-  if (clampedMax === BASE_SUBTICK_STEPS) {
+  const cacheKey = !skipCache && clampedMax === BASE_SUBTICK_STEPS ? `${canonical}:${asset.pipDecimals}:${b5}` : "";
+  if (cacheKey) {
     const cached = completed5sBucketCache.get(cacheKey);
     if (cached) return cached;
   }
   const open5 = typeof knownOpen5 === "number" ? knownOpen5 : evalGlobalPriceAtTime(asset, b5);
   const close5 = typeof knownClose5 === "number" ? knownClose5 : evalGlobalPriceAtTime(asset, b5 + BASE_5S_MS);
+  const b5Sec = Math.floor((b5 - GLOBAL_EPOCH) / 1e3);
   let high = open5;
   let low = open5;
   let latest = open5;
   for (let s = 1; s <= clampedMax; s++) {
     const p = eval5sSubTickPrice(
       asset,
-      canonical,
+      symSeed,
       catParams,
-      b5,
+      b5Sec,
       open5,
       close5,
       s,
@@ -4156,7 +4164,7 @@ function eval5sBucketExtremes(asset, canonical, catParams, b5, maxStep, unitVol,
     low,
     close: latest
   };
-  if (clampedMax === BASE_SUBTICK_STEPS) {
+  if (cacheKey) {
     if (completed5sBucketCache.size >= COMPLETED_5S_CACHE_MAX) {
       completed5sBucketCache.clear();
     }
@@ -4166,6 +4174,7 @@ function eval5sBucketExtremes(asset, canonical, catParams, b5, maxStep, unitVol,
 }
 function computeSynchronizedTickAtTime(asset, nowMs = getSynchronizedNowMs()) {
   const canonical = normalizeAssetSymbol(asset.symbol);
+  const symSeed = hashSymbol(canonical);
   const tf = 5;
   const tfMs = tf * 1e3;
   const offsetMs = getAssetTimeOffsetMs(canonical, tf);
@@ -4178,6 +4187,7 @@ function computeSynchronizedTickAtTime(asset, nowMs = getSynchronizedNowMs()) {
   const extremes = eval5sBucketExtremes(
     asset,
     canonical,
+    symSeed,
     catParams,
     currentBucketTime,
     stepIdx,
@@ -4195,6 +4205,7 @@ function computeSynchronizedTickAtTime(asset, nowMs = getSynchronizedNowMs()) {
 }
 function computeDeterministicCandleForBucket(asset, timeframeSeconds, candleTime, isCurrentActiveBucket, livePrice, nowMs = getSynchronizedNowMs(), knownOpen5, knownClose5) {
   const canonical = normalizeAssetSymbol(asset.symbol);
+  const symSeed = hashSymbol(canonical);
   const tf = Math.max(5, timeframeSeconds);
   const tfMs = tf * 1e3;
   const catParams = getCategoryParameters(asset.category, canonical);
@@ -4207,7 +4218,7 @@ function computeDeterministicCandleForBucket(asset, timeframeSeconds, candleTime
   let close = open;
   let high = open;
   let low = open;
-  const exactWindowMs = Math.max(tfMs * 4, 24 * 60 * 1e3);
+  const exactWindowMs = tf <= 60 ? Number.MAX_SAFE_INTEGER : 48 * 3600 * 1e3;
   const useExact5sSweep = tf <= 60 || isCurrentActiveBucket || nowMs - candleTime <= exactWindowMs;
   if (useExact5sSweep) {
     let rollingOpen5 = open;
@@ -4221,13 +4232,15 @@ function computeDeterministicCandleForBucket(asset, timeframeSeconds, candleTime
       const subExt = eval5sBucketExtremes(
         asset,
         canonical,
+        symSeed,
         catParams,
         b5,
         maxStep,
         unitVol5s,
         minPip,
         rollingOpen5,
-        subCloseOverride
+        subCloseOverride,
+        false
       );
       if (subExt.high > high) high = subExt.high;
       if (subExt.low < low) low = subExt.low;
@@ -4242,9 +4255,8 @@ function computeDeterministicCandleForBucket(asset, timeframeSeconds, candleTime
       if (close < low) low = close;
     }
   } else {
-    const macroSteps = tf >= 14400 ? 48 : 24;
+    const macroSteps = tf >= 86400 ? 144 : tf >= 14400 ? 96 : 48;
     const stepMs = Math.max(BASE_5S_MS, Math.floor(tfMs / macroSteps));
-    const macroVol = unitVol5s * Math.pow(Math.max(1, stepMs / BASE_5S_MS), 0.34);
     for (let t = candleTime + stepMs; t < endMs; t += stepMs) {
       const p = evalGlobalPriceAtTime(asset, t);
       if (p > high) high = p;
@@ -4253,11 +4265,6 @@ function computeDeterministicCandleForBucket(asset, timeframeSeconds, candleTime
     close = typeof knownClose5 === "number" ? knownClose5 : evalGlobalPriceAtTime(asset, endMs);
     if (close > high) high = close;
     if (close < low) low = close;
-    const wickHash2 = hashSymbol(`${canonical}:macroWick:${tf}:${candleTime}`);
-    const uUpper = wickHash2 % 1e3 / 1e3 * 0.45;
-    const uLower = (wickHash2 >>> 10) % 1e3 / 1e3 * 0.45;
-    high = Number((high + macroVol * uUpper * catParams.wickMultiplier).toFixed(asset.pipDecimals));
-    low = Number(Math.max(minPip * 5, low - macroVol * uLower * catParams.wickMultiplier).toFixed(asset.pipDecimals));
   }
   if (hasLiveOverride) {
     const roundedLive = Number(livePrice.toFixed(asset.pipDecimals));
@@ -4265,7 +4272,7 @@ function computeDeterministicCandleForBucket(asset, timeframeSeconds, candleTime
     if (roundedLive > high) high = roundedLive;
     if (roundedLive < low) low = roundedLive;
   }
-  const wickHash = hashSymbol(`${canonical}:wick:${tf}:${candleTime}`);
+  const wickHash = mixHash(symSeed, Math.floor((candleTime - GLOBAL_EPOCH) / 1e3), tf, 91);
   const progress = isCurrentActiveBucket ? Math.max(0.05, Math.min(1, (evalEndMs - candleTime) / tfMs)) : 1;
   return {
     time: candleTime,
@@ -4275,6 +4282,32 @@ function computeDeterministicCandleForBucket(asset, timeframeSeconds, candleTime
     close,
     volume: isCurrentActiveBucket ? Math.max(1, Math.floor((45 + wickHash % 115) * progress)) : Math.floor(45 + wickHash % 115)
   };
+}
+function generateDeterministicTimeframeCandles(asset, timeframeSeconds, count = INITIAL_CANDLE_HISTORY_COUNT, anchorEndPrice, referenceNowMs = getSynchronizedNowMs()) {
+  const tf = Math.max(5, timeframeSeconds);
+  const tfMs = tf * 1e3;
+  const currentBucketTime = Math.floor(referenceNowMs / tfMs) * tfMs;
+  const startBucketTime = currentBucketTime - (count - 1) * tfMs;
+  const liveEndPrice = typeof anchorEndPrice === "number" && anchorEndPrice > 0 ? anchorEndPrice : computeSynchronizedTickAtTime(asset, referenceNowMs).price;
+  const result = new Array(count);
+  let prevClose = evalGlobalPriceAtTime(asset, startBucketTime);
+  for (let i = 0; i < count; i++) {
+    const candleTime = startBucketTime + i * tfMs;
+    const isLast = i === count - 1;
+    const nextBoundaryClose = isLast ? void 0 : evalGlobalPriceAtTime(asset, candleTime + tfMs);
+    result[i] = computeDeterministicCandleForBucket(
+      asset,
+      tf,
+      candleTime,
+      isLast,
+      isLast ? liveEndPrice : void 0,
+      referenceNowMs,
+      prevClose,
+      nextBoundaryClose
+    );
+    prevClose = nextBoundaryClose;
+  }
+  return result;
 }
 
 // src/server/marketEngine.ts
@@ -4338,26 +4371,10 @@ var BackendMarketEngine = class {
     const canonical = normalizeAssetSymbol(symbol);
     const asset = findAssetBySymbol(canonical);
     const tf = Math.max(5, Number(timeframeSeconds) || 60);
-    const tfMs = tf * 1e3;
     const safeCount = Math.max(10, Math.min(1500, Number(count) || 250));
     const snap5s = computeSynchronizedTickAtTime(asset, now);
     this.setSymbolPriceVariants(asset.symbol, snap5s.price, snap5s.open);
-    const offsetMs = getAssetTimeOffsetMs(canonical, tf);
-    const currentBucketTime = Math.floor((now + offsetMs) / tfMs) * tfMs - offsetMs;
-    const startBucketTime = currentBucketTime - (safeCount - 1) * tfMs;
-    const candles = new Array(safeCount);
-    for (let i = 0; i < safeCount; i++) {
-      const bTime = startBucketTime + i * tfMs;
-      const isLast = i === safeCount - 1;
-      candles[i] = computeDeterministicCandleForBucket(
-        asset,
-        tf,
-        bTime,
-        isLast,
-        isLast ? snap5s.price : void 0,
-        now
-      );
-    }
+    const candles = generateDeterministicTimeframeCandles(asset, tf, safeCount, snap5s.price, now);
     const activeCandle = candles[candles.length - 1];
     return {
       ok: true,

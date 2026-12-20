@@ -2,8 +2,7 @@ import type { Candle, AssetInfo } from '../types/index.ts';
 import { OTC_ASSETS_CATALOG } from '../utils/otcAssetsCatalog.ts';
 import {
   computeSynchronizedTickAtTime,
-  computeDeterministicCandleForBucket,
-  getAssetTimeOffsetMs,
+  generateDeterministicTimeframeCandles,
 } from '../utils/priceFeedEngine.ts';
 import { findAssetBySymbol, normalizeAssetSymbol } from '../utils/storage.ts';
 
@@ -130,30 +129,12 @@ export class BackendMarketEngine {
     const canonical = normalizeAssetSymbol(symbol);
     const asset = findAssetBySymbol(canonical);
     const tf = Math.max(5, Number(timeframeSeconds) || 60);
-    const tfMs = tf * 1000;
     const safeCount = Math.max(10, Math.min(1500, Number(count) || 250));
 
     const snap5s = computeSynchronizedTickAtTime(asset, now);
     this.setSymbolPriceVariants(asset.symbol, snap5s.price, snap5s.open);
 
-    const offsetMs = getAssetTimeOffsetMs(canonical, tf);
-    const currentBucketTime = Math.floor((now + offsetMs) / tfMs) * tfMs - offsetMs;
-    const startBucketTime = currentBucketTime - (safeCount - 1) * tfMs;
-
-    const candles: Candle[] = new Array(safeCount);
-    for (let i = 0; i < safeCount; i++) {
-      const bTime = startBucketTime + i * tfMs;
-      const isLast = i === safeCount - 1;
-      candles[i] = computeDeterministicCandleForBucket(
-        asset,
-        tf,
-        bTime,
-        isLast,
-        isLast ? snap5s.price : undefined,
-        now
-      );
-    }
-
+    const candles = generateDeterministicTimeframeCandles(asset, tf, safeCount, snap5s.price, now);
     const activeCandle = candles[candles.length - 1];
 
     return {

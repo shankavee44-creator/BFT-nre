@@ -405,6 +405,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     if (savedTf && TIMEFRAME_SECONDS[savedTf]) return savedTf;
     return '1m';
   });
+  const [candlesTimeframe, setCandlesTimeframe] = useState<Timeframe>(timeframe);
   const prevTimeframeRef = useRef<Timeframe>(timeframe);
   const [chartType, setChartType] = useState<ChartType>(() => {
     const savedCt = loadChartType() as ChartType;
@@ -1233,6 +1234,38 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   // 1. Centralized Deterministic Candle Engine & Timeframe Scaling
   const prevAssetSymbolRef = useRef<string>(selectedAsset.symbol);
 
+  const handleSelectTimeframe = useCallback((nextTf: Timeframe) => {
+    const activeAsset = selectedAssetRef.current;
+    const prevSec = TIMEFRAME_SECONDS[prevTimeframeRef.current];
+    const nextSec = TIMEFRAME_SECONDS[nextTf];
+    prevTimeframeRef.current = nextTf;
+
+    const aggregated = syncAssetStoreWithServerTime(activeAsset, nextSec);
+    const store = getOrCreateMasterHistory(activeAsset);
+    const immediateCountdown = calculateCandleCountdown(getSynchronizedNowMs(), nextSec, 0);
+
+    setTimeframe(nextTf);
+    setCandlesAssetSymbol(activeAsset.symbol);
+    setCandlesTimeframe(nextTf);
+    setCandles(aggregated);
+    setCurrentPrice(store.lastPrice);
+    setSmoothPrice(store.lastPrice);
+    targetPriceRef.current = store.lastPrice;
+    setCandleCountdown(immediateCountdown);
+    isLoadingChartRef.current = false;
+    setIsLoadingChart(false);
+    setPanOffset((prevOffset) => {
+      if (prevOffset <= 0) {
+        panOffsetFloatRef.current = 0;
+        return 0;
+      }
+      const translated = translatePanOffsetForTimeframe(prevOffset, prevSec, nextSec);
+      panOffsetFloatRef.current = translated;
+      return Math.round(translated);
+    });
+    panVelocityRef.current = 0;
+  }, []);
+
   useEffect(() => {
     selectedAssetRef.current = selectedAsset;
     const isNewAsset = prevAssetSymbolRef.current !== selectedAsset.symbol;
@@ -1254,6 +1287,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     // Safety: only set candles if it matches the current asset symbol
     if (selectedAssetRef.current.symbol === selectedAsset.symbol) {
       setCandlesAssetSymbol(selectedAsset.symbol);
+      setCandlesTimeframe(timeframe);
       setCandles(aggregated);
       setCurrentPrice(store.lastPrice);
       setSmoothPrice(store.lastPrice);
@@ -1262,9 +1296,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       setIsLoadingChart(false);
     }
 
-    // Immediately synchronize candle expiry countdown for the newly selected timeframe and asset phase
-    const symbolOffsetSec = Math.floor(getAssetTimeOffsetMs(selectedAsset.symbol, nextSec) / 1000);
-    const immediateCountdown = calculateCandleCountdown(getSynchronizedNowMs(), nextSec, symbolOffsetSec);
+    // Immediately synchronize candle expiry countdown for the newly selected timeframe
+    const immediateCountdown = calculateCandleCountdown(getSynchronizedNowMs(), nextSec, 0);
     setCandleCountdown(immediateCountdown);
 
     // Preserve relative historical scroll position when switching timeframes on same asset;
@@ -1323,13 +1356,15 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
       const sec = TIMEFRAME_SECONDS[timeframe];
       const bucketMs = sec * 1000;
-      const symbolOffsetMs = getAssetTimeOffsetMs(selectedAssetRef.current.symbol, sec);
-      const currentBucketTime =
-        Math.floor((nowMs + symbolOffsetMs) / bucketMs) * bucketMs - symbolOffsetMs;
+      const currentBucketTime = Math.floor(nowMs / bucketMs) * bucketMs;
 
       setCandlesAssetSymbol(selectedAssetRef.current.symbol);
+      setCandlesTimeframe(timeframe);
       setCandles((prevCandles) => {
-        if (isMobile && prevCandles.length > 0) {
+        const hasMatchingInterval =
+          prevCandles.length >= 2 &&
+          prevCandles[prevCandles.length - 1].time - prevCandles[prevCandles.length - 2].time === bucketMs;
+        if (isMobile && hasMatchingInterval) {
           const last = prevCandles[prevCandles.length - 1];
           if (last && last.time === currentBucketTime) {
             const detActive = computeDeterministicCandleForBucket(
@@ -1364,8 +1399,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         return aggregateCandlesForTimeframe(selectedAssetRef.current, sec);
       });
 
-      const symbolOffsetSec = Math.floor(symbolOffsetMs / 1000);
-      const nextCountdown = calculateCandleCountdown(nowMs, sec, symbolOffsetSec);
+      const nextCountdown = calculateCandleCountdown(nowMs, sec, 0);
       setCandleCountdown((prev) =>
         prev.remainingSeconds === nextCountdown.remainingSeconds ? prev : nextCountdown
       );
@@ -1384,28 +1418,27 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     // Subscribe to full snapshot & auto-reconnection catch-up events from the server stream
     const unsubResync = liveMarketFeed.addResyncListener((resync) => {
       if (normalizeAssetSymbol(resync.symbol) !== activeSymNormalized) return;
+      const sec = TIMEFRAME_SECONDS[timeframe];
+      if (resync.timeframeSeconds !== sec) return;
       if (!isValidPriceForAsset(selectedAssetRef.current, resync.price)) return;
 
       setCurrentPrice(resync.price);
       setSmoothPrice(resync.price);
       targetPriceRef.current = resync.price;
 
-      const sec = TIMEFRAME_SECONDS[timeframe];
       const freshCandles =
-        resync.timeframeSeconds === sec && resync.candles && resync.candles.length > 0
+        resync.candles && resync.candles.length >= 2500
           ? resync.candles
           : aggregateCandlesForTimeframe(selectedAssetRef.current, sec);
 
       setCandlesAssetSymbol(selectedAssetRef.current.symbol);
+      setCandlesTimeframe(timeframe);
       setCandles(freshCandles);
       isLoadingChartRef.current = false;
       setIsLoadingChart(false);
 
       const nowMs = getSynchronizedNowMs();
-      const symbolOffsetSec = Math.floor(
-        getAssetTimeOffsetMs(selectedAssetRef.current.symbol, sec) / 1000
-      );
-      setCandleCountdown(calculateCandleCountdown(nowMs, sec, symbolOffsetSec));
+      setCandleCountdown(calculateCandleCountdown(nowMs, sec, 0));
     });
 
     // Subscribe to synchronized market broadcast ticks from backend sync
@@ -1456,10 +1489,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
         const sec = TIMEFRAME_SECONDS[timeframe];
         const liveCandlesSeries =
-          snapshot.candles && snapshot.candles.length > 0
+          snapshot.candles && snapshot.candles.length >= 2500
             ? snapshot.candles
             : aggregateCandlesForTimeframe(selectedAssetRef.current, sec);
         setCandlesAssetSymbol(selectedAssetRef.current.symbol);
+        setCandlesTimeframe(timeframe);
         setCandles(liveCandlesSeries);
         isLoadingChartRef.current = false;
         setIsLoadingChart(false);
@@ -1611,13 +1645,15 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       targetPriceRef.current = roundedPrice;
 
       const bucketMs = sec * 1000;
-      const symbolOffsetMs = getAssetTimeOffsetMs(activeAsset.symbol, sec);
-      const currentBucketTime =
-        Math.floor((nowMs + symbolOffsetMs) / bucketMs) * bucketMs - symbolOffsetMs;
+      const currentBucketTime = Math.floor(nowMs / bucketMs) * bucketMs;
 
       setCandlesAssetSymbol(activeAsset.symbol);
+      setCandlesTimeframe(timeframe);
       setCandles((prevCandles) => {
-        if (isMobileViewport && prevCandles.length > 0) {
+        const hasMatchingInterval =
+          prevCandles.length >= 2 &&
+          prevCandles[prevCandles.length - 1].time - prevCandles[prevCandles.length - 2].time === bucketMs;
+        if (isMobileViewport && hasMatchingInterval) {
           const last = prevCandles[prevCandles.length - 1];
           if (last && last.time === currentBucketTime) {
             const detActive = computeDeterministicCandleForBucket(
@@ -1652,8 +1688,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         return aggregateCandlesForTimeframe(activeAsset, sec);
       });
 
-      const symbolOffsetSec = Math.floor(symbolOffsetMs / 1000);
-      const nextCountdown = calculateCandleCountdown(nowMs, sec, symbolOffsetSec);
+      const nextCountdown = calculateCandleCountdown(nowMs, sec, 0);
       setCandleCountdown((prev) =>
         prev.remainingSeconds === nextCountdown.remainingSeconds ? prev : nextCountdown
       );
@@ -2517,29 +2552,33 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       } else if (e.key === '1') {
         e.preventDefault();
         soundEngine.playUiClick();
-        setTimeframe('5s');
+        handleSelectTimeframe('5s');
       } else if (e.key === '2') {
         e.preventDefault();
         soundEngine.playUiClick();
-        setTimeframe('15s');
+        handleSelectTimeframe('15s');
       } else if (e.key === '3') {
         e.preventDefault();
         soundEngine.playUiClick();
-        setTimeframe('30s');
+        handleSelectTimeframe('30s');
       } else if (e.key === '4') {
         e.preventDefault();
         soundEngine.playUiClick();
-        setTimeframe('1m');
+        handleSelectTimeframe('1m');
       } else if (e.key === '5') {
         e.preventDefault();
         soundEngine.playUiClick();
-        setTimeframe('5m');
+        handleSelectTimeframe('5m');
+      } else if (e.key === '6') {
+        e.preventDefault();
+        soundEngine.playUiClick();
+        handleSelectTimeframe('15m');
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [oneClickTrading, duration, investment, selectedAsset, account, activeTrades, trades]);
+  }, [oneClickTrading, duration, investment, selectedAsset, account, activeTrades, trades, handleSelectTimeframe]);
 
   // Helper to arm any technical analysis drawing tool from the side drawer or toolbar
   const handleSelectDrawingTool = (tool: DrawingToolId) => {
@@ -5269,7 +5308,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                             type="button"
                             onClick={() => {
                               soundEngine.playUiClick();
-                              setTimeframe(tf);
+                              handleSelectTimeframe(tf);
                             }}
                             className={`px-1.5 py-0.5 rounded text-[8.5px] font-bold cursor-pointer bft-touch-scale ${
                               timeframe === tf
@@ -5302,7 +5341,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           >
             <LightweightTradingChart
               asset={selectedAsset}
-              candles={candlesAssetSymbol === selectedAsset.symbol ? candles : []}
+              candles={
+                candlesAssetSymbol === selectedAsset.symbol && candlesTimeframe === timeframe
+                  ? candles
+                  : []
+              }
               currentPrice={currentPrice}
               timeframe={timeframe}
               chartType={chartType}
@@ -5373,7 +5416,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                         data-testid={`chart-timeframe-option-${tf}`}
                         onClick={() => {
                           soundEngine.playUiClick();
-                          setTimeframe(tf);
+                          handleSelectTimeframe(tf);
                           setMobileToolbarPopover('none');
                         }}
                         className={`px-2 py-1 rounded-md font-mono text-[11px] font-bold transition-colors cursor-pointer ${

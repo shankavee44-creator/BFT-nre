@@ -173,6 +173,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   const lastLoadedSymbolRef = useRef<string>('');
   const lastLoadedTimeframeRef = useRef<string>('');
   const lastLoadedChartTypeRef = useRef<string>('');
+  const lastLoadedCandleIntervalSecRef = useRef<number>(0);
   const barsCountRef = useRef<number>(0);
   const firstFormattedBarTimeRef = useRef<number>(0);
   const lastFormattedBarRef = useRef<FormattedBar | null>(null);
@@ -211,11 +212,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     });
   }, [activeTrades, asset.symbol]);
 
-  // 1s tick interval for live timers synchronized to authoritative server clock
+  // 250ms tick interval for live timers synchronized to authoritative server clock
   useEffect(() => {
     const timer = setInterval(() => {
       setNow(getSynchronizedNowMs());
-    }, 1000);
+    }, 250);
     return () => clearInterval(timer);
   }, []);
 
@@ -225,7 +226,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     const lastBar = candles.length > 0 ? candles[candles.length - 1] : null;
     if (!lastBar) return;
 
-    const barStartTime = Number(lastBar.time) || getSynchronizedNowMs();
+    const rawBarTime = Number(lastBar.time) || getSynchronizedNowMs();
+    const barStartTime = rawBarTime < 1e11 ? rawBarTime * 1000 : rawBarTime;
     const barEndTime = barStartTime + tfSec * 1000;
     const remainingMs = Math.max(0, barEndTime - now);
     const remSec = Math.floor(remainingMs / 1000);
@@ -479,6 +481,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       lastLoadedSymbolRef.current = asset.symbol;
       lastLoadedTimeframeRef.current = timeframe;
       lastLoadedChartTypeRef.current = chartType;
+      lastLoadedCandleIntervalSecRef.current =
+        bars.length >= 2
+          ? (bars[bars.length - 1].time as number) - (bars[bars.length - 2].time as number)
+          : parseTimeframeSeconds(timeframe);
       chart.priceScale('right').applyOptions({
         autoScale: true,
         mode: PriceScaleMode.Normal,
@@ -621,6 +627,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       priceLinesRef.current.clear();
       lastFormattedBarRef.current = null;
       firstFormattedBarTimeRef.current = 0;
+      lastLoadedCandleIntervalSecRef.current = 0;
       barsCountRef.current = 0;
       lastPriceYRef.current = 0;
       lastPriceXRef.current = 0;
@@ -635,11 +642,34 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       return;
     }
 
-    // Full series rebuild ONLY when symbol, chartType, or timeframe changes, or on initial load
+    const expectedTfSec = parseTimeframeSeconds(timeframe);
+    const rawLen = candles.length;
+    let incomingIntervalSec = expectedTfSec;
+    if (rawLen >= 2) {
+      const t1 = Number(candles[rawLen - 1].time);
+      const t0 = Number(candles[rawLen - 2].time);
+      const s1 = t1 > 1e11 ? Math.floor(t1 / 1000) : Math.floor(t1);
+      const s0 = t0 > 1e11 ? Math.floor(t0 / 1000) : Math.floor(t0);
+      if (s1 > s0) incomingIntervalSec = s1 - s0;
+    }
+
+    // Guard: if candles still carry the previous timeframe's bar spacing on the render where
+    // `timeframe` changed, wait for the matching candles instead of locking `lastLoadedTimeframeRef`
+    if (isTimeframeChanged && rawLen >= 2 && incomingIntervalSec !== expectedTfSec) {
+      return;
+    }
+
+    const isIntervalChanged =
+      lastLoadedCandleIntervalSecRef.current > 0 &&
+      incomingIntervalSec > 0 &&
+      lastLoadedCandleIntervalSecRef.current !== incomingIntervalSec;
+
+    // Full series rebuild when symbol, chartType, timeframe, or bar interval changes, or on initial load
     if (
       isChartTypeChanged ||
       isSymbolChanged ||
       isTimeframeChanged ||
+      isIntervalChanged ||
       barsCountRef.current === 0 ||
       !lastFormattedBarRef.current
     ) {
@@ -648,6 +678,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       if (bars.length === 0) return;
       firstFormattedBarTimeRef.current = bars[0].time as number;
       lastFormattedBarRef.current = bars[bars.length - 1];
+      lastLoadedCandleIntervalSecRef.current =
+        bars.length >= 2
+          ? (bars[bars.length - 1].time as number) - (bars[bars.length - 2].time as number)
+          : expectedTfSec;
 
       if (isChartTypeChanged || isSymbolChanged || !seriesRef.current) {
         if (seriesRef.current) {
@@ -961,9 +995,32 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   const showTradeEndGuide = showLiveAnchor && tradeEndX < plotRightEdge - 24;
   const showCountdownOnRight = showLiveAnchor && currentPriceX + 64 < plotRightEdge;
 
+  const lastBarEpochMs =
+    candles.length > 0
+      ? Number(candles[candles.length - 1].time) < 1e11
+        ? Number(candles[candles.length - 1].time) * 1000
+        : Number(candles[candles.length - 1].time)
+      : 0;
+  const activeCandleIntervalSec =
+    candles.length >= 2
+      ? Math.round(
+          ((Number(candles[candles.length - 1].time) > 1e11
+            ? Number(candles[candles.length - 1].time) / 1000
+            : Number(candles[candles.length - 1].time)) -
+            (Number(candles[candles.length - 2].time) > 1e11
+              ? Number(candles[candles.length - 2].time) / 1000
+              : Number(candles[candles.length - 2].time)))
+        )
+      : tfSec;
+
   return (
     <div
       ref={containerRef}
+      data-testid="lightweight-chart-root"
+      data-timeframe={timeframe}
+      data-bar-interval-sec={activeCandleIntervalSec}
+      data-last-bar-time={lastBarEpochMs}
+      data-last-bar-close={candles.length > 0 ? candles[candles.length - 1].close : ''}
       className="relative w-full h-full overflow-hidden select-none tradingview-chart-container tv-chart-container chart-container hw-accelerate gpu-accelerated bg-[#060709] [&>.tv-lightweight-charts]:relative [&>.tv-lightweight-charts]:z-[2]"
       style={{
         transform: 'translateZ(0)',
