@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
+import { useBidirectionalReveal } from '../hooks/useBidirectionalReveal';
 
 export const WITHDRAWAL_3MIN_IMAGE_SRC =
   '/assets/aistudio/Gemini_Generated_Image__1__d50aaaaa.jpeg';
@@ -8,6 +9,7 @@ export const ThreeMinWithdrawalShowcase: React.FC = () => {
   const sectionRef = useRef<HTMLElement | null>(null);
   const prefersReducedMotion = useReducedMotion();
   const [imageFailed, setImageFailed] = useState(false);
+  const isVisible = useBidirectionalReveal(sectionRef, { prefersReducedMotion });
 
   const { scrollYProgress } = useScroll({
     target: sectionRef,
@@ -52,13 +54,14 @@ export const ThreeMinWithdrawalShowcase: React.FC = () => {
           {/* Layer 1: Cool steel-cyan floor illumination with subtle scroll-linked depth */}
           <motion.div
             aria-hidden="true"
-            initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.76 }}
-            whileInView={{ opacity: 1, scale: 1 }}
-            viewport={{ once: true, amount: 0.2 }}
+            initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.86 }}
+            animate={isVisible ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.86 }}
             transition={
               prefersReducedMotion
                 ? { duration: 0 }
-                : { duration: 0.9, ease: [0.22, 1, 0.36, 1] }
+                : isVisible
+                ? { duration: 0.65, ease: [0.22, 1, 0.36, 1] }
+                : { duration: 0.16, ease: 'easeOut' }
             }
             className="pointer-events-none absolute -inset-4 sm:-inset-8 will-change-transform"
             style={{
@@ -68,7 +71,7 @@ export const ThreeMinWithdrawalShowcase: React.FC = () => {
             }}
           />
 
-          {/* Layer 2: Scroll-linked parallax depth wrapper + crisp pop/scale/slide-in reveal */}
+          {/* Layer 2: Scroll-linked parallax depth wrapper + bidirectional pop/upward reveal */}
           <motion.div
             data-testid="withdrawal-3min-parallax"
             style={{ y: imageParallaxY }}
@@ -76,19 +79,15 @@ export const ThreeMinWithdrawalShowcase: React.FC = () => {
           >
             <motion.div
               data-testid="withdrawal-3min-card"
-              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.86, y: 34 }}
-              whileInView={{ opacity: 1, scale: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.2 }}
+              data-revealed={isVisible ? 'true' : 'false'}
+              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.97, y: 24 }}
+              animate={isVisible ? { opacity: 1, scale: 1, y: 0 } : { opacity: 0, scale: 0.97, y: 24 }}
               transition={
                 prefersReducedMotion
                   ? { duration: 0 }
-                  : {
-                      type: 'spring',
-                      stiffness: 195,
-                      damping: 21,
-                      mass: 0.85,
-                      opacity: { duration: 0.48, ease: [0.22, 1, 0.36, 1] },
-                    }
+                  : isVisible
+                  ? { duration: 0.52, ease: [0.22, 1, 0.36, 1] }
+                  : { duration: 0.16, ease: 'easeOut' }
               }
               className="relative w-full h-full will-change-transform"
             >
@@ -142,16 +141,18 @@ export const ThreeMinWithdrawalShowcase: React.FC = () => {
           </motion.div>
         </div>
 
-        {/* Staggered Editorial Headline & Supporting Line (~110ms after artwork entrance) */}
+        {/* Staggered Editorial Headline & Supporting Line (~90ms after artwork entrance) */}
         <motion.div
           data-testid="withdrawal-3min-copy"
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 22 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.2 }}
+          data-revealed={isVisible ? 'true' : 'false'}
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+          animate={isVisible ? { opacity: 1, y: 0 } : { opacity: 0, y: 18 }}
           transition={
             prefersReducedMotion
               ? { duration: 0 }
-              : { duration: 0.54, delay: 0.11, ease: [0.22, 1, 0.36, 1] }
+              : isVisible
+              ? { duration: 0.5, delay: 0.09, ease: [0.22, 1, 0.36, 1] }
+              : { duration: 0.14, ease: 'easeOut' }
           }
           className="will-change-transform"
         >

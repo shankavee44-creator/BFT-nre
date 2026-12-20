@@ -19,7 +19,6 @@ import {
   X,
   Plus,
   Radio,
-  Layers,
   ZoomIn,
   ZoomOut,
   HelpCircle,
@@ -28,7 +27,6 @@ import {
   Lock,
   Keyboard,
   RotateCcw,
-  Globe,
   Headphones,
   User,
   PenTool,
@@ -45,9 +43,7 @@ import {
   Copy,
   Maximize2,
   Minimize2,
-  BarChart2,
   LineChart,
-  MessageCircle,
 } from 'lucide-react';
 import {
   TradingAccount,
@@ -751,7 +747,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const [soundEnabled, setSoundEnabled] = useState(soundEngine.isEnabled());
   const terminalRootRef = useRef<HTMLDivElement | null>(null);
   const [isTerminalFullscreen, setIsTerminalFullscreen] = useState<boolean>(false);
-  const [leftToolbarPopover, setLeftToolbarPopover] = useState<'none' | 'timeframe' | 'chartType'>('none');
   const [mobileToolbarPopover, setMobileToolbarPopover] = useState<'none' | 'timeframe' | 'chartType'>('none');
 
   const handleToggleTerminalFullscreen = React.useCallback(() => {
@@ -778,7 +773,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setLeftToolbarPopover('none');
         setMobileToolbarPopover('none');
         setIsTimeSelectorOpen(false);
       }
@@ -4306,208 +4300,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] absolute top-1.5 right-1.5" />
             </button>
 
-            {/* Trades History Drawer Toggle */}
-            <button
-              onClick={() => {
-                soundEngine.playUiClick();
-                setIsTradesDrawerOpen(!isTradesDrawerOpen);
-              }}
-              className={`w-10 h-10 rounded-lg flex flex-col items-center justify-center transition-all cursor-pointer ${
-                isTradesDrawerOpen
-                  ? 'bg-[#171B23] text-[#22C55E] border border-white/15'
-                  : 'hover:bg-[#11141A] text-[#9BA3AF] hover:text-white'
-              }`}
-              title="Toggle Bottom Trades Drawer"
-            >
-              <Layers className="w-4 h-4" />
-              <span className="text-[8px] font-bold uppercase tracking-tighter mt-0.5">Trades</span>
-            </button>
-
-            {/* Market / Assets Catalog */}
-            <button
-              onClick={() => {
-                soundEngine.playUiClick();
-                setIsAssetModalOpen(true);
-              }}
-              className="w-10 h-10 rounded-lg hover:bg-[#11141A] flex flex-col items-center justify-center text-[#9BA3AF] hover:text-white transition-all cursor-pointer"
-              title="OTC Market Assets"
-            >
-              <Globe className="w-4 h-4" />
-              <span className="text-[8px] font-bold uppercase tracking-tighter mt-0.5">Market</span>
-            </button>
-
-            {/* Live Chat Group Room */}
-            <button
-              type="button"
-              data-testid="sidebar-live-chat-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
-                setLeftToolbarPopover('none');
-                setIsSignalsDrawerOpen(false);
-                setIsDrawingDrawerOpen(false);
-                setUnreadLiveChatCount(0);
-                setIsLiveChatDrawerOpen((prev) => !prev);
-              }}
-              className={`w-11 h-10 rounded-lg flex flex-col items-center justify-center transition-all cursor-pointer relative ${
-                isLiveChatDrawerOpen
-                  ? 'bg-[#171B23] text-white border border-white/20'
-                  : 'hover:bg-[#11141A] text-[#9BA3AF] hover:text-white'
-              }`}
-              title="Trader Live Chat"
-            >
-              <MessageCircle className="w-4 h-4" />
-              <span className="text-[7px] font-bold uppercase tracking-tight mt-0.5 leading-none whitespace-nowrap">
-                Live Chat
-              </span>
-              {unreadLiveChatCount > 0 && !isLiveChatDrawerOpen && (
-                <span className="absolute -top-0.5 -right-0.5 px-1 min-w-[14px] h-[14px] rounded-full bg-[#22C55E] text-white font-mono font-bold text-[8.5px] flex items-center justify-center">
-                  {unreadLiveChatCount > 9 ? '9+' : unreadLiveChatCount}
-                </span>
-              )}
-            </button>
-          </div>
-
-          {/* Bottom Section: Quotex Left-Hand Chart Action Toolbar (Drawing Tools, Timeframes, Chart Types, Indicators) */}
-          <div
-            data-testid="quotex-left-chart-tools"
-            className="flex flex-col items-center gap-1.5 pt-2 border-t border-white/[0.08] w-full px-1.5 relative"
-          >
-            {/* 1. Drawing Tools Button */}
-            <button
-              type="button"
-              data-testid="sidebar-pencil-drawer-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
-                setLeftToolbarPopover('none');
-                setIsSignalsDrawerOpen(false);
-                setIsLiveChatDrawerOpen(false);
-                setIsDrawingDrawerOpen((prev) => !prev);
-              }}
-              className={`w-10 h-9 rounded-lg flex flex-col items-center justify-center transition-all cursor-pointer relative ${
-                isDrawingDrawerOpen || activeDrawingTool !== 'none'
-                  ? 'bg-[#22C55E] text-white border border-[#22C55E] font-bold'
-                  : 'bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-[#9BA3AF] hover:text-white'
-              }`}
-              title="Drawing Tools (11 Technical Tools)"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-              <span className="text-[7.5px] font-bold uppercase tracking-tighter mt-0.5">Draw</span>
-              {drawings.length > 0 && (
-                <span className="absolute -top-1 -right-1 px-1 min-w-[14px] h-[14px] rounded-full bg-[#22C55E] text-white font-mono font-bold text-[8.5px] flex items-center justify-center">
-                  {drawings.length}
-                </span>
-              )}
-            </button>
-
-            {/* 2. Chart Type Selector Button (Candles, Heikin-Ashi, Area/Line, Bars) */}
-            <div className="relative">
-              <button
-                type="button"
-                data-testid="left-toolbar-chart-type-btn"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  setIsDrawingDrawerOpen(false);
-                  setLeftToolbarPopover((prev) => (prev === 'chartType' ? 'none' : 'chartType'));
-                }}
-                className={`w-10 h-9 rounded-lg flex flex-col items-center justify-center transition-all cursor-pointer ${
-                  leftToolbarPopover === 'chartType'
-                    ? 'bg-[#22C55E] text-white border border-[#22C55E] font-bold'
-                    : 'bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-[#9BA3AF] hover:text-white'
-                }`}
-                title={`Chart Type: ${chartType}`}
-              >
-                {chartType === 'line' ? (
-                  <LineChart className="w-3.5 h-3.5" />
-                ) : (
-                  <BarChart2 className="w-3.5 h-3.5" />
-                )}
-                <span className="text-[7px] font-bold uppercase tracking-tighter mt-0.5">Chart</span>
-              </button>
-
-              {leftToolbarPopover === 'chartType' && (
-                <div
-                  data-testid="left-toolbar-chart-type-popover"
-                  className="absolute left-full bottom-0 ml-2 w-44 rounded-xl bg-[#11141A] border border-white/[0.08] shadow-2xl p-2.5 z-50 font-mono"
-                >
-                  <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-white/[0.08]">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#F5F7FA]">
-                      Chart Type
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setLeftToolbarPopover('none')}
-                      className="text-[#9BA3AF] hover:text-white cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                  <div className="space-y-1">
-                    {(
-                      [
-                        { id: 'candles', label: 'Candles' },
-                        { id: 'heikin-ashi', label: 'Heikin-Ashi' },
-                        { id: 'line', label: 'Area / Line' },
-                        { id: 'bars', label: 'OHLC Bars' },
-                      ] as { id: ChartType; label: string }[]
-                    ).map((ct) => (
-                      <button
-                        key={ct.id}
-                        type="button"
-                        data-testid={`left-toolbar-chart-type-${ct.id}`}
-                        onClick={() => {
-                          soundEngine.playUiClick();
-                          setChartType(ct.id);
-                          setLeftToolbarPopover('none');
-                        }}
-                        className={`w-full px-2.5 py-1.5 rounded-lg text-xs font-bold text-left flex items-center justify-between transition-all cursor-pointer ${
-                          chartType === ct.id
-                            ? 'bg-[#22C55E] text-white font-bold'
-                            : 'bg-[#0B0D10] hover:bg-[#171B23] text-[#F5F7FA] hover:text-white border border-white/[0.08]'
-                        }`}
-                      >
-                        <span>{ct.label}</span>
-                        {chartType === ct.id && <CheckCircle2 className="w-3.5 h-3.5" />}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* 4. Technical Indicators Button */}
-            <button
-              type="button"
-              data-testid="left-toolbar-indicators-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
-                setLeftToolbarPopover('none');
-                setIsIndicatorModalOpen(true);
-              }}
-              className="w-10 h-9 rounded-lg bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] flex flex-col items-center justify-center text-[#9BA3AF] hover:text-white transition-all cursor-pointer relative"
-              title="Technical Indicators (SMA, EMA, Bollinger, RSI, MACD)"
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              <span className="text-[7px] font-bold uppercase tracking-tighter mt-0.5">Indic.</span>
-              {[
-                indicators.showSma,
-                indicators.showEma,
-                indicators.showBollinger,
-                indicators.showRsi,
-                indicators.showMacd,
-              ].filter(Boolean).length > 0 && (
-                <span className="absolute -top-1 -right-1 px-1 min-w-[14px] h-[14px] rounded-full bg-[#22C55E] text-[#07080A] font-mono font-bold text-[8.5px] flex items-center justify-center">
-                  {
-                    [
-                      indicators.showSma,
-                      indicators.showEma,
-                      indicators.showBollinger,
-                      indicators.showRsi,
-                      indicators.showMacd,
-                    ].filter(Boolean).length
-                  }
-                </span>
-              )}
-            </button>
           </div>
         </div>
 

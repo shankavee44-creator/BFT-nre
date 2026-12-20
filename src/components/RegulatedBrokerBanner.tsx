@@ -1,15 +1,19 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
+import { useBidirectionalReveal } from '../hooks/useBidirectionalReveal';
 
 export const REGULATED_BROKER_BANNER_SRC =
   '/assets/aistudio/Gemini_Generated_Image_0cc26b4c213e43ca_e91d591f.jpeg';
 
 export const RegulatedBrokerBanner: React.FC = () => {
+  const sectionRef = useRef<HTMLElement | null>(null);
   const prefersReducedMotion = useReducedMotion();
   const [imageError, setImageError] = useState(false);
+  const isVisible = useBidirectionalReveal(sectionRef, { prefersReducedMotion });
 
   return (
     <section
+      ref={sectionRef}
       data-testid="regulated-broker-banner-section"
       aria-label="Binaryfundedtrader is a licensed and regulated online broker"
       className="relative w-full overflow-x-clip bg-[#07080A] border-b border-white/[0.08] pt-8 pb-12 sm:pt-12 sm:pb-16 md:pt-14 md:pb-20 select-none"
@@ -27,15 +31,21 @@ export const RegulatedBrokerBanner: React.FC = () => {
       <div className="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
         <motion.div
           data-testid="regulated-broker-banner"
+          data-revealed={isVisible ? 'true' : 'false'}
           initial={prefersReducedMotion ? false : { opacity: 0, y: 20, scale: 0.975 }}
-          whileInView={{ opacity: 1, y: 0, scale: 1 }}
-          viewport={{ once: true, amount: 'some' }}
+          animate={isVisible ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 20, scale: 0.975 }}
           transition={
             prefersReducedMotion
               ? { duration: 0 }
-              : { duration: 0.56, ease: [0.22, 1, 0.36, 1] }
+              : isVisible
+              ? { duration: 0.56, ease: [0.22, 1, 0.36, 1] }
+              : { duration: 0.16, ease: 'easeOut' }
           }
-          className="group relative w-full overflow-hidden rounded-2xl bg-[#090b0f] border border-white/[0.07] hover:border-white/[0.15] transition-[border-color,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 will-change-transform"
+          className={`group relative w-full overflow-hidden rounded-2xl bg-[#090b0f] border transition-[border-color,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 will-change-transform ${
+            isVisible
+              ? 'border-white/[0.11] hover:border-white/[0.18]'
+              : 'border-white/[0.06]'
+          }`}
           style={{
             boxShadow: '0 22px 54px -26px rgba(0, 0, 0, 0.85)',
           }}
@@ -90,15 +100,35 @@ export const RegulatedBrokerBanner: React.FC = () => {
             </div>
           </div>
 
-          {/* Calm GPU-composited ambient light sweep & subtle hover border sheen */}
+          {/* Calm GPU-composited entrance border highlight + ambient light sweep */}
           {!imageError && (
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl"
             >
               <div className="absolute inset-y-0 -left-1/3 w-1/3 trust-broker-sheen" />
+              {!prefersReducedMotion && (
+                <motion.div
+                  initial={false}
+                  animate={
+                    isVisible
+                      ? { x: '340%', opacity: [0, 0.9, 0] }
+                      : { x: '-120%', opacity: 0 }
+                  }
+                  transition={
+                    isVisible
+                      ? { duration: 0.85, delay: 0.14, ease: [0.22, 1, 0.36, 1] }
+                      : { duration: 0.12 }
+                  }
+                  className="absolute inset-y-0 left-0 w-1/3 skew-x-[-18deg] bg-[linear-gradient(90deg,transparent_0%,rgba(255,255,255,0.035)_45%,rgba(34,197,94,0.06)_55%,transparent_100%)] will-change-transform"
+                />
+              )}
               <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 bg-[linear-gradient(112deg,transparent_28%,rgba(255,255,255,0.035)_47%,rgba(34,197,94,0.04)_53%,transparent_72%)]" />
-              <div className="absolute inset-x-10 top-0 h-px opacity-40 group-hover:opacity-90 transition-opacity duration-500 bg-gradient-to-r from-transparent via-white/25 to-transparent" />
+              <div
+                className={`absolute inset-x-10 top-0 h-px transition-opacity duration-700 ${
+                  isVisible ? 'opacity-75 group-hover:opacity-100' : 'opacity-20'
+                } bg-gradient-to-r from-transparent via-white/30 to-transparent`}
+              />
             </div>
           )}
         </motion.div>
