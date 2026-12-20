@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { PromoCodeType } from '../types';
+import { useBidirectionalReveal } from '../hooks/useBidirectionalReveal';
+import { soundEngine } from '../utils/soundEffects';
 
 export const HERO_PORTRAIT_SRC =
   '/assets/aistudio/Gemini_Generated_Image_d7833d18.jpeg';
@@ -16,17 +18,17 @@ interface HeroBannerProps {
 }
 
 export const HeroBanner: React.FC<HeroBannerProps> = ({
-  onSelectTier,
   onOpenTerminal,
-  onOpenAuthModal,
-  isLoggedIn = false,
 }) => {
   const [portraitFailed, setPortraitFailed] = useState(false);
+  const ctaBlockRef = useRef<HTMLDivElement | null>(null);
+  const prefersReducedMotion = useReducedMotion();
+  const isCtaRevealed = useBidirectionalReveal(ctaBlockRef, { prefersReducedMotion });
 
   return (
     <section
       data-testid="hero-section"
-      className="relative overflow-hidden bg-[#07080A] border-b border-white/[0.08] pt-8 pb-16 sm:pt-12 sm:pb-20 md:pt-14 md:pb-24"
+      className="relative overflow-hidden bg-[#07080A] border-b border-white/[0.08] pt-8 pb-12 sm:pt-12 sm:pb-16 md:pt-14 md:pb-20"
     >
       {/* Subtle Matte Vertical Architectural Dark Columns Background */}
       <div
@@ -107,15 +109,61 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
           )}
         </div>
 
-        {/* Exact Headline Directly Below Portrait */}
-        <h1
-          data-testid="hero-headline"
-          className="font-display text-[30px] sm:text-[44px] md:text-[52px] lg:text-[56px] font-bold tracking-[-0.03em] text-white leading-[1.08] max-w-3xl mx-auto text-balance mb-7 sm:mb-8"
+        {/* Headline + Compact Minimalist CTA inside Bidirectional Scroll-Reveal */}
+        <div
+          ref={ctaBlockRef}
+          className="w-full flex flex-col items-center"
         >
-          Build Conviction with every single trade
-        </h1>
+          <motion.h1
+            data-testid="hero-headline"
+            data-revealed={isCtaRevealed ? 'true' : 'false'}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
+            animate={isCtaRevealed ? { opacity: 1, y: 0 } : { opacity: 0, y: 14 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : isCtaRevealed
+                ? { duration: 0.44, ease: [0.22, 1, 0.36, 1] }
+                : { duration: 0.16, ease: 'easeOut' }
+            }
+            className="font-display text-[30px] sm:text-[44px] md:text-[52px] lg:text-[56px] font-bold tracking-[-0.03em] text-white leading-[1.08] max-w-3xl mx-auto text-balance mb-5 sm:mb-6 will-change-transform"
+          >
+            Build Conviction with every single trade
+          </motion.h1>
 
+          <motion.div
+            data-testid="hero-cta-reveal"
+            data-revealed={isCtaRevealed ? 'true' : 'false'}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 14, scale: 0.98 }}
+            animate={
+              isCtaRevealed
+                ? { opacity: 1, y: 0, scale: 1 }
+                : { opacity: 0, y: 14, scale: 0.98 }
+            }
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : isCtaRevealed
+                ? { duration: 0.46, delay: 0.06, ease: [0.22, 1, 0.36, 1] }
+                : { duration: 0.16, ease: 'easeOut' }
+            }
+            className="flex items-center justify-center will-change-transform"
+          >
+            <button
+              type="button"
+              data-testid="hero-start-trading-btn"
+              onClick={() => {
+                soundEngine.playUiClick();
+                onOpenTerminal();
+              }}
+              className="inline-flex items-center justify-center px-7 py-2.5 sm:px-8 sm:py-3 rounded-[14px] text-[13.5px] sm:text-[14.5px] font-semibold tracking-[-0.01em] text-[#050809] bg-gradient-to-r from-[#00F5A0] via-[#22FA4D] to-[#46FF00] ring-1 ring-inset ring-white/25 cursor-pointer select-none will-change-transform transition-[transform,opacity] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:opacity-95 active:translate-y-0 active:scale-[0.98] active:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F5A0]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#07080A] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+            >
+              Start trading confidently
+            </button>
+          </motion.div>
+        </div>
       </div>
     </section>
   );
 };
+
