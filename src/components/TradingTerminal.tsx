@@ -4456,9 +4456,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           {/* 1. TOP MULTI-ASSET SCROLLING TICKER BAR */}
           <div
             data-testid="top-multi-asset-ticker-bar"
-            className="flex items-center gap-1 md:gap-1.5 overflow-x-auto px-1.5 py-1 md:px-2.5 md:py-1.5 bg-[#0B0D10] border-b border-white/[0.08] shrink-0 z-25 font-mono text-xs select-none no-scrollbar mobile-trading-controls"
+            className="flex items-center gap-1 md:gap-1.5 overflow-x-auto px-1.5 py-1 md:px-2.5 md:py-1 bg-[#0B0D10] border-b border-white/[0.08] shrink-0 z-25 font-mono text-xs select-none no-scrollbar mobile-trading-controls"
           >
-            {/* Quotex "+" Add Asset Button (Pinned on the left so it is always visible on Desktop & Mobile) */}
+            {/* Compact "+" Add Asset Button (Pinned on the left so it stays visible on Desktop & Mobile) */}
             <button
               type="button"
               data-testid="add-asset-ticker-btn"
@@ -4466,11 +4466,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 soundEngine.playUiClick();
                 setIsAssetModalOpen(true);
               }}
-              className="sticky left-0 z-10 flex items-center justify-center gap-1 h-8 md:h-9 px-2.5 md:px-3 rounded-lg bg-[#171B23] hover:bg-[#1E242E] border border-white/[0.12] text-[#F5F7FA] hover:text-white font-bold text-xs cursor-pointer shrink-0 transition-all"
+              className="sticky left-0 z-10 flex items-center justify-center gap-1 h-7 md:h-[30px] px-2 md:px-2.5 rounded-md bg-[#151921] hover:bg-[#1B202B] border border-white/[0.1] hover:border-white/[0.2] text-[#F5F7FA] hover:text-white font-semibold text-[11px] cursor-pointer shrink-0 will-change-transform transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[0.5px] active:scale-[0.97] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
               title="Open Asset Selector (+)"
             >
-              <Plus className="w-4 h-4 stroke-[2.5] text-[#22C55E]" />
-              <span className="hidden sm:inline text-[11px] font-sans font-bold tracking-wide text-white">
+              <Plus className="w-3.5 h-3.5 stroke-[2.5] text-[#22C55E]" />
+              <span className="hidden sm:inline text-[11px] font-sans font-semibold tracking-wide text-white/95">
                 + Asset
               </span>
             </button>
@@ -4501,20 +4501,28 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   data-testid={`open-asset-tab-${cleanTestKey}`}
                   data-has-active-trade={activeBadge.hasActiveTrades ? 'true' : 'false'}
                   onClick={() => handleSelectTabAsset(tabAsset)}
-                  className={`relative flex items-center gap-1.5 md:gap-2 px-2.5 py-1 md:px-3 md:py-1.5 rounded-lg border transition-all cursor-pointer shrink-0 ${
+                  title={`${tabAsset.symbol} • ${isOtcAsset ? 'OTC Market' : tabAsset.category.toUpperCase()} • ${displayPrice.toFixed(tabAsset.pipDecimals)}`}
+                  className={`group relative flex items-center gap-1.5 h-7 md:h-[30px] px-2 md:px-2.5 rounded-md border cursor-pointer shrink-0 will-change-transform transition-[transform,background-color,border-color,color,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[1px] active:scale-[0.98] motion-reduce:transition-none motion-reduce:hover:translate-y-0 ${
                     isTabActive
-                      ? 'bg-[#171B23] border-white/20 text-white'
+                      ? 'bg-[#171C24] border-white/[0.18] text-white'
                       : activeBadge.hasActiveTrades
                       ? activeBadge.isWinning
-                        ? 'bg-[#11141A] hover:bg-[#171B23] border-[#22C55E]/45 text-white'
-                        : 'bg-[#11141A] hover:bg-[#171B23] border-[#F43F5E]/45 text-white'
-                      : 'bg-[#11141A] hover:bg-[#171B23] border-white/[0.08] text-[#9BA3AF] hover:text-white'
+                        ? 'bg-[#11141A] hover:bg-[#161B23] border-[#22C55E]/40 hover:border-[#22C55E]/65 text-white'
+                        : 'bg-[#11141A] hover:bg-[#161B23] border-[#F43F5E]/40 hover:border-[#F43F5E]/65 text-white'
+                      : 'bg-[#0F1218] hover:bg-[#161A22] border-white/[0.06] hover:border-white/[0.15] text-[#9BA3AF] hover:text-white'
                   }`}
                 >
-                  {isTabActive && (
-                    <span className="absolute top-0 left-2 right-2 h-[2px] rounded-full bg-[#22C55E]" />
-                  )}
-                  <div className="relative shrink-0">
+                  {/* GPU-composited top active / hover indicator */}
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute top-0 left-2 right-2 h-[1.5px] rounded-full transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+                      isTabActive
+                        ? 'bg-[#22C55E] opacity-100 scale-x-100'
+                        : 'bg-[#22C55E]/75 opacity-0 scale-x-50 group-hover:opacity-75 group-hover:scale-x-100'
+                    }`}
+                  />
+
+                  <div className="relative shrink-0 flex items-center">
                     <AssetFlagIcon
                       symbol={tabAsset.symbol}
                       category={tabAsset.category}
@@ -4523,46 +4531,45 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     />
                     {activeBadge.hasActiveTrades && (
                       <span
-                        className="absolute -top-0.5 -right-0.5 flex h-2 w-2"
+                        className="absolute -top-0.5 -right-0.5 flex h-1.5 w-1.5"
                         title={`${activeBadge.activeCount} Active Trade(s) on ${tabAsset.symbol}`}
                       >
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22C55E] border border-[#0B0D10]" />
+                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#22C55E] border border-[#0B0D10]" />
                       </span>
                     )}
                   </div>
 
-                  <div className="flex flex-col text-left leading-tight">
-                    <div className="flex items-center gap-1">
-                      <span className="font-bold text-[10.5px] md:text-xs whitespace-nowrap text-white">
-                        {tabAsset.symbol}
-                      </span>
-                    </div>
-                    <span className="text-[8.5px] md:text-[9.5px] text-[#9BA3AF] font-sans">
-                      {isOtcAsset ? 'OTC Market' : tabAsset.category.toUpperCase()} •{' '}
-                      <span className="font-mono tabular-nums">{displayPrice.toFixed(tabAsset.pipDecimals)}</span>
-                    </span>
-                  </div>
+                  <span
+                    className={`font-semibold text-[11px] tracking-tight whitespace-nowrap transition-colors duration-150 ${
+                      isTabActive ? 'text-white' : 'text-[#CBD5E1] group-hover:text-white'
+                    }`}
+                  >
+                    {tabAsset.symbol}
+                  </span>
 
                   {activeBadge.hasActiveTrades ? (
                     <div
                       data-testid={`asset-tab-active-trade-badge-${cleanTestKey}`}
-                      className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[9.5px] md:text-[10px] font-mono font-bold shrink-0 ml-0.5 tabular-nums ${
+                      className={`flex items-center gap-1 px-1 py-[1px] rounded border text-[9.5px] font-mono font-bold shrink-0 tabular-nums ${
                         activeBadge.isWinning
                           ? 'bg-[#22C55E]/15 border-[#22C55E]/40 text-[#22C55E]'
                           : 'bg-[#F43F5E]/15 border-[#F43F5E]/40 text-[#F43F5E]'
                       }`}
                       title={`${activeBadge.activeCount} running trade(s) • Live P/L: ${activeBadge.formattedPnL}`}
                     >
-                      <span className="relative flex h-1.5 w-1.5 shrink-0">
-                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#22C55E]" />
-                      </span>
-                      <span className="px-1 rounded bg-black/40 text-white text-[8.5px] md:text-[9px] font-bold">
+                      <span className="px-0.5 rounded bg-black/40 text-white text-[8.5px] font-bold">
                         {activeBadge.activeCount}
                       </span>
                       <span>{activeBadge.formattedPnL}</span>
                     </div>
                   ) : (
-                    <span className="px-1.5 py-0.5 rounded bg-[#22C55E]/15 border border-[#22C55E]/30 text-[10px] md:text-[11px] font-bold text-[#22C55E] shrink-0 ml-0.5 tabular-nums">
+                    <span
+                      className={`px-1 py-[1px] rounded text-[10px] font-mono font-bold shrink-0 tabular-nums transition-colors duration-150 ${
+                        isTabActive
+                          ? 'bg-[#22C55E]/15 text-[#22C55E]'
+                          : 'bg-[#22C55E]/10 text-[#22C55E]/85 group-hover:bg-[#22C55E]/15 group-hover:text-[#22C55E]'
+                      }`}
+                    >
                       {livePayout}%
                     </span>
                   )}
@@ -4572,9 +4579,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                       type="button"
                       aria-label={`Close tab ${tabAsset.symbol}`}
                       onClick={(e) => handleCloseTab(e, tabAsset.symbol)}
-                      className="p-0.5 rounded hover:bg-white/10 text-[#9BA3AF] hover:text-white cursor-pointer ml-0.5"
+                      className="p-0.5 rounded hover:bg-white/10 text-[#9BA3AF] hover:text-white opacity-55 group-hover:opacity-100 transition-opacity duration-150 cursor-pointer shrink-0"
                     >
-                      <X className="w-2.5 h-2.5 md:w-3 md:h-3" />
+                      <X className="w-2.5 h-2.5" />
                     </button>
                   )}
                 </div>

@@ -399,6 +399,10 @@ export function loadOrCreateUserProfileByEmail(params: {
   selfBalance?: number;
   demoBalance?: number;
   fundedBalance?: number;
+  bonusBalance?: number;
+  totalTurnoverRequired?: number;
+  currentTurnover?: number;
+  hasUsedBft100?: boolean;
 }): UserProfile {
   const emailKey = params.email.toLowerCase().trim();
   try {
@@ -440,6 +444,24 @@ export function loadOrCreateUserProfileByEmail(params: {
             selfBalance: params.selfBalance !== undefined ? params.selfBalance : existing.selfBalance,
             demoBalance: params.demoBalance !== undefined ? params.demoBalance : existing.demoBalance,
             fundedBalance: params.fundedBalance !== undefined ? params.fundedBalance : existing.fundedBalance,
+            bonusBalance: params.bonusBalance !== undefined ? params.bonusBalance : existing.bonusBalance,
+            bonus_balance: params.bonusBalance !== undefined ? params.bonusBalance : existing.bonus_balance,
+            totalTurnoverRequired:
+              params.totalTurnoverRequired !== undefined
+                ? params.totalTurnoverRequired
+                : existing.totalTurnoverRequired,
+            total_turnover_required:
+              params.totalTurnoverRequired !== undefined
+                ? params.totalTurnoverRequired
+                : existing.total_turnover_required,
+            currentTurnover:
+              params.currentTurnover !== undefined ? params.currentTurnover : existing.currentTurnover,
+            current_turnover:
+              params.currentTurnover !== undefined ? params.currentTurnover : existing.current_turnover,
+            hasUsedBft100:
+              params.hasUsedBft100 !== undefined ? params.hasUsedBft100 : existing.hasUsedBft100,
+            has_used_bft100:
+              params.hasUsedBft100 !== undefined ? params.hasUsedBft100 : existing.has_used_bft100,
             profileLocked: Boolean(
               params.profileLocked ||
                 existing.profileLocked ||
@@ -482,6 +504,14 @@ export function loadOrCreateUserProfileByEmail(params: {
     selfBalance: params.selfBalance,
     demoBalance: params.demoBalance,
     fundedBalance: params.fundedBalance,
+    bonusBalance: params.bonusBalance,
+    bonus_balance: params.bonusBalance,
+    totalTurnoverRequired: params.totalTurnoverRequired,
+    total_turnover_required: params.totalTurnoverRequired,
+    currentTurnover: params.currentTurnover,
+    current_turnover: params.currentTurnover,
+    hasUsedBft100: params.hasUsedBft100,
+    has_used_bft100: params.hasUsedBft100,
     address: params.address || '',
     dateOfBirth: params.dateOfBirth || '',
     phone: params.phone || '',

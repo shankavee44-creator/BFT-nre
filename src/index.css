@@ -1001,3 +1001,65 @@ html.perf-mode-low .affiliate-banner-sheen {
   opacity: 0 !important;
 }
 
+/* =========================================================================
+   FAST PAYOUT BANNER — SEAMLESS MATTE-DARK MASK & GPU AMBIENT SHEEN
+   ========================================================================= */
+@keyframes fastPayoutSheen {
+  0% {
+    opacity: 0;
+    transform: translate3d(-45%, 0, 0) skewX(-18deg);
+  }
+  14% {
+    opacity: 0.72;
+  }
+  38% {
+    opacity: 0.72;
+  }
+  52%,
+  100% {
+    opacity: 0;
+    transform: translate3d(440%, 0, 0) skewX(-18deg);
+  }
+}
+
+.fast-payout-banner-mask {
+  -webkit-mask-image: radial-gradient(
+    ellipse 94% 92% at 50% 50%,
+    #000000 72%,
+    rgba(0, 0, 0, 0.8) 88%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 94% 92% at 50% 50%,
+    #000000 72%,
+    rgba(0, 0, 0, 0.8) 88%,
+    transparent 100%
+  );
+}
+
+.fast-payout-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(234, 179, 8, 0.04) 36%,
+    rgba(34, 197, 94, 0.09) 52%,
+    rgba(255, 255, 255, 0.03) 66%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+  animation: fastPayoutSheen 7.8s cubic-bezier(0.22, 1, 0.36, 1) 0.7s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fast-payout-sheen {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+}
+
+html.perf-mode-low .fast-payout-sheen {
+  animation: none !important;
+  opacity: 0 !important;
+}
+
+

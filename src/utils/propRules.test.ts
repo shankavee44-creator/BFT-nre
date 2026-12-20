@@ -1507,3 +1507,24 @@ test('executeSelfCapitalChallengePurchase deducts exact package price from Self 
   }
 });
 
+test('withdrawal breakdown and summary keep 3% Personal Live and 10% Funded fees consistent', async () => {
+  const { calculateQuotexAccountSummary } = await import('./quotexWithdrawalPortal');
+
+  const personalAcc = createDefaultPersonalLiveAccount('usr_test', 'test@bft.io', 16354.2);
+  const personalSummary = calculateQuotexAccountSummary(personalAcc);
+
+  assert.equal(personalSummary.inTheAccount, 16354.2);
+  assert.equal(personalSummary.availableForWithdrawal, 16354.2);
+  assert.equal(personalSummary.withdrawalFeePercent, 3);
+  assert.equal(personalSummary.minWithdrawalAmount, 10);
+
+  const personalBreakdown = calculateWithdrawalBreakdown(350, 1, true, false);
+  assert.equal(personalBreakdown.withdrawalFeePercent, 3);
+  assert.equal(personalBreakdown.withdrawalFeeAmount, 10.5);
+  assert.equal(personalBreakdown.netPayoutToReceive, 339.5);
+
+  const fundedBreakdown = calculateWithdrawalBreakdown(350, 1, false, true);
+  assert.equal(fundedBreakdown.withdrawalFeePercent, 10);
+  assert.equal(fundedBreakdown.withdrawalFeeAmount, 35);
+  assert.equal(fundedBreakdown.netPayoutToReceive, 315);
+});

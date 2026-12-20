@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Send,
   X,
+  Plus,
 } from 'lucide-react';
 import { TradingAccount, UserProfile, PromoCodeType } from '../types';
 import { soundEngine } from '../utils/soundEffects';
@@ -239,6 +240,20 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
 
               {/* Direct USDT (TRC-20) Deposit Button */}
+              <button
+                type="button"
+                data-testid="header-deposit-btn"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  if (onOpenDepositModal) onOpenDepositModal();
+                  else onOpenChallengeModal();
+                }}
+                className="flex items-center gap-1 p-2 sm:px-3 sm:py-1.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] text-xs font-bold shadow-[0_6px_16px_-8px_rgba(34,197,94,0.55)] will-change-transform transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[0.5px] active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
+                title="Deposit Funds"
+              >
+                <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5 stroke-[2.6]" />
+                <span className="hidden sm:inline">Deposit</span>
+              </button>
 
               {/* Instant Withdraw Button */}
               <button

@@ -13,14 +13,9 @@ import {
   ShieldAlert,
   AlertTriangle,
   ExternalLink,
-  Plus,
   LineChart,
   CreditCard,
   History,
-  User,
-  Trophy,
-  BarChart3,
-  Store,
   XCircle,
   RefreshCw,
   Smartphone,
@@ -34,16 +29,14 @@ import {
   calculateWithdrawalBreakdown,
   MIN_WITHDRAWAL_PROFIT,
   FIRST_WITHDRAWAL_WAITING_DAYS,
-  WITHDRAWAL_GUARANTEE_NOTICE,
   WITHDRAWAL_FEE_PERCENT,
   checkFirstWithdrawalWaitingPeriod,
   isRealFundedAccount,
   isPersonalLiveAccount,
   isDemoAccount,
-  getAccountStatusBadgeLabel,
-  resolveAccountBadgeMeta,
   calculateRealFundedWithdrawalAllowance,
 } from '../utils/propRules';
+import { FastPayoutBanner } from './FastPayoutBanner';
 import { canUserWithdraw, KYC_WITHDRAWAL_LOCK_MESSAGE } from '../utils/kycVerification';
 import { TablePagination } from './TablePagination';
 import { paginateItems } from '../utils/paginationHelper';
@@ -125,14 +118,11 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
   userProfile,
   onUpdateProfile,
   onNavigateToKyc,
-  onOpenChallengeModal,
-  onOpenDepositModal,
   onNavigateTab,
   trades = [],
   initialPortalTab = 'withdrawal',
 }) => {
   const [activePortalTab, setActivePortalTab] = useState<QuotexPortalTab>(initialPortalTab);
-  const [accountDropdownOpen, setAccountDropdownOpen] = useState(false);
   const [mobilePortalDropdownOpen, setMobilePortalDropdownOpen] = useState(false);
   const [tradesPage, setTradesPage] = useState(1);
   const [tradesPageSize, setTradesPageSize] = useState(10);
@@ -852,10 +842,6 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
     { id: 'withdrawal', label: 'Withdrawal' },
     { id: 'payments', label: 'Payments' },
     { id: 'trades', label: 'Trades' },
-    { id: 'account', label: 'My account' },
-    { id: 'market', label: 'Market' },
-    { id: 'tournaments', label: 'Tournaments' },
-    { id: 'analytics', label: 'Analytics' },
   ];
 
   const portalContent = (
@@ -868,116 +854,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
             1. TOP NAVIGATION HEADER (Desktop & Mobile Sub-Header Bar)
             ===================================================================== */}
         <div className="bg-[#11141A] border-b border-white/[0.08] px-3 sm:px-6">
-          {/* Mobile Compact Top Row: Live Balance Dropdown + Deposit Button */}
-          <div className="flex md:hidden items-center justify-between py-2.5 border-b border-white/[0.08]">
-            <div className="relative">
-              <button
-                type="button"
-                data-testid="mobile-portal-balance-dropdown"
-                onClick={() => setAccountDropdownOpen(!accountDropdownOpen)}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#0B0D10] border border-white/[0.08] text-left cursor-pointer"
-              >
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    (() => {
-                      const b = resolveAccountBadgeMeta(account);
-                      if (b.badge_color === 'green') return 'bg-[#00c853]';
-                      if (b.badge_color === 'yellow') return 'bg-amber-400';
-                      if (b.badge_color === 'purple') return 'bg-purple-400';
-                      return b.isPassedChallenge ? 'bg-emerald-400' : 'bg-red-500';
-                    })()
-                  }`}
-                />
-                <div>
-                  {(() => {
-                    return (
-                      <div
-                        className="text-[9px] font-bold uppercase tracking-wider text-[#8c96a6] leading-none"
-                      >
-                        {account
-                          ? getAccountStatusBadgeLabel(account)
-                          : 'LIVE ACCOUNT'}
-                      </div>
-                    );
-                  })()}
-                  <div className="text-xs font-bold font-mono tabular-nums text-white leading-tight mt-0.5">
-                    {accountSummary.inTheAccountFormatted}
-                  </div>
-                </div>
-                <ChevronDown className="w-3.5 h-3.5 text-[#8c96a6]" />
-              </button>
-
-              {accountDropdownOpen && accounts.length > 0 && (
-                <div className="absolute left-0 mt-2 w-64 rounded-xl bg-[#11141A] border border-white/[0.12] shadow-2xl p-1.5 z-50 animate-in fade-in zoom-in-95 slide-in-from-top-1 duration-150">
-                  {accounts.map((acc) => {
-                    const isAccActive = account?.id === acc.id;
-                    return (
-                      <button
-                        key={acc.id}
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playUiClick();
-                          onSelectAccount?.(acc.id);
-                          setAccountDropdownOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between p-2.5 rounded-lg text-left text-xs transition-all cursor-pointer bft-touch-scale ${
-                          isAccActive
-                            ? 'bg-[#22C55E]/15 border border-[#22C55E]/40 text-white'
-                            : 'text-slate-300 hover:bg-white/[0.06] hover:text-white border border-transparent'
-                        }`}
-                      >
-                        <div>
-                          <div className="font-bold text-white font-mono flex items-center gap-1.5">
-                            <span>{acc.id}</span>
-                            {isAccActive && (
-                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/40 font-black">
-                                ✓ Active
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[10px] text-[#9BA3AF]">
-                            {acc.tierName || 'Direct Live Funded'}
-                          </div>
-                        </div>
-                        <span className="font-mono tabular-nums font-bold text-[#22C55E]">
-                          ${acc.currentBalance.toFixed(2)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                data-testid="mobile-portal-deposit-btn"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  if (onOpenDepositModal) onOpenDepositModal();
-                  else if (onOpenChallengeModal) onOpenChallengeModal();
-                }}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#00b853] hover:bg-[#00c853] text-white font-bold text-xs cursor-pointer transition-colors bft-touch-scale"
-              >
-                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                <span>Deposit</span>
-              </button>
-
-              {!inlineMode && (
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="Close Portal"
-                  className="p-1.5 rounded-lg bg-[#181c26] border border-[#262c3a] text-[#8c96a6] hover:text-white cursor-pointer bft-touch-scale"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Standard Quotex Sub-Navigation Bar (Desktop Tab Strip vs Modern BFT Dark Glassmorphism Mobile Dropdown) */}
+          {/* Standard Quotex Sub-Navigation Bar (Desktop Tab Strip vs Modern BFT Dark Glassmorphism Mobile Dropdown + Deposit) */}
           <div className="flex items-center justify-between gap-4">
             {/* Desktop Tabs (>= 768px) */}
             <nav
@@ -1004,8 +881,8 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
               })}
             </nav>
 
-            {/* Mobile Modern Dark Glassmorphism Dropdown Menu (< 768px) */}
-            <div className="md:hidden py-2 w-full relative">
+            {/* Mobile Modern Dark Glassmorphism Dropdown + Quick Deposit (< 768px) */}
+            <div className="md:hidden py-2.5 w-full relative">
               <label htmlFor="mobile-portal-tab-select" className="sr-only">
                 Select Portal Section
               </label>
@@ -1027,45 +904,54 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                 ))}
               </select>
 
-              {/* Custom BFT Dark Theme Dropdown Trigger Button */}
-              <button
-                type="button"
-                data-testid="mobile-portal-dropdown-trigger"
-                aria-expanded={mobilePortalDropdownOpen}
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  setMobilePortalDropdownOpen((prev) => !prev);
-                }}
-                className={`w-full px-3.5 py-2.5 rounded-xl bg-[#171B23] border transition-all duration-200 flex items-center justify-between cursor-pointer bft-touch-scale ${
-                  mobilePortalDropdownOpen
-                    ? 'border-[#22C55E]/60'
-                    : 'border-white/[0.12] hover:border-white/[0.2]'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-7 h-7 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/40 flex items-center justify-center text-[#22C55E] shrink-0">
-                    {activePortalTab === 'withdrawal' && <CreditCard className="w-3.5 h-3.5" />}
-                    {activePortalTab === 'payments' && <History className="w-3.5 h-3.5" />}
-                    {activePortalTab === 'trades' && <LineChart className="w-3.5 h-3.5" />}
-                    {activePortalTab === 'account' && <User className="w-3.5 h-3.5" />}
-                    {activePortalTab === 'market' && <Store className="w-3.5 h-3.5" />}
-                    {activePortalTab === 'tournaments' && <Trophy className="w-3.5 h-3.5" />}
-                    {activePortalTab === 'analytics' && <BarChart3 className="w-3.5 h-3.5" />}
-                  </span>
-                  <span className="font-mono text-xs font-black text-white tracking-wide truncate">
-                    {portalNavTabs.find((t) => t.id === activePortalTab)?.label || 'Withdrawal'}
-                  </span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] font-mono text-[9.5px] font-black uppercase tracking-wider">
-                    <Check className="w-2.5 h-2.5 stroke-[3]" />
-                    <span>Active</span>
-                  </span>
-                </div>
-                <ChevronDown
-                  className={`w-4 h-4 text-[#9BA3AF] transition-transform duration-200 shrink-0 ${
-                    mobilePortalDropdownOpen ? 'rotate-180 text-white' : ''
+              <div className="flex items-center gap-2">
+                {/* Custom BFT Dark Theme Dropdown Trigger Button */}
+                <button
+                  type="button"
+                  data-testid="mobile-portal-dropdown-trigger"
+                  aria-expanded={mobilePortalDropdownOpen}
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setMobilePortalDropdownOpen((prev) => !prev);
+                  }}
+                  className={`flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#171B23] border transition-all duration-200 flex items-center justify-between cursor-pointer bft-touch-scale ${
+                    mobilePortalDropdownOpen
+                      ? 'border-[#22C55E]/60'
+                      : 'border-white/[0.12] hover:border-white/[0.2]'
                   }`}
-                />
-              </button>
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-6 h-6 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/40 flex items-center justify-center text-[#22C55E] shrink-0">
+                      {activePortalTab === 'withdrawal' && <CreditCard className="w-3.5 h-3.5" />}
+                      {activePortalTab === 'payments' && <History className="w-3.5 h-3.5" />}
+                      {activePortalTab === 'trades' && <LineChart className="w-3.5 h-3.5" />}
+                    </span>
+                    <span className="font-mono text-xs font-black text-white tracking-wide truncate">
+                      {portalNavTabs.find((t) => t.id === activePortalTab)?.label || 'Withdrawal'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] font-mono text-[9px] font-black uppercase tracking-wider shrink-0">
+                      <Check className="w-2.5 h-2.5 stroke-[3]" />
+                      <span>Active</span>
+                    </span>
+                  </div>
+                  <ChevronDown
+                    className={`w-4 h-4 text-[#9BA3AF] transition-transform duration-200 shrink-0 ml-1 ${
+                      mobilePortalDropdownOpen ? 'rotate-180 text-white' : ''
+                    }`}
+                  />
+                </button>
+
+                {!inlineMode && (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close Portal"
+                    className="shrink-0 p-2 rounded-xl bg-[#181c26] border border-[#262c3a] text-[#8c96a6] hover:text-white cursor-pointer bft-touch-scale"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
 
               {/* Smooth Open/Close Animated Dropdown Menu */}
               <div
@@ -1106,10 +992,6 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                               {tab.id === 'withdrawal' && <CreditCard className="w-3.5 h-3.5" />}
                               {tab.id === 'payments' && <History className="w-3.5 h-3.5" />}
                               {tab.id === 'trades' && <LineChart className="w-3.5 h-3.5" />}
-                              {tab.id === 'account' && <User className="w-3.5 h-3.5" />}
-                              {tab.id === 'market' && <Store className="w-3.5 h-3.5" />}
-                              {tab.id === 'tournaments' && <Trophy className="w-3.5 h-3.5" />}
-                              {tab.id === 'analytics' && <BarChart3 className="w-3.5 h-3.5" />}
                             </span>
                             <span className="truncate">{tab.label}</span>
                           </div>
@@ -1130,104 +1012,8 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
               </div>
             </div>
 
-            {/* Desktop Right Account Balance Indicator + Deposit + Withdrawal Buttons */}
-            <div className="hidden md:flex items-center gap-2.5 py-2 shrink-0">
-              {/* Account Balance Switcher */}
-              <div className="relative">
-                <button
-                  type="button"
-                  data-testid="desktop-portal-balance-dropdown"
-                  onClick={() => setAccountDropdownOpen(!accountDropdownOpen)}
-                  className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[#181c26] border border-[#262c3a] hover:border-[#363f54] transition-colors cursor-pointer"
-                >
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      (() => {
-                        const b = resolveAccountBadgeMeta(account);
-                        if (b.badge_color === 'green') return 'bg-[#00c853]';
-                        if (b.badge_color === 'yellow') return 'bg-amber-400';
-                        if (b.badge_color === 'purple') return 'bg-purple-400';
-                        return b.isPassedChallenge ? 'bg-emerald-400' : 'bg-red-500';
-                      })()
-                    }`}
-                  />
-                  <div className="text-left">
-                    <div
-                      data-testid={account ? 'withdrawal-account-badge' : 'withdrawal-no-account-badge'}
-                      className="text-[10px] font-bold uppercase tracking-wider text-[#8c96a6] leading-none"
-                    >
-                      {account
-                        ? `${account.id} • ${getAccountStatusBadgeLabel(account)}`
-                        : 'LIVE ACCOUNT'}
-                    </div>
-                    <div className="text-xs font-bold font-mono tabular-nums text-white mt-0.5">
-                      {accountSummary.inTheAccountFormatted}
-                    </div>
-                  </div>
-                  <ChevronDown className="w-3.5 h-3.5 text-[#8c96a6]" />
-                </button>
-
-                {accountDropdownOpen && accounts.length > 0 && (
-                  <div className="absolute right-0 mt-1.5 w-64 rounded-lg bg-[#161922] border border-[#262c3a] p-1.5 z-50">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#8c96a6] px-2 py-1">
-                      Switch Account
-                    </div>
-                    {accounts.map((acc) => {
-                      return (
-                        <button
-                          key={acc.id}
-                          type="button"
-                          onClick={() => {
-                            onSelectAccount?.(acc.id);
-                            setAccountDropdownOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between p-2 rounded text-left text-xs cursor-pointer ${
-                            account?.id === acc.id ? 'bg-[#212634] text-white' : 'text-[#94a3b8] hover:bg-[#1c202b]'
-                          }`}
-                        >
-                          <div>
-                            <div className="font-bold text-white font-mono">
-                              {acc.id}
-                            </div>
-                            <div className="text-[10px] text-[#8c96a6]">
-                              {acc.tierName || 'Direct Live Funded'}
-                            </div>
-                          </div>
-                          <span className="font-mono tabular-nums font-bold text-[#00c853]">
-                            ${acc.currentBalance.toFixed(2)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Prominent Green Deposit Button */}
-              <button
-                type="button"
-                data-testid="portal-deposit-btn"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  if (onOpenDepositModal) onOpenDepositModal();
-                  else if (onOpenChallengeModal) onOpenChallengeModal();
-                }}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#00b853] hover:bg-[#00c853] text-white font-bold text-xs cursor-pointer transition-colors whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                <span>Deposit</span>
-              </button>
-
-              {/* Secondary Withdrawal Tab Button */}
-              <button
-                type="button"
-                onClick={() => setActivePortalTab('withdrawal')}
-                className="px-3.5 py-2 rounded-lg bg-[#1c202b] hover:bg-[#252a38] border border-[#282e3d] text-white font-semibold text-xs cursor-pointer transition-colors whitespace-nowrap"
-              >
-                Withdrawal
-              </button>
-
-              {!inlineMode && (
+            {!inlineMode && (
+              <div className="hidden md:flex items-center py-2 shrink-0">
                 <button
                   type="button"
                   onClick={onClose}
@@ -1236,8 +1022,8 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                 >
                   <X className="w-4 h-4" />
                 </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1295,53 +1081,13 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
         {activePortalTab === 'withdrawal' && (
           <div className="p-3 sm:p-6 space-y-6">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* LEFT COLUMN (7 Cols): Account Summary + Withdrawal Form + Security Badges */}
-              <div className="lg:col-span-7 bg-[#11141A] border border-white/[0.08] rounded-xl p-4 sm:p-6 space-y-6">
-                {/* 3-Minute Double Payout Guarantee Banner */}
-                <div
-                  data-testid="withdrawal-guarantee-notice"
-                  className="p-3.5 sm:p-4 rounded-xl bg-[#07080A] border border-[#22C55E]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="flex items-start gap-3">
-                    <div className="w-9 h-9 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/35 flex items-center justify-center shrink-0 text-[#22C55E]">
-                      <Clock className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#22C55E]">
-                        Contractual 3-Minute Payout Guarantee
-                      </div>
-                      <p className="text-xs sm:text-sm font-black text-white mt-0.5">
-                        "{WITHDRAWAL_GUARANTEE_NOTICE}"
-                      </p>
-                    </div>
-                  </div>
-                  <span className="px-2.5 py-1 rounded bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] text-[10px] font-mono font-bold uppercase shrink-0 self-start sm:self-center">
-                    2X SLA Active
-                  </span>
-                </div>
+              {/* LEFT COLUMN (7 Cols): Account Summary + Withdrawal Form + Bottom Summary */}
+              <div className="lg:col-span-7 bg-[#11141A] border border-white/[0.08] rounded-xl p-4 sm:p-5 space-y-4">
+                {/* 3-Minute Fast Payout Seamless Animated Banner */}
+                <FastPayoutBanner />
 
-                {/* First Withdrawal Mandatory Lock OR Personal Live Unrestricted Policy Banner */}
-                {isPersonalLiveAccount(account) ? (
-                  <div
-                    data-testid="personal-live-withdrawal-banner"
-                    className="p-3.5 sm:p-4 rounded-xl bg-[#07080A] border border-[#22C55E]/40 space-y-2"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <ShieldCheck className="w-4 h-4 shrink-0 text-[#22C55E]" />
-                        <span className="text-xs font-bold text-white">
-                          Personal Live Account (Self-Funded) • Unrestricted Capital & Profit Withdrawal
-                        </span>
-                      </div>
-                      <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/40 uppercase">
-                        100% Retention • No Prop Split Lock
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[#9BA3AF] leading-relaxed">
-                      You are withdrawing from your <strong className="text-white">Personal Live Balance ({account?.id})</strong>. Personal Live accounts are not bound by challenge target phases, 7-day waiting periods, or prop profit split ceilings—withdraw both your <strong className="text-white">personal trading profits and deposited capital</strong> anytime following the <strong className="text-[#22C55E]">$10.00 minimum threshold</strong> and <strong className="text-white">3% withdrawal fee</strong>.
-                    </p>
-                  </div>
-                ) : (
+                {/* Funded Account Weekly / Daily Withdrawal Schedule Notice */}
+                {!isPersonalLiveAccount(account) && (
                   <div
                     data-testid="first-withdrawal-7day-banner"
                     className={`p-3.5 sm:p-4 rounded-xl bg-[#07080A] border ${
@@ -1386,148 +1132,125 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   </div>
                 )}
 
-                {/* Account Balance Summary Rows (Exact Quotex Layout) */}
+                {/* Account Summary Card */}
                 <div>
-                  <h2 className="text-sm sm:text-base font-bold text-white mb-3">Account:</h2>
-                  <div className="bg-[#0e1017] border border-[#1e2330] rounded-lg divide-y divide-[#1e2330]">
-                    <div
-                      data-testid="card-in-the-account"
-                      className="flex items-center justify-between px-4 py-3 text-xs sm:text-sm"
-                    >
-                      <span className="text-[#8c96a6]">In the account:</span>
-                      <span className="font-bold font-mono tabular-nums text-white">
-                        {accountSummary.inTheAccountFormatted}
-                      </span>
-                    </div>
+                  <div className="flex items-center justify-between gap-2 mb-2.5">
+                    <h2 className="text-sm font-bold text-white tracking-tight">Account</h2>
                     {!isPersonalLiveAccount(account) && accountSummary.isRealFunded && (
-                      <div
+                      <span
                         data-testid="card-principal-locked"
-                        className="flex items-center justify-between px-4 py-3 text-xs sm:text-sm bg-purple-950/25"
+                        className="text-[11px] font-mono text-[#8c96a6] tabular-nums"
                       >
-                        <span className="text-[#8c96a6] flex items-center gap-1.5">
-                          <Lock className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                          <span>Funded Principal (Locked):</span>
-                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 border border-purple-500/45 font-bold uppercase">
-                            REAL FUNDED · PRINCIPAL LOCKED
-                          </span>
-                        </span>
-                        <span className="font-bold font-mono tabular-nums text-purple-300">
-                          ${accountSummary.fundedPrincipal.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD
+                        Principal Locked ${accountSummary.fundedPrincipal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {' · '}
+                        {accountSummary.profitSplitPercent}% Profit Split
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="bg-[#0e1017] border border-white/[0.08] rounded-xl overflow-hidden">
+                    <div className="grid grid-cols-2 divide-x divide-white/[0.06]">
+                      <div
+                        data-testid="card-in-the-account"
+                        className="px-3.5 py-2.5 flex flex-col gap-0.5"
+                      >
+                        <span className="text-[11px] text-[#8c96a6]">Account Balance</span>
+                        <span className="text-sm sm:text-[15px] font-bold font-mono tabular-nums text-white">
+                          ${accountSummary.inTheAccount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
                       </div>
-                    )}
-                    <div
-                      data-testid="card-available-balance"
-                      className="flex items-center justify-between px-4 py-3 text-xs sm:text-sm"
-                    >
-                      <span className="text-[#8c96a6]">
-                        {isPersonalLiveAccount(account)
-                          ? 'Available for withdrawal (Capital + Profit):'
-                          : 'Earned Net Profit (Above Principal):'}
-                      </span>
-                      <span className="font-bold font-mono tabular-nums text-white">
-                        {isPersonalLiveAccount(account)
-                          ? accountSummary.availableForWithdrawalFormatted
-                          : `${accountSummary.earnedNetProfit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`}
-                      </span>
-                    </div>
-                    <div
-                      data-testid="card-profit-ceiling-90"
-                      className="flex items-center justify-between gap-3 px-4 py-3 text-xs sm:text-sm bg-[#171B23]/70"
-                    >
-                      <span className="text-[#9BA3AF] flex flex-wrap items-center gap-1.5 min-w-0">
-                        <span>
-                          {isPersonalLiveAccount(account)
-                            ? 'Personal Live Retention:'
-                            : 'Max Withdrawable (90% Profit):'}
+
+                      <div
+                        data-testid="card-available-balance"
+                        className="px-3.5 py-2.5 flex flex-col gap-0.5"
+                      >
+                        <span className="text-[11px] text-[#8c96a6]">Available to Withdraw</span>
+                        <span className="text-sm sm:text-[15px] font-bold font-mono tabular-nums text-white">
+                          ${accountSummary.availableForWithdrawal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
-                        <span
-                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded border font-bold whitespace-nowrap ${
-                            isPersonalLiveAccount(account)
-                              ? 'bg-[#22C55E]/15 text-[#22C55E] border-[#22C55E]/35'
-                              : 'bg-purple-500/20 text-purple-300 border-purple-500/45'
-                          }`}
-                        >
-                          {isPersonalLiveAccount(account) ? '100% Capital + Profit' : '90% Profit Only'}
-                        </span>
-                      </span>
-                      <span className="font-bold font-mono tabular-nums text-[#22C55E] whitespace-nowrap shrink-0">
-                        ${accountSummary.availableForWithdrawal.toFixed(2)} USD
-                      </span>
+                      </div>
                     </div>
+
+                    <div className="grid grid-cols-2 divide-x divide-white/[0.06] border-t border-white/[0.06]">
+                      <div
+                        data-testid="card-withdrawal-commission"
+                        className="px-3.5 py-2.5 flex flex-col gap-0.5"
+                      >
+                        <span className="text-[11px] text-[#8c96a6]">
+                          Fee ({breakdown.withdrawalFeePercent}%)
+                        </span>
+                        <span className="text-sm sm:text-[15px] font-bold font-mono tabular-nums text-slate-200">
+                          -${breakdown.withdrawalFeeAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
+                      </div>
+
+                      <div
+                        data-testid="card-net-payout-receive"
+                        className="px-3.5 py-2.5 flex flex-col gap-0.5 bg-[#131720]/70"
+                      >
+                        <span className="text-[11px] text-[#8c96a6]">Net Payout</span>
+                        <span className="text-sm sm:text-[15px] font-black font-mono tabular-nums text-[#22C55E]">
+                          ${breakdown.netPayoutToReceive.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    </div>
+
                     {isPersonalLiveAccount(account) && (() => {
                       const bState = extractProfileBonusState(userProfile, account);
                       if (bState.bonus_balance <= 0 && bState.total_turnover_required <= 0) return null;
                       const isTurnoverDone =
                         bState.total_turnover_required > 0 &&
                         bState.current_turnover >= bState.total_turnover_required;
+                      const progressPct = Math.min(100, Math.max(0, bState.turnoverProgressPercent));
                       return (
                         <div
                           data-testid="card-bft100-bonus-turnover"
-                          className="px-4 py-3 text-xs sm:text-sm bg-[#171B23]/80 space-y-1.5"
+                          className="px-3.5 py-2.5 border-t border-white/[0.06] bg-[#12161f]/60 space-y-1.5"
                         >
-                          <div className="flex items-center justify-between">
-                            <span className="text-[#9BA3AF] flex items-center gap-1.5">
-                              <span>Deposit Bonus (BFT100):</span>
-                              <span
-                                className={`text-[10px] font-mono px-1.5 py-0.2 rounded font-bold border ${
-                                  isTurnoverDone
-                                    ? 'bg-[#22C55E]/15 text-[#22C55E] border-[#22C55E]/35'
-                                    : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                                }`}
-                              >
-                                {isTurnoverDone ? 'Turnover Completed' : '100x Turnover Required'}
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-[11px] text-[#8c96a6]">Bonus</span>
+                              <span className="font-bold font-mono tabular-nums text-[#22C55E]">
+                                ${bState.bonus_balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               </span>
-                            </span>
-                            <span className="font-bold font-mono tabular-nums text-[#22C55E]">
-                              ${bState.bonus_balance.toFixed(2)} USD
+                            </div>
+                            <span className="text-[11px] font-mono tabular-nums text-slate-300 shrink-0">
+                              {isTurnoverDone ? '100x Completed' : '100x'} · ${bState.current_turnover.toLocaleString('en-US', { maximumFractionDigits: 0 })} / ${bState.total_turnover_required.toLocaleString('en-US', { maximumFractionDigits: 0 })}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="text-[#9BA3AF]">Bonus Turnover Progress:</span>
-                            <span className="font-mono font-semibold text-slate-300">
-                              ${bState.current_turnover.toFixed(2)} / ${bState.total_turnover_required.toFixed(2)} USD
-                            </span>
+                          <div
+                            role="progressbar"
+                            aria-valuenow={Math.round(progressPct)}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-label="100x bonus turnover progress"
+                            className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden"
+                          >
+                            <div
+                              className="h-full rounded-full bg-[#22C55E]"
+                              style={{ width: `${progressPct}%` }}
+                            />
                           </div>
                           {!isTurnoverDone && bState.bonus_balance > 0 && (
-                            <p className="text-[11px] text-sky-300/90 leading-snug pt-0.5">
-                              Note: Requesting a withdrawal before completing the 100x bonus turnover will automatically forfeit your remaining ${bState.bonus_balance.toFixed(2)} USD bonus balance.
+                            <p className="text-[11px] text-slate-400 leading-snug">
+                              Early withdrawal before completing 100x turnover forfeits remaining ${bState.bonus_balance.toFixed(2)} bonus.
                             </p>
                           )}
                         </div>
                       );
                     })()}
-                    <div
-                      data-testid="card-withdrawal-commission"
-                      className="flex items-center justify-between px-4 py-3 text-xs sm:text-sm"
-                    >
-                      <span className="text-[#9BA3AF]">Withdrawal Fee (Deducted):</span>
-                      <span className="font-bold font-mono tabular-nums text-[#F5F7FA]">
-                        {breakdown.withdrawalFeePercent}% (-${breakdown.withdrawalFeeAmount.toFixed(2)})
-                      </span>
-                    </div>
-                    <div
-                      data-testid="card-net-payout-receive"
-                      className="flex items-center justify-between px-4 py-3 text-xs sm:text-sm bg-[#171B23]"
-                    >
-                      <span className="text-[#cbd5e1] font-semibold">Net Payout to Receive (After {breakdown.withdrawalFeePercent}% Fee):</span>
-                      <span className="font-black font-mono tabular-nums text-[#22C55E]">
-                        {breakdown.netPayoutToReceive.toFixed(2)} $
-                      </span>
-                    </div>
                   </div>
                 </div>
 
                 {/* Withdrawal Form */}
-                <form onSubmit={handleRequestWithdrawal} className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm sm:text-base font-bold text-white">Withdrawal:</h3>
+                <form onSubmit={handleRequestWithdrawal} className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-white tracking-tight">Withdrawal</h3>
                     <span
                       data-testid="min-withdrawal-250-badge"
-                      className="text-[11px] font-mono font-bold text-[#cbd5e1] bg-[#07080A] px-2.5 py-1 rounded border border-white/[0.1]"
+                      className="text-xs font-mono tabular-nums text-[#8c96a6]"
                     >
-                      Minimum Withdrawal: <strong className="text-[#22C55E]">${isPersonalLiveAccount(account) ? '10.00' : '250.00'}</strong> • Fee:{' '}
-                      <strong className="text-[#F5F7FA]">{breakdown.withdrawalFeePercent}%</strong>
+                      Min <strong className="text-slate-200">${minThreshold.toFixed(2)}</strong>
                     </span>
                   </div>
 
@@ -1562,14 +1285,14 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {/* Amount (USD) */}
                     <div>
                       <label
                         htmlFor="withdrawal-amount-input"
                         className="block text-xs text-[#8c96a6] mb-1.5 font-medium"
                       >
-                        Amount (USD) — Min $250
+                        Amount (USD)
                       </label>
                       <div className="relative">
                         <input
@@ -1583,9 +1306,11 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                             setAmount(Math.max(0, Number(e.target.value)));
                             if (!hasActivePending) setSuccessBanner(null);
                           }}
-                          className="w-full px-3.5 py-2.5 bg-[#0e1017] border border-[#262c3a] focus:border-[#2b70ff] rounded-lg text-sm font-mono tabular-nums font-bold text-white focus:outline-none transition-colors"
+                          className="w-full pl-3.5 pr-12 py-2.5 bg-[#0e1017] border border-white/[0.1] focus:border-[#2b70ff] rounded-lg text-sm font-mono tabular-nums font-bold text-white focus:outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                         />
-                        <span className="absolute right-3.5 top-2.5 text-xs font-mono text-[#8c96a6]">USD</span>
+                        <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] font-mono text-[#8c96a6] pointer-events-none">
+                          USD
+                        </span>
                       </div>
                     </div>
 
@@ -1595,39 +1320,85 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                         htmlFor="quotex-payment-method-select"
                         className="block text-xs text-[#8c96a6] mb-1.5 font-medium"
                       >
-                        Payment method
+                        Payment Method
                       </label>
-                      <div className="relative">
-                        <select
-                          id="quotex-payment-method-select"
-                          data-testid="quotex-payment-method-select"
-                          value={quotexMethod}
-                          onChange={(e) => {
-                            const val = e.target.value as QuotexPaymentMethodOption;
-                            handleChangeQuotexMethod(val);
-                            if (val === 'Bank Transfer') {
-                              if (!bankName) setBankName('Commercial Bank');
-                            }
-                          }}
-                          className="w-full px-3.5 py-2.5 bg-[#0e1017] border border-[#262c3a] focus:border-[#2b70ff] rounded-lg text-sm font-semibold text-white focus:outline-none transition-colors cursor-pointer"
-                        >
-                          <option value="USDT">USDT (TRC-20 / BEP-20)</option>
-                          <option value="Bank Transfer">Bank Transfer (LKR)</option>
-                          <option value="USDT Polygon">USDT (Polygon)</option>
-                          <option value="Aptos">Aptos (USDT)</option>
-                          <option value="Arbitrum">Arbitrum One (USDT0)</option>
-                          <option value="Ethereum">Ethereum (ERC20)</option>
-                          <option value="OKT Chain">OKT Chain</option>
-                          <option value="iPay" disabled>iPay (Not available in your region)</option>
-                          <option value="UPay" disabled>UPay (Not available in your region)</option>
-                        </select>
-                      </div>
+                      <select
+                        id="quotex-payment-method-select"
+                        data-testid="quotex-payment-method-select"
+                        value={quotexMethod}
+                        onChange={(e) => {
+                          const val = e.target.value as QuotexPaymentMethodOption;
+                          handleChangeQuotexMethod(val);
+                          if (val === 'Bank Transfer') {
+                            if (!bankName) setBankName('Commercial Bank');
+                          }
+                        }}
+                        className="w-full px-3.5 py-2.5 bg-[#0e1017] border border-white/[0.1] focus:border-[#2b70ff] rounded-lg text-sm font-semibold text-white focus:outline-none transition-colors cursor-pointer"
+                      >
+                        <option value="USDT">USDT</option>
+                        <option value="Bank Transfer">Bank Transfer (LKR)</option>
+                        <option value="USDT Polygon">USDT (Polygon)</option>
+                        <option value="Aptos">Aptos (USDT)</option>
+                        <option value="Arbitrum">Arbitrum One (USDT0)</option>
+                        <option value="Ethereum">Ethereum (ERC20)</option>
+                        <option value="OKT Chain">OKT Chain</option>
+                        <option value="iPay" disabled>iPay (Not available in your region)</option>
+                        <option value="UPay" disabled>UPay (Not available in your region)</option>
+                      </select>
                     </div>
+
+                    {paymentMethod === 'crypto_trc20' && (
+                      <>
+                        {/* Network Selector Dropdown */}
+                        <div>
+                          <label
+                            htmlFor="quotex-network-select"
+                            className="block text-xs text-[#8c96a6] mb-1.5 font-medium"
+                          >
+                            Network
+                          </label>
+                          <select
+                            id="quotex-network-select"
+                            data-testid="quotex-network-select"
+                            value={network}
+                            onChange={(e) => handleChangeNetwork(e.target.value as QuotexCryptoNetwork)}
+                            className="w-full px-3.5 py-2.5 bg-[#0e1017] border border-white/[0.1] focus:border-[#2b70ff] rounded-lg text-sm font-semibold text-white focus:outline-none transition-colors cursor-pointer"
+                          >
+                            <option value="BSC (BEP20)">BEP20 (BSC)</option>
+                            <option value="TRON (TRC-20)">TRC20 (TRON)</option>
+                            <option value="Polygon (MATIC)">Polygon (MATIC)</option>
+                            <option value="Arbitrum One">Arbitrum One</option>
+                            <option value="Ethereum (ERC-20)">ERC20 (Ethereum)</option>
+                            <option value="Aptos Network">Aptos Network</option>
+                            <option value="OKT Chain">OKT Chain</option>
+                          </select>
+                        </div>
+
+                        {/* Wallet Address Input */}
+                        <div>
+                          <label
+                            htmlFor="trc20-wallet-input"
+                            className="block text-xs text-[#8c96a6] mb-1.5 font-medium"
+                          >
+                            Wallet Address
+                          </label>
+                          <input
+                            id="trc20-wallet-input"
+                            data-testid="trc20-wallet-input"
+                            type="text"
+                            value={purseAddress}
+                            onChange={(e) => setPurseAddress(e.target.value)}
+                            placeholder="Enter wallet address..."
+                            className="w-full px-3.5 py-2.5 bg-[#0e1017] border border-white/[0.1] focus:border-[#2b70ff] rounded-lg text-xs sm:text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none transition-colors"
+                          />
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   {/* Aptos Network Warning Box */}
                   {quotexMethod === ('Aptos' as any) && (
-                    <div className="p-3.5 rounded-xl bg-[#11141A] border border-sky-500/35 text-xs text-slate-200 flex items-start gap-2.5">
+                    <div className="p-3 rounded-lg bg-[#0e1017] border border-sky-500/35 text-xs text-slate-200 flex items-start gap-2.5">
                       <AlertTriangle className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
                       <p className="text-[11px] text-[#9BA3AF] leading-relaxed">
                         Ensure you only use this address for withdrawals on the Aptos network. Assets sent via the Sui network to this address will result in permanent loss.
@@ -1635,53 +1406,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     </div>
                   )}
 
-                  {paymentMethod === 'crypto_trc20' ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {/* Wallet Purse Address Input */}
-                      <div>
-                        <label
-                          htmlFor="trc20-wallet-input"
-                          className="block text-xs text-[#8c96a6] mb-1.5 font-medium"
-                        >
-                          Purse Address
-                        </label>
-                        <input
-                          id="trc20-wallet-input"
-                          data-testid="trc20-wallet-input"
-                          type="text"
-                          value={purseAddress}
-                          onChange={(e) => setPurseAddress(e.target.value)}
-                          placeholder="Enter crypto wallet address..."
-                          className="w-full px-3.5 py-2.5 bg-[#0e1017] border border-[#262c3a] focus:border-[#2b70ff] rounded-lg text-xs sm:text-sm font-mono text-white focus:outline-none transition-colors"
-                        />
-                      </div>
-
-                      {/* Network Selector Dropdown */}
-                      <div>
-                        <label
-                          htmlFor="quotex-network-select"
-                          className="block text-xs text-[#8c96a6] mb-1.5 font-medium"
-                        >
-                          Network
-                        </label>
-                        <select
-                          id="quotex-network-select"
-                          data-testid="quotex-network-select"
-                          value={network}
-                          onChange={(e) => handleChangeNetwork(e.target.value as QuotexCryptoNetwork)}
-                          className="w-full px-3.5 py-2.5 bg-[#0e1017] border border-[#262c3a] focus:border-[#2b70ff] rounded-lg text-sm font-semibold text-white focus:outline-none transition-colors cursor-pointer"
-                        >
-                          <option value="TRON (TRC-20)">TRON (TRC-20)</option>
-                          <option value="BSC (BEP20)">BSC (BEP20)</option>
-                          <option value="Polygon (MATIC)">Polygon (MATIC)</option>
-                          <option value="Aptos Network">Aptos Network</option>
-                          <option value="Arbitrum One">Arbitrum One</option>
-                          <option value="Ethereum (ERC-20)">Ethereum (ERC-20)</option>
-                          <option value="OKT Chain">OKT Chain</option>
-                        </select>
-                      </div>
-                    </div>
-                  ) : (
+                  {paymentMethod !== 'crypto_trc20' && (
                     <div className="space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
@@ -1693,7 +1418,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                             value={bankName || 'Commercial Bank'}
                             onChange={(e) => setBankName(e.target.value)}
                             placeholder="Commercial Bank"
-                            className="w-full px-3 py-2 bg-[#0e1017] border border-[#262c3a] rounded-lg text-xs text-white font-mono"
+                            className="w-full px-3 py-2 bg-[#0e1017] border border-white/[0.1] rounded-lg text-xs text-white font-mono"
                           />
                         </div>
                         <div>
@@ -1704,8 +1429,8 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                             type="text"
                             value={accountHolder}
                             onChange={(e) => setAccountHolder(e.target.value)}
-                            placeholder="A.D.H.W. Kumari"
-                            className="w-full px-3 py-2 bg-[#0e1017] border border-[#262c3a] rounded-lg text-xs text-white font-mono"
+                            placeholder="Account holder name"
+                            className="w-full px-3 py-2 bg-[#0e1017] border border-white/[0.1] rounded-lg text-xs text-white font-mono"
                           />
                         </div>
                         <div>
@@ -1717,7 +1442,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                             value={accountNumber}
                             onChange={(e) => setAccountNumber(e.target.value)}
                             placeholder="e.g. 8174001908"
-                            className="w-full px-3 py-2 bg-[#0e1017] border border-[#262c3a] rounded-lg text-xs text-white font-mono"
+                            className="w-full px-3 py-2 bg-[#0e1017] border border-white/[0.1] rounded-lg text-xs text-white font-mono"
                           />
                         </div>
                         <div>
@@ -1729,68 +1454,39 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                             value={swiftCode}
                             onChange={(e) => setSwiftCode(e.target.value)}
                             placeholder="Commercial Bank Main Branch"
-                            className="w-full px-3 py-2 bg-[#0e1017] border border-[#262c3a] rounded-lg text-xs text-white font-mono"
+                            className="w-full px-3 py-2 bg-[#0e1017] border border-white/[0.1] rounded-lg text-xs text-white font-mono"
                           />
                         </div>
                       </div>
 
                       {/* Automatic USD to LKR Conversion Box */}
-                      <div className="p-3.5 rounded-xl bg-[#0e1017] border border-blue-500/40 space-y-1.5 text-xs">
-                        <div className="flex items-center justify-between text-slate-300">
-                          <span className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
-                            <Globe2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                            <span>Automatic LKR Currency Conversion</span>
-                          </span>
-                          <span className="px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 font-mono text-[10px] font-bold border border-blue-500/30">
-                            Fixed Rate: $1.00 USD = Rs. 339.31 LKR
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between pt-1">
-                          <span className="text-[#9BA3AF] text-xs font-medium">Net LKR Payout Amount:</span>
-                          <strong className="text-[#22C55E] font-mono text-sm font-extrabold">
-                            Rs. {(breakdown.netPayoutToReceive * 339.31).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} LKR
-                          </strong>
-                        </div>
+                      <div className="p-3 rounded-lg bg-[#0e1017] border border-blue-500/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-[11px] text-[#9BA3AF] flex items-center gap-1.5">
+                          <Globe2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                          <span>LKR Conversion ($1 = Rs. 339.31)</span>
+                        </span>
+                        <strong className="text-[#22C55E] font-mono tabular-nums font-bold">
+                          Rs. {(breakdown.netPayoutToReceive * 339.31).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} LKR
+                        </strong>
                       </div>
                     </div>
                   )}
-
-                  {/* Live 10% Withdrawal Fee & Net Payout Summary Box */}
-                  <div
-                    data-testid="withdrawal-fee-breakdown"
-                    className="p-3 rounded-lg bg-[#0e1017] border border-[#1e2330] grid grid-cols-3 gap-2 text-xs font-mono tabular-nums"
-                  >
-                    <div>
-                      <span className="block text-[10px] text-[#8c96a6]">Requested Gross</span>
-                      <strong className="text-white">${breakdown.requestedAmount.toFixed(2)}</strong>
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-[#8c96a6]">10% Withdrawal Fee</span>
-                      <strong className="text-rose-400">-${breakdown.withdrawalFeeAmount.toFixed(2)}</strong>
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-[#8c96a6]">Net Payout Dispatched</span>
-                      <strong className="text-[#00c853]">${breakdown.netPayoutToReceive.toFixed(2)}</strong>
-                    </div>
-                  </div>
 
                   {/* Single Active Withdrawal Warning Banner (per account type) */}
                   {hasActivePending && (
                     <div
                       data-testid="active-pending-withdrawal-warning"
-                      className="p-4 rounded-xl bg-[#11141A] border border-sky-500/40 space-y-3"
+                      className="p-3.5 rounded-xl bg-[#0e1017] border border-sky-500/40 space-y-2.5"
                     >
-                      <div className="flex items-start gap-3">
-                        <div className="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-500/35 flex items-center justify-center shrink-0 text-sky-300">
-                          <AlertTriangle className="w-4 h-4" />
-                        </div>
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
                         <div className="flex-1 min-w-0">
                           <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-sky-300">
-                            Single Active Withdrawal Constraint
+                            Pending Withdrawal Active
                           </div>
                           <p
                             data-testid="pending-withdrawal-warning-text"
-                            className="text-xs sm:text-sm font-bold text-white mt-0.5"
+                            className="text-xs text-slate-200 mt-0.5"
                           >
                             {PENDING_WITHDRAWAL_WARNING_MESSAGE}
                           </p>
@@ -1798,39 +1494,28 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                       </div>
 
                       {activePendingRequest && (
-                        <div className="bg-[#07080A] p-3 rounded-lg border border-white/[0.1] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-bold text-white">
-                                #{String(activePendingRequest.id).slice(0, 8)}
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-500/15 text-sky-300 uppercase">
-                                {activePendingRequest.status}
-                              </span>
-                              <span className="text-[10px] text-[#9BA3AF] uppercase font-mono">
-                                {activePendingRequest.accountType === 'self'
-                                  ? 'Personal Live (Self)'
-                                  : 'Prop Funded'}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-[#9BA3AF] mt-1 flex flex-wrap items-center gap-2">
-                              <span>
-                                Amount: <strong className="text-white">${activePendingRequest.amount.toFixed(2)}</strong>
-                              </span>
-                              <span>•</span>
-                              <span>
-                                Net Payout: <strong className="text-[#22C55E]">${(activePendingRequest.netReceivedAmount ?? (activePendingRequest.amount - (activePendingRequest.withdrawalFee ?? 0))).toFixed(2)}</strong>
-                              </span>
-                              {activePendingRequest.countdownEndsAt && (
-                                <>
-                                  <span>•</span>
-                                  <span className="text-sky-300 font-mono flex items-center gap-1">
-                                    <Clock className="w-3 h-3" />
-                                    {formatCountdownRemaining(activePendingRequest.countdownEndsAt)} remaining
-                                  </span>
-                                </>
-                              )}
-                            </div>
+                        <div className="bg-[#07080A] p-2.5 rounded-lg border border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#9BA3AF]">
+                            <span className="font-mono font-bold text-white">
+                              #{String(activePendingRequest.id).slice(0, 8)}
+                            </span>
+                            <span>•</span>
+                            <span>
+                              Gross: <strong className="text-white font-mono tabular-nums">${activePendingRequest.amount.toFixed(2)}</strong>
+                            </span>
+                            <span>•</span>
+                            <span>
+                              Net: <strong className="text-[#22C55E] font-mono tabular-nums">${(activePendingRequest.netReceivedAmount ?? (activePendingRequest.amount - (activePendingRequest.withdrawalFee ?? 0))).toFixed(2)}</strong>
+                            </span>
+                            {activePendingRequest.countdownEndsAt && (
+                              <>
+                                <span>•</span>
+                                <span className="text-sky-300 font-mono inline-flex items-center gap-1">
+                                  <Clock className="w-3 h-3" />
+                                  {formatCountdownRemaining(activePendingRequest.countdownEndsAt)}
+                                </span>
+                              </>
+                            )}
                           </div>
 
                           {activePendingRequest.status === 'pending' && (
@@ -1839,7 +1524,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                               data-testid="cancel-pending-withdrawal-banner-btn"
                               disabled={cancellingId === activePendingRequest.id}
                               onClick={() => handleCancelWithdrawalRequest(activePendingRequest.id)}
-                              className="px-3.5 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-500/50 text-rose-300 text-xs font-bold transition-colors cursor-pointer shrink-0 disabled:opacity-50 flex items-center gap-1.5"
+                              className="px-3 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-500/40 text-rose-300 text-xs font-bold transition-colors cursor-pointer shrink-0 disabled:opacity-50 flex items-center gap-1.5"
                             >
                               <XCircle className="w-3.5 h-3.5" />
                               <span>
@@ -1858,38 +1543,57 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   {!is2faActive && (
                     <div
                       data-testid="withdrawal-2fa-warning-card"
-                      className="p-4 rounded-xl bg-[#11141A] border border-sky-500/35 flex items-start gap-3"
+                      className="p-3.5 rounded-xl bg-[#0e1017] border border-sky-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
-                      <Lock className="w-5 h-5 text-sky-300 shrink-0 mt-0.5" />
-                      <div className="flex-1 text-xs">
-                        <strong className="block font-bold mb-0.5 font-mono uppercase tracking-wider text-sky-300">
-                          Two-Factor Authentication (2FA) Required
-                        </strong>
-                        <p className="text-[#9BA3AF] mb-2.5 font-mono text-xs">
-                          For institutional security, Google Authenticator 2FA is mandatory before requesting any payout. Please enable 2FA in your Security settings.
-                        </p>
-                        <button
-                          type="button"
-                          data-testid="withdrawal-goto-security-btn"
-                          onClick={() => {
-                            if (onNavigateTab) {
-                              onClose();
-                              onNavigateTab('security');
-                            } else {
-                              onClose();
-                            }
-                          }}
-                          className="px-3.5 py-1.5 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#07080A] font-black text-xs uppercase cursor-pointer transition-colors font-mono inline-flex items-center gap-1.5"
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          <span>Enable 2FA in Security & 2FA Settings →</span>
-                        </button>
+                      <div className="flex items-start gap-2.5 text-xs">
+                        <Lock className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
+                        <div>
+                          <strong className="block font-semibold text-white">
+                            Google Authenticator (2FA) Required
+                          </strong>
+                          <p className="text-[#9BA3AF] text-[11px] mt-0.5">
+                            Enable 2FA in Security settings before requesting a payout.
+                          </p>
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        data-testid="withdrawal-goto-security-btn"
+                        onClick={() => {
+                          if (onNavigateTab) {
+                            onClose();
+                            onNavigateTab('security');
+                          } else {
+                            onClose();
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#07080A] font-bold text-xs cursor-pointer transition-colors inline-flex items-center gap-1.5 shrink-0 self-start sm:self-center"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>Enable 2FA →</span>
+                      </button>
                     </div>
                   )}
 
-                  {/* Submission Button (Disabled when a pending request exists, 2FA is disabled, or submitting) */}
-                  <div className="pt-2">
+                  {/* Compact Gross / Fee / Net Payout Summary Bar */}
+                  <div
+                    data-testid="withdrawal-fee-breakdown"
+                    className="px-3.5 py-2.5 rounded-lg bg-[#0e1017] border border-white/[0.08] flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs font-mono tabular-nums"
+                  >
+                    <span className="text-[#8c96a6]">
+                      Gross <strong className="text-white ml-1">${breakdown.requestedAmount.toFixed(2)}</strong>
+                    </span>
+                    <span className="text-[#8c96a6]">
+                      Fee ({breakdown.withdrawalFeePercent}%){' '}
+                      <strong className="text-rose-400 ml-1">-${breakdown.withdrawalFeeAmount.toFixed(2)}</strong>
+                    </span>
+                    <span className="text-[#8c96a6]">
+                      Net Payout <strong className="text-[#22C55E] ml-1">${breakdown.netPayoutToReceive.toFixed(2)}</strong>
+                    </span>
+                  </div>
+
+                  {/* Confirm Payout Request Button */}
+                  <div>
                     <button
                       type="submit"
                       data-testid="submit-withdrawal-btn"
@@ -1903,7 +1607,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                           ? PENDING_WITHDRAWAL_WARNING_MESSAGE
                           : undefined
                       }
-                      className={`w-full sm:w-auto min-w-[200px] px-7 py-3 rounded-lg font-bold text-sm flex items-center justify-center gap-2.5 transition-colors ${
+                      className={`w-full px-6 py-3 rounded-lg font-bold text-sm flex items-center justify-center gap-2 transition-colors ${
                         hasActivePending || !is2faActive || isSubmitting
                           ? 'bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed opacity-60'
                           : 'bg-[#2b70ff] hover:bg-[#3b82f6] text-white cursor-pointer'
@@ -1911,7 +1615,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     >
                       {isSubmitting ? (
                         <>
-                          <RefreshCw className="w-4 h-4 animate-spin text-[#2b70ff]" />
+                          <RefreshCw className="w-4 h-4 animate-spin text-white" />
                           <span>Processing...</span>
                         </>
                       ) : (
@@ -1930,65 +1634,18 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   </div>
                 </form>
 
-                {/* Footer Security Badges & Minimum Withdrawal Limit Notices */}
-                <div className="pt-5 border-t border-[#1e2330] space-y-4">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px] text-[#8c96a6]">
-                    <div>
-                      <span className="block text-[#64748b]">Minimum withdrawal amount:</span>
-                      <strong className="text-white font-mono tabular-nums">
-                        ${isPersonalLiveAccount(account) ? '10.00' : '250.00'} USD
-                      </strong>
-                    </div>
-                    <div>
-                      <span className="block text-[#64748b]">Withdrawal Fee:</span>
-                      <strong className="text-[#F5F7FA] font-mono tabular-nums">
-                        {isPersonalLiveAccount(account) ? '3%' : '10%'} Deducted
-                      </strong>
-                    </div>
-                    <div>
-                      <span className="block text-[#64748b]">Withdrawal Schedule:</span>
-                      <strong className="text-white font-mono">
-                        {isPersonalLiveAccount(account)
-                          ? 'None (Instant Unlocked)'
-                          : account?.dailyWithdrawalsUnlocked
-                          ? 'Daily (+30% Add-On)'
-                          : 'Weekly (Every 7d)'}
-                      </strong>
-                    </div>
-                    <div>
-                      <span className="block text-[#64748b]">Settlement SLA:</span>
-                      <strong className="text-[#22C55E] font-mono">
-                        {isPersonalLiveAccount(account) ? '1 Hour (Pending Review)' : '3 Min (2x Guarantee)'}
-                      </strong>
-                    </div>
-                  </div>
-
-                  {/* Institutional Security Badges Row */}
-                  <div
-                    data-testid="withdrawal-security-badges"
-                    className="flex flex-wrap items-center gap-3 pt-2 text-[11px] text-[#9BA3AF]"
-                  >
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#07080A] border border-white/[0.08]">
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#2b70ff]" />
-                      <span className="font-semibold text-[#cbd5e1]">Verified by VISA</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#07080A] border border-white/[0.08]">
-                      <Lock className="w-3.5 h-3.5 text-[#22C55E]" />
-                      <span className="font-semibold text-[#cbd5e1]">Secure Payment</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#07080A] border border-white/[0.08]">
-                      <CreditCard className="w-3.5 h-3.5 text-sky-300" />
-                      <span className="font-semibold text-[#cbd5e1]">MasterCard SecureCode</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#07080A] border border-white/[0.08]">
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#22C55E]" />
-                      <span className="font-semibold text-[#cbd5e1]">3D Secure</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#07080A] border border-white/[0.08]">
-                      <Lock className="w-3.5 h-3.5 text-[#38bdf8]" />
-                      <span className="font-semibold text-[#cbd5e1]">256-Bit SSL Encryption</span>
-                    </div>
-                  </div>
+                {/* Minimalist Bottom Info Strip */}
+                <div
+                  data-testid="withdrawal-bottom-summary-strip"
+                  className="pt-3 border-t border-white/[0.06] flex items-center gap-2 text-xs text-[#8c96a6] font-mono tabular-nums"
+                >
+                  <span>
+                    Fee: <strong className="text-slate-200">{breakdown.withdrawalFeePercent}%</strong>
+                  </span>
+                  <span aria-hidden="true" className="text-slate-600">•</span>
+                  <span>
+                    Settlement: <strong className="text-slate-200">{isPersonalLiveAccount(account) ? '~1 Hour' : '~3 Min'}</strong>
+                  </span>
                 </div>
 
                 {/* Collapsible "Some of your latest requests" Section */}
@@ -2676,22 +2333,13 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
 
         <button
           type="button"
-          onClick={() => onNavigateToKyc?.()}
-          className="flex flex-col items-center justify-center py-1 px-2 text-[#8c96a6] hover:text-white cursor-pointer"
-        >
-          <User className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5 font-medium">Account</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActivePortalTab('analytics')}
+          onClick={() => setActivePortalTab('trades')}
           className={`flex flex-col items-center justify-center py-1 px-2 cursor-pointer ${
-            activePortalTab === 'analytics' ? 'text-[#2b70ff]' : 'text-[#8c96a6] hover:text-white'
+            activePortalTab === 'trades' ? 'text-[#2b70ff]' : 'text-[#8c96a6] hover:text-white'
           }`}
         >
-          <BarChart3 className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5 font-medium">Analytics</span>
+          <LineChart className="w-5 h-5" />
+          <span className="text-[10px] mt-0.5 font-medium">Trades</span>
         </button>
       </nav>
 

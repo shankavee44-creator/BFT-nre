@@ -490,6 +490,30 @@ export default function App() {
               typeof res.user.demoBalance === 'number' ? res.user.demoBalance : prev.demoBalance,
             fundedBalance:
               typeof res.user.fundedBalance === 'number' ? res.user.fundedBalance : prev.fundedBalance,
+            bonusBalance:
+              typeof res.user.bonusBalance === 'number' ? res.user.bonusBalance : prev.bonusBalance,
+            bonus_balance:
+              typeof res.user.bonus_balance === 'number' ? res.user.bonus_balance : prev.bonus_balance,
+            totalTurnoverRequired:
+              typeof res.user.totalTurnoverRequired === 'number'
+                ? res.user.totalTurnoverRequired
+                : prev.totalTurnoverRequired,
+            total_turnover_required:
+              typeof res.user.total_turnover_required === 'number'
+                ? res.user.total_turnover_required
+                : prev.total_turnover_required,
+            currentTurnover:
+              typeof res.user.currentTurnover === 'number'
+                ? res.user.currentTurnover
+                : prev.currentTurnover,
+            current_turnover:
+              typeof res.user.current_turnover === 'number'
+                ? res.user.current_turnover
+                : prev.current_turnover,
+            hasUsedBft100:
+              res.user.hasUsedBft100 !== undefined ? Boolean(res.user.hasUsedBft100) : prev.hasUsedBft100,
+            has_used_bft100:
+              res.user.has_used_bft100 !== undefined ? Boolean(res.user.has_used_bft100) : prev.has_used_bft100,
             onboardingCompleted:
               res.user.onboardingCompleted !== undefined
                 ? Boolean(res.user.onboardingCompleted)
@@ -1477,6 +1501,17 @@ export default function App() {
           const nextKyc = (u.kycStatus as UserProfile['kycStatus']) || prev.kycStatus;
           const nextFullName = u.fullName || prev.fullName;
 
+          const nextBonus =
+            typeof u.bonusBalance === 'number' ? u.bonusBalance : prev.bonusBalance;
+          const nextTurnoverReq =
+            typeof u.totalTurnoverRequired === 'number'
+              ? u.totalTurnoverRequired
+              : prev.totalTurnoverRequired;
+          const nextTurnoverCur =
+            typeof u.currentTurnover === 'number' ? u.currentTurnover : prev.currentTurnover;
+          const nextHasUsedBft100 =
+            u.hasUsedBft100 !== undefined ? Boolean(u.hasUsedBft100) : prev.hasUsedBft100;
+
           const isUnchanged =
             prev.id === (u.id || prev.id) &&
             prev.email === (u.email || prev.email) &&
@@ -1491,6 +1526,10 @@ export default function App() {
             prev.selfBalance === nextSelf &&
             prev.demoBalance === nextDemo &&
             prev.fundedBalance === nextFunded &&
+            prev.bonusBalance === nextBonus &&
+            prev.totalTurnoverRequired === nextTurnoverReq &&
+            prev.currentTurnover === nextTurnoverCur &&
+            prev.hasUsedBft100 === nextHasUsedBft100 &&
             (prev as any).affiliateBalance === nextAffiliate &&
             (prev as any).totalReferralEarnings === nextTotalRef;
 
@@ -1511,6 +1550,14 @@ export default function App() {
             selfBalance: nextSelf,
             demoBalance: nextDemo,
             fundedBalance: nextFunded,
+            bonusBalance: nextBonus,
+            bonus_balance: nextBonus,
+            totalTurnoverRequired: nextTurnoverReq,
+            total_turnover_required: nextTurnoverReq,
+            currentTurnover: nextTurnoverCur,
+            current_turnover: nextTurnoverCur,
+            hasUsedBft100: nextHasUsedBft100,
+            has_used_bft100: nextHasUsedBft100,
             ...(nextAffiliate !== undefined ? { affiliateBalance: nextAffiliate } : {}),
             ...(nextTotalRef !== undefined ? { totalReferralEarnings: nextTotalRef } : {}),
           } as UserProfile;
@@ -2983,6 +3030,11 @@ export default function App() {
             selfBalance: serverUser?.selfBalance,
             demoBalance: serverUser?.demoBalance,
             fundedBalance: serverUser?.fundedBalance,
+            bonusBalance: serverUser?.bonusBalance ?? serverUser?.bonus_balance,
+            totalTurnoverRequired:
+              serverUser?.totalTurnoverRequired ?? serverUser?.total_turnover_required,
+            currentTurnover: serverUser?.currentTurnover ?? serverUser?.current_turnover,
+            hasUsedBft100: serverUser?.hasUsedBft100 ?? serverUser?.has_used_bft100,
           });
           userProfileRef.current = loadedOrCreatedProfile;
           setUserProfile(loadedOrCreatedProfile);
