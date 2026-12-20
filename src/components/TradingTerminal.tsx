@@ -39,7 +39,6 @@ import {
   ChevronUp,
   MoreHorizontal,
   Target,
-  Pencil,
   Copy,
   Maximize2,
   Minimize2,
@@ -195,8 +194,8 @@ import {
   DrawingToolId,
   DrawingLineStyle,
   ChartDrawingObject,
-  QUOTEX_DRAWING_TOOLS,
   DRAWING_COLOR_PALETTE,
+  getDrawingToolLabel,
   createInitialDrawing,
   updateDrawingOnDrag,
   finalizeDrawingObject,
@@ -208,6 +207,7 @@ import {
 } from '../utils/drawingToolsEngine';
 import { IndicatorSettingsModal } from './IndicatorSettingsModal';
 import { TradingDrawer } from './TradingDrawer';
+import { DrawingToolsDrawer } from './DrawingToolsDrawer';
 import { AccountBreachModal } from './AccountBreachModal';
 import {
   BreachStatusBadge,
@@ -409,19 +409,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     if (savedCt && ['candles', 'heikin-ashi', 'line', 'bars'].includes(savedCt)) return savedCt;
     return 'candles';
   });
-  const [indicatorsByAsset, setIndicatorsByAsset] = useState<Record<string, IndicatorSettings>>({});
-  const indicators = indicatorsByAsset[selectedAsset.symbol] || DEFAULT_INDICATOR_SETTINGS;
-  const setIndicators: React.Dispatch<React.SetStateAction<IndicatorSettings>> = React.useCallback(
-    (updater) => {
-      const sym = selectedAsset.symbol;
-      setIndicatorsByAsset((prev) => {
-        const cur = prev[sym] || DEFAULT_INDICATOR_SETTINGS;
-        const next = typeof updater === 'function' ? updater(cur) : updater;
-        return { ...prev, [sym]: next };
-      });
-    },
-    [selectedAsset.symbol]
-  );
+  const [indicators, setIndicators] = useState<IndicatorSettings>(DEFAULT_INDICATOR_SETTINGS);
   const [zoomLevel, setZoomLevel] = useState<number>(1);
 
   // Mobile Responsiveness, Practice Fallback Account & Canvas Resize State
@@ -2588,6 +2576,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     setSelectedDrawingId(null);
     // Always arm the tool immediately for a fresh drawing action on the canvas
     setActiveDrawingTool(tool);
+    if (typeof window !== 'undefined' && window.innerWidth < 640) {
+      setIsDrawingDrawerOpen(false);
+    }
   };
 
   const handleAddNewDrawing = (newDrawing: ChartDrawingObject) => {
@@ -4459,409 +4450,61 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           )}
 
           {/* SLEEK TECHNICAL ANALYSIS DRAWING TOOLS & INDICATORS SIDE-DRAWER MENU */}
-          <AnimatePresence>
-            {isDrawingDrawerOpen && (
-              <motion.div
-                key="drawing-tools-backdrop"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="absolute inset-0 z-30 flex items-stretch justify-start bg-black/45 overflow-hidden"
-                onClick={() => setIsDrawingDrawerOpen(false)}
-              >
-                <motion.div
-                  key="drawing-tools-side-drawer"
-                  data-testid="drawing-tools-side-drawer"
-                  initial={{ x: '-100%' }}
-                  animate={{ x: 0 }}
-                  exit={{ x: '-100%' }}
-                  transition={{ type: 'tween', duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-72 sm:w-80 h-full bg-[#0B0D10]/98 border-r border-white/[0.08] shadow-[16px_0_40px_rgba(0,0,0,0.75)] flex flex-col font-mono text-xs text-[#F5F7FA] select-none will-change-transform"
-                >
-                  {/* Drawer Header */}
-                  <div className="px-3.5 py-3 border-b border-white/[0.08] flex items-center justify-between bg-[#11141A]">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/35 flex items-center justify-center text-[#22C55E]">
-                    <Pencil className="w-3.5 h-3.5" />
-                  </div>
-                  <div>
-                    <div className="font-bold text-white text-xs tracking-wide uppercase font-display">
-                      Drawings & Indicators
-                    </div>
-                    <div className="text-[10px] text-[#9BA3AF]">
-                      Asset: {selectedAsset.symbol} (Isolated State)
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  data-testid="close-drawing-drawer-btn"
-                  onClick={() => setIsDrawingDrawerOpen(false)}
-                  className="p-1.5 rounded-lg bg-[#171B23] hover:bg-white/10 text-[#9BA3AF] hover:text-white cursor-pointer"
-                  title="Close Drawing & Indicator Drawer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {/* Section Switcher Tabs: Drawing Tools vs Indicators */}
-              <div className="grid grid-cols-2 gap-1 p-1.5 bg-[#07080A] border-b border-white/[0.08]">
-                <button
-                  type="button"
-                  data-testid="drawer-tab-drawings"
-                  onClick={() => {
-                    soundEngine.playUiClick();
-                    setDrawerActiveSection('drawings');
-                  }}
-                  className={`py-1.5 px-2 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                    drawerActiveSection === 'drawings'
-                      ? 'bg-[#22C55E] text-white'
-                      : 'text-[#9BA3AF] hover:text-white bg-[#11141A]'
-                  }`}
-                >
-                  <Pencil className="w-3 h-3" />
-                  <span>Drawings ({drawings.length})</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="drawer-tab-indicators"
-                  onClick={() => {
-                    soundEngine.playUiClick();
-                    setDrawerActiveSection('indicators');
-                  }}
-                  className={`py-1.5 px-2 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                    drawerActiveSection === 'indicators'
-                      ? 'bg-[#22C55E] text-white'
-                      : 'text-[#9BA3AF] hover:text-white bg-[#11141A]'
-                  }`}
-                >
-                  <Sliders className="w-3 h-3" />
-                  <span>Indicators</span>
-                </button>
-              </div>
-
-              {drawerActiveSection === 'drawings' ? (
-                <>
-                  {/* Active Tool Status Banner & Pointer Reset */}
-                  <div className="px-3.5 py-2 bg-[#11141A] border-b border-white/[0.08] flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          activeDrawingTool !== 'none' ? 'bg-[#22C55E]' : 'bg-slate-500'
-                        }`}
-                      />
-                      <span className="text-[10px] font-bold text-[#F5F7FA]">
-                        {activeDrawingTool !== 'none'
-                          ? `Armed: ${
-                              QUOTEX_DRAWING_TOOLS.find((t) => t.id === activeDrawingTool)?.label ||
-                              activeDrawingTool
-                            }`
-                          : 'Mode: Pointer / Select'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      data-testid="drawer-pointer-mode-btn"
-                      onClick={() => handleSelectDrawingTool('none')}
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
-                        activeDrawingTool === 'none'
-                          ? 'bg-[#22C55E] text-white border-[#22C55E]'
-                          : 'bg-[#171B23] text-[#F5F7FA] border-white/[0.08] hover:text-white'
-                      }`}
-                    >
-                      Pointer
-                    </button>
-                  </div>
-
-                  {/* Default Styling Controls (Color, Thickness, Line Style) */}
-                  <div className="px-3.5 py-2.5 border-b border-white/[0.08] space-y-2 bg-[#0B0D10]">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] uppercase font-bold text-slate-400">Stroke Color</span>
-                      <div className="flex items-center gap-1.5">
-                        {DRAWING_COLOR_PALETTE.map((c) => (
-                          <button
-                            key={c}
-                            type="button"
-                            data-testid={`drawer-color-${c.replace('#', '')}`}
-                            onClick={() => {
-                              setDrawingColor(c);
-                              if (selectedDrawingId) {
-                                setDrawings((prev) =>
-                                  prev.map((d) => (d.id === selectedDrawingId ? { ...d, color: c } : d))
-                                );
-                              }
-                            }}
-                            className={`w-4 h-4 rounded-full border transition-transform cursor-pointer ${
-                              (selectedDrawing?.color || drawingColor) === c
-                                ? 'scale-125 border-white'
-                                : 'border-white/20'
-                            }`}
-                            style={{ backgroundColor: c }}
-                            title={`Select color ${c}`}
-                          />
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1">
-                        <span className="text-[10px] uppercase font-bold text-slate-400 mr-1">Width</span>
-                        {[1, 2, 3, 4].map((w) => (
-                          <button
-                            key={w}
-                            type="button"
-                            data-testid={`drawer-width-${w}`}
-                            onClick={() => {
-                              setDrawingWidth(w);
-                              if (selectedDrawingId) {
-                                setDrawings((prev) =>
-                                  prev.map((d) => (d.id === selectedDrawingId ? { ...d, width: w } : d))
-                                );
-                              }
-                            }}
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
-                              (selectedDrawing?.width || drawingWidth) === w
-                                ? 'bg-[#22C55E] text-white border-[#22C55E]'
-                                : 'bg-[#171B23] text-[#9BA3AF] border-white/[0.08] hover:text-white'
-                            }`}
-                          >
-                            {w}px
-                          </button>
-                        ))}
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        {(['solid', 'dashed', 'dotted'] as const).map((st) => (
-                          <button
-                            key={st}
-                            type="button"
-                            data-testid={`drawer-style-${st}`}
-                            onClick={() => {
-                              setDrawingLineStyle(st);
-                              if (selectedDrawingId) {
-                                setDrawings((prev) =>
-                                  prev.map((d) =>
-                                    d.id === selectedDrawingId ? { ...d, lineStyle: st } : d
-                                  )
-                                );
-                              }
-                            }}
-                            className={`px-1.5 py-0.5 rounded text-[9px] uppercase font-bold border cursor-pointer ${
-                              (selectedDrawing?.lineStyle || drawingLineStyle) === st
-                                ? 'bg-[#22C55E] text-white border-[#22C55E]'
-                                : 'bg-[#171B23] text-[#9BA3AF] border-white/[0.08] hover:text-white'
-                            }`}
-                          >
-                            {st}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Scrollable List of All 11 Technical Analysis Drawing Tools */}
-                  <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
-                    {QUOTEX_DRAWING_TOOLS.map((tool) => {
-                      const isArmed = activeDrawingTool === tool.id;
-                      const countOfType = drawings.filter((d) => d.type === tool.id).length;
-                      return (
-                        <button
-                          key={tool.id}
-                          type="button"
-                          data-testid={`drawing-tool-${tool.id}`}
-                          onClick={() => handleSelectDrawingTool(tool.id)}
-                          className={`w-full flex items-center justify-between p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                            isArmed
-                              ? 'bg-[#22C55E] text-white border-[#22C55E] font-bold'
-                              : 'bg-[#11141A] hover:bg-[#171B23] text-[#F5F7FA] border-white/[0.08]'
-                          }`}
-                        >
-                          <div className="min-w-0 pr-2">
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-xs">{tool.label}</span>
-                              {countOfType > 0 && (
-                                <span
-                                  className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
-                                    isArmed
-                                      ? 'bg-black/25 text-white'
-                                      : 'bg-[#22C55E]/15 text-[#22C55E]'
-                                  }`}
-                                >
-                                  {countOfType} on chart
-                                </span>
-                              )}
-                            </div>
-                            <div
-                              className={`text-[10px] truncate mt-0.5 ${
-                                isArmed ? 'text-white/85 font-medium' : 'text-[#9BA3AF]'
-                              }`}
-                            >
-                              {tool.description}
-                            </div>
-                          </div>
-                          <span
-                            className={`px-2 py-1 rounded text-[9px] font-bold uppercase shrink-0 ${
-                              isArmed
-                                ? 'bg-black/25 text-white'
-                                : 'bg-[#171B23] text-[#22C55E] border border-[#22C55E]/30'
-                            }`}
-                          >
-                            {isArmed ? 'ARMED' : 'DRAW'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Active Drawn Objects List & Footer Clear Controls */}
-                  <div className="p-3 border-t border-white/[0.08] bg-[#11141A] space-y-2">
-                    <div className="flex items-center justify-between text-[10px] text-[#9BA3AF]">
-                      <span>Drawn on {selectedAsset.symbol}: {drawings.length}</span>
-                      {selectedDrawing && (
-                        <span className="text-[#22C55E] font-bold">
-                          Selected: {QUOTEX_DRAWING_TOOLS.find((t) => t.id === selectedDrawing.type)?.label || selectedDrawing.type}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {selectedDrawing && (
-                        <button
-                          type="button"
-                          data-testid="drawer-delete-selected-btn"
-                          onClick={() => {
-                            soundEngine.playUiClick();
-                            setDrawings((prev) => prev.filter((d) => d.id !== selectedDrawing.id));
-                            setSelectedDrawingId(null);
-                          }}
-                          className="flex-1 py-1.5 px-2.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete Selected</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        data-testid="clear-all-drawings-btn"
-                        disabled={drawings.length === 0}
-                        onClick={() => {
-                          soundEngine.playUiClick();
-                          setDrawings([]);
-                          setSelectedDrawingId(null);
-                          setCurrentDrawing(null);
-                        }}
-                        className={`flex-1 py-1.5 px-2.5 rounded-lg border font-bold text-[11px] flex items-center justify-center gap-1 ${
-                          drawings.length > 0
-                            ? 'bg-[#171B23] hover:bg-rose-950/60 border-white/[0.08] text-[#F5F7FA] hover:text-rose-300 cursor-pointer'
-                            : 'bg-[#0B0D10] border-white/[0.06] text-slate-600 cursor-not-allowed'
-                        }`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Clear All ({drawings.length})</span>
-                      </button>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                /* INDICATORS TAB CONTENT INSIDE PENCIL SIDE-DRAWER */
-                <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-                  <div className="text-[10px] text-slate-400 px-1">
-                    Technical indicators are saved independently for <strong className="text-white">{selectedAsset.symbol}</strong>.
-                  </div>
-
-                  {[
-                    {
-                      key: 'showSma' as const,
-                      label: `Simple Moving Average (SMA ${indicators.smaPeriod})`,
-                      desc: 'Smooth trend direction overlay',
-                      active: indicators.showSma,
-                    },
-                    {
-                      key: 'showEma' as const,
-                      label: `Exponential Moving Average (EMA ${indicators.emaPeriod})`,
-                      desc: 'Fast-reacting momentum average',
-                      active: indicators.showEma,
-                    },
-                    {
-                      key: 'showBollinger' as const,
-                      label: `Bollinger Bands (${indicators.bollingerPeriod}, ${indicators.bollingerStd}σ)`,
-                      desc: 'Volatility channel & breakout bands',
-                      active: indicators.showBollinger,
-                    },
-                    {
-                      key: 'showRsi' as const,
-                      label: `Relative Strength Index (RSI ${indicators.rsiPeriod})`,
-                      desc: 'Overbought (70) & Oversold (30) oscillator',
-                      active: indicators.showRsi,
-                    },
-                    {
-                      key: 'showMacd' as const,
-                      label: `MACD (${indicators.macdFast}, ${indicators.macdSlow}, ${indicators.macdSignal})`,
-                      desc: 'Momentum histogram & signal crossover',
-                      active: indicators.showMacd,
-                    },
-                    {
-                      key: 'showSupportResistance' as const,
-                      label: 'Auto Support & Resistance Levels',
-                      desc: 'Key institutional swing high/low price zones',
-                      active: Boolean(indicators.showSupportResistance),
-                    },
-                    {
-                      key: 'showFib' as const,
-                      label: 'Fibonacci Retracement Levels',
-                      desc: 'Auto 23.6%, 38.2%, 50%, 61.8% levels',
-                      active: indicators.showFib,
-                    },
-                  ].map((ind) => (
-                    <button
-                      key={ind.key}
-                      type="button"
-                      data-testid={`drawer-indicator-${ind.key}`}
-                      onClick={() => {
-                        soundEngine.playUiClick();
-                        setIndicators((prev) => ({ ...prev, [ind.key]: !prev[ind.key] }));
-                      }}
-                      className={`w-full flex items-center justify-between p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                        ind.active
-                          ? 'bg-[#22C55E]/15 border-[#22C55E]/60 text-white'
-                          : 'bg-[#11141A] hover:bg-[#171B23] border-white/[0.08] text-[#F5F7FA]'
-                      }`}
-                    >
-                      <div className="pr-2">
-                        <div className="font-bold text-xs text-white">{ind.label}</div>
-                        <div className="text-[10px] text-[#9BA3AF] mt-0.5">{ind.desc}</div>
-                      </div>
-                      <span
-                        className={`px-2 py-1 rounded text-[9px] font-bold uppercase shrink-0 ${
-                          ind.active
-                            ? 'bg-[#22C55E] text-white'
-                            : 'bg-[#171B23] text-[#9BA3AF] border border-white/[0.08]'
-                        }`}
-                      >
-                        {ind.active ? 'ON' : 'OFF'}
-                      </span>
-                    </button>
-                  ))}
-
-                  <button
-                    type="button"
-                    data-testid="drawer-open-indicator-params-btn"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      setIsIndicatorModalOpen(true);
-                    }}
-                    className="w-full py-2.5 px-3 rounded-xl bg-[#171B23] hover:bg-white/10 border border-white/[0.08] text-[#22C55E] font-bold text-xs flex items-center justify-center gap-2 cursor-pointer mt-2"
-                  >
-                    <Sliders className="w-3.5 h-3.5" />
-                    <span>Configure Indicator Periods</span>
-                  </button>
-                </div>
-              )}
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+          <DrawingToolsDrawer
+            isOpen={isDrawingDrawerOpen}
+            onClose={() => setIsDrawingDrawerOpen(false)}
+            assetSymbol={selectedAsset.symbol}
+            activeSection={drawerActiveSection}
+            onChangeSection={setDrawerActiveSection}
+            activeDrawingTool={activeDrawingTool}
+            onSelectDrawingTool={handleSelectDrawingTool}
+            drawings={drawings}
+            selectedDrawing={selectedDrawing}
+            drawingColor={drawingColor}
+            drawingWidth={drawingWidth}
+            drawingLineStyle={drawingLineStyle}
+            onChangeColor={(c) => {
+              setDrawingColor(c);
+              if (selectedDrawingId) {
+                setDrawings((prev) =>
+                  prev.map((d) => (d.id === selectedDrawingId ? { ...d, color: c } : d))
+                );
+              }
+            }}
+            onChangeWidth={(w) => {
+              setDrawingWidth(w);
+              if (selectedDrawingId) {
+                setDrawings((prev) =>
+                  prev.map((d) => (d.id === selectedDrawingId ? { ...d, width: w } : d))
+                );
+              }
+            }}
+            onChangeLineStyle={(st) => {
+              setDrawingLineStyle(st);
+              if (selectedDrawingId) {
+                setDrawings((prev) =>
+                  prev.map((d) => (d.id === selectedDrawingId ? { ...d, lineStyle: st } : d))
+                );
+              }
+            }}
+            onDeleteSelectedDrawing={() => {
+              if (!selectedDrawing) return;
+              soundEngine.playUiClick();
+              setDrawings((prev) => prev.filter((d) => d.id !== selectedDrawing.id));
+              setSelectedDrawingId(null);
+            }}
+            onClearAllDrawings={() => {
+              soundEngine.playUiClick();
+              setDrawings([]);
+              setSelectedDrawingId(null);
+              setCurrentDrawing(null);
+            }}
+            indicators={indicators}
+            onToggleIndicator={(key) => {
+              setIndicators((prev) => ({ ...prev, [key]: !prev[key] }));
+            }}
+            onOpenIndicatorSettings={() => setIsIndicatorModalOpen(true)}
+          />
 
           {/* FLOATING ON-CHART DRAWING OBJECT CUSTOMIZATION & MOVE/DELETE BAR */}
           {selectedDrawing && (
@@ -4870,8 +4513,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               className="absolute top-14 right-20 z-30 px-3 py-2 rounded-xl bg-[#11141A]/95 border border-white/15 flex flex-wrap items-center gap-2 font-mono text-xs text-[#F5F7FA] select-none"
             >
               <span className="text-[10px] font-bold uppercase text-[#22C55E]">
-                {QUOTEX_DRAWING_TOOLS.find((t) => t.id === selectedDrawing.type)?.label ||
-                  selectedDrawing.type}
+                {getDrawingToolLabel(selectedDrawing.type)}
               </span>
 
               {/* Quick Color Swatches */}

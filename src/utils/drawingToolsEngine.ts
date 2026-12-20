@@ -30,15 +30,19 @@ export interface ChartDrawingObject {
   controlY?: number;
   startCandleIndex?: number;
   startPrice?: number;
+  startTimeMs?: number;
   endCandleIndex?: number;
   endPrice?: number;
+  endTimeMs?: number;
   controlCandleIndex?: number;
   controlPrice?: number;
+  controlTimeMs?: number;
   color: string;
   width: number;
   lineStyle?: DrawingLineStyle;
   fillOpacity?: number;
   points?: { x: number; y: number }[];
+  pointsWorld?: { timeMs: number; price: number }[];
   createdAt?: number;
 }
 
@@ -46,89 +50,73 @@ export interface DrawingToolDefinition {
   id: DrawingToolId;
   label: string;
   shortLabel: string;
-  category: 'Lines' | 'Channels & Shapes' | 'Geometry & Curves';
+  category: 'Lines' | 'Zones';
   description: string;
 }
 
-export const QUOTEX_DRAWING_TOOLS: DrawingToolDefinition[] = [
+export const ESSENTIAL_DRAWING_TOOLS: DrawingToolDefinition[] = [
   {
     id: 'trendline',
     label: 'Trend Line',
     shortLabel: 'Trend',
     category: 'Lines',
-    description: 'Point-to-point diagonal trend line between two price pivots',
+    description: 'Diagonal trend line',
   },
   {
     id: 'horizontal-line',
     label: 'Horizontal Line',
     shortLabel: 'H-Line',
     category: 'Lines',
-    description: 'Full-width horizontal support or resistance price level',
+    description: 'Support / Resistance',
   },
   {
     id: 'rectangle',
     label: 'Rectangle',
-    shortLabel: 'Rect',
-    category: 'Channels & Shapes',
-    description: 'Shaded consolidation range or supply/demand zone box',
-  },
-  {
-    id: 'gann-box',
-    label: 'Gann Box',
-    shortLabel: 'Gann',
-    category: 'Geometry & Curves',
-    description: 'Proportional price-time Gann grid with 0.25, 0.5, 0.75 divisions',
-  },
-  {
-    id: 'arc',
-    label: 'ARC',
-    shortLabel: 'ARC',
-    category: 'Geometry & Curves',
-    description: 'Elliptical cycle arc connecting two swing points',
-  },
-  {
-    id: 'curve',
-    label: 'Curve',
-    shortLabel: 'Curve',
-    category: 'Geometry & Curves',
-    description: 'Parabolic quadratic curve for accelerating trend structures',
-  },
-  {
-    id: 'cross-line',
-    label: 'Cross Line',
-    shortLabel: 'Cross',
-    category: 'Lines',
-    description: 'Intersecting horizontal price and vertical time coordinate lines',
-  },
-  {
-    id: 'parallel-channel',
-    label: 'Parallel Channel',
-    shortLabel: 'Channel',
-    category: 'Channels & Shapes',
-    description: 'Equidistant parallel trend channel with midline projection',
+    shortLabel: 'Zone',
+    category: 'Zones',
+    description: 'Support / Resistance zone',
   },
   {
     id: 'ray',
     label: 'Ray',
     shortLabel: 'Ray',
     category: 'Lines',
-    description: 'Directional vector line projecting forward from origin through target',
+    description: 'Directional ray',
   },
   {
-    id: 'extended-line',
-    label: 'Extended Line',
-    shortLabel: 'Extended',
+    id: 'cross-line',
+    label: 'Cross Line',
+    shortLabel: 'Cross',
     category: 'Lines',
-    description: 'Infinite bi-directional line extending across the entire chart',
-  },
-  {
-    id: 'triangle',
-    label: 'Triangle',
-    shortLabel: 'Triangle',
-    category: 'Channels & Shapes',
-    description: 'Three-point geometric wedge or chart triangle formation',
+    description: 'Price & time crosshair',
   },
 ];
+
+export const QUOTEX_DRAWING_TOOLS: DrawingToolDefinition[] = ESSENTIAL_DRAWING_TOOLS;
+
+const DRAWING_TOOL_LABEL_MAP: Record<DrawingToolId, string> = {
+  none: 'Pointer / Select',
+  trendline: 'Trend Line',
+  'horizontal-line': 'Horizontal Line',
+  rectangle: 'Rectangle',
+  ray: 'Ray',
+  'cross-line': 'Cross Line',
+  'gann-box': 'Gann Box',
+  arc: 'Arc',
+  curve: 'Curve',
+  'parallel-channel': 'Parallel Channel',
+  'extended-line': 'Extended Line',
+  triangle: 'Triangle',
+  'horizontal-ray': 'Horizontal Ray',
+  'support-resistance': 'Support / Resistance',
+  'vertical-ray': 'Vertical Ray',
+  fibonacci: 'Fibonacci',
+  brush: 'Brush',
+};
+
+export function getDrawingToolLabel(toolId: DrawingToolId): string {
+  return DRAWING_TOOL_LABEL_MAP[toolId] || toolId;
+}
 
 export const DRAWING_COLOR_PALETTE = [
   '#ff8800',
@@ -514,14 +502,19 @@ export function renderDrawingOnCanvas(
 
     case 'horizontal-line':
     case 'horizontal-ray': {
+      if (d.startY < -14 || d.startY > chartHeight + 14) break;
       ctx.beginPath();
       ctx.moveTo(0, d.startY);
       ctx.lineTo(width - 65, d.startY);
       ctx.stroke();
 
-      // Right-axis price tag for Horizontal Line
-      const linePrice =
+      // Right-axis price tag for Horizontal Line (prefer exact anchored world price)
+      const fallbackPrice =
         maxPrice - ((d.startY - 10) / Math.max(1, chartHeight)) * (maxPrice - minPrice);
+      const linePrice =
+        typeof d.startPrice === 'number' && Number.isFinite(d.startPrice)
+          ? d.startPrice
+          : fallbackPrice;
       ctx.setLineDash([]);
       ctx.fillStyle = '#141722';
       ctx.fillRect(width - 65, d.startY - 9, 64, 18);
@@ -640,24 +633,32 @@ export function renderDrawingOnCanvas(
 
     case 'cross-line': {
       ctx.beginPath();
-      ctx.moveTo(0, d.startY);
-      ctx.lineTo(width - 65, d.startY);
-      ctx.moveTo(d.startX, 10);
-      ctx.lineTo(d.startX, chartHeight + 10);
+      if (d.startY >= -14 && d.startY <= chartHeight + 14) {
+        ctx.moveTo(0, d.startY);
+        ctx.lineTo(width - 65, d.startY);
+      }
+      ctx.moveTo(d.startX, 0);
+      ctx.lineTo(d.startX, chartHeight);
       ctx.stroke();
 
-      const crossPrice =
-        maxPrice - ((d.startY - 10) / Math.max(1, chartHeight)) * (maxPrice - minPrice);
-      ctx.setLineDash([]);
-      ctx.fillStyle = '#141722';
-      ctx.fillRect(width - 65, d.startY - 9, 64, 18);
-      ctx.strokeStyle = d.color || '#ff8800';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(width - 65, d.startY - 9, 64, 18);
-      ctx.fillStyle = d.color || '#ff8800';
-      ctx.font = 'bold 9px JetBrains Mono, monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(crossPrice.toFixed(pipDecimals), width - 33, d.startY + 3);
+      if (d.startY >= -14 && d.startY <= chartHeight + 14) {
+        const fallbackCrossPrice =
+          maxPrice - ((d.startY - 10) / Math.max(1, chartHeight)) * (maxPrice - minPrice);
+        const crossPrice =
+          typeof d.startPrice === 'number' && Number.isFinite(d.startPrice)
+            ? d.startPrice
+            : fallbackCrossPrice;
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#141722';
+        ctx.fillRect(width - 65, d.startY - 9, 64, 18);
+        ctx.strokeStyle = d.color || '#ff8800';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(width - 65, d.startY - 9, 64, 18);
+        ctx.fillStyle = d.color || '#ff8800';
+        ctx.font = 'bold 9px JetBrains Mono, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(crossPrice.toFixed(pipDecimals), width - 33, d.startY + 3);
+      }
       break;
     }
 
@@ -758,6 +759,7 @@ export function renderDrawingOnCanvas(
     }
 
     case 'support-resistance': {
+      if (d.startY < -14 || d.startY > chartHeight + 14) break;
       ctx.save();
       ctx.fillStyle = 'rgba(255, 136, 0, 0.12)';
       ctx.fillRect(0, d.startY - 5, width - 65, 10);
@@ -770,8 +772,12 @@ export function renderDrawingOnCanvas(
       ctx.stroke();
       ctx.setLineDash([]);
 
-      const srPrice =
+      const fallbackSrPrice =
         maxPrice - ((d.startY - 10) / Math.max(1, chartHeight)) * (maxPrice - minPrice);
+      const srPrice =
+        typeof d.startPrice === 'number' && Number.isFinite(d.startPrice)
+          ? d.startPrice
+          : fallbackSrPrice;
       ctx.fillStyle = '#131722';
       ctx.fillRect(12, d.startY - 17, 132, 15);
       ctx.strokeStyle = d.color || '#ff8800';

@@ -4,25 +4,46 @@ import {
   CandlestickSeries,
   AreaSeries,
   BarSeries,
+  LineSeries,
+  HistogramSeries,
   ColorType,
   LineStyle,
   PriceScaleMode,
   type IChartApi,
   type ISeriesApi,
   type IPriceLine,
+  type IPaneApi,
+  type Logical,
   type UTCTimestamp,
 } from 'lightweight-charts';
 import type { AssetInfo, BinaryTrade, Candle, TradeResultOverlayData } from '../types';
 import { normalizeAssetSymbol } from '../utils/storage';
 import {
   calculateHeikinAshi,
+  DEFAULT_INDICATOR_SETTINGS,
   type IndicatorSettings,
 } from '../utils/technicalIndicators';
 import {
   type DrawingToolId,
   type DrawingLineStyle,
   type ChartDrawingObject,
+  createInitialDrawing,
+  updateDrawingOnDrag,
+  finalizeDrawingObject,
+  translateDrawing,
+  updateDrawingHandle,
+  findHitDrawing,
+  findHitDrawingHandle,
+  renderDrawingOnCanvas,
 } from '../utils/drawingToolsEngine';
+import {
+  anchorDrawingToWorld,
+  buildChartIndicatorData,
+  computeLivePriceAnchor,
+  extractSortedBarTimesSec,
+  projectDrawingToScreen,
+  type WorldCoordMapper,
+} from '../utils/chartWorldMapping';
 import {
   isValidPriceForAsset,
   validateCandlesForAsset,
@@ -160,7 +181,18 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   timeframe,
   activeTrades,
   tradeResultOverlay,
+  indicators = DEFAULT_INDICATOR_SETTINGS,
   zoomLevel = 1,
+  drawings = [],
+  activeDrawingTool = 'none',
+  drawingColor = '#ff8800',
+  drawingWidth = 2,
+  drawingLineStyle = 'solid',
+  selectedDrawingId = null,
+  onSelectDrawing,
+  onAddDrawing,
+  onUpdateDrawing,
+  onCompleteDrawingTool,
   onLoadMoreHistory,
   tradeDurationSeconds = 60,
   onZoomIn,
@@ -168,9 +200,34 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   onResetView,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const drawingCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<any> | null>(null);
   const priceLinesRef = useRef<Map<string, IPriceLine>>(new Map());
+  const srPriceLinesRef = useRef<IPriceLine[]>([]);
+  const fibPriceLinesRef = useRef<IPriceLine[]>([]);
+  const smaSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const emaSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const bbUpperSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const bbMiddleSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const bbLowerSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const rsiPaneRef = useRef<IPaneApi<any> | null>(null);
+  const rsiSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const macdPaneRef = useRef<IPaneApi<any> | null>(null);
+  const macdHistSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const macdLineSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const macdSignalSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const lastIndicatorConfigRef = useRef<string>('');
+  const barTimesSecRef = useRef<number[]>([]);
+  const redrawDrawingsRef = useRef<() => void>(() => {});
+  const [draftDrawing, setDraftDrawing] = useState<ChartDrawingObject | null>(null);
+  const draftDrawingRef = useRef<ChartDrawingObject | null>(null);
+  const drawingDragRef = useRef<{
+    id: string;
+    mode: 'move' | 'start' | 'end' | 'control';
+    lastX: number;
+    lastY: number;
+  } | null>(null);
   const lastLoadedSymbolRef = useRef<string>('');
   const lastLoadedTimeframeRef = useRef<string>('');
   const lastLoadedChartTypeRef = useRef<string>('');
@@ -187,12 +244,43 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   const onLoadMoreHistoryRef = useRef(onLoadMoreHistory);
   onLoadMoreHistoryRef.current = onLoadMoreHistory;
 
+  // Direct DOM refs for 0-frame-lag, sub-pixel exact GPU positioning of live price line, badge & timer
+  const tradeStartGuideRef = useRef<HTMLDivElement | null>(null);
+  const tradeEndGuideRef = useRef<HTMLDivElement | null>(null);
+  const liveHairlineRef = useRef<HTMLDivElement | null>(null);
+  const liveBrightRayRef = useRef<HTMLDivElement | null>(null);
+  const liveDiamondRef = useRef<HTMLDivElement | null>(null);
+  const liveCountdownRef = useRef<HTMLDivElement | null>(null);
+  const livePriceBadgeRef = useRef<HTMLDivElement | null>(null);
+  const liveSyncRafRef = useRef<number | null>(null);
+  const liveSyncUntilMsRef = useRef<number>(0);
+  const latestLiveStateRef = useRef({
+    asset,
+    currentPrice,
+    timeframe,
+    tradeDurationSeconds,
+    containerSize: { width: 800, height: 500 },
+    pane0Height: 500,
+    candlesLength: 0,
+    hasValidCandles: false,
+    lastCandleClose: asset.basePrice,
+  });
+
   const [badgeCoords, setBadgeCoords] = useState<
     Record<string, { y: number; x: number; entryX: number }>
   >({});
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
     width: 800,
     height: 500,
+  });
+  const [paneLayout, setPaneLayout] = useState<{
+    pane0Height: number;
+    rsiTop: number | null;
+    macdTop: number | null;
+  }>({
+    pane0Height: 500,
+    rsiTop: null,
+    macdTop: null,
   });
   const [resultBadgeCoords, setResultBadgeCoords] = useState<{ y: number; x: number } | null>(null);
   const [currentPriceY, setCurrentPriceY] = useState<number>(0);
@@ -238,10 +326,138 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     setCandleCountdown((prev) => (prev === formatted ? prev : formatted));
   }, [candles, timeframe, now]);
 
+  const syncLiveOverlayDOM = useCallback(() => {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    const state = latestLiveStateRef.current;
+    if (!chart || !series || lastLoadedSymbolRef.current !== state.asset.symbol) return;
+
+    const container = containerRef.current;
+    const cw = container?.clientWidth || state.containerSize.width || 800;
+    const ch = container?.clientHeight || state.containerSize.height || 500;
+    let p0W = cw;
+    let p0H = state.pane0Height > 40 ? state.pane0Height : Math.max(120, ch - 28);
+    try {
+      const ps0 = chart.paneSize(0);
+      if (ps0 && ps0.width > 40) p0W = ps0.width;
+      if (ps0 && ps0.height > 40) p0H = ps0.height;
+    } catch {
+      // ignore
+    }
+
+    let rsw = 70;
+    try {
+      const w = chart.priceScale('right').width();
+      if (Number.isFinite(w) && w > 24 && w < 180) rsw = w;
+    } catch {
+      // ignore
+    }
+
+    const timeScale = chart.timeScale();
+    let spacing = 10;
+    try {
+      const sp = Number(timeScale.options().barSpacing);
+      if (Number.isFinite(sp) && sp > 0) spacing = sp;
+    } catch {
+      // ignore
+    }
+
+    const rawPrice = isValidPriceForAsset(state.asset, Number(state.currentPrice))
+      ? Number(state.currentPrice)
+      : state.lastCandleClose;
+    const exactDisplayPrice = Number(Number(rawPrice || 0).toFixed(state.asset.pipDecimals));
+    const lastBar = lastFormattedBarRef.current;
+    const lastBarIdx = Math.max(0, barsCountRef.current - 1);
+
+    const layout = computeLivePriceAnchor({
+      price: exactDisplayPrice > 0 ? exactDisplayPrice : rawPrice,
+      lastBarTimeSec: lastBar ? (lastBar.time as number) : 0,
+      lastBarIndex: barsCountRef.current > 0 ? lastBarIdx : -1,
+      containerWidth: cw,
+      pane0Width: p0W,
+      pane0Height: p0H,
+      rightScaleWidth: rsw,
+      barSpacingPx: spacing,
+      tfSec: parseTimeframeSeconds(state.timeframe),
+      tradeDurationSeconds: state.tradeDurationSeconds,
+      priceToY: (p) => {
+        try {
+          const y = series.priceToCoordinate(p);
+          return typeof y === 'number' && Number.isFinite(y) ? y : null;
+        } catch {
+          return null;
+        }
+      },
+      logicalToX: (logical) => {
+        try {
+          const x = timeScale.logicalToCoordinate(logical as Logical);
+          return typeof x === 'number' && Number.isFinite(x) ? x : null;
+        } catch {
+          return null;
+        }
+      },
+      timeToX: (tSec) => {
+        try {
+          const x = timeScale.timeToCoordinate(tSec as UTCTimestamp);
+          return typeof x === 'number' && Number.isFinite(x) ? x : null;
+        } catch {
+          return null;
+        }
+      },
+    });
+
+    const yStr = layout.priceY.toFixed(2);
+    const xStr = layout.candleX.toFixed(2);
+    const showLine = state.hasValidCandles && layout.visibleLine;
+    const showCandle = state.hasValidCandles && layout.visibleCandleAnchor;
+
+    if (liveHairlineRef.current) {
+      liveHairlineRef.current.style.opacity = showLine ? '1' : '0';
+      liveHairlineRef.current.style.width = `${layout.plotWidth.toFixed(2)}px`;
+      liveHairlineRef.current.style.transform = `translate3d(0, ${yStr}px, 0)`;
+    }
+    if (liveBrightRayRef.current) {
+      const rayWidth = Math.max(0, layout.plotWidth - layout.candleX);
+      liveBrightRayRef.current.style.opacity = showCandle ? '1' : '0';
+      liveBrightRayRef.current.style.width = `${rayWidth.toFixed(2)}px`;
+      liveBrightRayRef.current.style.transform = `translate3d(${xStr}px, ${yStr}px, 0)`;
+    }
+    if (liveDiamondRef.current) {
+      liveDiamondRef.current.style.opacity = showCandle ? '1' : '0';
+      liveDiamondRef.current.style.transform = `translate3d(${xStr}px, ${yStr}px, 0) translate(-50%, -50%)`;
+    }
+    if (liveCountdownRef.current) {
+      liveCountdownRef.current.style.opacity = showCandle ? '1' : '0';
+      liveCountdownRef.current.style.transform = `translate3d(${layout.countdownX.toFixed(2)}px, ${yStr}px, 0) translateY(-50%)`;
+      liveCountdownRef.current.dataset.candleX = xStr;
+      liveCountdownRef.current.dataset.priceY = yStr;
+    }
+    if (livePriceBadgeRef.current) {
+      livePriceBadgeRef.current.style.opacity = showLine ? '1' : '0';
+      livePriceBadgeRef.current.style.transform = `translate3d(0, ${yStr}px, 0) translateY(-50%)`;
+      livePriceBadgeRef.current.dataset.priceY = yStr;
+      livePriceBadgeRef.current.dataset.candleX = xStr;
+      livePriceBadgeRef.current.dataset.plotWidth = layout.plotWidth.toFixed(2);
+    }
+    if (tradeStartGuideRef.current) {
+      tradeStartGuideRef.current.style.opacity = showCandle ? '1' : '0';
+      tradeStartGuideRef.current.style.transform = `translate3d(${xStr}px, 0, 0)`;
+    }
+    if (tradeEndGuideRef.current) {
+      tradeEndGuideRef.current.style.opacity = showCandle && layout.showTradeEndGuide ? '1' : '0';
+      tradeEndGuideRef.current.style.transform = `translate3d(${layout.tradeEndX.toFixed(2)}px, 0, 0)`;
+    }
+  }, []);
+
+  const syncLiveOverlayDOMRef = useRef(syncLiveOverlayDOM);
+  syncLiveOverlayDOMRef.current = syncLiveOverlayDOM;
+
   // Coordinate sync for floating PnL badge pills, entry markers & live moving price tag
   const updateCoordinates = useCallback((force: boolean = false) => {
     if (!seriesRef.current || !chartRef.current) return;
     if (lastLoadedSymbolRef.current !== asset.symbol) return;
+
+    syncLiveOverlayDOMRef.current();
 
     const perf = getDevicePerformanceProfile();
     if (!force && perf.isLowEnd && perf.chartUpdateThrottleMs > 0) {
@@ -268,46 +484,45 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     const lastBar = lastFormattedBarRef.current;
 
     let defaultX = 180;
-    if (lastBar) {
+    if (barsCountRef.current > 0) {
       try {
-        const cx = timeScale.timeToCoordinate(lastBar.time);
-        if (typeof cx === 'number' && !Number.isNaN(cx)) {
-          defaultX = Math.round(cx);
-          if (force || Math.abs(defaultX - lastPriceXRef.current) >= 1) {
-            lastPriceXRef.current = defaultX;
-            setCurrentPriceX(defaultX);
-          }
+        const lx = timeScale.logicalToCoordinate((barsCountRef.current - 1) as Logical);
+        if (typeof lx === 'number' && Number.isFinite(lx)) {
+          defaultX = lx;
+        } else if (lastBar) {
+          const cx = timeScale.timeToCoordinate(lastBar.time);
+          if (typeof cx === 'number' && Number.isFinite(cx)) defaultX = cx;
         }
+        lastPriceXRef.current = defaultX;
+        setCurrentPriceX((prev) => (Math.abs(prev - defaultX) < 0.05 ? prev : defaultX));
       } catch {
         // ignore
       }
     }
 
     try {
-      const rsw = Math.round(chartRef.current.priceScale('right').width());
-      if (rsw > 24 && rsw < 160) {
-        setRightScaleWidth((prev) => (Math.abs(prev - rsw) >= 2 ? rsw : prev));
+      const rsw = chartRef.current.priceScale('right').width();
+      if (Number.isFinite(rsw) && rsw > 24 && rsw < 160) {
+        setRightScaleWidth((prev) => (Math.abs(prev - rsw) < 0.1 ? prev : rsw));
       }
       const tsOpts = timeScale.options();
       const spacing = Number(tsOpts.barSpacing) || 10;
-      setBarSpacingPx((prev) => (Math.abs(prev - spacing) >= 0.5 ? spacing : prev));
+      setBarSpacingPx((prev) => (Math.abs(prev - spacing) < 0.05 ? prev : spacing));
     } catch {
       // ignore
     }
 
     try {
-      const priceToUse =
+      const rawP =
         isValidPriceForAsset(asset, Number(currentPrice))
           ? Number(currentPrice)
           : lastBar?.close || 0;
+      const priceToUse = Number(Number(rawP).toFixed(asset.pipDecimals));
       if (priceToUse > 0) {
         const py = series.priceToCoordinate(priceToUse);
-        if (typeof py === 'number' && !Number.isNaN(py)) {
-          const roundedY = Math.round(py);
-          if (force || Math.abs(roundedY - lastPriceYRef.current) >= 1) {
-            lastPriceYRef.current = roundedY;
-            setCurrentPriceY(roundedY);
-          }
+        if (typeof py === 'number' && Number.isFinite(py)) {
+          lastPriceYRef.current = py;
+          setCurrentPriceY((prev) => (Math.abs(prev - py) < 0.05 ? prev : py));
         }
       }
     } catch {
@@ -381,10 +596,36 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     } else {
       setResultBadgeCoords((prev) => (prev === null ? prev : null));
     }
+
+    // Re-project world-anchored drawings whenever coordinates sync
+    redrawDrawingsRef.current();
   }, [asset, assetActiveTrades, currentPrice, timeframe, tradeResultOverlay]);
 
   const updateCoordinatesRef = useRef(updateCoordinates);
   updateCoordinatesRef.current = updateCoordinates;
+
+  const pumpLiveSync = useCallback((durationMs: number = 320) => {
+    syncLiveOverlayDOMRef.current();
+    const targetUntil = performance.now() + durationMs;
+    if (targetUntil > liveSyncUntilMsRef.current) {
+      liveSyncUntilMsRef.current = targetUntil;
+    }
+    if (liveSyncRafRef.current !== null) return;
+    const step = () => {
+      syncLiveOverlayDOMRef.current();
+      redrawDrawingsRef.current();
+      if (performance.now() < liveSyncUntilMsRef.current) {
+        liveSyncRafRef.current = requestAnimationFrame(step);
+      } else {
+        liveSyncRafRef.current = null;
+        updateCoordinatesRef.current(true);
+      }
+    };
+    liveSyncRafRef.current = requestAnimationFrame(step);
+  }, []);
+
+  const pumpLiveSyncRef = useRef(pumpLiveSync);
+  pumpLiveSyncRef.current = pumpLiveSync;
 
   // 1. Initialize Chart ONCE with empty dependency array []
   useEffect(() => {
@@ -528,9 +769,16 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         }
       }
 
+      syncLiveOverlayDOMRef.current();
       updateCoordinatesRef.current();
+      redrawDrawingsRef.current();
+      pumpLiveSyncRef.current(180);
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleLogicalRangeChange);
+    chart.timeScale().subscribeVisibleTimeRangeChange(() => {
+      syncLiveOverlayDOMRef.current();
+      redrawDrawingsRef.current();
+    });
 
     const handleCenterChartEvent = () => {
       if (chartRef.current) {
@@ -576,6 +824,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     return () => {
       window.removeEventListener('bft-center-chart', handleCenterChartEvent);
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      if (liveSyncRafRef.current !== null) {
+        cancelAnimationFrame(liveSyncRafRef.current);
+        liveSyncRafRef.current = null;
+      }
       resizeObserver.disconnect();
       try {
         chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleLogicalRangeChange);
@@ -585,6 +837,19 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       }
       chartRef.current = null;
       seriesRef.current = null;
+      smaSeriesRef.current = null;
+      emaSeriesRef.current = null;
+      bbUpperSeriesRef.current = null;
+      bbMiddleSeriesRef.current = null;
+      bbLowerSeriesRef.current = null;
+      rsiPaneRef.current = null;
+      rsiSeriesRef.current = null;
+      macdPaneRef.current = null;
+      macdHistSeriesRef.current = null;
+      macdLineSeriesRef.current = null;
+      macdSignalSeriesRef.current = null;
+      srPriceLinesRef.current = [];
+      fibPriceLinesRef.current = [];
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -596,7 +861,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     try {
       const targetSpacing = Number(Math.max(0.6, Math.min(48, 12 * zoomLevel)).toFixed(2));
       chartRef.current.timeScale().applyOptions({ barSpacing: targetSpacing });
-      updateCoordinatesRef.current();
+      updateCoordinatesRef.current(true);
+      pumpLiveSyncRef.current(240);
     } catch {
       // ignore
     }
@@ -625,7 +891,37 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           // ignore
         }
       }
+      for (const line of srPriceLinesRef.current) {
+        try {
+          seriesRef.current.removePriceLine(line);
+        } catch {
+          // ignore
+        }
+      }
+      srPriceLinesRef.current = [];
+      for (const line of fibPriceLinesRef.current) {
+        try {
+          seriesRef.current.removePriceLine(line);
+        } catch {
+          // ignore
+        }
+      }
+      fibPriceLinesRef.current = [];
       priceLinesRef.current.clear();
+      try {
+        smaSeriesRef.current?.setData([]);
+        emaSeriesRef.current?.setData([]);
+        bbUpperSeriesRef.current?.setData([]);
+        bbMiddleSeriesRef.current?.setData([]);
+        bbLowerSeriesRef.current?.setData([]);
+        rsiSeriesRef.current?.setData([]);
+        macdHistSeriesRef.current?.setData([]);
+        macdLineSeriesRef.current?.setData([]);
+        macdSignalSeriesRef.current?.setData([]);
+      } catch {
+        // ignore
+      }
+      barTimesSecRef.current = [];
       lastFormattedBarRef.current = null;
       firstFormattedBarTimeRef.current = 0;
       lastLoadedCandleIntervalSecRef.current = 0;
@@ -676,6 +972,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     ) {
       const bars = prepareLightweightBars(candles, chartType, asset.pipDecimals, asset);
       barsCountRef.current = bars.length;
+      barTimesSecRef.current = bars.map((b) => b.time as number);
       if (bars.length === 0) return;
       firstFormattedBarTimeRef.current = bars[0].time as number;
       lastFormattedBarRef.current = bars[bars.length - 1];
@@ -693,6 +990,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
             // ignore
           }
         }
+        srPriceLinesRef.current = [];
+        fibPriceLinesRef.current = [];
         priceLinesRef.current.clear();
         const newSeries = createSeriesForType(chart, chartType, asset.pipDecimals);
         seriesRef.current = newSeries;
@@ -770,6 +1069,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           }
         }
         barsCountRef.current = bars.length;
+        barTimesSecRef.current = bars.map((b) => b.time as number);
         firstFormattedBarTimeRef.current = bars[0].time as number;
         lastFormattedBarRef.current = bars[bars.length - 1];
         try {
@@ -858,8 +1158,438 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       }
     }
 
+    barTimesSecRef.current = extractSortedBarTimesSec(
+      candles,
+      getDevicePerformanceProfile().recommendedMaxCandles
+    );
     updateCoordinates();
   }, [candles, chartType, timeframe, asset, updateCoordinates]);
+
+  // 2B. Live Technical Indicators Engine (SMA, EMA, Bollinger, Support/Resistance, Fibonacci, RSI & MACD Sub-Panes)
+  const indicatorPerfMaxBars = getDevicePerformanceProfile().recommendedMaxCandles;
+  const computedIndicators = useMemo(() => {
+    if (!candles || candles.length === 0 || !validateCandlesForAsset(asset, candles)) {
+      return buildChartIndicatorData([], indicators, asset.pipDecimals, indicatorPerfMaxBars);
+    }
+    return buildChartIndicatorData(candles, indicators, asset.pipDecimals, indicatorPerfMaxBars);
+  }, [candles, indicators, asset, indicatorPerfMaxBars]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    const mainSeries = seriesRef.current;
+    if (!chart || !mainSeries || lastLoadedSymbolRef.current !== asset.symbol) return;
+
+    const minMove = Number(Math.pow(10, -Math.max(0, Math.min(8, asset.pipDecimals))).toFixed(8));
+    const priceFormat = {
+      type: 'price' as const,
+      precision: asset.pipDecimals,
+      minMove,
+    };
+
+    const syncLineOverlay = (
+      ref: React.MutableRefObject<ISeriesApi<any> | null>,
+      enabled: boolean,
+      data: { time: number; value: number }[],
+      options: {
+        color: string;
+        lineWidth: number;
+        lineStyle?: LineStyle;
+      },
+      forceFullSet: boolean
+    ) => {
+      if (!enabled) {
+        if (ref.current) {
+          try {
+            chart.removeSeries(ref.current);
+          } catch {
+            // ignore
+          }
+          ref.current = null;
+        }
+        return;
+      }
+      if (!ref.current) {
+        ref.current = chart.addSeries(LineSeries, {
+          color: options.color,
+          lineWidth: options.lineWidth as any,
+          lineStyle: options.lineStyle ?? LineStyle.Solid,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+          priceFormat,
+        });
+        forceFullSet = true;
+      } else {
+        ref.current.applyOptions({
+          color: options.color,
+          lineWidth: options.lineWidth as any,
+          lineStyle: options.lineStyle ?? LineStyle.Solid,
+          priceFormat,
+        });
+      }
+
+      if (data.length === 0) {
+        ref.current.setData([]);
+        return;
+      }
+      try {
+        if (forceFullSet) {
+          ref.current.setData(data.map((d) => ({ time: d.time as UTCTimestamp, value: d.value })));
+        } else {
+          const last = data[data.length - 1];
+          ref.current.update({ time: last.time as UTCTimestamp, value: last.value });
+        }
+      } catch {
+        try {
+          ref.current.setData(data.map((d) => ({ time: d.time as UTCTimestamp, value: d.value })));
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const configSig = `${asset.symbol}|${timeframe}|${chartType}|${indicators.smaPeriod}|${indicators.emaPeriod}|${indicators.bollingerPeriod}|${indicators.bollingerStd}|${indicators.rsiPeriod}|${indicators.macdFast}|${indicators.macdSlow}|${indicators.macdSignal}|${indicators.showSma}|${indicators.showEma}|${indicators.showBollinger}|${indicators.showRsi}|${indicators.showMacd}|${computedIndicators.sma.length}|${computedIndicators.ema.length}|${computedIndicators.bollingerUpper.length}|${computedIndicators.rsi.length}|${computedIndicators.macdLine.length}`;
+    const forceFullSet = lastIndicatorConfigRef.current !== configSig;
+    lastIndicatorConfigRef.current = configSig;
+
+    // Main-Pane Overlays
+    syncLineOverlay(
+      smaSeriesRef,
+      indicators.showSma,
+      computedIndicators.sma,
+      { color: indicators.smaColor || '#2962ff', lineWidth: indicators.smaWidth || 2 },
+      forceFullSet
+    );
+    syncLineOverlay(
+      emaSeriesRef,
+      indicators.showEma,
+      computedIndicators.ema,
+      { color: indicators.emaColor || '#ff9800', lineWidth: indicators.emaWidth || 2 },
+      forceFullSet
+    );
+    syncLineOverlay(
+      bbUpperSeriesRef,
+      indicators.showBollinger,
+      computedIndicators.bollingerUpper,
+      { color: indicators.bollingerColor || '#00e5ff', lineWidth: 1.5 },
+      forceFullSet
+    );
+    syncLineOverlay(
+      bbMiddleSeriesRef,
+      indicators.showBollinger,
+      computedIndicators.bollingerMiddle,
+      {
+        color: indicators.bollingerColor || '#00e5ff',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+      },
+      forceFullSet
+    );
+    syncLineOverlay(
+      bbLowerSeriesRef,
+      indicators.showBollinger,
+      computedIndicators.bollingerLower,
+      { color: indicators.bollingerColor || '#00e5ff', lineWidth: 1.5 },
+      forceFullSet
+    );
+
+    // Support & Resistance Price Lines
+    for (const line of srPriceLinesRef.current) {
+      try {
+        mainSeries.removePriceLine(line);
+      } catch {
+        // ignore
+      }
+    }
+    srPriceLinesRef.current = [];
+    if (indicators.showSupportResistance) {
+      for (const lvl of computedIndicators.supportResistance) {
+        if (!isValidPriceForAsset(asset, lvl.price)) continue;
+        try {
+          const line = mainSeries.createPriceLine({
+            price: lvl.price,
+            color: lvl.type === 'resistance' ? 'rgba(246, 70, 93, 0.55)' : 'rgba(30, 203, 123, 0.55)',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: false,
+            title: lvl.type === 'resistance' ? 'RES' : 'SUP',
+          });
+          srPriceLinesRef.current.push(line);
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // Fibonacci Retracement Price Lines
+    for (const line of fibPriceLinesRef.current) {
+      try {
+        mainSeries.removePriceLine(line);
+      } catch {
+        // ignore
+      }
+    }
+    fibPriceLinesRef.current = [];
+    if (indicators.showFib) {
+      for (const fib of computedIndicators.fibonacci) {
+        if (!isValidPriceForAsset(asset, fib.price)) continue;
+        try {
+          const isGolden = fib.ratio === 0.618;
+          const line = mainSeries.createPriceLine({
+            price: fib.price,
+            color: isGolden ? 'rgba(245, 158, 11, 0.72)' : 'rgba(148, 163, 184, 0.38)',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: false,
+            title: `Fib ${(fib.ratio * 100).toFixed(1)}%`,
+          });
+          fibPriceLinesRef.current.push(line);
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // RSI Sub-Pane
+    if (indicators.showRsi) {
+      if (!rsiPaneRef.current) {
+        const pane = chart.addPane();
+        pane.setHeight(88);
+        rsiPaneRef.current = pane;
+        const rsiSeries = pane.addSeries(LineSeries, {
+          color: indicators.rsiColor || '#00e5ff',
+          lineWidth: 1.5 as any,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          crosshairMarkerVisible: true,
+          autoscaleInfoProvider: () => ({
+            priceRange: { minValue: 0, maxValue: 100 },
+          }),
+          priceFormat: { type: 'price', precision: 1, minMove: 0.1 },
+        });
+        rsiSeries.createPriceLine({
+          price: 70,
+          color: 'rgba(246, 70, 93, 0.42)',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: '70',
+        });
+        rsiSeries.createPriceLine({
+          price: 50,
+          color: 'rgba(255, 255, 255, 0.14)',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: false,
+          title: '',
+        });
+        rsiSeries.createPriceLine({
+          price: 30,
+          color: 'rgba(30, 203, 123, 0.42)',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: '30',
+        });
+        rsiSeriesRef.current = rsiSeries;
+      } else if (rsiSeriesRef.current) {
+        rsiSeriesRef.current.applyOptions({
+          color: indicators.rsiColor || '#00e5ff',
+        });
+      }
+      if (rsiSeriesRef.current) {
+        const rData = computedIndicators.rsi;
+        try {
+          if (rData.length === 0) {
+            rsiSeriesRef.current.setData([]);
+          } else if (forceFullSet) {
+            rsiSeriesRef.current.setData(
+              rData.map((d) => ({ time: d.time as UTCTimestamp, value: d.value }))
+            );
+          } else {
+            const last = rData[rData.length - 1];
+            rsiSeriesRef.current.update({ time: last.time as UTCTimestamp, value: last.value });
+          }
+        } catch {
+          try {
+            rsiSeriesRef.current.setData(
+              rData.map((d) => ({ time: d.time as UTCTimestamp, value: d.value }))
+            );
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } else if (rsiPaneRef.current) {
+      try {
+        if (rsiSeriesRef.current) chart.removeSeries(rsiSeriesRef.current);
+        const idx = rsiPaneRef.current.paneIndex();
+        if (idx > 0) chart.removePane(idx);
+      } catch {
+        // ignore
+      }
+      rsiPaneRef.current = null;
+      rsiSeriesRef.current = null;
+    }
+
+    // MACD Sub-Pane
+    if (indicators.showMacd) {
+      const macdPrecision = Math.min(6, Math.max(4, asset.pipDecimals));
+      const macdMinMove = Number(Math.pow(10, -macdPrecision).toFixed(8));
+      const macdPriceFormat = {
+        type: 'price' as const,
+        precision: macdPrecision,
+        minMove: macdMinMove,
+      };
+      if (!macdPaneRef.current) {
+        const pane = chart.addPane();
+        pane.setHeight(96);
+        macdPaneRef.current = pane;
+        const histSeries = pane.addSeries(HistogramSeries, {
+          base: 0,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          priceFormat: macdPriceFormat,
+        });
+        const lineSeries = pane.addSeries(LineSeries, {
+          color: indicators.macdColor || '#2962ff',
+          lineWidth: 1.5 as any,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          priceFormat: macdPriceFormat,
+        });
+        lineSeries.createPriceLine({
+          price: 0,
+          color: 'rgba(255, 255, 255, 0.16)',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: false,
+          title: '',
+        });
+        const sigSeries = pane.addSeries(LineSeries, {
+          color: indicators.macdSignalColor || '#ff334b',
+          lineWidth: 1.5 as any,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          priceFormat: macdPriceFormat,
+        });
+        macdHistSeriesRef.current = histSeries;
+        macdLineSeriesRef.current = lineSeries;
+        macdSignalSeriesRef.current = sigSeries;
+      } else {
+        macdLineSeriesRef.current?.applyOptions({
+          color: indicators.macdColor || '#2962ff',
+          priceFormat: macdPriceFormat,
+        });
+        macdSignalSeriesRef.current?.applyOptions({
+          color: indicators.macdSignalColor || '#ff334b',
+          priceFormat: macdPriceFormat,
+        });
+        macdHistSeriesRef.current?.applyOptions({ priceFormat: macdPriceFormat });
+      }
+
+      try {
+        const hData = computedIndicators.macdHistogram;
+        const lData = computedIndicators.macdLine;
+        const sData = computedIndicators.macdSignal;
+        if (forceFullSet) {
+          macdHistSeriesRef.current?.setData(
+            hData.map((d) => ({ time: d.time as UTCTimestamp, value: d.value, color: d.color }))
+          );
+          macdLineSeriesRef.current?.setData(
+            lData.map((d) => ({ time: d.time as UTCTimestamp, value: d.value }))
+          );
+          macdSignalSeriesRef.current?.setData(
+            sData.map((d) => ({ time: d.time as UTCTimestamp, value: d.value }))
+          );
+        } else {
+          if (hData.length > 0) {
+            const lh = hData[hData.length - 1];
+            macdHistSeriesRef.current?.update({
+              time: lh.time as UTCTimestamp,
+              value: lh.value,
+              color: lh.color,
+            });
+          }
+          if (lData.length > 0) {
+            const ll = lData[lData.length - 1];
+            macdLineSeriesRef.current?.update({ time: ll.time as UTCTimestamp, value: ll.value });
+          }
+          if (sData.length > 0) {
+            const ls = sData[sData.length - 1];
+            macdSignalSeriesRef.current?.update({ time: ls.time as UTCTimestamp, value: ls.value });
+          }
+        }
+      } catch {
+        try {
+          macdHistSeriesRef.current?.setData(
+            computedIndicators.macdHistogram.map((d) => ({
+              time: d.time as UTCTimestamp,
+              value: d.value,
+              color: d.color,
+            }))
+          );
+          macdLineSeriesRef.current?.setData(
+            computedIndicators.macdLine.map((d) => ({ time: d.time as UTCTimestamp, value: d.value }))
+          );
+          macdSignalSeriesRef.current?.setData(
+            computedIndicators.macdSignal.map((d) => ({
+              time: d.time as UTCTimestamp,
+              value: d.value,
+            }))
+          );
+        } catch {
+          // ignore
+        }
+      }
+    } else if (macdPaneRef.current) {
+      try {
+        if (macdHistSeriesRef.current) chart.removeSeries(macdHistSeriesRef.current);
+        if (macdLineSeriesRef.current) chart.removeSeries(macdLineSeriesRef.current);
+        if (macdSignalSeriesRef.current) chart.removeSeries(macdSignalSeriesRef.current);
+        const idx = macdPaneRef.current.paneIndex();
+        if (idx > 0) chart.removePane(idx);
+      } catch {
+        // ignore
+      }
+      macdPaneRef.current = null;
+      macdHistSeriesRef.current = null;
+      macdLineSeriesRef.current = null;
+      macdSignalSeriesRef.current = null;
+    }
+
+    // Measure sub-pane vertical offsets & Pane 0 height on next frame so badges & drawings align pixel-perfectly
+    const rafId = requestAnimationFrame(() => {
+      if (!chartRef.current) return;
+      try {
+        const panes = chartRef.current.panes();
+        let topAcc = 0;
+        let p0H = containerSize.height;
+        let rsiTop: number | null = null;
+        let macdTop: number | null = null;
+        const rsiIdx = rsiPaneRef.current ? rsiPaneRef.current.paneIndex() : -1;
+        const macdIdx = macdPaneRef.current ? macdPaneRef.current.paneIndex() : -1;
+
+        for (let i = 0; i < panes.length; i++) {
+          const ph = panes[i].getHeight();
+          if (i === 0) p0H = ph;
+          if (i === rsiIdx) rsiTop = topAcc;
+          if (i === macdIdx) macdTop = topAcc;
+          topAcc += ph;
+        }
+        setPaneLayout((prev) =>
+          prev.pane0Height === p0H && prev.rsiTop === rsiTop && prev.macdTop === macdTop
+            ? prev
+            : { pane0Height: p0H, rsiTop, macdTop }
+        );
+      } catch {
+        // ignore
+      }
+      updateCoordinatesRef.current(true);
+      redrawDrawingsRef.current();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [asset, timeframe, chartType, indicators, computedIndicators, containerSize.height]);
 
   // 3. Native Canvas Trade Execution Lines (series.createPriceLine)
   useEffect(() => {
@@ -933,6 +1663,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         if (chartRef.current) {
           chartRef.current.timeScale().scrollToRealTime();
           updateCoordinatesRef.current(true);
+          redrawDrawingsRef.current();
+          pumpLiveSyncRef.current(240);
           setIsScrolledFromLive(false);
         }
       });
@@ -951,6 +1683,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         barSpacing: Math.max(1.5, Number((currentSpacing * 0.82).toFixed(2))),
       });
       updateCoordinatesRef.current(true);
+      pumpLiveSyncRef.current(240);
     }
   }, [onZoomOut]);
 
@@ -965,6 +1698,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         barSpacing: Math.min(46, Number((currentSpacing * 1.22).toFixed(2))),
       });
       updateCoordinatesRef.current(true);
+      pumpLiveSyncRef.current(240);
     }
   }, [onZoomIn]);
 
@@ -977,20 +1711,48 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       : candles[candles.length - 1]?.close || asset.basePrice
   ).toFixed(asset.pipDecimals);
 
+  const effectivePane0H =
+    paneLayout.pane0Height > 40 ? paneLayout.pane0Height : Math.max(120, containerSize.height - 28);
   const plotRightEdge = Math.max(160, containerSize.width - rightScaleWidth);
-  const clampedPriceY = Math.max(
-    18,
-    Math.min(Math.max(18, containerSize.height - 34), currentPriceY)
-  );
+
+  latestLiveStateRef.current = {
+    asset,
+    currentPrice,
+    timeframe,
+    tradeDurationSeconds,
+    containerSize,
+    pane0Height: effectivePane0H,
+    candlesLength: candles?.length || 0,
+    hasValidCandles: Boolean(isDataValidAndReady),
+    lastCandleClose: candles?.length > 0 ? candles[candles.length - 1].close : asset.basePrice,
+  };
+
+  useEffect(() => {
+    syncLiveOverlayDOM();
+  }, [
+    syncLiveOverlayDOM,
+    currentPrice,
+    candles,
+    timeframe,
+    chartType,
+    asset,
+    tradeDurationSeconds,
+    paneLayout,
+    containerSize,
+    currentPriceX,
+    currentPriceY,
+  ]);
+
   const showLiveAnchor =
     isDataValidAndReady &&
-    currentPriceY > 0 &&
-    currentPriceX > 16 &&
-    currentPriceX < plotRightEdge - 8;
+    currentPriceY >= -2 &&
+    currentPriceY <= effectivePane0H + 2 &&
+    currentPriceX >= 8 &&
+    currentPriceX <= plotRightEdge - 2;
   const tfSec = parseTimeframeSeconds(timeframe);
   const projectedEndGap = Math.max(
     54,
-    Math.min(165, Math.round((Math.max(5, tradeDurationSeconds) / Math.max(5, tfSec)) * barSpacingPx))
+    Math.min(165, (Math.max(5, tradeDurationSeconds) / Math.max(5, tfSec)) * barSpacingPx)
   );
   const tradeEndX = currentPriceX + projectedEndGap;
   const showTradeEndGuide = showLiveAnchor && tradeEndX < plotRightEdge - 24;
@@ -1014,6 +1776,411 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         )
       : tfSec;
 
+  // Clear any in-progress draft when asset changes or tool resets to Pointer mode
+  useEffect(() => {
+    if (activeDrawingTool === 'none' && draftDrawingRef.current) {
+      draftDrawingRef.current = null;
+      setDraftDrawing(null);
+    }
+  }, [activeDrawingTool, asset.symbol]);
+
+  const getWorldMapper = useCallback((): WorldCoordMapper | null => {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    const barTimesSec = barTimesSecRef.current;
+    if (!chart || !series || barTimesSec.length === 0) return null;
+    const timeScale = chart.timeScale();
+    const curTfSec = parseTimeframeSeconds(timeframe);
+    return {
+      barTimesSec,
+      tfSec: curTfSec,
+      logicalToX: (logical) => {
+        try {
+          if (!Number.isFinite(logical)) return null;
+          const i0 = Math.floor(logical);
+          const frac = logical - i0;
+          const x0 = timeScale.logicalToCoordinate(i0 as Logical);
+          if (typeof x0 !== 'number' || !Number.isFinite(x0)) return null;
+          if (Math.abs(frac) < 1e-6) return x0;
+          const x1 = timeScale.logicalToCoordinate((i0 + 1) as Logical);
+          if (typeof x1 !== 'number' || !Number.isFinite(x1)) return x0;
+          return x0 + frac * (x1 - x0);
+        } catch {
+          return null;
+        }
+      },
+      xToLogical: (x) => {
+        try {
+          if (!Number.isFinite(x)) return null;
+          const l = timeScale.coordinateToLogical(x);
+          if (typeof l !== 'number' || !Number.isFinite(l)) return null;
+          const xL = timeScale.logicalToCoordinate(l as Logical);
+          const xNext = timeScale.logicalToCoordinate((l + 1) as Logical);
+          if (
+            typeof xL === 'number' &&
+            typeof xNext === 'number' &&
+            Number.isFinite(xL) &&
+            Number.isFinite(xNext)
+          ) {
+            const step = xNext - xL;
+            if (Math.abs(step) > 1e-3) {
+              return l + (x - xL) / step;
+            }
+          }
+          return l;
+        } catch {
+          return null;
+        }
+      },
+      priceToY: (price) => {
+        try {
+          const y = series.priceToCoordinate(price);
+          return typeof y === 'number' && Number.isFinite(y) ? y : null;
+        } catch {
+          return null;
+        }
+      },
+      yToPrice: (y) => {
+        try {
+          const p = series.coordinateToPrice(y);
+          return typeof p === 'number' && Number.isFinite(p) ? p : null;
+        } catch {
+          return null;
+        }
+      },
+    };
+  }, [timeframe]);
+
+  // 4. World-Locked Interactive Drawing Canvas Overlay Render (updates on pan, zoom, resize, timeframe, indicators)
+  const redrawDrawings = useCallback(() => {
+    const canvas = drawingCanvasRef.current;
+    if (!canvas) return;
+    const w = Math.max(1, containerSize.width);
+    const h = Math.max(1, containerSize.height);
+    // Re-assigning width/height guarantees a clean backing buffer reset across GPU/Skia backends
+    canvas.width = w;
+    canvas.height = h;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, w, h);
+
+    const items = draftDrawingRef.current ? [...drawings, draftDrawingRef.current] : drawings;
+    if (items.length === 0) {
+      canvas.dataset.projectedDrawings = '[]';
+      return;
+    }
+
+    let pane0H = Math.max(120, h - 28);
+    if (chartRef.current) {
+      try {
+        const ps = chartRef.current.paneSize(0);
+        if (ps && ps.height > 40) {
+          pane0H = ps.height;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    let maxPrice = asset.basePrice * 1.01;
+    let minPrice = asset.basePrice * 0.99;
+    const series = seriesRef.current;
+    if (series) {
+      const topP = series.coordinateToPrice(10);
+      const botP = series.coordinateToPrice(Math.max(40, pane0H - 10));
+      if (
+        typeof topP === 'number' &&
+        typeof botP === 'number' &&
+        Number.isFinite(topP) &&
+        Number.isFinite(botP) &&
+        topP > botP
+      ) {
+        maxPrice = topP;
+        minPrice = botP;
+      }
+    } else if (candles.length > 0) {
+      const slice = candles.slice(-60);
+      maxPrice = Math.max(...slice.map((c) => c.high));
+      minPrice = Math.min(...slice.map((c) => c.low));
+    }
+
+    const mapper = getWorldMapper();
+    const projectedSummary: Array<{
+      id: string;
+      type: string;
+      startX: number;
+      startY: number;
+      endX: number;
+      endY: number;
+      startPrice?: number;
+      startTimeMs?: number;
+    }> = [];
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, pane0H);
+    ctx.clip();
+
+    for (const d of items) {
+      const projected = mapper ? projectDrawingToScreen(d, mapper) : d;
+      projectedSummary.push({
+        id: projected.id,
+        type: projected.type,
+        startX: Math.round(projected.startX * 10) / 10,
+        startY: Math.round(projected.startY * 10) / 10,
+        endX: Math.round(projected.endX * 10) / 10,
+        endY: Math.round(projected.endY * 10) / 10,
+        startPrice: projected.startPrice,
+        startTimeMs: projected.startTimeMs,
+      });
+      renderDrawingOnCanvas(
+        ctx,
+        projected,
+        w,
+        pane0H,
+        pane0H,
+        minPrice,
+        maxPrice,
+        asset.pipDecimals,
+        d.id === selectedDrawingId
+      );
+    }
+
+    ctx.restore();
+    canvas.dataset.projectedDrawings = JSON.stringify(projectedSummary);
+  }, [drawings, selectedDrawingId, containerSize, asset, candles, getWorldMapper]);
+
+  redrawDrawingsRef.current = redrawDrawings;
+
+  useEffect(() => {
+    redrawDrawings();
+  }, [redrawDrawings, draftDrawing, currentPrice, timeframe, chartType, indicators, paneLayout]);
+
+  const getOverlayCoords = useCallback((clientX: number, clientY: number) => {
+    const el = containerRef.current;
+    if (!el) return { x: 0, y: 0 };
+    const rect = el.getBoundingClientRect();
+    let maxY = rect.height;
+    if (chartRef.current) {
+      try {
+        const ps = chartRef.current.paneSize(0);
+        if (ps && ps.height > 40) maxY = ps.height;
+      } catch {
+        // ignore
+      }
+    }
+    return {
+      x: Math.max(0, Math.min(rect.width, clientX - rect.left)),
+      y: Math.max(0, Math.min(maxY, clientY - rect.top)),
+    };
+  }, []);
+
+  const handleOverlayDrawStart = useCallback(
+    (clientX: number, clientY: number) => {
+      if (activeDrawingTool === 'none') return;
+      const coords = getOverlayCoords(clientX, clientY);
+      const created = createInitialDrawing(
+        activeDrawingTool,
+        coords.x,
+        coords.y,
+        drawingColor,
+        drawingWidth,
+        drawingLineStyle
+      );
+      const mapper = getWorldMapper();
+      const anchored = mapper ? anchorDrawingToWorld(created, mapper) : created;
+      draftDrawingRef.current = anchored;
+      setDraftDrawing(anchored);
+      onSelectDrawing?.(null);
+    },
+    [
+      activeDrawingTool,
+      drawingColor,
+      drawingWidth,
+      drawingLineStyle,
+      getOverlayCoords,
+      getWorldMapper,
+      onSelectDrawing,
+    ]
+  );
+
+  const handleOverlayDrawMove = useCallback(
+    (clientX: number, clientY: number) => {
+      const currentDraft = draftDrawingRef.current;
+      if (!currentDraft) return;
+      const coords = getOverlayCoords(clientX, clientY);
+      const mapper = getWorldMapper();
+      const screenBase = mapper ? projectDrawingToScreen(currentDraft, mapper) : currentDraft;
+      const updated = updateDrawingOnDrag(screenBase, coords.x, coords.y);
+      const anchored = mapper ? anchorDrawingToWorld(updated, mapper) : updated;
+      draftDrawingRef.current = anchored;
+      setDraftDrawing(anchored);
+    },
+    [getOverlayCoords, getWorldMapper]
+  );
+
+  const handleOverlayDrawEnd = useCallback(() => {
+    const currentDraft = draftDrawingRef.current;
+    if (!currentDraft) return;
+    const mapper = getWorldMapper();
+    const screenDraft = mapper ? projectDrawingToScreen(currentDraft, mapper) : currentDraft;
+    const finalizedScreen = finalizeDrawingObject(screenDraft);
+    const finalizedWorld = mapper ? anchorDrawingToWorld(finalizedScreen, mapper) : finalizedScreen;
+    draftDrawingRef.current = null;
+    setDraftDrawing(null);
+    onAddDrawing?.(finalizedWorld);
+    onCompleteDrawingTool?.();
+  }, [getWorldMapper, onAddDrawing, onCompleteDrawingTool]);
+
+  const handleContainerPointerDownCapture = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      pumpLiveSyncRef.current(280);
+      if (activeDrawingTool !== 'none') return;
+      if (drawings.length === 0) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('button, [role="button"], input, select')) return;
+
+      const coords = getOverlayCoords(e.clientX, e.clientY);
+      const mapper = getWorldMapper();
+      const projectedDrawings = mapper
+        ? drawings.map((d) => projectDrawingToScreen(d, mapper))
+        : drawings;
+
+      const selected = projectedDrawings.find((d) => d.id === selectedDrawingId) || null;
+      if (selected) {
+        const hitHandle = findHitDrawingHandle(coords.x, coords.y, selected, 12);
+        if (hitHandle) {
+          e.stopPropagation();
+          drawingDragRef.current = {
+            id: selected.id,
+            mode: hitHandle,
+            lastX: coords.x,
+            lastY: coords.y,
+          };
+          return;
+        }
+      }
+
+      const hit = findHitDrawing(
+        coords.x,
+        coords.y,
+        projectedDrawings,
+        containerSize.width,
+        containerSize.height,
+        10
+      );
+      if (hit) {
+        e.stopPropagation();
+        onSelectDrawing?.(hit.id);
+        drawingDragRef.current = {
+          id: hit.id,
+          mode: 'move',
+          lastX: coords.x,
+          lastY: coords.y,
+        };
+      } else if (selectedDrawingId) {
+        onSelectDrawing?.(null);
+      }
+    },
+    [
+      activeDrawingTool,
+      drawings,
+      selectedDrawingId,
+      containerSize,
+      getOverlayCoords,
+      getWorldMapper,
+      onSelectDrawing,
+    ]
+  );
+
+  const handleContainerPointerMoveCapture = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const drag = drawingDragRef.current;
+      if (!drag) {
+        // Keep live price overlay, drawings & axis aligned on every drag/price-axis scale frame
+        if (e.buttons > 0) {
+          pumpLiveSyncRef.current(260);
+        }
+        return;
+      }
+      e.stopPropagation();
+      const coords = getOverlayCoords(e.clientX, e.clientY);
+      const target = drawings.find((d) => d.id === drag.id);
+      if (!target) return;
+      const mapper = getWorldMapper();
+      const screenTarget = mapper ? projectDrawingToScreen(target, mapper) : target;
+      const dx = coords.x - drag.lastX;
+      const dy = coords.y - drag.lastY;
+      drawingDragRef.current = { ...drag, lastX: coords.x, lastY: coords.y };
+      const updatedScreen =
+        drag.mode === 'move'
+          ? translateDrawing(screenTarget, dx, dy)
+          : updateDrawingHandle(screenTarget, drag.mode, coords.x, coords.y);
+      const anchored = mapper ? anchorDrawingToWorld(updatedScreen, mapper) : updatedScreen;
+      onUpdateDrawing?.(anchored);
+    },
+    [drawings, getOverlayCoords, getWorldMapper, onUpdateDrawing]
+  );
+
+  const handleContainerPointerUpCapture = useCallback(() => {
+    if (drawingDragRef.current) {
+      drawingDragRef.current = null;
+    }
+    pumpLiveSyncRef.current(520);
+  }, []);
+
+  const activeIndicatorBadges = useMemo(() => {
+    const items: { id: string; label: string; value?: string; color: string }[] = [];
+    if (indicators.showSma) {
+      items.push({
+        id: 'sma',
+        label: `SMA(${indicators.smaPeriod})`,
+        value:
+          computedIndicators.lastSma !== null
+            ? computedIndicators.lastSma.toFixed(asset.pipDecimals)
+            : undefined,
+        color: indicators.smaColor || '#2962ff',
+      });
+    }
+    if (indicators.showEma) {
+      items.push({
+        id: 'ema',
+        label: `EMA(${indicators.emaPeriod})`,
+        value:
+          computedIndicators.lastEma !== null
+            ? computedIndicators.lastEma.toFixed(asset.pipDecimals)
+            : undefined,
+        color: indicators.emaColor || '#ff9800',
+      });
+    }
+    if (indicators.showBollinger) {
+      items.push({
+        id: 'bb',
+        label: `BB(${indicators.bollingerPeriod},${indicators.bollingerStd})`,
+        color: indicators.bollingerColor || '#00e5ff',
+      });
+    }
+    if (indicators.showSupportResistance) {
+      items.push({
+        id: 'sr',
+        label: 'S/R',
+        color: '#1ECB7B',
+      });
+    }
+    if (indicators.showFib) {
+      items.push({
+        id: 'fib',
+        label: 'Fib',
+        color: '#f59e0b',
+      });
+    }
+    return items;
+  }, [indicators, computedIndicators, asset.pipDecimals]);
+
   return (
     <div
       ref={containerRef}
@@ -1022,6 +2189,21 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       data-bar-interval-sec={activeCandleIntervalSec}
       data-last-bar-time={lastBarEpochMs}
       data-last-bar-close={candles.length > 0 ? candles[candles.length - 1].close : ''}
+      data-active-indicators={activeIndicatorBadges
+        .map((b) => b.id)
+        .concat(indicators.showRsi ? ['rsi'] : [])
+        .concat(indicators.showMacd ? ['macd'] : [])
+        .join(',')}
+      onMouseDownCapture={handleContainerPointerDownCapture}
+      onMouseMoveCapture={handleContainerPointerMoveCapture}
+      onMouseUpCapture={handleContainerPointerUpCapture}
+      onMouseLeave={handleContainerPointerUpCapture}
+      onTouchStartCapture={() => pumpLiveSyncRef.current(320)}
+      onTouchMoveCapture={() => pumpLiveSyncRef.current(260)}
+      onTouchEndCapture={() => pumpLiveSyncRef.current(520)}
+      onWheel={() => {
+        pumpLiveSyncRef.current(360);
+      }}
       className="relative w-full h-full overflow-hidden select-none tradingview-chart-container tv-chart-container chart-container hw-accelerate gpu-accelerated bg-[#060709] [&>.tv-lightweight-charts]:relative [&>.tv-lightweight-charts]:z-[2]"
       style={{
         transform: 'translateZ(0)',
@@ -1030,6 +2212,106 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         WebkitOverflowScrolling: 'touch',
       }}
     >
+      {/* Interactive World-Locked Chart Drawing Overlay Canvas */}
+      <canvas
+        ref={drawingCanvasRef}
+        data-testid="chart-drawing-overlay"
+        data-drawings-count={drawings.length}
+        data-draft-active={draftDrawing ? '1' : '0'}
+        onMouseDown={(e) => {
+          if (activeDrawingTool === 'none') return;
+          e.stopPropagation();
+          handleOverlayDrawStart(e.clientX, e.clientY);
+        }}
+        onMouseMove={(e) => {
+          if (activeDrawingTool === 'none' || !draftDrawingRef.current) return;
+          e.stopPropagation();
+          handleOverlayDrawMove(e.clientX, e.clientY);
+        }}
+        onMouseUp={(e) => {
+          if (!draftDrawingRef.current) return;
+          e.stopPropagation();
+          handleOverlayDrawEnd();
+        }}
+        onMouseLeave={() => {
+          if (draftDrawingRef.current) handleOverlayDrawEnd();
+        }}
+        onTouchStart={(e) => {
+          if (activeDrawingTool === 'none' || e.touches.length !== 1) return;
+          e.stopPropagation();
+          handleOverlayDrawStart(e.touches[0].clientX, e.touches[0].clientY);
+        }}
+        onTouchMove={(e) => {
+          if (activeDrawingTool === 'none' || !draftDrawingRef.current || e.touches.length !== 1) return;
+          e.stopPropagation();
+          handleOverlayDrawMove(e.touches[0].clientX, e.touches[0].clientY);
+        }}
+        onTouchEnd={() => {
+          if (draftDrawingRef.current) handleOverlayDrawEnd();
+        }}
+        className={`absolute inset-0 z-[18] w-full h-full ${
+          activeDrawingTool !== 'none'
+            ? 'pointer-events-auto cursor-crosshair'
+            : 'pointer-events-none'
+        }`}
+      />
+
+      {/* Compact Matte-Dark Active Indicator Strip & Sub-Pane Readout Badges */}
+      {isDataValidAndReady && activeIndicatorBadges.length > 0 && (
+        <div
+          data-testid="chart-active-indicators-strip"
+          className="pointer-events-none select-none absolute top-[42px] left-2 md:top-[44px] md:left-3 z-[16] hidden sm:flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#090b0f]/80 border border-white/10 font-mono text-[9.5px] text-[#CBD5E1] tabular-nums"
+        >
+          {activeIndicatorBadges.map((b) => (
+            <span key={b.id} className="inline-flex items-center gap-1">
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: b.color }}
+              />
+              <span className="text-[#9BA3AF]">{b.label}</span>
+              {b.value && <span className="text-white font-semibold">{b.value}</span>}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {isDataValidAndReady && indicators.showRsi && paneLayout.rsiTop !== null && (
+        <div
+          data-testid="rsi-subpane-badge"
+          style={{ top: `${paneLayout.rsiTop + 6}px` }}
+          className="pointer-events-none select-none absolute left-[52px] z-[16] inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#090b0f]/88 border border-white/10 font-mono text-[10px] text-[#E5E7EB] tabular-nums"
+        >
+          <span
+            className="w-1.5 h-1.5 rounded-full shrink-0"
+            style={{ backgroundColor: indicators.rsiColor || '#00e5ff' }}
+          />
+          <span className="text-[#8B94A3]">RSI({indicators.rsiPeriod})</span>
+          <span className="font-semibold text-white">
+            {computedIndicators.lastRsi !== null ? computedIndicators.lastRsi.toFixed(1) : '--'}
+          </span>
+        </div>
+      )}
+
+      {isDataValidAndReady && indicators.showMacd && paneLayout.macdTop !== null && (
+        <div
+          data-testid="macd-subpane-badge"
+          style={{ top: `${paneLayout.macdTop + 6}px` }}
+          className="pointer-events-none select-none absolute left-[52px] z-[16] inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#090b0f]/88 border border-white/10 font-mono text-[10px] text-[#E5E7EB] tabular-nums"
+        >
+          <span
+            className="w-1.5 h-1.5 rounded-full shrink-0"
+            style={{ backgroundColor: indicators.macdColor || '#2962ff' }}
+          />
+          <span className="text-[#8B94A3]">
+            MACD({indicators.macdFast},{indicators.macdSlow},{indicators.macdSignal})
+          </span>
+          {computedIndicators.lastMacd !== null && (
+            <span className="font-semibold text-white">
+              {computedIndicators.lastMacd.toFixed(Math.min(5, Math.max(2, asset.pipDecimals)))}
+            </span>
+          )}
+        </div>
+      )}
       {/* Matte-obsidian atmospheric backdrop & subtle monochrome alpine terrain along the bottom edge */}
       <div
         aria-hidden="true"
@@ -1142,109 +2424,123 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         />
       </div>
 
-      {/* Subtle Vertical "Trade start" & "Trade end" Timing Guides */}
-      {showLiveAnchor && (
+      {/* Subtle Vertical "Trade start" & "Trade end" Timing Guides (Pane 0 clipped, GPU transform synced) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute inset-x-0 top-0 z-[3] overflow-hidden"
+        style={{ height: `${effectivePane0H}px` }}
+      >
+        {/* Trade start vertical dotted guide aligned to active live candle */}
         <div
-          aria-hidden="true"
-          className="pointer-events-none select-none absolute inset-0 z-[3]"
+          ref={tradeStartGuideRef}
+          className="absolute top-0 bottom-0 left-0 border-l border-dashed border-white/[0.17]"
+          style={{
+            opacity: showLiveAnchor ? 1 : 0,
+            transform: `translate3d(${currentPriceX.toFixed(2)}px, 0, 0)`,
+            willChange: 'transform, opacity',
+          }}
         >
-          {/* Trade start vertical dotted guide aligned to active live candle */}
-          <div
-            className="absolute top-0 bottom-[26px] border-l border-dashed border-white/[0.17]"
-            style={{ left: `${currentPriceX}px` }}
-          >
-            <div className="absolute top-9 sm:top-2.5 right-1.5 text-right leading-[1.15] font-sans text-[9px] sm:text-[9.5px] font-medium tracking-wide text-white/30 whitespace-nowrap">
-              <div>Trade</div>
-              <div>start</div>
-            </div>
+          <div className="absolute top-9 sm:top-2.5 right-1.5 text-right leading-[1.15] font-sans text-[9px] sm:text-[9.5px] font-medium tracking-wide text-white/30 whitespace-nowrap">
+            <div>Trade</div>
+            <div>start</div>
           </div>
-
-          {/* Trade end vertical hairline aligned to selected trade duration */}
-          {showTradeEndGuide && (
-            <div
-              className="absolute top-0 bottom-[26px] w-px bg-white/[0.14]"
-              style={{ left: `${tradeEndX}px` }}
-            >
-              <div className="absolute top-9 sm:top-2.5 left-1.5 text-left leading-[1.15] font-sans text-[9px] sm:text-[9.5px] font-medium tracking-wide text-white/30 whitespace-nowrap">
-                <div>Trade</div>
-                <div>end</div>
-              </div>
-            </div>
-          )}
         </div>
-      )}
+
+        {/* Trade end vertical hairline aligned to selected trade duration */}
+        <div
+          ref={tradeEndGuideRef}
+          className="absolute top-0 bottom-0 left-0 w-px bg-white/[0.14]"
+          style={{
+            opacity: showTradeEndGuide ? 1 : 0,
+            transform: `translate3d(${tradeEndX.toFixed(2)}px, 0, 0)`,
+            willChange: 'transform, opacity',
+          }}
+        >
+          <div className="absolute top-9 sm:top-2.5 left-1.5 text-left leading-[1.15] font-sans text-[9px] sm:text-[9.5px] font-medium tracking-wide text-white/30 whitespace-nowrap">
+            <div>Trade</div>
+            <div>end</div>
+          </div>
+        </div>
+      </div>
 
       {/* Crisp Live Price Ray, Diamond Anchor Dot, Countdown Pill & Sharp White Right-Axis Price Badge */}
-      {isDataValidAndReady && currentPriceY > 0 && (
-        <div className="pointer-events-none select-none absolute inset-0 z-[15]">
-          {/* Faint full-width horizontal reference hairline */}
-          <div
-            className="absolute left-0 h-px bg-white/[0.08]"
-            style={{
-              top: `${clampedPriceY}px`,
-              right: `${rightScaleWidth}px`,
-            }}
-          />
+      <div
+        className="pointer-events-none select-none absolute inset-x-0 top-0 z-[15] overflow-hidden"
+        style={{ height: `${effectivePane0H}px` }}
+      >
+        {/* Faint full-width horizontal reference hairline */}
+        <div
+          ref={liveHairlineRef}
+          className="absolute top-0 left-0 h-px bg-white/[0.08]"
+          style={{
+            opacity: isDataValidAndReady && currentPriceY >= -2 && currentPriceY <= effectivePane0H + 2 ? 1 : 0,
+            width: `${plotRightEdge.toFixed(2)}px`,
+            transform: `translate3d(0, ${currentPriceY.toFixed(2)}px, 0)`,
+            willChange: 'transform, opacity',
+          }}
+        />
 
-          {/* Crisp bright horizontal white ray from active candle close to right price scale */}
-          {showLiveAnchor && (
-            <div
-              className="absolute h-px bg-white/80"
-              style={{
-                top: `${clampedPriceY}px`,
-                left: `${currentPriceX}px`,
-                right: `${Math.max(48, rightScaleWidth - 4)}px`,
-              }}
-            />
-          )}
+        {/* Crisp bright horizontal white ray from active candle close to right price scale */}
+        <div
+          ref={liveBrightRayRef}
+          className="absolute top-0 left-0 h-px bg-white/80"
+          style={{
+            opacity: showLiveAnchor ? 1 : 0,
+            width: `${Math.max(0, plotRightEdge - currentPriceX).toFixed(2)}px`,
+            transform: `translate3d(${currentPriceX.toFixed(2)}px, ${currentPriceY.toFixed(2)}px, 0)`,
+            willChange: 'transform, opacity',
+          }}
+        />
 
-          {/* Pinpoint diamond/star marker at exact live candle close */}
-          {showLiveAnchor && (
-            <div
-              className="absolute flex items-center justify-center"
-              style={{
-                top: `${clampedPriceY}px`,
-                left: `${currentPriceX}px`,
-                transform: 'translate(-50%, -50%) translateZ(0)',
-              }}
-            >
-              <span className="absolute w-4 h-4 rounded-full bg-white/20 blur-[2px]" />
-              <svg className="w-3 h-3 text-white drop-shadow-[0_0_4px_rgba(255,255,255,0.9)]" viewBox="0 0 12 12" fill="currentColor">
-                <path d="M6 0.5 L7.5 4.5 L11.5 6 L7.5 7.5 L6 11.5 L4.5 7.5 L0.5 6 L4.5 4.5 Z" />
-              </svg>
-            </div>
-          )}
-
-          {/* Compact dark countdown timer pill sitting cleanly right next to the live candle close */}
-          {showLiveAnchor && (
-            <div
-              data-testid="candle-expiry-timer"
-              className="absolute px-1.5 py-[2px] rounded-[5px] bg-[#181B21]/92 border border-white/[0.1] shadow-sm font-mono text-[10px] font-semibold text-[#E5E7EB] tabular-nums tracking-tight"
-              style={{
-                top: `${clampedPriceY}px`,
-                left: showCountdownOnRight ? `${currentPriceX + 10}px` : `${Math.max(8, currentPriceX - 46)}px`,
-                transform: 'translateY(-50%) translateZ(0)',
-              }}
-            >
-              <span data-testid="candle-expiry-timer-value">{candleCountdown}</span>
-            </div>
-          )}
-
-          {/* Sharp high-contrast white live price badge pinned on the right price axis */}
-          <div
-            data-testid="chart-live-price-tag"
-            data-price-y={currentPriceY}
-            className="absolute right-[4px] px-2 py-[3px] rounded-full bg-[#F5F7FA] text-[#090B0E] font-mono text-[10.5px] font-bold tabular-nums leading-none shadow-[0_2px_10px_rgba(0,0,0,0.45)]"
-            style={{
-              top: `${clampedPriceY}px`,
-              transform: 'translateY(-50%) translateZ(0)',
-              willChange: 'transform',
-            }}
-          >
-            {displayLivePrice}
-          </div>
+        {/* Pinpoint diamond/star marker at exact live candle close */}
+        <div
+          ref={liveDiamondRef}
+          className="absolute top-0 left-0 flex items-center justify-center"
+          style={{
+            opacity: showLiveAnchor ? 1 : 0,
+            transform: `translate3d(${currentPriceX.toFixed(2)}px, ${currentPriceY.toFixed(2)}px, 0) translate(-50%, -50%)`,
+            willChange: 'transform, opacity',
+          }}
+        >
+          <span className="absolute w-4 h-4 rounded-full bg-white/20 blur-[2px]" />
+          <svg className="w-3 h-3 text-white drop-shadow-[0_0_4px_rgba(255,255,255,0.9)]" viewBox="0 0 12 12" fill="currentColor">
+            <path d="M6 0.5 L7.5 4.5 L11.5 6 L7.5 7.5 L6 11.5 L4.5 7.5 L0.5 6 L4.5 4.5 Z" />
+          </svg>
         </div>
-      )}
+
+        {/* Compact dark countdown timer pill sitting cleanly right next to the live candle close */}
+        <div
+          ref={liveCountdownRef}
+          data-testid="candle-expiry-timer"
+          data-candle-x={currentPriceX.toFixed(2)}
+          data-price-y={currentPriceY.toFixed(2)}
+          className="absolute top-0 left-0 px-1.5 py-[2px] rounded-[5px] bg-[#181B21]/92 border border-white/[0.1] shadow-sm font-mono text-[10px] font-semibold text-[#E5E7EB] tabular-nums tracking-tight"
+          style={{
+            opacity: showLiveAnchor ? 1 : 0,
+            transform: `translate3d(${(showCountdownOnRight ? currentPriceX + 10 : Math.max(8, currentPriceX - 46)).toFixed(2)}px, ${currentPriceY.toFixed(2)}px, 0) translateY(-50%)`,
+            willChange: 'transform, opacity',
+          }}
+        >
+          <span data-testid="candle-expiry-timer-value">{candleCountdown}</span>
+        </div>
+
+        {/* Sharp high-contrast white live price badge pinned on the right price axis */}
+        <div
+          ref={livePriceBadgeRef}
+          data-testid="chart-live-price-tag"
+          data-price-y={currentPriceY.toFixed(2)}
+          data-candle-x={currentPriceX.toFixed(2)}
+          data-plot-width={plotRightEdge.toFixed(2)}
+          className="absolute top-0 right-[4px] px-2 py-[3px] rounded-full bg-[#F5F7FA] text-[#090B0E] font-mono text-[10.5px] font-bold tabular-nums leading-none shadow-[0_2px_10px_rgba(0,0,0,0.45)]"
+          style={{
+            opacity: isDataValidAndReady && currentPriceY >= -2 && currentPriceY <= effectivePane0H + 2 ? 1 : 0,
+            transform: `translate3d(0, ${currentPriceY.toFixed(2)}px, 0) translateY(-50%)`,
+            willChange: 'transform, opacity',
+          }}
+        >
+          {displayLivePrice}
+        </div>
+      </div>
 
       {/* Loading state indicator when data is empty, switching symbol, or validating */}
       {!isDataValidAndReady && (
