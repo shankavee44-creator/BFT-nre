@@ -174,6 +174,7 @@ import {
   isValidPriceForAsset,
   getSynchronizedNowMs,
   syncAssetStoreWithServerTime,
+  computeDeterministicCandleForBucket,
 } from '../utils/priceFeedEngine';
 import {
   calculateVisibleWindow,
@@ -1330,19 +1331,30 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       setCandles((prevCandles) => {
         if (isMobile && prevCandles.length > 0) {
           const last = prevCandles[prevCandles.length - 1];
-          if (last && Math.abs(last.time - currentBucketTime) < bucketMs) {
+          if (last && last.time === currentBucketTime) {
+            const detActive = computeDeterministicCandleForBucket(
+              selectedAssetRef.current,
+              sec,
+              currentBucketTime,
+              true,
+              roundedPrice,
+              nowMs
+            );
+            const nextHigh = Math.max(last.high, detActive.high, roundedPrice);
+            const nextLow = Math.min(last.low, detActive.low, roundedPrice);
             if (
               last.close === roundedPrice &&
-              roundedPrice <= last.high &&
-              roundedPrice >= last.low
+              last.high === nextHigh &&
+              last.low === nextLow
             ) {
               return prevCandles;
             }
             const updatedLast = {
               ...last,
+              open: detActive.open,
               close: roundedPrice,
-              high: Math.max(last.high, roundedPrice),
-              low: Math.min(last.low, roundedPrice),
+              high: nextHigh,
+              low: nextLow,
             };
             const next = prevCandles.slice();
             next[next.length - 1] = updatedLast;
@@ -1607,19 +1619,30 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       setCandles((prevCandles) => {
         if (isMobileViewport && prevCandles.length > 0) {
           const last = prevCandles[prevCandles.length - 1];
-          if (last && Math.abs(last.time - currentBucketTime) < bucketMs) {
+          if (last && last.time === currentBucketTime) {
+            const detActive = computeDeterministicCandleForBucket(
+              activeAsset,
+              sec,
+              currentBucketTime,
+              true,
+              roundedPrice,
+              nowMs
+            );
+            const nextHigh = Math.max(last.high, detActive.high, roundedPrice);
+            const nextLow = Math.min(last.low, detActive.low, roundedPrice);
             if (
               last.close === roundedPrice &&
-              roundedPrice <= last.high &&
-              roundedPrice >= last.low
+              last.high === nextHigh &&
+              last.low === nextLow
             ) {
               return prevCandles;
             }
             const updatedLast = {
               ...last,
+              open: detActive.open,
               close: roundedPrice,
-              high: Math.max(last.high, roundedPrice),
-              low: Math.min(last.low, roundedPrice),
+              high: nextHigh,
+              low: nextLow,
             };
             const next = prevCandles.slice();
             next[next.length - 1] = updatedLast;

@@ -4097,6 +4097,73 @@ function evalGlobalPriceAtTime(asset, tMs) {
   const rawPrice = asset.basePrice + boundedOffset;
   return Number(Math.max(minPip * 10, rawPrice).toFixed(asset.pipDecimals));
 }
+var SUBTICK_MS = 250;
+var BASE_5S_MS = 5e3;
+var BASE_SUBTICK_STEPS = BASE_5S_MS / SUBTICK_MS;
+var COMPLETED_5S_CACHE_MAX = 4e4;
+var completed5sBucketCache = /* @__PURE__ */ new Map();
+function eval5sSubTickPrice(asset, canonical, catParams, b5, open5, close5, stepIdx, unitVol, minPip) {
+  const clampedStep = Math.max(0, Math.min(BASE_SUBTICK_STEPS, stepIdx));
+  if (clampedStep === 0) return open5;
+  if (clampedStep === BASE_SUBTICK_STEPS) return close5;
+  const progress = clampedStep / BASE_SUBTICK_STEPS;
+  const bridge = open5 + (close5 - open5) * progress;
+  const env = Math.sin(progress * Math.PI);
+  const bHash = hashSymbol(`${canonical}:intra5s:${b5}`);
+  const phase1 = bHash % 628 / 100;
+  const freq1 = 1 + (bHash >>> 10) % 3 * 0.5;
+  const amp1 = unitVol * (0.42 + (bHash >>> 14) % 1e3 / 1e3 * 0.68) * catParams.wickMultiplier;
+  const swing = Math.sin(progress * Math.PI * freq1 + phase1) * env * amp1;
+  const hCur = hashSymbol(`${canonical}:sub:${b5}:${clampedStep}`);
+  const hPrev = hashSymbol(`${canonical}:sub:${b5}:${clampedStep - 1}`);
+  const rCur = (hCur % 2001 - 1e3) / 1e3;
+  const rPrev = clampedStep === 1 ? 0 : (hPrev % 2001 - 1e3) / 1e3;
+  const smoothJitter = (rPrev * 0.4 + rCur * 0.6) * env * unitVol * 0.24 * catParams.wickMultiplier;
+  const rawPrice = bridge + swing + smoothJitter;
+  return Number(Math.max(minPip * 10, rawPrice).toFixed(asset.pipDecimals));
+}
+function eval5sBucketExtremes(asset, canonical, catParams, b5, maxStep, unitVol, minPip, knownOpen5, knownClose5) {
+  const clampedMax = Math.max(0, Math.min(BASE_SUBTICK_STEPS, maxStep));
+  const cacheKey = `${canonical}:${asset.pipDecimals}:${b5}`;
+  if (clampedMax === BASE_SUBTICK_STEPS) {
+    const cached = completed5sBucketCache.get(cacheKey);
+    if (cached) return cached;
+  }
+  const open5 = typeof knownOpen5 === "number" ? knownOpen5 : evalGlobalPriceAtTime(asset, b5);
+  const close5 = typeof knownClose5 === "number" ? knownClose5 : evalGlobalPriceAtTime(asset, b5 + BASE_5S_MS);
+  let high = open5;
+  let low = open5;
+  let latest = open5;
+  for (let s = 1; s <= clampedMax; s++) {
+    const p = eval5sSubTickPrice(
+      asset,
+      canonical,
+      catParams,
+      b5,
+      open5,
+      close5,
+      s,
+      unitVol,
+      minPip
+    );
+    if (p > high) high = p;
+    if (p < low) low = p;
+    latest = p;
+  }
+  const result = {
+    open: open5,
+    high,
+    low,
+    close: latest
+  };
+  if (clampedMax === BASE_SUBTICK_STEPS) {
+    if (completed5sBucketCache.size >= COMPLETED_5S_CACHE_MAX) {
+      completed5sBucketCache.clear();
+    }
+    completed5sBucketCache.set(cacheKey, result);
+  }
+  return result;
+}
 function computeSynchronizedTickAtTime(asset, nowMs = getSynchronizedNowMs()) {
   const canonical = normalizeAssetSymbol(asset.symbol);
   const tf = 5;
@@ -4106,63 +4173,105 @@ function computeSynchronizedTickAtTime(asset, nowMs = getSynchronizedNowMs()) {
   const catParams = getCategoryParameters(asset.category, canonical);
   const unitVol = asset.volatility * catParams.volMultiplier;
   const minPip = Math.pow(10, -asset.pipDecimals);
-  const open = evalGlobalPriceAtTime(asset, currentBucketTime);
-  const targetClose = evalGlobalPriceAtTime(asset, currentBucketTime + tfMs);
   const elapsedMs = ((nowMs + offsetMs) % tfMs + tfMs) % tfMs;
-  const progress = Math.max(0, Math.min(1, elapsedMs / tfMs));
-  const subStep = Math.floor(nowMs / 250);
-  const pulseHash = hashSymbol(`${canonical}:subtick:${subStep}`);
-  const pulseNorm = (pulseHash % 2e3 - 1e3) / 1e3;
-  const envelope = Math.sin(progress * Math.PI);
-  const intraWave = pulseNorm * unitVol * 0.32 * envelope;
-  const rawLivePrice = open + (targetClose - open) * progress + intraWave;
-  const livePrice = Number(Math.max(minPip * 10, rawLivePrice).toFixed(asset.pipDecimals));
-  const wickHash = hashSymbol(`${canonical}:wick:${tf}:${currentBucketTime}`);
-  const uUpper = wickHash % 1e3 / 1e3;
-  const uLower = (wickHash >>> 10) % 1e3 / 1e3;
-  const wickProgress = Math.max(0.2, progress);
-  const upperWick = Math.max(minPip * 2.5, catParams.wickMultiplier * unitVol * (0.22 + uUpper * 0.55) * wickProgress);
-  const lowerWick = Math.max(minPip * 2.5, catParams.wickMultiplier * unitVol * (0.22 + uLower * 0.55) * wickProgress);
-  const bodyMax = Math.max(open, livePrice);
-  const bodyMin = Math.min(open, livePrice);
+  const stepIdx = Math.min(BASE_SUBTICK_STEPS - 1, Math.max(0, Math.floor(elapsedMs / SUBTICK_MS)));
+  const extremes = eval5sBucketExtremes(
+    asset,
+    canonical,
+    catParams,
+    currentBucketTime,
+    stepIdx,
+    unitVol,
+    minPip
+  );
   return {
-    price: livePrice,
-    open,
-    high: Number((bodyMax + upperWick).toFixed(asset.pipDecimals)),
-    low: Number(Math.max(minPip * 5, bodyMin - lowerWick).toFixed(asset.pipDecimals)),
-    close: livePrice,
+    price: extremes.close,
+    open: extremes.open,
+    high: extremes.high,
+    low: extremes.low,
+    close: extremes.close,
     bucketTime: currentBucketTime
   };
 }
-function computeDeterministicCandleForBucket(asset, timeframeSeconds, candleTime, isCurrentActiveBucket, livePrice, nowMs = getSynchronizedNowMs()) {
+function computeDeterministicCandleForBucket(asset, timeframeSeconds, candleTime, isCurrentActiveBucket, livePrice, nowMs = getSynchronizedNowMs(), knownOpen5, knownClose5) {
   const canonical = normalizeAssetSymbol(asset.symbol);
   const tf = Math.max(5, timeframeSeconds);
   const tfMs = tf * 1e3;
   const catParams = getCategoryParameters(asset.category, canonical);
-  const tfMultiplier = Math.pow(Math.max(1, tf / 5), 0.34);
-  const unitVol = asset.volatility * tfMultiplier * catParams.volMultiplier;
+  const unitVol5s = asset.volatility * catParams.volMultiplier;
   const minPip = Math.pow(10, -asset.pipDecimals);
-  const open = evalGlobalPriceAtTime(asset, candleTime);
-  const close = isCurrentActiveBucket && typeof livePrice === "number" && livePrice > 0 ? Number(livePrice.toFixed(asset.pipDecimals)) : evalGlobalPriceAtTime(asset, candleTime + tfMs);
-  const bodyMax = Math.max(open, close);
-  const bodyMin = Math.min(open, close);
+  const open = typeof knownOpen5 === "number" ? knownOpen5 : evalGlobalPriceAtTime(asset, candleTime);
+  const endMs = candleTime + tfMs;
+  const evalEndMs = isCurrentActiveBucket ? Math.max(candleTime, Math.min(nowMs, endMs)) : endMs;
+  const hasLiveOverride = isCurrentActiveBucket && typeof livePrice === "number" && Number.isFinite(livePrice) && livePrice > 0;
+  let close = open;
+  let high = open;
+  let low = open;
+  const exactWindowMs = Math.max(tfMs * 4, 24 * 60 * 1e3);
+  const useExact5sSweep = tf <= 60 || isCurrentActiveBucket || nowMs - candleTime <= exactWindowMs;
+  if (useExact5sSweep) {
+    let rollingOpen5 = open;
+    const isSingle5s = tf === 5;
+    let b5 = candleTime;
+    while (b5 < endMs && b5 <= evalEndMs) {
+      const subEnd = b5 + BASE_5S_MS;
+      const isCompletedSub = subEnd <= evalEndMs;
+      const maxStep = isCompletedSub ? BASE_SUBTICK_STEPS : Math.min(BASE_SUBTICK_STEPS - 1, Math.max(0, Math.floor((evalEndMs - b5) / SUBTICK_MS)));
+      const subCloseOverride = isSingle5s && typeof knownClose5 === "number" ? knownClose5 : void 0;
+      const subExt = eval5sBucketExtremes(
+        asset,
+        canonical,
+        catParams,
+        b5,
+        maxStep,
+        unitVol5s,
+        minPip,
+        rollingOpen5,
+        subCloseOverride
+      );
+      if (subExt.high > high) high = subExt.high;
+      if (subExt.low < low) low = subExt.low;
+      close = subExt.close;
+      rollingOpen5 = isCompletedSub ? subExt.close : void 0;
+      if (!isCompletedSub) break;
+      b5 = subEnd;
+    }
+    if (!isCurrentActiveBucket) {
+      close = typeof knownClose5 === "number" ? knownClose5 : evalGlobalPriceAtTime(asset, endMs);
+      if (close > high) high = close;
+      if (close < low) low = close;
+    }
+  } else {
+    const macroSteps = tf >= 14400 ? 48 : 24;
+    const stepMs = Math.max(BASE_5S_MS, Math.floor(tfMs / macroSteps));
+    const macroVol = unitVol5s * Math.pow(Math.max(1, stepMs / BASE_5S_MS), 0.34);
+    for (let t = candleTime + stepMs; t < endMs; t += stepMs) {
+      const p = evalGlobalPriceAtTime(asset, t);
+      if (p > high) high = p;
+      if (p < low) low = p;
+    }
+    close = typeof knownClose5 === "number" ? knownClose5 : evalGlobalPriceAtTime(asset, endMs);
+    if (close > high) high = close;
+    if (close < low) low = close;
+    const wickHash2 = hashSymbol(`${canonical}:macroWick:${tf}:${candleTime}`);
+    const uUpper = wickHash2 % 1e3 / 1e3 * 0.45;
+    const uLower = (wickHash2 >>> 10) % 1e3 / 1e3 * 0.45;
+    high = Number((high + macroVol * uUpper * catParams.wickMultiplier).toFixed(asset.pipDecimals));
+    low = Number(Math.max(minPip * 5, low - macroVol * uLower * catParams.wickMultiplier).toFixed(asset.pipDecimals));
+  }
+  if (hasLiveOverride) {
+    const roundedLive = Number(livePrice.toFixed(asset.pipDecimals));
+    close = roundedLive;
+    if (roundedLive > high) high = roundedLive;
+    if (roundedLive < low) low = roundedLive;
+  }
   const wickHash = hashSymbol(`${canonical}:wick:${tf}:${candleTime}`);
-  const uUpper = wickHash % 1e3 / 1e3;
-  const uLower = (wickHash >>> 10) % 1e3 / 1e3;
-  const progress = isCurrentActiveBucket ? Math.max(0.25, Math.min(1, (nowMs - candleTime) / tfMs)) : 1;
-  const upperWick = Math.max(
-    minPip * 2.5,
-    catParams.wickMultiplier * unitVol * (0.22 + uUpper * 0.55) * progress
-  );
-  const lowerWick = Math.max(
-    minPip * 2.5,
-    catParams.wickMultiplier * unitVol * (0.22 + uLower * 0.55) * progress
-  );
+  const progress = isCurrentActiveBucket ? Math.max(0.05, Math.min(1, (evalEndMs - candleTime) / tfMs)) : 1;
   return {
     time: candleTime,
     open,
-    high: Number((bodyMax + upperWick).toFixed(asset.pipDecimals)),
-    low: Number(Math.max(minPip * 5, bodyMin - lowerWick).toFixed(asset.pipDecimals)),
+    high: Number(Math.max(high, open, close).toFixed(asset.pipDecimals)),
+    low: Number(Math.max(minPip * 5, Math.min(low, open, close)).toFixed(asset.pipDecimals)),
     close,
     volume: isCurrentActiveBucket ? Math.max(1, Math.floor((45 + wickHash % 115) * progress)) : Math.floor(45 + wickHash % 115)
   };

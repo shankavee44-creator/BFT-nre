@@ -777,15 +777,31 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
 
     try {
       for (const b of barsToApply) {
-        const prevTime = lastFormattedBarRef.current ? (lastFormattedBarRef.current.time as number) : 0;
-        if ((b.time as number) > prevTime) {
+        const prev = lastFormattedBarRef.current;
+        const prevTime = prev ? (prev.time as number) : 0;
+        const isSameActiveBar =
+          chartType !== 'heikin-ashi' &&
+          prev !== null &&
+          (b.time as number) === prevTime;
+
+        const barToApply: FormattedBar = isSameActiveBar
+          ? {
+              time: b.time,
+              open: prev.open,
+              high: Number(Math.max(prev.high, b.high, b.close).toFixed(asset.pipDecimals)),
+              low: Number(Math.min(prev.low, b.low, b.close).toFixed(asset.pipDecimals)),
+              close: b.close,
+            }
+          : b;
+
+        if ((barToApply.time as number) > prevTime) {
           barsCountRef.current += 1;
         }
-        lastFormattedBarRef.current = b;
+        lastFormattedBarRef.current = barToApply;
         if (chartType === 'line') {
-          series.update({ time: b.time, value: b.close });
+          series.update({ time: barToApply.time, value: barToApply.close });
         } else {
-          series.update(b);
+          series.update(barToApply);
         }
       }
     } catch {

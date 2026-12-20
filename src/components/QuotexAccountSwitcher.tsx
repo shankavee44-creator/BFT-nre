@@ -2,15 +2,12 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Send,
   ChevronDown,
+  ChevronRight,
   Eye,
   EyeOff,
   Edit2,
   RotateCcw,
   Bell,
-  LogOut,
-  CreditCard,
-  ArrowUpRight,
-  TrendingUp,
   User,
   ShieldAlert,
   Check,
@@ -18,6 +15,15 @@ import {
   X,
   Sparkles,
 } from 'lucide-react';
+import {
+  DepositWalletIcon,
+  WithdrawalCardIcon,
+  TradingTerminalCandlesIcon,
+  KycShieldCardIcon,
+  ProfileCircleAvatarIcon,
+  SupportHeadsetIcon,
+  LogoutDoorIcon,
+} from './AccountMenuIcons';
 import { TradingAccount, UserProfile } from '../types';
 import { soundEngine } from '../utils/soundEffects';
 import {
@@ -377,7 +383,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
           />
           <div
             data-testid="account-switcher-dropdown"
-            className="fixed inset-x-3 top-[104px] sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-[460px] max-w-[460px] mx-auto sm:mx-0 max-h-[calc(100dvh-118px)] overflow-y-auto rounded-2xl bg-[#0B0D10] border border-white/[0.12] shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[70] animate-in fade-in zoom-in-95 duration-150 flex flex-col sm:flex-row"
+            className="fixed inset-x-3 top-[104px] sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-[504px] max-w-[94vw] mx-auto sm:mx-0 max-h-[calc(100dvh-118px)] overflow-y-auto rounded-2xl bg-[#0B0D10] border border-white/[0.12] shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[70] animate-in fade-in zoom-in-95 duration-150 flex flex-col sm:flex-row"
           >
           {/* Left Column: Account Details, Live & Demo Cards */}
           <div className="flex-1 p-4 border-b sm:border-b-0 sm:border-r border-white/[0.08] space-y-4">
@@ -696,7 +702,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
           </div>
 
           {/* Right Column: Menu Navigation Links */}
-          <div className="w-full sm:w-48 p-3 bg-[#11141A] flex flex-col justify-between font-mono text-xs">
+          <div className="w-full sm:w-[232px] p-2.5 bg-[#0D1015] flex flex-col justify-between text-[12.5px]">
             <div className="space-y-1">
               <button
                 type="button"
@@ -705,10 +711,13 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   setIsOpen(false);
                   if (onOpenDepositModal) onOpenDepositModal();
                 }}
-                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
+                className="group w-full min-h-[42px] text-left px-3 py-2 rounded-xl text-[#E8ECF2] hover:text-white hover:bg-white/[0.045] transition-[background-color,color,transform] duration-150 font-medium cursor-pointer touch-manipulation flex items-center justify-between gap-2"
               >
-                <span>Deposit</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-[#22C55E]" />
+                <span className="flex items-center gap-3 min-w-0">
+                  <DepositWalletIcon className="w-[18px] h-[18px] text-[#22C55E] shrink-0 transition-transform duration-150 group-hover:scale-105" />
+                  <span className="truncate">Deposit</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-[#5D6675] group-hover:text-[#9BA3AF] group-hover:translate-x-0.5 transition-all duration-150 shrink-0" />
               </button>
 
               <button
@@ -722,10 +731,13 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                     onNavigateTab('withdrawals');
                   }
                 }}
-                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
+                className="group w-full min-h-[42px] text-left px-3 py-2 rounded-xl text-[#E8ECF2] hover:text-white hover:bg-white/[0.045] transition-[background-color,color,transform] duration-150 font-medium cursor-pointer touch-manipulation flex items-center justify-between gap-2"
               >
-                <span>Withdrawal</span>
-                <CreditCard className="w-3.5 h-3.5 text-[#9BA3AF]" />
+                <span className="flex items-center gap-3 min-w-0">
+                  <WithdrawalCardIcon className="w-[18px] h-[18px] text-[#9BA3AF] group-hover:text-[#D1D5DB] shrink-0 transition-transform duration-150 group-hover:scale-105" />
+                  <span className="truncate">Withdrawal</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-[#5D6675] group-hover:text-[#9BA3AF] group-hover:translate-x-0.5 transition-all duration-150 shrink-0" />
               </button>
 
               <button
@@ -735,10 +747,13 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   setIsOpen(false);
                   onNavigateTab('terminal');
                 }}
-                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
+                className="group w-full min-h-[42px] text-left px-3 py-2 rounded-xl text-[#E8ECF2] hover:text-white hover:bg-white/[0.045] transition-[background-color,color,transform] duration-150 font-medium cursor-pointer touch-manipulation flex items-center justify-between gap-2"
               >
-                <span>Trading Terminal</span>
-                <TrendingUp className="w-3.5 h-3.5 text-[#22C55E]" />
+                <span className="flex items-center gap-3 min-w-0">
+                  <TradingTerminalCandlesIcon className="w-[18px] h-[18px] text-[#22C55E] shrink-0 transition-transform duration-150 group-hover:scale-105" />
+                  <span className="truncate">Trading Terminal</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-[#5D6675] group-hover:text-[#9BA3AF] group-hover:translate-x-0.5 transition-all duration-150 shrink-0" />
               </button>
 
               <button
@@ -748,10 +763,21 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   setIsOpen(false);
                   onNavigateTab('kyc');
                 }}
-                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
+                className="group w-full min-h-[42px] text-left px-3 py-2 rounded-xl text-[#E8ECF2] hover:text-white hover:bg-white/[0.045] transition-[background-color,color,transform] duration-150 font-medium cursor-pointer touch-manipulation flex items-center justify-between gap-2"
               >
-                <span>KYC Verification</span>
-                <span className="text-[9px] px-1.5 py-0.5 rounded font-black uppercase bg-white/[0.06] text-[#F5F7FA] border border-white/[0.12]">
+                <span className="flex items-center gap-3 min-w-0">
+                  <KycShieldCardIcon className="w-[18px] h-[18px] text-[#9BA3AF] group-hover:text-[#D1D5DB] shrink-0 transition-transform duration-150 group-hover:scale-105" />
+                  <span className="leading-tight">KYC Verification</span>
+                </span>
+                <span
+                  className={`text-[9px] px-1.5 py-0.5 rounded-md font-semibold uppercase tracking-wide border shrink-0 ${
+                    userProfile.kycStatus === 'verified'
+                      ? 'bg-[#22C55E]/10 text-[#22C55E] border-[#22C55E]/30'
+                      : userProfile.kycStatus === 'pending'
+                      ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                      : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                  }`}
+                >
                   {userProfile.kycStatus}
                 </span>
               </button>
@@ -763,10 +789,13 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   setIsOpen(false);
                   onNavigateTab('profile');
                 }}
-                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
+                className="group w-full min-h-[42px] text-left px-3 py-2 rounded-xl text-[#E8ECF2] hover:text-white hover:bg-white/[0.045] transition-[background-color,color,transform] duration-150 font-medium cursor-pointer touch-manipulation flex items-center justify-between gap-2"
               >
-                <span>Profile & Account</span>
-                <User className="w-3.5 h-3.5 text-[#9BA3AF]" />
+                <span className="flex items-center gap-3 min-w-0">
+                  <ProfileCircleAvatarIcon className="w-[18px] h-[18px] text-[#9BA3AF] group-hover:text-[#D1D5DB] shrink-0 transition-transform duration-150 group-hover:scale-105" />
+                  <span className="truncate">Profile &amp; Account</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-[#5D6675] group-hover:text-[#9BA3AF] group-hover:translate-x-0.5 transition-all duration-150 shrink-0" />
               </button>
 
               <a
@@ -778,16 +807,19 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   soundEngine.playUiClick();
                   setIsOpen(false);
                 }}
-                className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-[#F5F7FA] hover:text-white hover:bg-[#171B23] transition-all font-bold cursor-pointer touch-manipulation flex items-center justify-between"
+                className="group w-full min-h-[42px] text-left px-3 py-2 rounded-xl text-[#E8ECF2] hover:text-white hover:bg-white/[0.045] transition-[background-color,color,transform] duration-150 font-medium cursor-pointer touch-manipulation flex items-center justify-between gap-2"
               >
-                <span>Support Desk</span>
-                <Send className="w-3.5 h-3.5 text-[#22C55E]" />
+                <span className="flex items-center gap-3 min-w-0">
+                  <SupportHeadsetIcon className="w-[18px] h-[18px] text-[#22C55E] shrink-0 transition-transform duration-150 group-hover:scale-105" />
+                  <span className="truncate">Support Desk</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-[#5D6675] group-hover:text-[#9BA3AF] group-hover:translate-x-0.5 transition-all duration-150 shrink-0" />
               </a>
             </div>
 
             {/* Logout Option */}
             {onLogout && (
-              <div className="pt-2 border-t border-white/10 mt-2">
+              <div className="pt-2 border-t border-white/[0.08] mt-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -795,10 +827,12 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                     setIsOpen(false);
                     onLogout();
                   }}
-                  className="w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl text-rose-400 hover:text-rose-300 hover:bg-rose-500/15 font-bold flex items-center justify-between transition-all cursor-pointer touch-manipulation"
+                  className="group w-full min-h-[42px] text-left px-3 py-2 rounded-xl text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 font-medium flex items-center justify-between gap-2 transition-[background-color,color,transform] duration-150 cursor-pointer touch-manipulation"
                 >
-                  <span>Logout</span>
-                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="flex items-center gap-3 min-w-0">
+                    <LogoutDoorIcon className="w-[18px] h-[18px] text-rose-400 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
+                    <span>Logout</span>
+                  </span>
                 </button>
               </div>
             )}

@@ -7,7 +7,6 @@ import {
   VolumeX,
   LogIn,
   UserPlus,
-  LogOut,
   Lock,
   Menu,
   ChevronRight,
@@ -18,6 +17,13 @@ import {
   X,
   Plus,
 } from 'lucide-react';
+import {
+  WithdrawalCardIcon,
+  KycShieldCardIcon,
+  ProfileCircleAvatarIcon,
+  SupportHeadsetIcon,
+  LogoutDoorIcon,
+} from './AccountMenuIcons';
 import { TradingAccount, UserProfile, PromoCodeType } from '../types';
 import { soundEngine } from '../utils/soundEffects';
 import {
@@ -427,7 +433,7 @@ export const Header: React.FC<HeaderProps> = ({
                     className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white flex items-center justify-between font-medium cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <User className="w-4 h-4 text-[#00c864] shrink-0" />
+                      <ProfileCircleAvatarIcon className="w-[18px] h-[18px] text-[#9BA3AF] shrink-0" />
                       <span>Profile &amp; Personal Details</span>
                     </div>
                     <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -444,10 +450,20 @@ export const Header: React.FC<HeaderProps> = ({
                     className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white flex items-center justify-between font-medium cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <ShieldCheck className="w-4 h-4 text-[#00c864] shrink-0" />
+                      <KycShieldCardIcon className="w-[18px] h-[18px] text-[#9BA3AF] shrink-0" />
                       <span>KYC Verification</span>
                     </div>
-                    <span className="text-[10px] uppercase text-slate-400">{userProfile.kycStatus}</span>
+                    <span
+                      className={`text-[9px] px-1.5 py-0.5 rounded-md font-semibold uppercase tracking-wide border shrink-0 ${
+                        userProfile.kycStatus === 'verified'
+                          ? 'bg-[#22C55E]/10 text-[#22C55E] border-[#22C55E]/30'
+                          : userProfile.kycStatus === 'pending'
+                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                          : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                      }`}
+                    >
+                      {userProfile.kycStatus}
+                    </span>
                   </button>
 
                   <button
@@ -478,7 +494,7 @@ export const Header: React.FC<HeaderProps> = ({
                     className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white flex items-center justify-between font-medium cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <Zap className="w-4 h-4 text-[#00c864] shrink-0" />
+                      <WithdrawalCardIcon className="w-[18px] h-[18px] text-[#9BA3AF] shrink-0" />
                       <span>Withdrawals &amp; Payouts</span>
                     </div>
                     <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -496,7 +512,7 @@ export const Header: React.FC<HeaderProps> = ({
                     className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white flex items-center justify-between font-medium cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <Send className="w-4 h-4 text-[#00c864] shrink-0" />
+                      <SupportHeadsetIcon className="w-[18px] h-[18px] text-[#22C55E] shrink-0" />
                       <span>Support Desk</span>
                     </div>
                     <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -512,10 +528,10 @@ export const Header: React.FC<HeaderProps> = ({
                           setMobileProfileOpen(false);
                           onLogout();
                         }}
-                        className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 flex items-center justify-between font-semibold cursor-pointer"
+                        className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 flex items-center justify-between font-semibold cursor-pointer"
                       >
                         <div className="flex items-center gap-2.5">
-                          <LogOut className="w-4 h-4 text-rose-400 shrink-0" />
+                          <LogoutDoorIcon className="w-[18px] h-[18px] text-rose-400 shrink-0" />
                           <span>Log Out</span>
                         </div>
                       </button>
