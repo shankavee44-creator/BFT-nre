@@ -84,13 +84,13 @@ export const ONBOARDING_TOUR_STEPS: OnboardingTourStep[] = [
       'Protect your trading capital and unlock unrestricted instant withdrawals by completing automated KYC identity verification and enabling Two-Factor Authentication (2FA).',
     highlights: [
       'Lock your personal details and upload dual-sided ID for 2-minute automated KYC',
-      'Enable Google Authenticator TOTP or Email 6-digit OTP under Security & 2FA',
+      'Enable Google Authenticator TOTP or Email 6-digit OTP under Profile & Personal Details',
       'Verified KYC + active 2FA unlocks instant automated USDT TRC-20 payouts',
     ],
     targetSelectors: [
       '[data-testid="dashboard-kyc-lock-banner"]',
       '[data-testid="dashboard-tab-kyc"]',
-      '[data-testid="dashboard-tab-security"]',
+      '[data-testid="dashboard-tab-profile"]',
       '[data-testid="nav-dashboard-btn"]',
     ],
     recommendedTab: 'dashboard',

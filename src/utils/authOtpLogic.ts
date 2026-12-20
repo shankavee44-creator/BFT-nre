@@ -467,4 +467,31 @@ export function resolveOrBuildUserProfile(
   };
 }
 
+/**
+ * Pure helper: Detects whether a server error message specifically indicates that
+ * the Neon PostgreSQL DATABASE_URL environment variable is missing/unconfigured.
+ */
+export function isMissingDatabaseUrlError(message?: string | null): boolean {
+  if (!message || typeof message !== 'string') return false;
+  const normalized = message.trim();
+  if (!normalized) return false;
+  return (
+    /\bDATABASE_URL\b/i.test(normalized) &&
+    /(not configured|missing|not set|environment variable|undefined)/i.test(normalized)
+  );
+}
 
+/**
+ * Pure helper: Evaluates a `/api/health` payload and returns a missing DATABASE_URL
+ * configuration notice ONLY when the server explicitly reports DATABASE_URL is missing.
+ */
+export function resolveMissingDatabaseNoticeFromHealth(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const record = payload as Record<string, unknown>;
+  if (record.ok === true) return null;
+  const rawError = typeof record.error === 'string' ? record.error : '';
+  if (isMissingDatabaseUrlError(rawError)) {
+    return rawError.trim();
+  }
+  return null;
+}

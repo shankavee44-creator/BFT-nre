@@ -206,15 +206,21 @@ export default function App() {
     return initialLoggedIn ? 'terminal' : 'home';
   });
   const [dashboardSubTab, setDashboardSubTab] = useState<
-    'accounts' | 'live_funded' | 'profile' | 'kyc' | 'security'
+    'accounts' | 'profile' | 'kyc'
   >(() => {
-    if (requestedInitialTab === 'profile' || requestedInitialTab === 'kyc' || requestedInitialTab === 'security') {
+    if (requestedInitialTab === 'profile' || requestedInitialTab === 'kyc') {
       return requestedInitialTab;
+    }
+    if (requestedInitialTab === 'security') {
+      return 'profile';
     }
     const rawPath =
       typeof window !== 'undefined' ? window.location.pathname.replace(/^\//, '') : '';
-    if (rawPath === 'profile' || rawPath === 'kyc' || rawPath === 'security') {
+    if (rawPath === 'profile' || rawPath === 'kyc') {
       return rawPath;
+    }
+    if (rawPath === 'security') {
+      return 'profile';
     }
     return 'accounts';
   });
@@ -1953,7 +1959,7 @@ export default function App() {
         insertPurchasedFundedWallet(deployed, userProfile.id).catch(() => {});
 
         setPassedCertificateRecord(buildPassedCertificateRecord(locked, userProfile, deployed.id));
-        setDashboardSubTab('live_funded');
+        setDashboardSubTab('accounts');
         handleNavigateTab('dashboard', { accountId: deployed.id });
         return;
       }
@@ -2004,7 +2010,7 @@ export default function App() {
     insertPurchasedFundedWallet(deployedNext, userProfile.id).catch(() => {});
 
     setPassedCertificateRecord(buildPassedCertificateRecord(lockedPrev, userProfile, deployedNext.id));
-    setDashboardSubTab('live_funded');
+    setDashboardSubTab('accounts');
     handleNavigateTab('dashboard', { accountId: deployedNext.id });
   };
 
@@ -2347,13 +2353,14 @@ export default function App() {
     }
 
     if (tabId === 'profile' || tabId === 'kyc' || tabId === 'security') {
-      setDashboardSubTab(tabId);
+      const normalizedSubTab = tabId === 'security' ? 'profile' : tabId;
+      setDashboardSubTab(normalizedSubTab);
       setCurrentTab('dashboard');
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
-          new CustomEvent('bft-select-dashboard-subtab', { detail: { subTab: tabId } })
+          new CustomEvent('bft-select-dashboard-subtab', { detail: { subTab: normalizedSubTab } })
         );
-        const path = `/${tabId}`;
+        const path = `/${normalizedSubTab}`;
         if (window.location.pathname + window.location.search !== path) {
           window.history.pushState(null, '', path);
         }
@@ -2423,7 +2430,7 @@ export default function App() {
         setUrlRequestedAccountId(null);
       }
       if (p === 'profile' || p === 'kyc' || p === 'security') {
-        setDashboardSubTab(p);
+        setDashboardSubTab(p === 'security' ? 'profile' : p);
         setCurrentTab('dashboard');
       } else if (validTabs.includes(p)) {
         if (p === 'dashboard') setDashboardSubTab('accounts');
@@ -2856,7 +2863,7 @@ export default function App() {
         onClose={() => setPassedCertificateRecord(null)}
         onOpenRealFundedAccount={(rfId) => {
           handleSelectAccount(rfId);
-          setDashboardSubTab('live_funded');
+          setDashboardSubTab('accounts');
           handleNavigateTab('dashboard', { accountId: rfId });
         }}
       />
@@ -2897,7 +2904,7 @@ export default function App() {
             if (accId) {
               handleSelectAccount(accId);
             }
-            setDashboardSubTab('live_funded');
+            setDashboardSubTab('accounts');
             handleNavigateTab('dashboard', accId ? { accountId: accId } : undefined);
           }}
           onSuccess={handleNewAccountPurchased}

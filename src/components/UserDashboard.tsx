@@ -26,7 +26,6 @@ import {
   Zap,
   Ban,
   LogOut,
-  Smartphone,
   Sparkles,
   ChevronDown,
   ChevronUp,
@@ -34,7 +33,6 @@ import {
   BarChart3,
   Award,
 } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -139,7 +137,6 @@ import {
 } from '../utils/p2pTransfer';
 import { mapPurchaseOrdersToAccounts } from '../utils/accountLoader';
 import { FundedWalletAnalyticsModal } from './FundedWalletAnalyticsModal';
-import { LiveFundedDashboardView } from './LiveFundedDashboardView';
 import {
   clearExpiredSoftBreachInFundedWallet,
   ensureFundedWalletsForAccounts,
@@ -176,12 +173,10 @@ interface UserDashboardProps {
   onOpenPassedCertificate?: (account: TradingAccount) => void;
   initialTab?:
     | 'accounts'
-    | 'live_funded'
     | 'analytics'
     | 'affiliate'
     | 'kyc'
     | 'profile'
-    | 'security'
     | 'admin_users';
   onLogout?: () => void;
   onOpenAdminDashboard?: () => void;
@@ -218,12 +213,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
   const [activeTab, setActiveTab] = useState<
     | 'accounts'
-    | 'live_funded'
     | 'analytics'
     | 'affiliate'
     | 'kyc'
     | 'profile'
-    | 'security'
     | 'admin_users'
   >(initialTab === 'admin_users' && !isUserAdmin ? 'accounts' : initialTab);
   const [isMobileTabDropdownOpen, setIsMobileTabDropdownOpen] = useState(false);
@@ -300,8 +293,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     userProfile.kycSelfieFileName || ''
   );
 
-  // Mobile Step Progression State for Mobile Viewports
+  // Mobile Step Progression State for Profile / KYC stepper
   const [kycMobileStep, setKycMobileStep] = useState<1 | 2>(() => {
+    if (initialTab === 'profile') return 1;
+    if (initialTab === 'kyc') return 2;
     return userProfile.profileLocked ? 2 : 1;
   });
 
@@ -312,23 +307,38 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   }, [userProfile]);
 
   useEffect(() => {
-    if (userProfile.profileLocked) {
+    setTwoFactor(
+      Boolean(
+        userProfile.twoFactorEnabled ||
+          (userProfile as any).is2faEnabled ||
+          (userProfile as any).is_2fa_enabled
+      )
+    );
+  }, [
+    userProfile.twoFactorEnabled,
+    (userProfile as any).is2faEnabled,
+    (userProfile as any).is_2fa_enabled,
+  ]);
+
+  const prevProfileLockedRef = useRef<boolean>(Boolean(userProfile.profileLocked));
+  useEffect(() => {
+    const nowLocked = Boolean(userProfile.profileLocked);
+    if (!prevProfileLockedRef.current && nowLocked && activeTab === 'profile') {
       setKycMobileStep(2);
-    } else {
+      setActiveTab('kyc');
+    } else if (!nowLocked && activeTab === 'profile') {
       setKycMobileStep(1);
     }
-  }, [userProfile.profileLocked]);
+    prevProfileLockedRef.current = nowLocked;
+  }, [userProfile.profileLocked, activeTab]);
 
   useEffect(() => {
     if (initialTab && (initialTab !== 'admin_users' || isUserAdmin)) {
       setActiveTab(initialTab);
       if (initialTab === 'profile') {
-        const latest = userProfileRef.current;
-        setKycMobileStep(
-          latest.profileLocked && latest.kycStatus !== 'verified' ? 2 : 1
-        );
+        setKycMobileStep(1);
       } else if (initialTab === 'kyc') {
-        setKycMobileStep(userProfileRef.current.profileLocked ? 2 : 1);
+        setKycMobileStep(2);
       }
     }
   }, [initialTab, isUserAdmin]);
@@ -336,20 +346,15 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   useEffect(() => {
     const handleSelectSubTab = (e: Event) => {
       const custom = e as CustomEvent;
-      const nextSub = custom.detail?.subTab;
+      const rawNextSub = custom.detail?.subTab;
+      const nextSub = rawNextSub === 'security' ? 'profile' : rawNextSub === 'live_funded' ? 'accounts' : rawNextSub;
       if (
         nextSub &&
-        [
-          'accounts',
-          'live_funded',
-          'kyc',
-          'security',
-          'profile',
-          'analytics',
-          'affiliate',
-        ].includes(nextSub)
+        ['accounts', 'kyc', 'profile', 'analytics', 'affiliate'].includes(nextSub)
       ) {
         setActiveTab(nextSub);
+        if (nextSub === 'profile') setKycMobileStep(1);
+        if (nextSub === 'kyc') setKycMobileStep(2);
       }
     };
     window.addEventListener('bft-select-dashboard-subtab', handleSelectSubTab);
@@ -1146,7 +1151,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       twoFactor
     );
     if (!is2faActive) {
-      setWithdrawalBlockNotice('Two-Factor Authentication (2FA) is mandatory for withdrawals. Please enable Google Authenticator in the Security & 2FA tab.');
+      setWithdrawalBlockNotice('Two-Factor Authentication (2FA) is mandatory for withdrawals. Please enable Google Authenticator in Profile & Personal Details.');
       soundEngine.playErrorAlert();
       return;
     }
@@ -1402,7 +1407,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const isProfileLocked = Boolean(userProfile.profileLocked);
   const kycWithdrawalCheck = canUserWithdraw(userProfile);
 
-  const isMinimalDashboard = new Set<string>(['accounts', 'live_funded']).has(activeTab);
+  const isMinimalDashboard = new Set<string>(['accounts']).has(activeTab);
 
   const orderedSwitcherAccounts = React.useMemo(() => {
     const seen = new Set<string>();
@@ -1973,321 +1978,45 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     );
   }
 
-  if (activeTab === 'profile' || activeTab === 'kyc') {
-    return (
-      <ProfileKycView
-        userProfile={userProfile}
-        activeStep={kycMobileStep}
-        onStepChange={(step) => setKycMobileStep(step)}
-        fullName={fullName}
-        onChangeFullName={setFullName}
-        address={address}
-        onChangeAddress={setAddress}
-        dateOfBirth={dateOfBirth}
-        onChangeDateOfBirth={setDateOfBirth}
-        country={country}
-        onChangeCountry={setCountry}
-        phone={phone}
-        onChangePhone={setPhone}
-        isProfileLocked={isProfileLocked}
-        isSavingDetails={isSavingDetails}
-        profileErrorMessage={profileErrorMessage}
-        profileSaveMessage={profileSaveMessage}
-        onSubmitPersonalDetails={handleSaveAndLockPersonalDetails}
-        docType={docType}
-        onChangeDocType={setDocType}
-        documentNumber={documentNumber}
-        onChangeDocumentNumber={setDocumentNumber}
-        frontFileName={frontFileName}
-        backFileName={backFileName}
-        selfieFileName={selfieFileName}
-        onSelectFrontFile={(file) => {
-          setSelectedFrontFile(file);
-          setFrontFileName(file.name);
-          if (!extractedDocName) setExtractedDocName(userProfile.fullName);
-          if (!extractedDocDob) setExtractedDocDob(userProfile.dateOfBirth || '');
-        }}
-        onSelectBackFile={(file) => {
-          setSelectedBackFile(file);
-          setBackFileName(file.name);
-        }}
-        onSelectSelfieFile={(file) => {
-          setSelectedSelfieFile(file);
-          setSelfieFileName(file.name);
-        }}
-        isUploadingKyc={isUploadingKyc}
-        kycFeedbackError={kycFeedbackError}
-        kycFeedbackSuccess={kycFeedbackSuccess}
-        onSubmitKyc={handleKycSubmit}
-        onUpdateAvatar={handleUpdateCustomAvatar}
-        onNavigateSubTab={(tab) => setActiveTab(tab)}
-      />
-    );
-  }
-
   return (
     <div
       style={{ touchAction: 'pan-y' }}
       className="py-3 sm:py-10 max-w-6xl mx-auto px-2.5 sm:px-6 lg:px-8 font-sans w-full max-w-full overflow-y-visible touch-pan-y"
     >
-      {/* Ultra-Compact Trader Profile Header Card */}
-      <div className="p-3.5 sm:p-7 rounded-2xl sm:rounded-3xl bg-[#11141A]/95 backdrop-blur-md border border-white/[0.08] shadow-[0_8px_30px_rgba(0,0,0,0.65)] mb-4 sm:mb-6">
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 sm:gap-6">
-          {/* Top / Left Identity Row: Compact side-by-side layout on mobile */}
-          <div className="flex items-center gap-3 sm:gap-5 text-left min-w-0">
-            <div className="relative group shrink-0">
-              <img
-                src={userProfile.avatarUrl || BUILTIN_AVATARS[0]}
-                alt={userProfile.fullName || 'Trader'}
-                className="w-14 h-14 sm:w-20 sm:h-20 rounded-xl sm:rounded-2xl object-cover ring-2 ring-white/20 bg-[#07080A]"
-              />
-              <label
-                htmlFor="quick-avatar-upload"
-                className="absolute inset-0 bg-black/60 rounded-xl sm:rounded-2xl opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity"
-                title="Upload Custom Profile Photo"
-              >
-                <Camera className="w-4 h-4 sm:w-6 sm:h-6 text-[#22C55E]" />
-                <input
-                  id="quick-avatar-upload"
-                  type="file"
-                  accept="image/*"
-                  onChange={handlePhotoUpload}
-                  className="hidden"
-                />
-              </label>
-              <span
-                data-testid="user-kyc-status-badge"
-                className={`absolute -bottom-1 -right-1 px-1.5 sm:px-2 py-0.5 rounded-full text-[8px] sm:text-[9px] font-black uppercase tracking-wider font-mono border shadow-sm ${
-                  userProfile.kycStatus === 'verified'
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                    : userProfile.kycStatus === 'pending'
-                    ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
-                    : 'bg-rose-600 text-white border-rose-400'
-                }`}
-              >
-                {formatKycStatusBadgeText(userProfile.kycStatus)}
-              </span>
-            </div>
-
-            <div className="flex-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
-                <BftLogo
-                  imgClassName="h-5 sm:h-8 w-auto shrink-0"
-                  testId="dashboard-header-bft-logo"
-                  alt="BFT Bull Logo"
-                />
-                <h1 className="text-sm sm:text-2xl font-display font-bold tracking-tight text-[#F5F7FA] truncate">
-                  {userProfile.fullName || 'New BFT Trader'}
-                </h1>
-                <button
-                  type="button"
-                  data-testid="dashboard-header-numeric-id-badge"
-                  onClick={handleCopyUserNumericId}
-                  title="Click to copy your unique Trader Numeric ID"
-                  className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs font-mono tabular-nums text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 px-2.5 py-0.5 rounded-lg font-black shrink-0 cursor-pointer transition-colors"
-                >
-                  <span>Numeric ID: #{userNumericId}</span>
-                  {copiedNumericId ? (
-                    <Check className="w-3 h-3 text-emerald-400 shrink-0" />
-                  ) : (
-                    <Copy className="w-3 h-3 text-emerald-400 shrink-0" />
-                  )}
-                </button>
-                <span className="text-[10px] sm:text-xs font-mono text-sky-300 bg-sky-500/10 border border-sky-400/30 px-2 sm:px-2.5 py-0.5 rounded-lg font-bold shrink-0">
-                  Ref Code: {userProfile.referralCode || (userProfile.id ? `BFT-${String(userProfile.id).replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase()}` : 'BFT-TRADER')}
-                </span>
-                {isProfileLocked && (
-                  <span
-                    data-testid="header-profile-locked-pill"
-                    className="inline-flex items-center gap-1 text-[9.5px] sm:text-[10px] font-mono bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 px-2 py-0.5 rounded-lg font-bold shrink-0"
-                  >
-                    <Lock className="w-2.5 h-2.5 sm:w-3 sm:h-3" /> Identity Locked
-                  </span>
-                )}
-              </div>
-
-              <p className="text-[11px] sm:text-xs text-[#9BA3AF] mt-0.5 sm:mt-1 font-mono truncate">
-                {userProfile.email}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1.5 sm:mt-2.5 text-[10.5px] sm:text-xs text-[#9BA3AF]">
-                <span data-testid="profile-header-country" className="flex items-center gap-1 font-mono">
-                  <Globe className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#9BA3AF] shrink-0" />
-                  <CountryFlagIcon country={userProfile.country} className="w-4 h-3 sm:w-5 sm:h-3.5 rounded-[2px] shadow-sm border border-white/10 shrink-0 inline-block align-middle object-cover" />
-                  <span className="truncate">{userProfile.country || 'United States'}</span>
-                </span>
-                {userProfile.dateOfBirth && (
-                  <span className="flex items-center gap-1 font-mono text-[#9BA3AF]">
-                    <Calendar className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#9BA3AF]" /> DOB: {userProfile.dateOfBirth}
-                  </span>
-                )}
-                <span
-                  data-testid="dashboard-kyc-summary-text"
-                  className={`flex items-center gap-1 font-semibold font-mono ${
-                    userProfile.kycStatus === 'verified'
-                      ? 'text-emerald-400'
-                      : userProfile.kycStatus === 'pending'
-                      ? 'text-sky-300'
-                      : 'text-rose-400'
-                  }`}
-                >
-                  <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                  <span>KYC Status: {formatKycStatusBadgeText(userProfile.kycStatus)}</span>
-                </span>
-              </div>
-            </div>
+      {withdrawalBlockNotice && (
+        <div
+          data-testid="withdrawal-blocked-alert"
+          className="mb-4 p-3 rounded-xl bg-rose-950/90 border border-rose-500 text-xs font-mono text-rose-200 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2">
+            <Ban className="w-4 h-4 text-rose-400 shrink-0" />
+            <span className="font-bold text-white">{withdrawalBlockNotice}</span>
           </div>
-
-          {/* Action Buttons: Compact 2x2 Grid on Mobile, Horizontal Row on Desktop */}
-          <div
-            data-testid="profile-header-actions-grid"
-            className="grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-center gap-1.5 sm:gap-2 w-full lg:w-auto pt-2.5 lg:pt-0 border-t border-white/10 lg:border-t-0"
-          >
-            {onLogout && (
-              <button
-                type="button"
-                data-testid="dashboard-profile-logout-btn"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  onLogout();
-                }}
-                className="min-h-[38px] sm:min-h-[42px] px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-rose-950/60 hover:bg-rose-900/80 border border-rose-500/40 text-rose-300 hover:text-white font-mono text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0 bft-touch-scale"
-                title="Sign Out of Your Profile"
-              >
-                <LogOut className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                <span className="truncate">Sign Out</span>
-              </button>
-            )}
-
-            {isUserAdmin && (
-              <button
-                type="button"
-                data-testid="dashboard-open-admin-btn"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  if (onOpenAdminDashboard) {
-                    onOpenAdminDashboard();
-                  } else {
-                    setActiveTab('admin_users');
-                  }
-                }}
-                className="col-span-2 sm:col-span-1 min-h-[38px] sm:min-h-[42px] px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-mono text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0 bft-touch-scale"
-                title="Open Administrative Command Center"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                <span>Admin Console</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* KYC Compliance / Pending Banner */}
-        {userProfile.kycStatus !== 'verified' && (
-          <div
-            data-testid="dashboard-kyc-lock-banner"
-            className="mt-3 sm:mt-5 p-2.5 sm:p-4 rounded-xl sm:rounded-2xl bg-[#0B0D10] border border-white/[0.08] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-3 text-[11px] sm:text-xs font-mono"
-          >
-            <div className="flex items-start gap-2">
-              <ShieldAlert className="w-4 h-4 sm:w-5 sm:h-5 text-sky-400 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-bold text-[#F5F7FA] uppercase">
-                  KYC Status: {formatKycStatusBadgeText(userProfile.kycStatus)} —{' '}
-                  {userProfile.kycStatus === 'pending'
-                    ? 'Document Review In Progress'
-                    : 'Withdrawals Restricted'}
-                </div>
-                <p className="text-[#9BA3AF] mt-0.5 text-[10.5px] sm:text-xs">
-                  {userProfile.kycStatus === 'pending'
-                    ? 'Your personal details and dual-sided ID documents have been saved to the database and are currently Pending Verification.'
-                    : KYC_WITHDRAWAL_LOCK_MESSAGE}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              data-testid="goto-kyc-tab-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
+          <button
+            type="button"
+            data-testid="resolve-withdrawal-block-btn"
+            onClick={() => {
+              setWithdrawalBlockNotice(null);
+              if (
+                withdrawalBlockNotice.toLowerCase().includes('2fa') ||
+                withdrawalBlockNotice.toLowerCase().includes('two-factor')
+              ) {
+                setActiveTab('profile');
+                setKycMobileStep(1);
+              } else {
                 setActiveTab('kyc');
-              }}
-              className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-[11px] sm:text-xs uppercase shrink-0 cursor-pointer transition-colors text-center"
-            >
-              {userProfile.kycStatus === 'pending' ? 'View KYC Status →' : 'Complete Automated KYC →'}
-            </button>
-          </div>
-        )}
-
-        {/* Explicit Withdrawal Blocked Alert Notice when user clicks Request Withdrawal while Unverified or 2FA disabled */}
-        {withdrawalBlockNotice && (
-          <div
-            data-testid="withdrawal-blocked-alert"
-            className="mt-2.5 sm:mt-3 p-3 rounded-xl bg-rose-950/90 border border-rose-500 text-xs font-mono text-rose-200 flex items-center justify-between gap-3"
+                setKycMobileStep(2);
+              }
+            }}
+            className="px-3 py-1 rounded-lg bg-[#22C55E] text-white font-bold text-[11px] uppercase cursor-pointer shrink-0 hover:bg-[#16A34A] transition-colors"
           >
-            <div className="flex items-center gap-2">
-              <Ban className="w-4 h-4 text-rose-400 shrink-0" />
-              <span className="font-bold text-white">{withdrawalBlockNotice}</span>
-            </div>
-            <button
-              type="button"
-              data-testid="resolve-withdrawal-block-btn"
-              onClick={() => {
-                setWithdrawalBlockNotice(null);
-                if (
-                  withdrawalBlockNotice.toLowerCase().includes('2fa') ||
-                  withdrawalBlockNotice.toLowerCase().includes('two-factor')
-                ) {
-                  setActiveTab('security');
-                } else {
-                  setActiveTab('kyc');
-                }
-              }}
-              className="px-3 py-1 rounded-lg bg-[#22C55E] text-white font-bold text-[11px] uppercase cursor-pointer shrink-0 hover:bg-[#16A34A] transition-colors"
-            >
-              {withdrawalBlockNotice.toLowerCase().includes('2fa') ||
-              withdrawalBlockNotice.toLowerCase().includes('two-factor')
-                ? 'Enable 2FA'
-                : 'Verify KYC'}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Navigation Tabs (Desktop view) */}
-      <div className="hidden lg:flex gap-2 border-b border-white/[0.08] mb-8 overflow-x-auto pb-2 font-mono">
-        {[
-          { id: 'accounts', label: `My Trading Accounts (${accounts.length})` },
-          { id: 'live_funded', label: 'Live Funded Account' },
-          { id: 'kyc', label: `KYC Verification (${formatKycStatusBadgeText(userProfile.kycStatus)})` },
-          { id: 'profile', label: 'Profile & Personal Details' },
-          { id: 'analytics', label: 'Performance Analytics' },
-          { id: 'affiliate', label: 'Affiliate Program' },
-          { id: 'security', label: 'Security & 2FA' },
-          ...(isUserAdmin ? [{ id: 'admin_users', label: 'Admin Command Center (RBAC)' }] : []),
-        ].map((tab) => {
-          const isIceBlueTab = tab.id === 'live_funded';
-          return (
-            <button
-              key={tab.id}
-              data-testid={`dashboard-tab-${tab.id}`}
-              onClick={() => {
-                soundEngine.playUiClick();
-                setActiveTab(tab.id as any);
-              }}
-              className={`px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
-                activeTab === tab.id
-                  ? isIceBlueTab
-                    ? 'bg-[#38BDF8] text-[#07080A] font-bold'
-                    : 'bg-[#22C55E] text-white font-bold'
-                  : isIceBlueTab
-                  ? 'text-[#38BDF8] hover:text-white hover:bg-[#38BDF8]/10 border border-[#38BDF8]/25'
-                  : 'text-[#9BA3AF] hover:text-white hover:bg-white/[0.05]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+            {withdrawalBlockNotice.toLowerCase().includes('2fa') ||
+            withdrawalBlockNotice.toLowerCase().includes('two-factor')
+              ? 'Enable 2FA'
+              : 'Verify KYC'}
+          </button>
+        </div>
+      )}
 
       {/* Navigation Tabs (Mobile & Tablet Glassmorphic Dropdown Popover) */}
       <div className="lg:hidden mb-4 sm:mb-6 relative font-mono">
@@ -2312,19 +2041,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             <div className="flex items-center gap-2.5 truncate">
               <span className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0">
                 {activeTab === 'accounts' && <CreditCard className="w-4 h-4 text-[#22C55E]" />}
-                {activeTab === 'live_funded' && <Zap className="w-4 h-4 text-[#38BDF8]" />}
+                {activeTab === 'kyc' && <ShieldCheck className="w-4 h-4 text-[#22C55E]" />}
+                {activeTab === 'profile' && <User className="w-4 h-4 text-[#22C55E]" />}
                 {activeTab === 'analytics' && <TrendingUp className="w-4 h-4 text-[#22C55E]" />}
                 {activeTab === 'affiliate' && <Sparkles className="w-4 h-4 text-[#22C55E]" />}
-                {activeTab === 'security' && <Smartphone className="w-4 h-4 text-[#22C55E]" />}
                 {activeTab === 'admin_users' && <ShieldCheck className="w-4 h-4 text-purple-400" />}
               </span>
 
               <span className="truncate">
                 {activeTab === 'accounts' && `My Trading Accounts (${accounts.length})`}
-                {activeTab === 'live_funded' && 'Live Funded Account'}
+                {activeTab === 'kyc' && 'KYC Verification'}
+                {activeTab === 'profile' && 'Profile & Personal Details'}
                 {activeTab === 'analytics' && 'Performance Analytics'}
                 {activeTab === 'affiliate' && 'Affiliate Program'}
-                {activeTab === 'security' && 'Security & 2FA'}
                 {activeTab === 'admin_users' && 'Admin Command Center'}
               </span>
 
@@ -2344,12 +2073,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             <div className="absolute left-0 right-0 top-full mt-2 z-50 rounded-xl bg-[#11141A] border border-white/[0.12] shadow-2xl p-1.5 space-y-1 text-xs">
               {[
                 { id: 'accounts', label: `My Trading Accounts (${accounts.length})`, icon: <CreditCard className="w-4 h-4 shrink-0" /> },
-                { id: 'live_funded', label: 'Live Funded Account', icon: <Zap className="w-4 h-4 text-[#38BDF8] shrink-0" /> },
                 { id: 'kyc', label: 'KYC Verification', icon: <ShieldCheck className="w-4 h-4 shrink-0" />, badge: formatKycStatusBadgeText(userProfile.kycStatus) },
                 { id: 'profile', label: 'Profile & Personal Details', icon: <User className="w-4 h-4 shrink-0" /> },
                 { id: 'analytics', label: 'Performance Analytics', icon: <TrendingUp className="w-4 h-4 shrink-0" /> },
                 { id: 'affiliate', label: 'Affiliate Program', icon: <Sparkles className="w-4 h-4 shrink-0" /> },
-                { id: 'security', label: 'Security & 2FA', icon: <Smartphone className="w-4 h-4 shrink-0" /> },
                 ...(isUserAdmin ? [{ id: 'admin_users', label: 'Admin Command Center', icon: <ShieldCheck className="w-4 h-4 text-purple-400 shrink-0" /> }] : []),
               ].map((tab) => {
                 const isTabSelected = activeTab === tab.id;
@@ -2360,6 +2087,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     onClick={() => {
                       soundEngine.playUiClick();
                       setActiveTab(tab.id as any);
+                      if (tab.id === 'profile') setKycMobileStep(1);
+                      if (tab.id === 'kyc') setKycMobileStep(2);
                       setIsMobileTabDropdownOpen(false);
                     }}
                     className={`w-full min-h-[44px] px-3 py-2.5 rounded-lg flex items-center justify-between font-bold text-left transition-all duration-150 cursor-pointer touch-manipulation bft-touch-scale ${
@@ -3475,20 +3204,81 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         </div>
       )}
 
-      {/* Tab: Live Funded Account Cockpit */}
-      {activeTab === 'live_funded' && (
-        <LiveFundedDashboardView
-          accounts={accounts}
-          activeAccountId={activeAccountId}
-          fundedWallets={fundedWallets}
+      {/* Tab: Profile & Personal Details + KYC Verification (with embedded 2FA) */}
+      {(activeTab === 'profile' || activeTab === 'kyc') && (
+        <ProfileKycView
+          embeddedInDashboard
           userProfile={userProfile}
-          nowTick={nowTick}
-          onSelectAccount={onSelectAccount}
-          onOpenTerminal={onOpenTerminal}
-          onOpenAnalytics={(acc) => setAnalyticsModalAccount(acc)}
-          onRequestPayout={(accId) => handleAttemptWithdrawal(accId)}
-          onOpenChallengeModal={onOpenChallengeModal}
-          onOpenPassedCertificate={onOpenPassedCertificate}
+          activeStep={kycMobileStep}
+          onStepChange={(step) => {
+            setKycMobileStep(step);
+            setActiveTab(step === 1 ? 'profile' : 'kyc');
+          }}
+          fullName={fullName}
+          onChangeFullName={setFullName}
+          address={address}
+          onChangeAddress={setAddress}
+          dateOfBirth={dateOfBirth}
+          onChangeDateOfBirth={setDateOfBirth}
+          country={country}
+          onChangeCountry={setCountry}
+          phone={phone}
+          onChangePhone={setPhone}
+          isProfileLocked={isProfileLocked}
+          isSavingDetails={isSavingDetails}
+          profileErrorMessage={profileErrorMessage}
+          profileSaveMessage={profileSaveMessage}
+          onSubmitPersonalDetails={handleSaveAndLockPersonalDetails}
+          docType={docType}
+          onChangeDocType={setDocType}
+          documentNumber={documentNumber}
+          onChangeDocumentNumber={setDocumentNumber}
+          frontFileName={frontFileName}
+          backFileName={backFileName}
+          selfieFileName={selfieFileName}
+          onSelectFrontFile={(file) => {
+            setSelectedFrontFile(file);
+            setFrontFileName(file.name);
+            if (!extractedDocName) setExtractedDocName(userProfile.fullName);
+            if (!extractedDocDob) setExtractedDocDob(userProfile.dateOfBirth || '');
+          }}
+          onSelectBackFile={(file) => {
+            setSelectedBackFile(file);
+            setBackFileName(file.name);
+          }}
+          onSelectSelfieFile={(file) => {
+            setSelectedSelfieFile(file);
+            setSelfieFileName(file.name);
+          }}
+          isUploadingKyc={isUploadingKyc}
+          kycFeedbackError={kycFeedbackError}
+          kycFeedbackSuccess={kycFeedbackSuccess}
+          onSubmitKyc={handleKycSubmit}
+          onUpdateAvatar={handleUpdateCustomAvatar}
+          onNavigateSubTab={(tab) => setActiveTab(tab)}
+          twoFactorEnabled={twoFactor}
+          twoFactorSetupState={twoFactorSetupState}
+          totpSecret={totpSecret}
+          otpUrl={otpUrl}
+          qrCodeDataUrl={qrCodeDataUrl}
+          verificationCode={verificationCode}
+          twoFactorError={twoFactorError}
+          twoFactorSuccess={twoFactorSuccess}
+          copiedSecret={copiedSecret}
+          isVerifyingCode={isVerifyingCode}
+          isDisabling2fa={isDisabling2fa}
+          onStart2faSetup={handleStart2faSetup}
+          onVerify2faCode={handleVerify2faCode}
+          onDisable2fa={handleDisable2fa}
+          onCopySecretKey={handleCopySecretKey}
+          onChangeVerificationCode={setVerificationCode}
+          onCancel2faSetup={() => {
+            setTwoFactorSetupState('idle');
+            setTwoFactorError(null);
+            setVerificationCode('');
+          }}
+          onDismiss2faError={() => setTwoFactorError(null)}
+          onDismiss2faSuccess={() => setTwoFactorSuccess(null)}
         />
       )}
 
@@ -3609,348 +3399,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         />
       )}
 
-      {/* Tab 6: Security & 2FA */}
-      {activeTab === 'security' && (
-        <div className="p-6 sm:p-8 rounded-3xl bg-[#11141A] border border-white/[0.08] max-w-2xl font-mono">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 pb-4 border-b border-white/[0.08]">
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded bg-white/[0.06] text-[#9BA3AF] border border-white/[0.1]">
-                ACCOUNT PROTECTION & CREDENTIALS
-              </span>
-              <h3 className="text-xl font-display font-bold text-[#F5F7FA] mt-1 flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[#22C55E]" />
-                Two-Factor Authentication (2FA)
-              </h3>
-            </div>
-            <span
-              className={`px-3 py-1 rounded-full text-xs font-bold uppercase border shrink-0 text-center ${
-                twoFactor
-                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                  : 'bg-rose-500/20 text-rose-400 border-rose-500/40'
-              }`}
-            >
-              {twoFactor ? '2FA Active' : '2FA Disabled'}
-            </span>
-          </div>
 
-          <p className="text-xs text-[#9BA3AF] mb-6 leading-relaxed">
-            Protect your funded trading accounts, balance credits, and TRC-20 withdrawals using time-based one-time password (TOTP) authentication via Google Authenticator or Authy.
-          </p>
-
-          {/* Feedback Success Banner */}
-          {twoFactorSuccess && (
-            <div
-              data-testid="twofactor-success-banner"
-              className="mb-6 p-4 rounded-2xl bg-emerald-950/80 border border-emerald-500/50 text-xs text-emerald-200 flex items-start gap-3"
-            >
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-              <div className="flex-1">
-                <strong className="block font-bold text-white mb-0.5">Success</strong>
-                <span>{twoFactorSuccess}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTwoFactorSuccess(null)}
-                className="text-slate-400 hover:text-white text-xs cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-          )}
-
-          {/* Feedback Error Banner */}
-          {twoFactorError && (
-            <div
-              data-testid="twofactor-error-banner"
-              className="mb-6 p-4 rounded-2xl bg-rose-950/80 border border-rose-500/50 text-xs text-rose-200 flex items-start gap-3"
-            >
-              <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-              <div className="flex-1">
-                <strong className="block font-bold text-white mb-0.5">Security Notice</strong>
-                <span>{twoFactorError}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTwoFactorError(null)}
-                className="text-slate-400 hover:text-white text-xs cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-          )}
-
-          {/* STATE 1: 2FA IS ALREADY ENABLED */}
-          {twoFactor && twoFactorSetupState !== 'verifying' ? (
-            <div className="space-y-5">
-              <div
-                data-testid="twofactor-enabled-card"
-                className="p-5 sm:p-6 rounded-2xl bg-emerald-950/20 border border-emerald-500/40 space-y-4"
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-12 h-12 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
-                    <ShieldCheck className="w-7 h-7" />
-                  </div>
-                  <div>
-                    <h4 className="text-base font-black text-white">
-                      Google Authenticator 2FA is Active
-                    </h4>
-                    <p className="text-xs text-emerald-300 mt-0.5">
-                      Your account is protected against unauthorized withdrawals and logins.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-3 border-t border-emerald-500/20 text-xs">
-                  <div className="p-3 rounded-xl bg-[#0B0D10] border border-white/[0.08] flex items-center gap-2">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span className="text-slate-300">TRC-20 Withdrawals Unlocked</span>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#0B0D10] border border-white/[0.08] flex items-center gap-2">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span className="text-slate-300">TOTP Protected Sign-In</span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={handleStart2faSetup}
-                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-slate-200 text-xs font-bold cursor-pointer transition-colors"
-                  >
-                    Reconfigure / Re-link Authenticator
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isDisabling2fa}
-                    onClick={handleDisable2fa}
-                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-rose-950/50 hover:bg-rose-900/60 border border-rose-500/40 text-rose-300 text-xs font-bold cursor-pointer transition-colors"
-                  >
-                    {isDisabling2fa ? 'Disabling 2FA...' : 'Disable 2FA'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : twoFactorSetupState === 'generating' ? (
-            /* STATE 2: GENERATING CREDENTIALS SPINNER */
-            <div className="p-10 rounded-2xl bg-[#0B0D10] border border-white/[0.08] text-center space-y-3">
-              <Clock className="w-8 h-8 text-[#22C55E] mx-auto animate-spin" />
-              <h4 className="text-sm font-bold text-white">Generating Unique TOTP Secret & QR Code...</h4>
-              <p className="text-xs text-[#9BA3AF]">
-                Contacting security module to generate your cryptographic key pair...
-              </p>
-            </div>
-          ) : twoFactorSetupState === 'verifying' ? (
-            /* STATE 3: STEP-BY-STEP QR CODE & 6-DIGIT VERIFICATION FLOW */
-            <div data-testid="twofactor-setup-flow" className="space-y-6">
-              {/* Stepper Header */}
-              <div className="flex items-center gap-2 text-xs text-[#9BA3AF] font-bold">
-                <span className="px-2 py-0.5 rounded bg-[#22C55E] text-white font-bold">
-                  Step 1
-                </span>
-                <span className="text-white">Scan QR / Save Key</span>
-                <span className="text-slate-600">→</span>
-                <span className="px-2 py-0.5 rounded bg-white/10 text-slate-300">
-                  Step 2
-                </span>
-                <span className="text-slate-300">Enter 6-Digit Code</span>
-              </div>
-
-              {/* Step 1 Box: QR Code & Manual Secret Key */}
-              <div className="p-5 rounded-2xl bg-[#0B0D10] border border-white/[0.08] space-y-4">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                    <Smartphone className="w-4 h-4 text-[#22C55E]" />
-                    1. Link with Google Authenticator or Authy
-                  </h4>
-                  <span className="text-[10px] text-[#9BA3AF]">Standard RFC 6238 TOTP</span>
-                </div>
-
-                <p className="text-xs text-[#9BA3AF]">
-                  Open your authenticator app, tap <strong className="text-white">+ (Add Account)</strong>, and scan this QR code:
-                </p>
-
-                {/* QR Code Canvas */}
-                <div className="flex flex-col sm:flex-row items-center gap-6 p-4 rounded-xl bg-[#11141A] border border-white/[0.08]">
-                  <div
-                    data-testid="totp-qrcode-container"
-                    className="p-3 bg-white rounded-xl shadow-lg border border-white/20 shrink-0 flex items-center justify-center"
-                  >
-                    {otpUrl ? (
-                      <QRCodeSVG value={otpUrl} size={168} level="M" />
-                    ) : qrCodeDataUrl ? (
-                      <img src={qrCodeDataUrl} alt="2FA QR Code" className="w-[168px] h-[168px]" />
-                    ) : (
-                      <div className="w-[168px] h-[168px] flex items-center justify-center text-slate-900 text-xs">
-                        QR Code Loading...
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Manual Entry Secret Key Section */}
-                  <div className="flex-1 space-y-3 w-full text-center sm:text-left">
-                    <div>
-                      <span className="text-[10px] text-[#9BA3AF] uppercase tracking-wider block mb-1">
-                        Can&apos;t scan? Enter Secret Key manually:
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <code
-                          data-testid="totp-secret-key"
-                          className="flex-1 px-3 py-2 rounded-lg bg-[#0B0D10] border border-white/15 text-sky-300 font-bold text-xs sm:text-sm tracking-wider select-all break-all"
-                        >
-                          {totpSecret || 'JBSWY3DPEHPK3PXP'}
-                        </code>
-                        <button
-                          type="button"
-                          data-testid="copy-totp-secret-btn"
-                          onClick={handleCopySecretKey}
-                          className="px-3 py-2 rounded-lg bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#F5F7FA] text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
-                        >
-                          {copiedSecret ? (
-                            <>
-                              <Check className="w-3.5 h-3.5 text-emerald-400" />
-                              <span className="text-emerald-400">Copied!</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5" />
-                              <span>Copy</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="text-[11px] text-[#9BA3AF] space-y-1">
-                      <div>Account: <strong className="text-slate-300">{userProfile.email}</strong></div>
-                      <div>Issuer: <strong className="text-slate-300">BFT-Trading</strong></div>
-                      <div>Key Type: <strong className="text-slate-300">Time-based (30s interval)</strong></div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Step 2 Box: 6-Digit Code Verification */}
-              <form onSubmit={handleVerify2faCode} className="p-5 rounded-2xl bg-[#0B0D10] border border-white/[0.1] space-y-4">
-                <div>
-                  <h4 className="text-sm font-bold text-white flex items-center gap-2 mb-1">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                    2. Verify 6-Digit Code from Authenticator
-                  </h4>
-                  <p className="text-xs text-[#9BA3AF]">
-                    Enter the current 6-digit confirmation code generated by your app:
-                  </p>
-                </div>
-
-                <div className="max-w-xs mx-auto">
-                  <input
-                    id="twofactor-verification-code-input"
-                    data-testid="twofactor-verification-input"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    autoFocus
-                    required
-                    maxLength={6}
-                    value={verificationCode}
-                    onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="000000"
-                    className="w-full px-4 py-3 rounded-xl bg-[#11141A] border border-white/20 text-white text-center tracking-[0.5em] font-mono text-xl font-black focus:outline-none focus:border-[#22C55E]"
-                  />
-                  <span className="text-[10px] text-[#9BA3AF] block text-center mt-1.5">
-                    {verificationCode.length}/6 digits entered
-                  </span>
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
-                  <button
-                    type="submit"
-                    disabled={verificationCode.length !== 6 || isVerifyingCode}
-                    data-testid="verify-enable-2fa-btn"
-                    className="w-full sm:flex-1 py-3.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider cursor-pointer transition-colors flex items-center justify-center gap-2"
-                  >
-                    <ShieldCheck className="w-4 h-4 stroke-[2.5]" />
-                    <span>
-                      {isVerifyingCode ? 'Verifying Code...' : 'Verify & Enable 2FA Officially'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTwoFactorSetupState('idle');
-                      setTwoFactorError(null);
-                      setVerificationCode('');
-                    }}
-                    className="w-full sm:w-auto px-5 py-3.5 rounded-xl bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.12] text-[#9BA3AF] hover:text-white text-xs font-bold cursor-pointer transition-colors"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            </div>
-          ) : (
-            /* STATE 4: IDLE - 2FA IS NOT ENABLED YET */
-            <div className="space-y-4">
-              <div
-                data-testid="twofactor-disabled-card"
-                className="p-5 sm:p-6 rounded-2xl bg-[#0B0D10] border border-white/[0.12] space-y-4"
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-12 h-12 rounded-xl bg-sky-500/15 border border-sky-400/35 flex items-center justify-center text-sky-400 shrink-0">
-                    <ShieldAlert className="w-7 h-7" />
-                  </div>
-                  <div>
-                    <h4 className="text-base font-bold text-white">
-                      Two-Factor Authentication is Not Configured
-                    </h4>
-                    <p className="text-xs text-sky-300 mt-0.5">
-                      Withdrawals are blocked until Google Authenticator is enabled on your profile.
-                    </p>
-                  </div>
-                </div>
-
-                <p className="text-xs text-[#9BA3AF] leading-relaxed">
-                  Setting up 2FA requires scanning a QR code with the Google Authenticator or Authy app on your phone. It adds an impenetrable secondary security layer to your trading accounts and payouts.
-                </p>
-
-                <button
-                  type="button"
-                  data-testid="start-2fa-setup-btn"
-                  onClick={handleStart2faSetup}
-                  className="w-full py-3.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs uppercase tracking-wider cursor-pointer transition-colors flex items-center justify-center gap-2"
-                >
-                  <Smartphone className="w-4 h-4 stroke-[2.5]" />
-                  <span>Enable 2FA & Link Google Authenticator</span>
-                  <ArrowRight className="w-4 h-4 stroke-[2.5]" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {onLogout && (
-            <div className="mt-8 pt-6 border-t border-white/[0.08]">
-              <h4 className="text-sm font-bold text-white mb-1 flex items-center gap-2">
-                <LogOut className="w-4 h-4 text-rose-400" /> Session & Profile Logout
-              </h4>
-              <p className="text-xs text-[#9BA3AF] mb-4 font-mono">
-                Currently authenticated as <strong className="text-white">{userProfile.email}</strong>. Sign out to clear your active session.
-              </p>
-              <button
-                type="button"
-                data-testid="security-tab-logout-btn"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  onLogout();
-                }}
-                className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-mono text-xs font-bold transition-colors flex items-center gap-2 cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>Sign Out of Profile</span>
-              </button>
-            </div>
-          )}
-        </div>
-      )}
 
 
       {/* Tab 7: User Management / Admin Command Center */}

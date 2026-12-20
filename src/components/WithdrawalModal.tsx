@@ -728,7 +728,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
     // Mandatory 2FA Check: Completely block if 2FA is not enabled
     if (!is2faActive) {
       setError(
-        'Two-Factor Authentication (2FA) is mandatory for withdrawals. Please enable Google Authenticator in your Security & 2FA settings before requesting a payout.'
+        'Two-Factor Authentication (2FA) is mandatory for withdrawals. Please enable Google Authenticator in Profile & Personal Details before requesting a payout.'
       );
       soundEngine.playErrorAlert();
       return;
