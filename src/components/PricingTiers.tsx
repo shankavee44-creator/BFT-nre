@@ -365,8 +365,14 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
         {/* Compact Overlapping Horizontal Card Row (Desktop) / Smooth Snap Scroll (Mobile) */}
         <div
           data-testid="ftmo-pricing-cards-grid"
+          data-has-active={activeCardIndex !== null ? 'true' : 'false'}
           onMouseLeave={() => setActiveCardIndex(null)}
-          className="bft-packages-deck flex items-stretch lg:items-center lg:justify-center overflow-x-auto lg:overflow-x-visible snap-x snap-mandatory gap-3 lg:gap-0 px-4 lg:px-2 -mx-4 lg:mx-0 py-6 md:py-10"
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setActiveCardIndex(null);
+            }
+          }}
+          className="bft-packages-deck flex items-stretch lg:justify-center overflow-x-auto lg:overflow-x-visible snap-x snap-mandatory gap-3 lg:gap-0 px-4 lg:px-2 -mx-4 lg:mx-auto lg:w-full lg:max-w-[1240px] py-6 md:py-10"
         >
           {cards.map((spec, idx) => {
             const isActive = activeCardIndex === idx;
@@ -394,6 +400,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                 ref={(el) => {
                   cardRefs.current[idx] = el;
                 }}
+                tabIndex={0}
                 data-testid={`pricing-column-${spec.size}`}
                 data-best-value={spec.isBestValue ? 'true' : 'false'}
                 data-active={isActive ? 'true' : 'false'}
@@ -405,12 +412,12 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                     handleCardEnter(idx);
                   }
                 }}
-                className={`bft-package-card shrink-0 snap-center w-[256px] sm:w-[264px] lg:w-[170px] xl:w-[214px] 2xl:w-[222px] first:ml-0 lg:-ml-3.5 xl:-ml-4 ${
+                className={`bft-package-card shrink-0 lg:shrink snap-center w-[256px] sm:w-[264px] lg:w-auto first:ml-0 lg:-ml-3.5 xl:-ml-4 focus:outline-none ${
                   spec.isBestValue && !isActive ? 'z-20' : 'z-10'
                 }`}
               >
                 <div
-                  className={`bft-package-card-surface h-full rounded-2xl p-5 lg:px-4 xl:px-5 xl:py-6 flex flex-col justify-between bg-[#0E1117] border ${
+                  className={`bft-package-card-surface h-full rounded-2xl p-5 lg:px-3.5 xl:px-5 xl:py-6 flex flex-col justify-between bg-[#0E1117] border ${
                     spec.isBestValue
                       ? 'border-[#22C55E]/45'
                       : 'border-white/[0.08]'

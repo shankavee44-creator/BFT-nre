@@ -15,6 +15,7 @@ import { liveMarketFeed } from '../utils/liveMarketFeed';
 import { isTradeActiveOrOpen, resolveOptimisticTradeResult } from '../utils/supabaseTradeSync';
 import { AssetFlagIcon } from './CountryFlagIcon';
 import { soundEngine } from '../utils/soundEffects';
+import { formatTradeCountdown } from '../utils/tradeCountdown';
 
 export interface QuotexCompactTradeHistoryProps {
   trades: BinaryTrade[];
@@ -267,7 +268,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                           {t.asset}
                         </span>
                       </div>
-                      <span className="font-mono text-[10px] text-slate-400 font-medium shrink-0">
+                      <span className="font-mono text-[10px] text-slate-400 font-medium shrink-0 tabular-nums">
                         {durationStr}
                       </span>
                     </div>
@@ -282,11 +283,12 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
 
                       <div className="flex items-center gap-2">
                         <span
-                          className={`text-[9.5px] font-bold font-mono px-1 rounded ${
+                          data-testid={`active-trade-timer-${t.id}`}
+                          className={`text-[9.5px] font-bold font-mono px-1 rounded tabular-nums whitespace-nowrap ${
                             isInTheMoney ? 'text-[#22C55E]' : 'text-[#F43F5E]'
                           }`}
                         >
-                          {secondsRemaining > 0 ? `${secondsRemaining}s` : 'EXP'}
+                          {secondsRemaining > 0 ? formatTradeCountdown(secondsRemaining) : 'EXP'}
                         </span>
                         <span
                           data-testid={`active-trade-payout-${t.id}`}

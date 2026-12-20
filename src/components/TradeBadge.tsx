@@ -52,7 +52,7 @@ export const TradeBadge: React.FC<TradeBadgeProps> = React.memo(({
           <span className="tracking-wide text-white tabular-nums">${investment}</span>
         </div>
         <div className="flex items-center gap-2 tabular-nums">
-          <span className="text-[#9BA3AF] font-medium">{formattedTimer}</span>
+          <span className="text-[#9BA3AF] font-medium tabular-nums whitespace-nowrap">{formattedTimer}</span>
           <span className={`font-black ${isInTheMoney ? 'text-[#22C55E]' : 'text-[#F43F5E]'}`}>
             {formattedPnl}
           </span>

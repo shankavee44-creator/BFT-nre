@@ -763,7 +763,7 @@ button:active:not(:disabled),
 }
 
 /* ============================================================================
-   FUNDED PACKAGES DECK — OVERLAPPING HORIZONTAL ROW & SHIFT-ASIDE EXPANSION
+   FUNDED PACKAGES DECK — OVERLAPPING HORIZONTAL ROW & ACCORDION EXPANSION
    ============================================================================ */
 .bft-packages-deck {
   scrollbar-width: none;
@@ -776,13 +776,14 @@ button:active:not(:disabled),
 
 .bft-package-card {
   position: relative;
-  transform-origin: center bottom;
+  transform-origin: center center;
   backface-visibility: hidden;
   transition:
-    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
-    filter 280ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+    flex-grow 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, flex-grow;
 }
 
 .bft-package-card-surface {
@@ -790,7 +791,7 @@ button:active:not(:disabled),
   transition:
     border-color 280ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 280ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .bft-package-card[data-active='true'] {
@@ -801,48 +802,85 @@ button:active:not(:disabled),
 
 .bft-package-card[data-active='true'] .bft-package-card-surface {
   background-color: #131821;
-  border-color: rgba(255, 255, 255, 0.22);
-  box-shadow: 0 28px 54px -16px rgba(0, 0, 0, 0.92);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 26px 50px -14px rgba(0, 0, 0, 0.92);
 }
 
 .bft-package-card[data-best-value='true'][data-active='true'] .bft-package-card-surface {
   border-color: rgba(34, 197, 94, 0.65);
-  box-shadow: 0 28px 58px -16px rgba(0, 0, 0, 0.94);
+  box-shadow: 0 28px 54px -14px rgba(0, 0, 0, 0.94);
 }
 
 @media (min-width: 1024px) {
+  .bft-package-card {
+    flex: 1 1 0%;
+    min-width: 0;
+    width: auto;
+  }
+
+  .bft-packages-deck[data-has-active='true'] .bft-package-card:not([data-active='true']) {
+    flex-grow: 0.955;
+  }
+
   .bft-package-card[data-active='true'] {
-    transform: translate3d(0, -14px, 0) scale(1.06);
+    flex-grow: 1.22;
+    transform: translate3d(0, -10px, 0) scale(1.03);
+  }
+
+  .bft-package-card:not(:first-child)[data-active='true'] {
+    margin-left: -2px;
+  }
+
+  .bft-package-card[data-active='true'] + .bft-package-card {
+    margin-left: -2px;
   }
 
   .bft-package-card[data-shift='left-1'] {
-    transform: translate3d(-26px, 0, 0) scale(0.955);
-    opacity: 0.78;
+    transform: translate3d(-6px, 0, 0) scale(0.975);
+    opacity: 0.84;
   }
 
   .bft-package-card[data-shift='left-2'] {
-    transform: translate3d(-18px, 0, 0) scale(0.94);
-    opacity: 0.68;
+    transform: translate3d(-4px, 0, 0) scale(0.965);
+    opacity: 0.76;
   }
 
   .bft-package-card[data-shift='left-3'] {
-    transform: translate3d(-12px, 0, 0) scale(0.93);
-    opacity: 0.62;
+    transform: translate3d(-2px, 0, 0) scale(0.955);
+    opacity: 0.7;
   }
 
   .bft-package-card[data-shift='right-1'] {
-    transform: translate3d(26px, 0, 0) scale(0.955);
-    opacity: 0.78;
+    transform: translate3d(6px, 0, 0) scale(0.975);
+    opacity: 0.84;
   }
 
   .bft-package-card[data-shift='right-2'] {
-    transform: translate3d(18px, 0, 0) scale(0.94);
-    opacity: 0.68;
+    transform: translate3d(4px, 0, 0) scale(0.965);
+    opacity: 0.76;
   }
 
   .bft-package-card[data-shift='right-3'] {
-    transform: translate3d(12px, 0, 0) scale(0.93);
-    opacity: 0.62;
+    transform: translate3d(2px, 0, 0) scale(0.955);
+    opacity: 0.7;
+  }
+}
+
+@media (min-width: 1280px) {
+  .bft-packages-deck[data-has-active='true'] .bft-package-card:not([data-active='true']) {
+    flex-grow: 0.92;
+  }
+
+  .bft-package-card[data-active='true'] {
+    flex-grow: 1.4;
+  }
+
+  .bft-package-card:not(:first-child)[data-active='true'] {
+    margin-left: 4px;
+  }
+
+  .bft-package-card[data-active='true'] + .bft-package-card {
+    margin-left: 4px;
   }
 }
 

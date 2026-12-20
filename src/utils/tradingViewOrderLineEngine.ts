@@ -1,5 +1,6 @@
 import type { BinaryTrade } from '../types';
 import { findAssetBySymbol, normalizeAssetSymbol } from './storage';
+import { formatTradeCountdown } from './tradeCountdown';
 
 export type MarketCategoryTab = 'Forex' | 'Crypto' | 'Stocks' | 'Commodities';
 
@@ -263,9 +264,7 @@ export function computeOrderLineState(
   const directionBadge: 'CALL ▲' | 'PUT ▼' = isCall ? 'CALL ▲' : 'PUT ▼';
 
   const secondsRemaining = Math.max(0, Math.ceil((trade.endTime - nowMs) / 1000));
-  const mins = Math.floor(secondsRemaining / 60);
-  const secs = secondsRemaining % 60;
-  const formattedTimer = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  const formattedTimer = formatTradeCountdown(secondsRemaining);
 
   const formattedAmount = `$${trade.investment.toFixed(2)}`;
   const potentialProfit = Number(((trade.investment * trade.payoutPercentage) / 100).toFixed(2));

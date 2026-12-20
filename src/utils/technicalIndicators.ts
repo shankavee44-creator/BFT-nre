@@ -1,4 +1,5 @@
 import type { Candle } from '../types/index.ts';
+import { formatTradeCountdown } from './tradeCountdown';
 
 export interface IndicatorSettings {
   showSma: boolean;
@@ -425,9 +426,7 @@ export function evaluateLiveTradeOverlayStatus(
   const lineColor: '#00e676' | '#ff334b' = isWinning ? '#00e676' : '#ff334b';
 
   const secondsLeft = Math.max(0, Math.ceil((trade.endTime - nowMs) / 1000));
-  const mins = Math.floor(secondsLeft / 60);
-  const secs = secondsLeft % 60;
-  const formattedCountdown = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  const formattedCountdown = formatTradeCountdown(secondsLeft);
 
   const profitAmount = Number(((trade.investment * trade.payoutPercentage) / 100).toFixed(2));
   const pnlDisplay = isWinning

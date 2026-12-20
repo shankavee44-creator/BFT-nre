@@ -21,6 +21,7 @@ import { DEFAULT_ASSETS, findAssetBySymbol } from '../utils/storage';
 import { getAssetMarketState } from '../utils/priceFeedEngine';
 import { liveMarketFeed } from '../utils/liveMarketFeed';
 import { isTradeActiveOrOpen, resolveOptimisticTradeResult } from '../utils/supabaseTradeSync';
+import { formatTradeCountdown } from '../utils/tradeCountdown';
 import { AssetFlagIcon } from './CountryFlagIcon';
 
 interface TradingDrawerProps {
@@ -264,8 +265,11 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
                         </div>
 
                         <div className="flex items-center justify-between text-[10.5px] pt-0.5 font-mono">
-                          <span className="text-slate-300 flex items-center gap-1 font-bold tabular-nums">
-                            <Clock className="w-3 h-3 text-[#9BA3AF]" /> {secondsLeft}s
+                          <span
+                            data-testid={`drawer-trade-timer-${t.id}`}
+                            className="text-slate-300 flex items-center gap-1 font-bold tabular-nums whitespace-nowrap"
+                          >
+                            <Clock className="w-3 h-3 text-[#9BA3AF]" /> {secondsLeft > 0 ? formatTradeCountdown(secondsLeft) : '00:00'}
                           </span>
                           <div className="flex items-center gap-1">
                             <span

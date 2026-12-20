@@ -30,6 +30,7 @@ import {
 } from '../utils/priceFeedEngine';
 import { getDevicePerformanceProfile } from '../utils/devicePerformance';
 import { computeTradeBadgePosition } from '../utils/tradeChartOverlay';
+import { formatTradeCountdown } from '../utils/tradeCountdown';
 import { TradeBadge } from './TradeBadge';
 
 export interface LightweightTradingChartProps {
@@ -1277,9 +1278,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         const expiresAt = Number(trade.endTime) || startTimeMs + durationSec * 1000;
         const remainingMs = Math.max(0, expiresAt - now);
         const remainingSeconds = Math.ceil(remainingMs / 1000);
-        const mm = String(Math.floor(remainingSeconds / 60)).padStart(2, '0');
-        const ss = String(remainingSeconds % 60).padStart(2, '0');
-        const formattedTimer = `${mm}:${ss}`;
+        const formattedTimer = formatTradeCountdown(remainingSeconds);
         const formattedPnl = livePnl >= 0 ? `+$${livePnl.toFixed(2)}` : `-$${Math.abs(livePnl).toFixed(2)}`;
 
         const isMobileChart =

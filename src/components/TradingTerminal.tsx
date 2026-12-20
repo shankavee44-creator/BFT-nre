@@ -77,6 +77,7 @@ import {
 import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from '../utils/profileAvatar';
 import { broadcastSyncEvent, subscribeToSyncEvents } from '../utils/crossTabSync';
 import { resolveTradeExecutionPrice } from '../utils/tradeChartOverlay';
+import { formatTradeCountdown } from '../utils/tradeCountdown';
 import {
   isValidTradeDuration,
   isPositionSizeSpike,
@@ -3448,9 +3449,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
         // 4. Responsive compact badge displaying trade direction (PUT/CALL), amount, and live countdown timer
         const secondsLeft = Math.max(0, Math.ceil((trade.endTime - Date.now()) / 1000));
-        const mm = Math.floor(secondsLeft / 60).toString().padStart(2, '0');
-        const ss = (secondsLeft % 60).toString().padStart(2, '0');
-        const timeFormatted = `${mm}:${ss}`;
+        const timeFormatted = formatTradeCountdown(secondsLeft);
         const dirLabel = isCall ? '▲ CALL' : '▼ PUT';
 
         // Adaptive typography & label sizing for mobile viewports
