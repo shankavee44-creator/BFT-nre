@@ -468,10 +468,21 @@ export function resolveOrBuildUserProfile(
 }
 
 /**
- * Pure helper: Detects whether a server error message specifically indicates that
+ * Pure helper: Detects whether a server error response/message specifically indicates that
  * the Neon PostgreSQL DATABASE_URL environment variable is missing/unconfigured.
+ * Never returns true when the server explicitly confirms `databaseConfigured: true`
+ * or classifies the failure as a database connection/auth error.
  */
-export function isMissingDatabaseUrlError(message?: string | null): boolean {
+export function isMissingDatabaseUrlError(
+  message?: string | null,
+  payload?: Record<string, unknown> | null
+): boolean {
+  if (payload && typeof payload === 'object') {
+    if (payload.databaseConfigured === true) return false;
+    if (payload.code === 'DATABASE_CONNECTION_ERROR') return false;
+    if (payload.code === 'DATABASE_URL_MISSING') return true;
+    if (payload.databaseConfigured === false) return true;
+  }
   if (!message || typeof message !== 'string') return false;
   const normalized = message.trim();
   if (!normalized) return false;
@@ -489,9 +500,17 @@ export function resolveMissingDatabaseNoticeFromHealth(payload: unknown): string
   if (!payload || typeof payload !== 'object') return null;
   const record = payload as Record<string, unknown>;
   if (record.ok === true) return null;
-  const rawError = typeof record.error === 'string' ? record.error : '';
-  if (isMissingDatabaseUrlError(rawError)) {
-    return rawError.trim();
+  if (record.databaseConfigured === true) return null;
+  if (record.code === 'DATABASE_CONNECTION_ERROR') return null;
+  const rawError = typeof record.error === 'string' ? record.error.trim() : '';
+  if (record.code === 'DATABASE_URL_MISSING' || record.databaseConfigured === false) {
+    return (
+      rawError ||
+      'DATABASE_URL is not configured in server environment variables.'
+    );
+  }
+  if (isMissingDatabaseUrlError(rawError, record)) {
+    return rawError;
   }
   return null;
 }

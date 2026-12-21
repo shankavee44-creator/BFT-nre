@@ -1,8 +1,14 @@
 import { neon } from "@neondatabase/serverless";
+import {
+  resolveServerDatabaseUrl,
+  resolveServerSecret,
+  classifyServerDatabaseError,
+  redactDatabaseSecrets,
+  ServerDatabaseConfigError,
+  type RuntimeDatabaseEnv,
+} from "./utils/serverDatabaseEnv";
 
-export interface WorkerEnv {
-  DATABASE_URL?: string;
-  SESSION_SECRET?: string;
+export interface WorkerEnv extends RuntimeDatabaseEnv {
   ASSETS?: {
     fetch: (request: Request) => Promise<Response>;
   };
@@ -116,8 +122,10 @@ function getFallbackSecret(): string {
   return cachedFallbackSecret;
 }
 
-async function getHmacKey(env: WorkerEnv): Promise<CryptoKey> {
-  const seed = env.SESSION_SECRET || env.DATABASE_URL || getFallbackSecret();
+async function getHmacKey(env: WorkerEnv, resolvedDbUrl?: string | null): Promise<CryptoKey> {
+  const sessionSecret = await resolveServerSecret(env, "SESSION_SECRET");
+  const dbUrl = resolvedDbUrl ?? (await resolveServerDatabaseUrl(env)).url;
+  const seed = sessionSecret || dbUrl || getFallbackSecret();
   const keyBytes = await sha256Bytes(`bft-neon-session::${seed}`);
   return crypto.subtle.importKey(
     "raw",
@@ -449,22 +457,22 @@ async function readJsonBody(request: Request): Promise<Record<string, any>> {
   }
 }
 
-function createQueryRunner(env: WorkerEnv) {
-  const dbUrl = String(env.DATABASE_URL || "").trim();
-  if (!dbUrl) {
-    throw new Error(
-      "DATABASE_URL is not configured in server environment variables. Add DATABASE_URL in Cloudflare Pages/Worker Settings -> Environment Variables."
-    );
+function createQueryRunner(dbUrl: string) {
+  const cleanUrl = String(dbUrl || "").trim();
+  if (!cleanUrl) {
+    throw new ServerDatabaseConfigError();
   }
-  const sql = neon(dbUrl);
+  const sql = neon(cleanUrl);
   return async <T = Record<string, any>>(text: string, params: any[] = []): Promise<T[]> => {
     const rows = await sql.query(text, params);
     return rows as T[];
   };
 }
 
-async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>) {
-  if (workerSchemaInitDone) return;
+let workerSchemaInitForDbUrl: string | null = null;
+
+async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, dbUrlKey?: string) {
+  if (workerSchemaInitDone && (!dbUrlKey || workerSchemaInitForDbUrl === dbUrlKey)) return;
   const statements = [
     "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS address TEXT",
     "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS date_of_birth TEXT",
@@ -479,6 +487,7 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>) {
     await query(stmt).catch(() => {});
   }
   workerSchemaInitDone = true;
+  workerSchemaInitForDbUrl = dbUrlKey || "configured";
 }
 
 function formatUserProfile(row: Record<string, any>, latestKyc?: Record<string, any> | null) {
@@ -863,7 +872,8 @@ async function resolveAuthUser(
   return null;
 }
 
-export async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Response> {
+export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Promise<Response> {
+  const env: WorkerEnv = rawEnv && typeof rawEnv === "object" ? rawEnv : {};
   const url = new URL(request.url);
   const rawPath = url.pathname.replace(/\/+$/, "") || "/";
   const method = request.method.toUpperCase();
@@ -875,11 +885,19 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     });
   }
 
+  let databaseConfigured = false;
   try {
-    const query = createQueryRunner(env);
-    await ensureWorkerSchema(query);
+    const resolvedDb = await resolveServerDatabaseUrl(env);
+    const dbUrl = resolvedDb.url;
+    databaseConfigured = Boolean(dbUrl);
 
-    // 1. Health
+    if (!dbUrl) {
+      throw new ServerDatabaseConfigError();
+    }
+
+    const query = createQueryRunner(dbUrl);
+
+    // 1. Health — verify live Neon PostgreSQL connectivity using resolved server env
     if ((rawPath === "/api/health" || rawPath === "/healthz") && method === "GET") {
       const check = await query<{ db_name: string; server_time: string }>(
         "SELECT current_database() AS db_name, NOW()::text AS server_time"
@@ -887,12 +905,15 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       return jsonResponse(request, {
         ok: true,
         status: "healthy",
+        databaseConfigured: true,
         database: "neon_postgresql",
         dbName: check[0]?.db_name || "neondb",
         serverTime: check[0]?.server_time || new Date().toISOString(),
         timestamp: Date.now(),
       });
     }
+
+    await ensureWorkerSchema(query, dbUrl);
 
     // 2. Register (Explicit POST handler)
     if (rawPath === "/api/auth/register") {
@@ -2280,23 +2301,38 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       404
     );
   } catch (err: any) {
-    console.error(`[Worker ${method} ${rawPath}] Error:`, err?.message || err);
+    const safeErrMsg = redactDatabaseSecrets(String(err?.message || err || ""));
+    console.error(`[Worker ${method} ${rawPath}] Error:`, safeErrMsg);
+    const classified = classifyServerDatabaseError(err, databaseConfigured);
     return jsonResponse(
       request,
-      { ok: false, error: err?.message || "Internal server error." },
-      500
+      {
+        ok: false,
+        status:
+          classified.code === "DATABASE_URL_MISSING"
+            ? "database_not_configured"
+            : classified.code === "DATABASE_CONNECTION_ERROR"
+            ? "database_connection_error"
+            : "error",
+        code: classified.code,
+        databaseConfigured: classified.databaseConfigured,
+        error: classified.error,
+        timestamp: Date.now(),
+      },
+      classified.status
     );
   }
 }
 
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+    const runtimeEnv: WorkerEnv = env && typeof env === "object" ? env : {};
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/") || url.pathname === "/api" || url.pathname === "/healthz") {
-      return handleApiRequest(request, env);
+      return handleApiRequest(request, runtimeEnv);
     }
-    if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+    if (runtimeEnv.ASSETS) {
+      return runtimeEnv.ASSETS.fetch(request);
     }
     return new Response("Not Found", { status: 404 });
   },

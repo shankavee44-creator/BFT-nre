@@ -1,5 +1,9 @@
 import dotenv from "dotenv";
 import pkg from "pg";
+import {
+  resolveServerDatabaseUrlSync,
+  ServerDatabaseConfigError,
+} from "../utils/serverDatabaseEnv.ts";
 
 dotenv.config();
 
@@ -8,12 +12,14 @@ const { Pool } = pkg;
 let poolInstance: InstanceType<typeof Pool> | null = null;
 let schemaVerifiedPromise: Promise<void> | null = null;
 
+export function isNeonDatabaseConfigured(): boolean {
+  return Boolean(resolveServerDatabaseUrlSync());
+}
+
 function requireDatabaseUrl(): string {
-  const url = (process.env.DATABASE_URL || "").trim();
+  const url = resolveServerDatabaseUrlSync();
   if (!url) {
-    throw new Error(
-      "DATABASE_URL environment variable is not configured. Set DATABASE_URL in server environment variables to connect to Neon PostgreSQL."
-    );
+    throw new ServerDatabaseConfigError();
   }
   return url;
 }

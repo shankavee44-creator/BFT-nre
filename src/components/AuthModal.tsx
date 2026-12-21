@@ -255,9 +255,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       if (!loginRes.ok || !loginRes.user) {
         const errText = loginRes.error || 'Invalid email or password.';
-        if (isMissingDatabaseUrlError(errText)) {
+        if (isMissingDatabaseUrlError(errText, loginRes)) {
           setMissingDbUrlNotice(errText);
         } else {
+          if (loginRes.databaseConfigured === true || loginRes.status === 400 || loginRes.status === 401) {
+            setMissingDbUrlNotice(null);
+          }
           setAuthError(errText);
         }
         setIsSubmitting(false);
@@ -413,9 +416,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           (registerRes.status
             ? `Registration failed (HTTP ${registerRes.status}). Please try again.`
             : 'Registration failed. Please try again.');
-        if (isMissingDatabaseUrlError(errText)) {
+        if (isMissingDatabaseUrlError(errText, registerRes)) {
           setMissingDbUrlNotice(errText);
         } else {
+          if (
+            registerRes.databaseConfigured === true ||
+            registerRes.status === 400 ||
+            registerRes.status === 409
+          ) {
+            setMissingDbUrlNotice(null);
+          }
           setAuthError(errText);
         }
         setIsSubmitting(false);

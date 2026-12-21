@@ -1,6 +1,14 @@
 import type { Express, Request, Response } from "express";
 import { verify as verifyTotp } from "otplib";
-import { testAndInitNeonConnection, queryNeon } from "./neonDb.ts";
+import {
+  testAndInitNeonConnection,
+  queryNeon,
+  isNeonDatabaseConfigured,
+} from "./neonDb.ts";
+import {
+  classifyServerDatabaseError,
+  redactDatabaseSecrets,
+} from "../utils/serverDatabaseEnv.ts";
 import {
   hashPasswordPbkdf2Node,
   verifyPasswordScrypt,
@@ -148,21 +156,29 @@ export function registerNeonRoutes(
 
   // 1. Health check (verifies live Neon PostgreSQL connectivity)
   app.get(["/api/health", "/healthz"], async (_req, res) => {
+    const databaseConfigured = isNeonDatabaseConfigured();
     try {
       const dbStatus = await testAndInitNeonConnection();
       return res.status(200).json({
         ok: true,
         status: "healthy",
+        databaseConfigured: true,
         database: "neon_postgresql",
         dbName: dbStatus.database,
         serverTime: dbStatus.serverTime,
         timestamp: Date.now(),
       });
     } catch (err: any) {
-      return res.status(503).json({
+      const classified = classifyServerDatabaseError(err, databaseConfigured);
+      return res.status(classified.status).json({
         ok: false,
-        status: "database_unavailable",
-        error: err?.message || "Failed to connect to Neon PostgreSQL.",
+        status:
+          classified.code === "DATABASE_URL_MISSING"
+            ? "database_not_configured"
+            : "database_connection_error",
+        code: classified.code,
+        databaseConfigured: classified.databaseConfigured,
+        error: classified.error,
         timestamp: Date.now(),
       });
     }
@@ -230,10 +246,16 @@ export function registerNeonRoutes(
         accounts,
       });
     } catch (err: any) {
-      console.error("[POST /api/auth/register] Neon error:", err?.message || err);
-      return res.status(500).json({
+      console.error(
+        "[POST /api/auth/register] Neon error:",
+        redactDatabaseSecrets(String(err?.message || err || ""))
+      );
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured());
+      return res.status(classified.status).json({
         ok: false,
-        error: err?.message || "Failed to register account in Neon PostgreSQL.",
+        code: classified.code,
+        databaseConfigured: classified.databaseConfigured,
+        error: classified.error,
       });
     }
   });
@@ -309,10 +331,16 @@ export function registerNeonRoutes(
         accounts,
       });
     } catch (err: any) {
-      console.error("[POST /api/auth/login] Neon error:", err?.message || err);
-      return res.status(500).json({
+      console.error(
+        "[POST /api/auth/login] Neon error:",
+        redactDatabaseSecrets(String(err?.message || err || ""))
+      );
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured());
+      return res.status(classified.status).json({
         ok: false,
-        error: err?.message || "Authentication error.",
+        code: classified.code,
+        databaseConfigured: classified.databaseConfigured,
+        error: classified.error,
       });
     }
   });

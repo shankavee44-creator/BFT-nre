@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Clock,
+  ArrowLeftRight,
   ChevronDown,
   ChevronUp,
   Repeat,
@@ -152,67 +152,83 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
   return (
     <div
       data-testid="quotex-compact-trade-panel"
-      className={`flex flex-col w-full h-full bg-[#0B0D10] text-[#F5F7FA] select-none font-sans border border-white/[0.08] rounded-lg overflow-hidden shadow-lg ${className}`}
+      className={`flex flex-col w-full h-full bg-transparent text-[#F5F7FA] select-none font-sans overflow-hidden ${className}`}
     >
-      {/* 1. Header Tabs ("Trades (X)" vs "Clock (Y)") matching Quotex image */}
-      <div className="flex items-center bg-[#11141A] border-b border-white/[0.08] text-[11px] font-mono shrink-0">
+      {/* 1. Clean Underline Tabs ("Trades" | "History") */}
+      <div className="grid grid-cols-2 border-b border-white/[0.08] shrink-0">
         <button
           type="button"
           data-testid="right-tab-trades"
           onClick={() => handleSelectTab('trades')}
-          className={`flex-1 py-2 px-3 font-bold flex items-center justify-center gap-1.5 cursor-pointer relative transition-colors ${
+          className={`relative py-2.5 px-2.5 text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-200 whitespace-nowrap ${
             activeTab === 'trades'
-              ? 'bg-[#171B23] text-white font-extrabold border-b-2 border-[#22C55E]'
-              : 'text-[#9BA3AF] hover:text-white hover:bg-[#171B23]/60'
+              ? 'text-white font-semibold'
+              : 'text-[#8B94A3] hover:text-[#D1D5DB]'
           }`}
         >
-          <span className="tracking-tight">Trades</span>
+          <ArrowLeftRight className="w-3.5 h-3.5 shrink-0 opacity-85" />
+          <span>Trades</span>
           <span
             data-testid="active-trades-count-pill"
-            className={`px-1.5 py-0.2 rounded-full text-[9px] font-black font-mono ${
+            className={`min-w-[18px] h-[18px] px-1.5 rounded-full text-[10px] font-semibold font-mono tabular-nums inline-flex items-center justify-center ${
               activeTrades.length > 0
-                ? 'bg-[#22C55E] text-[#07080A]'
-                : 'bg-[#171B23] text-[#9BA3AF]'
+                ? 'bg-[#1ECB7B]/18 text-[#1ECB7B]'
+                : 'bg-white/[0.07] text-[#8B94A3]'
             }`}
           >
             {activeTrades.length}
           </span>
+          {activeTab === 'trades' && (
+            <span
+              aria-hidden="true"
+              className="absolute bottom-0 inset-x-0 h-[2px] bg-[#1ECB7B]"
+            />
+          )}
         </button>
 
         <button
           type="button"
           data-testid="right-tab-history"
           onClick={() => handleSelectTab('history')}
-          className={`flex-1 py-2 px-3 font-bold flex items-center justify-center gap-1.5 cursor-pointer relative transition-colors ${
+          className={`relative py-2.5 px-2.5 text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-200 whitespace-nowrap ${
             activeTab === 'history'
-              ? 'bg-[#171B23] text-white font-extrabold border-b-2 border-[#22C55E]'
-              : 'text-[#9BA3AF] hover:text-white hover:bg-[#171B23]/60'
+              ? 'text-white font-semibold'
+              : 'text-[#8B94A3] hover:text-[#D1D5DB]'
           }`}
         >
-          <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <HistoryIcon className="w-3.5 h-3.5 shrink-0 opacity-85" />
+          <span>History</span>
           <span
             data-testid="closed-trades-count-pill"
-            className="px-1.5 py-0.2 rounded-full text-[9px] bg-[#171B23] text-[#9BA3AF] font-bold font-mono"
+            className="min-w-[18px] h-[18px] px-1.5 rounded-full text-[10px] font-semibold font-mono tabular-nums inline-flex items-center justify-center bg-white/[0.07] text-[#8B94A3]"
           >
             {closedTrades.length}
           </span>
+          {activeTab === 'history' && (
+            <span
+              aria-hidden="true"
+              className="absolute bottom-0 inset-x-0 h-[2px] bg-[#1ECB7B]"
+            />
+          )}
         </button>
       </div>
 
       {/* 2. Scrollable Trades Content */}
-      <div className="flex-1 overflow-y-auto min-h-[140px] divide-y divide-white/[0.06] no-scrollbar">
+      <div className="flex-1 overflow-y-auto min-h-[120px] no-scrollbar">
         {/* ACTIVE TRADES LIST */}
         {activeTab === 'trades' && (
-          <div className="divide-y divide-white/[0.06]">
+          <div className={activeTrades.length === 0 ? 'h-full flex items-center justify-center' : 'divide-y divide-white/[0.06]'}>
             {activeTrades.length === 0 ? (
               <div
                 data-testid="empty-active-trades-msg"
-                className="p-5 text-center text-xs text-slate-400 space-y-1 font-mono"
+                className="px-4 py-6 text-center space-y-1.5"
               >
-                <Activity className="w-5 h-5 text-slate-500 mx-auto opacity-50" />
-                <div className="text-slate-300 font-bold text-[11px]">No Active Trades</div>
-                <p className="text-[10px] text-slate-500">
-                  Select an asset and tap Buy or Sell to enter a live position.
+                <Activity className="w-5 h-5 text-[#64748B] mx-auto stroke-[1.75]" />
+                <div className="text-white font-semibold text-[13px] tracking-tight">
+                  No Active Trades
+                </div>
+                <p className="text-[11px] text-[#8B94A3] leading-snug">
+                  Tap Buy or Sell to enter a live position.
                 </p>
               </div>
             ) : (
@@ -354,25 +370,27 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
 
         {/* CLOSED TRADE HISTORY LIST */}
         {activeTab === 'history' && (
-          <div>
+          <div className={closedTrades.length === 0 ? 'h-full flex items-center justify-center' : ''}>
             {closedTrades.length === 0 ? (
               <div
                 data-testid="empty-closed-trades-msg"
-                className="p-5 text-center text-xs text-slate-400 font-mono space-y-1"
+                className="px-4 py-6 text-center space-y-1.5"
               >
-                <HistoryIcon className="w-5 h-5 text-slate-500 mx-auto opacity-50" />
-                <div className="text-slate-300 font-bold text-[11px]">No Trade History</div>
-                <p className="text-[10px] text-slate-500">
-                  Completed binary options trades will appear here grouped by date.
+                <HistoryIcon className="w-5 h-5 text-[#64748B] mx-auto stroke-[1.75]" />
+                <div className="text-white font-semibold text-[13px] tracking-tight">
+                  No Trade History
+                </div>
+                <p className="text-[11px] text-[#8B94A3] leading-snug">
+                  Completed trades will appear here grouped by date.
                 </p>
               </div>
             ) : (
               dateGroups.map(({ dateLabel, items }) => (
                 <div key={dateLabel} className="space-y-0">
-                  {/* Date Header Pill (Clean Matte Style) */}
-                  <div className="py-1.5 px-3 bg-[#11141A] border-y border-white/[0.08] flex items-center justify-center gap-2 text-[9.5px] font-mono font-bold text-[#9BA3AF] tracking-wider">
+                  {/* Date Header */}
+                  <div className="py-1.5 px-3 bg-[#0d1016] border-y border-white/[0.07] flex items-center justify-center gap-2 text-[9.5px] font-mono font-semibold text-[#8B94A3] tracking-wider tabular-nums">
                     <span className="uppercase">{dateLabel}</span>
-                    <span className="w-4 h-4 rounded-full bg-[#171B23] text-white flex items-center justify-center text-[8.5px] font-bold">
+                    <span className="min-w-[16px] h-4 px-1 rounded-full bg-white/[0.07] text-[#CBD5E1] flex items-center justify-center text-[8.5px] font-semibold">
                       {items.length}
                     </span>
                   </div>

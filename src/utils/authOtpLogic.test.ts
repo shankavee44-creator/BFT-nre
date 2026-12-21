@@ -63,4 +63,29 @@ test('resolveMissingDatabaseNoticeFromHealth returns notice only when DATABASE_U
     }),
     null
   );
+  // Server explicitly confirms DATABASE_URL is configured (even if DB connection failed)
+  assert.equal(
+    resolveMissingDatabaseNoticeFromHealth({
+      ok: false,
+      status: 'database_connection_error',
+      code: 'DATABASE_CONNECTION_ERROR',
+      databaseConfigured: true,
+      error: 'Database connection error: unable to reach Neon PostgreSQL right now.',
+    }),
+    null
+  );
+  assert.equal(
+    isMissingDatabaseUrlError('DATABASE_URL connection timed out', {
+      databaseConfigured: true,
+      code: 'DATABASE_CONNECTION_ERROR',
+    }),
+    false
+  );
+  assert.equal(
+    isMissingDatabaseUrlError('Database unavailable', {
+      databaseConfigured: false,
+      code: 'DATABASE_URL_MISSING',
+    }),
+    true
+  );
 });
