@@ -38,8 +38,10 @@ import {
 } from '../utils/propRules';
 import { FastPayoutBanner } from './FastPayoutBanner';
 import { canUserWithdraw, KYC_WITHDRAWAL_LOCK_MESSAGE } from '../utils/kycVerification';
+import { motion } from 'motion/react';
 import { TablePagination } from './TablePagination';
 import { paginateItems } from '../utils/paginationHelper';
+import { formatTradeRowDisplay } from '../utils/tradeRowFormatter';
 import {
   QuotexPortalTab,
   QuotexCryptoNetwork,
@@ -847,19 +849,19 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
   const portalContent = (
     <div
       data-testid="withdrawal-dashboard"
-      className="w-full min-h-[720px] bg-[#0B0D10] text-[#F5F7FA] font-sans rounded-xl border border-white/[0.08] overflow-hidden flex flex-col justify-between pb-16 md:pb-0"
+      className="w-full min-h-[680px] bg-[#090b0f] text-[#F5F7FA] font-sans rounded-xl border border-white/10 overflow-hidden flex flex-col justify-between pb-16 md:pb-0"
     >
       <div>
         {/* =====================================================================
             1. TOP NAVIGATION HEADER (Desktop & Mobile Sub-Header Bar)
             ===================================================================== */}
-        <div className="bg-[#11141A] border-b border-white/[0.08] px-3 sm:px-6">
-          {/* Standard Quotex Sub-Navigation Bar (Desktop Tab Strip vs Modern BFT Dark Glassmorphism Mobile Dropdown + Deposit) */}
+        <div className="bg-[#0D1016] border-b border-white/10 px-3 sm:px-5">
+          {/* Compact Sub-Navigation Bar */}
           <div className="flex items-center justify-between gap-4">
             {/* Desktop Tabs (>= 768px) */}
             <nav
-              aria-label="Quotex Account Navigation"
-              className="hidden md:flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar py-2 md:py-0"
+              aria-label="Account Portal Navigation"
+              className="hidden md:flex items-center gap-1 overflow-x-auto no-scrollbar"
             >
               {portalNavTabs.map((tab) => {
                 const isActive = activePortalTab === tab.id;
@@ -869,10 +871,10 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     type="button"
                     data-testid={`quotex-tab-${tab.id}`}
                     onClick={() => handlePortalTabClick(tab.id)}
-                    className={`px-3 sm:px-4 py-2.5 md:py-4 text-xs sm:text-[13px] font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                    className={`relative px-3.5 py-2.5 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-[color,border-color,background-color] duration-150 cursor-pointer ${
                       isActive
-                        ? 'border-[#2b70ff] text-white bg-[#181c26]/60'
-                        : 'border-transparent text-[#8c96a6] hover:text-white'
+                        ? 'border-[#22C55E] text-[#F5F7FA]'
+                        : 'border-transparent text-[#8E96A4] hover:text-white'
                     }`}
                   >
                     {tab.label}
@@ -1028,12 +1030,12 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
         </div>
 
         {/* =====================================================================
-            KYC COMPLIANCE NOTICE BANNER (Preserved for Unverified Traders)
+            KYC COMPLIANCE NOTICE BANNER (Preserved for Unverified Traders on Withdrawal Tab)
             ===================================================================== */}
-        {!kycCheck.allowed && (
+        {!kycCheck.allowed && activePortalTab === 'withdrawal' && (
           <div
             data-testid="kyc-withdrawal-lock-banner"
-            className="mx-3 sm:mx-6 mt-4 p-3.5 sm:p-4 rounded-xl bg-[#11141A] border border-white/[0.12] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            className="mx-3 sm:mx-6 mt-4 p-3.5 sm:p-4 rounded-xl bg-[#0D1016] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
           >
             <div className="flex items-start gap-3">
               <div className="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-500/35 flex items-center justify-center shrink-0 text-sky-300">
@@ -2109,131 +2111,192 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
         )}
 
         {/* =====================================================================
-            VIEW 3: TRADES TAB (Inline Trade History Table inside Quotex Portal)
+            VIEW 3: TRADES TAB (Compact Matte-Dark Trade History Table)
             ===================================================================== */}
         {activePortalTab === 'trades' && (
-          <div data-testid="portal-trades-view" className="p-3 sm:p-6 space-y-4">
-            <div className="bg-[#141720] border border-[#1e2330] rounded-xl p-5">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <h2 className="text-base font-bold text-white">Closed & Active OTC Trades</h2>
+          <div data-testid="portal-trades-view" className="p-3 sm:p-4">
+            <div className="bg-[#0D1016] border border-white/10 rounded-xl overflow-hidden">
+              {/* Compact Header Row */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 sm:px-4 py-3 border-b border-white/[0.08]">
+                <div className="flex items-baseline gap-2 min-w-0">
+                  <h2 className="text-sm font-semibold text-[#F5F7FA] tracking-tight">
+                    Closed &amp; Active OTC Trades
+                  </h2>
+                  {accountTrades.length > 0 && (
+                    <span className="text-[11px] font-mono text-[#7D8590] tabular-nums whitespace-nowrap">
+                      · {accountTrades.length} {accountTrades.length === 1 ? 'trade' : 'trades'}
+                    </span>
+                  )}
                 </div>
+
                 {onNavigateTab && (
                   <button
                     type="button"
+                    data-testid="trades-open-terminal-btn"
                     onClick={() => onNavigateTab('terminal')}
-                    className="px-3.5 py-2 rounded-lg bg-[#2b70ff] hover:bg-[#3b82f6] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    className="h-8 px-3 rounded-lg bg-[#141922] hover:bg-[#1B2230] border border-white/10 hover:border-[#22C55E]/40 text-[#E5E7EB] hover:text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-[transform,opacity,background-color,border-color,color] duration-150 active:scale-[0.98] whitespace-nowrap shrink-0"
                   >
-                    <LineChart className="w-3.5 h-3.5" />
+                    <LineChart className="w-3.5 h-3.5 text-[#22C55E]" />
                     <span>Open Trading Terminal</span>
                   </button>
                 )}
               </div>
 
               {accountTrades.length === 0 ? (
-                <div className="py-10 text-center text-xs text-[#8c96a6]">
-                  No binary options trades recorded in this account yet. Launch the OTC Trading Terminal to execute CALL/PUT contracts.
+                <div className="py-10 px-4 text-center space-y-2">
+                  <p className="text-xs text-[#8E96A4]">
+                    No binary options trades recorded in this account yet.
+                  </p>
+                  <p className="text-[11px] text-[#6B7280]">
+                    Launch the OTC Trading Terminal to execute CALL or PUT contracts.
+                  </p>
                 </div>
               ) : (
-                <div className="space-y-2">
-                  <div className="space-y-1.5 max-h-[500px] overflow-y-auto pr-1">
-                    {paginateItems(accountTrades, tradesPage, tradesPageSize)
-                      .map((t) => {
-                        const isWin = t.status === 'won';
-                        const isTie = t.status === 'tie';
-                        const isOpen = t.status === 'active';
-                        const isCall = t.direction === 'CALL';
-                        const payoutAmount = isWin
-                          ? (t.potentialPayout || (t.investment * (1 + (t.payoutPercentage || 85) / 100)))
-                          : isTie
-                          ? t.investment
-                          : 0;
-                        const dateObj = new Date(t.endTime || t.startTime);
-                        const formattedTime = dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-                        const formattedDate = dateObj.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase();
+                <div>
+                  {/* Desktop Column Header Strip */}
+                  <div className="hidden md:grid md:grid-cols-12 items-center gap-2 px-4 py-2 bg-[#0A0D12] border-b border-white/[0.06] text-[10.5px] font-medium text-[#7D8590]">
+                    <div className="col-span-3">Timestamp</div>
+                    <div className="col-span-2">Asset</div>
+                    <div className="col-span-3">Direction &amp; Stake</div>
+                    <div className="col-span-1 text-right">Duration</div>
+                    <div className="col-span-3 text-right">Outcome &amp; Payout</div>
+                  </div>
 
-                        return (
-                          <div
-                            key={t.id}
-                            className="p-2.5 bg-[#121622] hover:bg-[#161b2a] rounded-xl border border-[#1f2434] transition-all flex flex-col gap-1"
-                          >
-                            {/* Top Line: Date/Time + Asset Name + Duration */}
-                            <div className="flex items-center justify-between text-[11px] font-bold text-white">
-                              <div className="flex items-center gap-2">
-                                <span className="text-[10px] font-mono text-slate-400">{formattedDate} {formattedTime}</span>
-                                <span className="text-slate-600">•</span>
-                                <span className="text-xs font-black text-white">{t.asset}</span>
-                              </div>
-                              <span className="font-mono text-[10px] text-slate-400">
-                                {t.durationSeconds ? `${t.durationSeconds}s` : '00:00:05'}
+                  {/* Compact Hairline-Divided Single-Line Rows */}
+                  <motion.div
+                    key={`${tradesPage}-${tradesPageSize}`}
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    className="divide-y divide-white/[0.06]"
+                  >
+                    {paginateItems(accountTrades, tradesPage, tradesPageSize).map((t) => {
+                      const row = formatTradeRowDisplay(t);
+
+                      const directionBadgeClass = row.isCall
+                        ? 'bg-[#22C55E]/10 text-[#22C55E] border-[#22C55E]/25'
+                        : 'bg-[#F43F5E]/10 text-[#F87171] border-[#F43F5E]/25';
+
+                      const outcomeBadgeClass =
+                        row.outcomeTone === 'open'
+                          ? 'bg-sky-500/10 text-sky-300 border-sky-500/25'
+                          : row.outcomeTone === 'win'
+                            ? 'bg-[#22C55E]/10 text-[#22C55E] border-[#22C55E]/25'
+                            : row.outcomeTone === 'tie'
+                              ? 'bg-white/[0.07] text-[#D1D5DB] border-white/15'
+                              : 'bg-[#F43F5E]/10 text-[#F87171] border-[#F43F5E]/25';
+
+                      const payoutColorClass =
+                        row.outcomeTone === 'open'
+                          ? 'text-sky-300'
+                          : row.outcomeTone === 'win'
+                            ? 'text-[#22C55E]'
+                            : row.outcomeTone === 'tie'
+                              ? 'text-[#D1D5DB]'
+                              : 'text-[#8E96A4]';
+
+                      return (
+                        <div
+                          key={t.id}
+                          data-testid={`trade-history-row-${t.id}`}
+                          className="px-3.5 sm:px-4 py-2 hover:bg-white/[0.025] transition-colors duration-150"
+                        >
+                          {/* Desktop Single-Line Row */}
+                          <div className="hidden md:grid md:grid-cols-12 md:items-center md:gap-2 min-h-[26px]">
+                            <div className="col-span-3 font-mono text-[11px] text-[#8E96A4] tabular-nums whitespace-nowrap truncate">
+                              {row.timestampLabel}
+                            </div>
+
+                            <div className="col-span-2 text-xs font-semibold text-[#F5F7FA] tracking-tight truncate">
+                              {t.asset}
+                            </div>
+
+                            <div className="col-span-3 flex items-center gap-2 min-w-0">
+                              <span
+                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-mono font-semibold leading-none whitespace-nowrap ${directionBadgeClass}`}
+                              >
+                                <span aria-hidden="true">{row.isCall ? '↑' : '↓'}</span>
+                                <span>{row.directionLabel}</span>
+                              </span>
+                              <span className="font-mono text-xs font-medium text-[#E5E7EB] tabular-nums whitespace-nowrap">
+                                {row.stakeFormatted}
                               </span>
                             </div>
 
-                            {/* Bottom Line: Direction + Investment (Left) & Return Payout (Right) */}
-                            <div className="flex items-center justify-between font-mono text-xs">
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className={`px-2 py-0.5 rounded text-[10px] font-black uppercase flex items-center gap-1 ${
-                                    isCall
-                                      ? 'bg-[#00c853]/20 text-[#00c853] border border-[#00c853]/40'
-                                      : 'bg-[#ff334b]/20 text-[#ff334b] border border-[#ff334b]/40'
-                                  }`}
-                                >
-                                  {isCall ? '↑ CALL' : '↓ PUT'}
+                            <div className="col-span-1 text-right font-mono text-[11px] text-[#8E96A4] tabular-nums whitespace-nowrap">
+                              {row.durationLabel}
+                            </div>
+
+                            <div className="col-span-3 flex items-center justify-end gap-2.5">
+                              <span
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-mono font-semibold leading-none whitespace-nowrap ${outcomeBadgeClass}`}
+                              >
+                                {row.outcomeLabel}
+                              </span>
+                              <span
+                                className={`font-mono text-xs font-semibold tabular-nums min-w-[76px] text-right whitespace-nowrap ${payoutColorClass}`}
+                              >
+                                {row.payoutFormatted}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Mobile Compact Two-Line Row */}
+                          <div className="md:hidden space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="text-xs font-semibold text-[#F5F7FA] truncate">
+                                  {t.asset}
                                 </span>
-                                <span className="text-white font-bold">{t.investment} $</span>
+                                <span
+                                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-mono font-semibold leading-none shrink-0 ${directionBadgeClass}`}
+                                >
+                                  <span aria-hidden="true">{row.isCall ? '↑' : '↓'}</span>
+                                  <span>{row.directionLabel}</span>
+                                </span>
+                                <span className="font-mono text-[11px] text-[#D1D5DB] tabular-nums shrink-0">
+                                  {row.stakeFormatted}
+                                </span>
                               </div>
 
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-1.5 shrink-0">
                                 <span
-                                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                    isOpen
-                                      ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
-                                      : isWin
-                                      ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/30'
-                                      : isTie
-                                      ? 'bg-white/10 text-[#F5F7FA] border border-white/20'
-                                      : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                                  }`}
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-mono font-semibold leading-none ${outcomeBadgeClass}`}
                                 >
-                                  {isOpen ? 'OPEN' : isWin ? 'WIN' : isTie ? 'TIE' : 'LOSS'}
+                                  {row.outcomeLabel}
                                 </span>
                                 <span
-                                  className={`font-black text-xs tabular-nums ${
-                                    isOpen
-                                      ? 'text-sky-300'
-                                      : isWin
-                                      ? 'text-[#00c853]'
-                                      : isTie
-                                      ? 'text-[#F5F7FA]'
-                                      : 'text-[#ff334b]'
-                                  }`}
+                                  className={`font-mono text-xs font-semibold tabular-nums text-right ${payoutColorClass}`}
                                 >
-                                  {isOpen
-                                    ? 'RUNNING'
-                                    : isWin
-                                    ? `+${payoutAmount.toFixed(2)} $`
-                                    : isTie
-                                    ? `${payoutAmount.toFixed(2)} $`
-                                    : '0.00 $'}
+                                  {row.payoutFormatted}
                                 </span>
                               </div>
                             </div>
-                          </div>
-                        );
-                      })}
-                  </div>
 
-                  <TablePagination
-                    currentPage={tradesPage}
-                    totalItems={accountTrades.length}
-                    pageSize={tradesPageSize}
-                    onPageChange={setTradesPage}
-                    onPageSizeChange={setTradesPageSize}
-                    pageSizeOptions={[10, 15, 25, 50]}
-                    itemLabel="trades"
-                    testIdPrefix="trades-history-pagination"
-                  />
+                            <div className="flex items-center justify-between text-[10.5px] font-mono text-[#7D8590] tabular-nums">
+                              <span>{row.timestampLabel}</span>
+                              <span>{row.durationLabel}</span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </motion.div>
+
+                  {/* Compact Integrated Pagination Footer */}
+                  <div className="px-3.5 sm:px-4 py-2.5 bg-[#0A0D12] border-t border-white/[0.08]">
+                    <TablePagination
+                      currentPage={tradesPage}
+                      totalItems={accountTrades.length}
+                      pageSize={tradesPageSize}
+                      onPageChange={setTradesPage}
+                      onPageSizeChange={setTradesPageSize}
+                      pageSizeOptions={[10, 15, 25, 50]}
+                      itemLabel="trades"
+                      testIdPrefix="trades-history-pagination"
+                      className="!pt-0 !mt-0 !border-t-0"
+                    />
+                  </div>
                 </div>
               )}
             </div>
@@ -2298,47 +2361,47 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
       <nav
         aria-label="Mobile Bottom Navigation"
         data-testid="portal-mobile-bottom-nav"
-        className="md:hidden fixed bottom-0 left-0 right-0 bg-[#12151e] border-t border-[#1e2330] px-2 py-1.5 flex items-center justify-around z-40"
+        className="md:hidden fixed bottom-0 left-0 right-0 bg-[#090b0f]/95 backdrop-blur-md border-t border-white/10 px-2 py-1.5 flex items-center justify-around z-40"
       >
         <button
           type="button"
           onClick={() => onNavigateTab?.('terminal')}
-          className="flex flex-col items-center justify-center py-1 px-2 text-[#8c96a6] hover:text-white cursor-pointer"
+          className="flex flex-col items-center justify-center py-1 px-2 text-[#8E96A4] hover:text-white cursor-pointer transition-colors"
         >
-          <LineChart className="w-5 h-5" />
+          <LineChart className="w-4 h-4" />
           <span className="text-[10px] mt-0.5 font-medium">Trade</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActivePortalTab('withdrawal')}
-          className={`flex flex-col items-center justify-center py-1 px-2 cursor-pointer ${
-            activePortalTab === 'withdrawal' ? 'text-[#2b70ff]' : 'text-[#8c96a6] hover:text-white'
+          className={`flex flex-col items-center justify-center py-1 px-2 cursor-pointer transition-colors ${
+            activePortalTab === 'withdrawal' ? 'text-[#22C55E]' : 'text-[#8E96A4] hover:text-white'
           }`}
         >
-          <CreditCard className="w-5 h-5" />
+          <CreditCard className="w-4 h-4" />
           <span className="text-[10px] mt-0.5 font-medium">Withdrawal</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActivePortalTab('payments')}
-          className={`flex flex-col items-center justify-center py-1 px-2 cursor-pointer ${
-            activePortalTab === 'payments' ? 'text-[#2b70ff]' : 'text-[#8c96a6] hover:text-white'
+          className={`flex flex-col items-center justify-center py-1 px-2 cursor-pointer transition-colors ${
+            activePortalTab === 'payments' ? 'text-[#22C55E]' : 'text-[#8E96A4] hover:text-white'
           }`}
         >
-          <History className="w-5 h-5" />
+          <History className="w-4 h-4" />
           <span className="text-[10px] mt-0.5 font-medium">Payments</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActivePortalTab('trades')}
-          className={`flex flex-col items-center justify-center py-1 px-2 cursor-pointer ${
-            activePortalTab === 'trades' ? 'text-[#2b70ff]' : 'text-[#8c96a6] hover:text-white'
+          className={`flex flex-col items-center justify-center py-1 px-2 cursor-pointer transition-colors ${
+            activePortalTab === 'trades' ? 'text-[#22C55E]' : 'text-[#8E96A4] hover:text-white'
           }`}
         >
-          <LineChart className="w-5 h-5" />
+          <LineChart className="w-4 h-4" />
           <span className="text-[10px] mt-0.5 font-medium">Trades</span>
         </button>
       </nav>

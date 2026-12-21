@@ -38,22 +38,22 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
   return (
     <div
       data-testid={`${testIdPrefix}-container`}
-      className={`flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 mt-3 border-t border-white/[0.08] text-xs font-mono select-none ${className}`}
+      className={`flex flex-col sm:flex-row items-center justify-between gap-2.5 pt-3 mt-3 border-t border-white/[0.08] text-[11px] font-mono tabular-nums select-none ${className}`}
     >
-      {/* Left: Summary & Page Size Selector */}
-      <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 text-slate-400 text-[11px] w-full sm:w-auto">
-        <span>
+      {/* Left: Summary & Compact Page Size Selector */}
+      <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 text-[#8E96A4] w-full sm:w-auto">
+        <span className="whitespace-nowrap">
           Showing{' '}
-          <strong className="text-white font-bold">
+          <strong className="text-[#F5F7FA] font-semibold">
             {metrics.fromItem}–{metrics.toItem}
           </strong>{' '}
-          of <strong className="text-white font-bold">{metrics.totalItems}</strong> {itemLabel}
+          of <strong className="text-[#F5F7FA] font-semibold">{metrics.totalItems}</strong> {itemLabel}
         </span>
 
         {onPageSizeChange && pageSizeOptions.length > 1 && (
-          <div className="flex items-center gap-1.5 pl-2 border-l border-white/10">
-            <span className="text-slate-500 text-[10px] hidden xs:inline">Show:</span>
-            <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5 pl-2.5 border-l border-white/10">
+            <span className="text-[#6B7280] text-[10.5px] hidden xs:inline">Rows</span>
+            <div className="inline-flex items-center p-0.5 rounded-md bg-[#090b0f] border border-white/10 gap-0.5">
               {pageSizeOptions.map((opt) => (
                 <button
                   key={opt}
@@ -65,10 +65,10 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
                       onPageChange(1);
                     }
                   }}
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+                  className={`min-w-[26px] h-6 px-1.5 rounded text-[10.5px] font-medium transition-[transform,opacity,background-color,color,border-color] duration-150 active:scale-[0.96] cursor-pointer ${
                     opt === pageSize
-                      ? 'bg-[#22C55E] text-slate-950 font-black'
-                      : 'bg-[#171B23] text-slate-400 hover:text-white hover:bg-[#1C212B] border border-white/[0.08]'
+                      ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/35 font-semibold'
+                      : 'text-[#8E96A4] hover:text-white hover:bg-white/[0.05] border border-transparent'
                   }`}
                 >
                   {opt}
@@ -79,13 +79,13 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
         )}
       </div>
 
-      {/* Right: Navigation Controls */}
+      {/* Right: Compact Navigation Controls */}
       <div className="flex items-center justify-center gap-1 w-full sm:w-auto">
         {/* Mobile Page Indicator (xs viewports) */}
-        <div className="flex sm:hidden items-center text-[11px] text-slate-400 mr-1">
+        <div className="flex sm:hidden items-center text-[11px] text-[#8E96A4] mr-1.5 whitespace-nowrap">
           <span>
-            Page <strong className="text-white">{metrics.currentPage}</strong> of{' '}
-            <strong className="text-white">{metrics.totalPages}</strong>
+            <strong className="text-[#F5F7FA]">{metrics.currentPage}</strong> /{' '}
+            <strong className="text-[#F5F7FA]">{metrics.totalPages}</strong>
           </span>
         </div>
 
@@ -97,7 +97,7 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
             disabled={!metrics.hasPrev}
             onClick={() => onPageChange(1)}
             aria-label="First Page"
-            className="hidden md:flex p-1.5 rounded-lg bg-[#171B23] text-slate-400 hover:text-white hover:bg-[#1C212B] border border-white/[0.08] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            className="hidden md:flex items-center justify-center w-7 h-7 rounded-md bg-[#090b0f] text-[#8E96A4] hover:text-white hover:bg-white/[0.06] border border-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-[transform,opacity,background-color,color] duration-150 active:scale-[0.96] cursor-pointer"
           >
             <ChevronsLeft className="w-3.5 h-3.5" />
           </button>
@@ -110,7 +110,7 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
           disabled={!metrics.hasPrev}
           onClick={() => onPageChange(metrics.currentPage - 1)}
           aria-label="Previous Page"
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#171B23] text-slate-300 hover:text-white hover:bg-[#1C212B] border border-white/[0.08] disabled:opacity-30 disabled:cursor-not-allowed transition-colors text-xs font-bold cursor-pointer"
+          className="inline-flex items-center gap-1 h-7 px-2 rounded-md bg-[#090b0f] text-[#B8C0CC] hover:text-white hover:bg-white/[0.06] border border-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-[transform,opacity,background-color,color] duration-150 active:scale-[0.96] text-[11px] font-medium cursor-pointer whitespace-nowrap"
         >
           <ChevronLeft className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Prev</span>
@@ -123,7 +123,7 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
               return (
                 <span
                   key={`ellipsis-${index}`}
-                  className="px-1.5 py-1 text-slate-500 font-bold tracking-widest text-[10px]"
+                  className="px-1 text-[#6B7280] font-medium tracking-widest text-[10px]"
                 >
                   …
                 </span>
@@ -138,10 +138,10 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
                 data-testid={`${testIdPrefix}-page-btn-${page}`}
                 onClick={() => onPageChange(page)}
                 aria-current={isCurrent ? 'page' : undefined}
-                className={`min-w-7 h-7 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center ${
+                className={`min-w-7 h-7 px-2 rounded-md text-[11px] font-medium transition-[transform,opacity,background-color,color,border-color] duration-150 active:scale-[0.96] cursor-pointer flex items-center justify-center border ${
                   isCurrent
-                    ? 'bg-[#22C55E] text-slate-950 font-black'
-                    : 'bg-[#171B23] text-slate-300 hover:text-white hover:bg-[#1C212B] border border-white/[0.08]'
+                    ? 'bg-[#22C55E]/15 text-[#22C55E] border-[#22C55E]/35 font-semibold'
+                    : 'bg-[#090b0f] text-[#9BA3AF] hover:text-white hover:bg-white/[0.06] border-white/10'
                 }`}
               >
                 {page}
@@ -157,7 +157,7 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
           disabled={!metrics.hasNext}
           onClick={() => onPageChange(metrics.currentPage + 1)}
           aria-label="Next Page"
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#171B23] text-slate-300 hover:text-white hover:bg-[#1C212B] border border-white/[0.08] disabled:opacity-30 disabled:cursor-not-allowed transition-colors text-xs font-bold cursor-pointer"
+          className="inline-flex items-center gap-1 h-7 px-2 rounded-md bg-[#090b0f] text-[#B8C0CC] hover:text-white hover:bg-white/[0.06] border border-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-[transform,opacity,background-color,color] duration-150 active:scale-[0.96] text-[11px] font-medium cursor-pointer whitespace-nowrap"
         >
           <span className="hidden sm:inline">Next</span>
           <ChevronRight className="w-3.5 h-3.5" />
@@ -171,7 +171,7 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
             disabled={!metrics.hasNext}
             onClick={() => onPageChange(metrics.totalPages)}
             aria-label="Last Page"
-            className="hidden md:flex p-1.5 rounded-lg bg-[#171B23] text-slate-400 hover:text-white hover:bg-[#1C212B] border border-white/[0.08] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            className="hidden md:flex items-center justify-center w-7 h-7 rounded-md bg-[#090b0f] text-[#8E96A4] hover:text-white hover:bg-white/[0.06] border border-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-[transform,opacity,background-color,color] duration-150 active:scale-[0.96] cursor-pointer"
           >
             <ChevronsRight className="w-3.5 h-3.5" />
           </button>
