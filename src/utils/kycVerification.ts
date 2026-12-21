@@ -472,3 +472,52 @@ export function filterAccountsForUser(
     return false;
   });
 }
+
+export interface ProfileSecuritySummary {
+  headerTierLabel: string;
+  verificationLabel: string;
+  verificationTone: 'emerald' | 'amber';
+  securityLevelLabel: string;
+  securityTone: 'emerald' | 'rose';
+}
+
+/**
+ * Pure helper: Derives consistent header tier, KYC verification tier label, and
+ * security level status for the redesigned Profile & Security Summary view.
+ */
+export function resolveProfileSecuritySummary(params: {
+  kycStatus?: string | null;
+  isProfileLocked: boolean;
+  twoFactorEnabled: boolean;
+}): ProfileSecuritySummary {
+  const status = String(params.kycStatus || 'unverified').trim().toLowerCase();
+  const isVerified = status === 'verified' || status === 'approved';
+  const isPending = status === 'pending';
+
+  let headerTierLabel = 'Tier 1 (In Progress)';
+  let verificationLabel = 'Tier 1: Personal Info';
+  let verificationTone: 'emerald' | 'amber' = 'amber';
+
+  if (isVerified) {
+    headerTierLabel = 'Tier 2 (Verified)';
+    verificationLabel = 'Tier 2: Verified';
+    verificationTone = 'emerald';
+  } else if (isPending) {
+    headerTierLabel = 'Tier 2 (Under Review)';
+    verificationLabel = 'Tier 2: Under Review';
+    verificationTone = 'amber';
+  } else if (params.isProfileLocked) {
+    headerTierLabel = 'Tier 1 (Completed)';
+    verificationLabel = 'Tier 2: ID Pending';
+    verificationTone = 'amber';
+  }
+
+  return {
+    headerTierLabel,
+    verificationLabel,
+    verificationTone,
+    securityLevelLabel: params.twoFactorEnabled ? 'High · 2FA Active' : 'Low · 2FA Disabled',
+    securityTone: params.twoFactorEnabled ? 'emerald' : 'rose',
+  };
+}
+

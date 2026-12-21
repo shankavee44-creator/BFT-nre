@@ -1012,6 +1012,78 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     }
   };
 
+  const handleSavePersonalDraft = async () => {
+    setProfileErrorMessage(null);
+    setProfileSaveMessage(null);
+    setIsSavingDetails(true);
+
+    const trimmedName = fullName.trim();
+    const trimmedAddress = address.trim();
+    const trimmedDob = dateOfBirth.trim();
+    const trimmedCountry = country.trim();
+    const trimmedPhone = phone.trim();
+    const trimmedTelegram = telegramHandle.trim();
+
+    try {
+      const apiRes = await apiUpdateProfile({
+        userId: userProfile.id,
+        email: userProfile.email,
+        ...(userProfile.profileLocked
+          ? {
+              phone: trimmedPhone,
+              country: userProfile.country,
+              telegramHandle: trimmedTelegram,
+            }
+          : {
+              fullName: trimmedName || undefined,
+              address: trimmedAddress || undefined,
+              dateOfBirth: trimmedDob || undefined,
+              country: trimmedCountry || undefined,
+              phone: trimmedPhone,
+              telegramHandle: trimmedTelegram,
+            }),
+      });
+
+      if (!apiRes?.ok) {
+        setProfileErrorMessage(apiRes?.error || 'Failed to save draft.');
+        soundEngine.playErrorAlert();
+        return;
+      }
+
+      const persistedUser = apiRes.user || {};
+      const updatedProfile: UserProfile = {
+        ...userProfileRef.current,
+        fullName: userProfile.profileLocked
+          ? userProfileRef.current.fullName
+          : persistedUser.fullName ?? (trimmedName || userProfileRef.current.fullName),
+        address: userProfile.profileLocked
+          ? userProfileRef.current.address
+          : persistedUser.address ?? trimmedAddress,
+        dateOfBirth: userProfile.profileLocked
+          ? userProfileRef.current.dateOfBirth
+          : persistedUser.dateOfBirth ?? trimmedDob,
+        country: userProfile.profileLocked
+          ? userProfileRef.current.country
+          : persistedUser.country ?? (trimmedCountry || userProfileRef.current.country),
+        phone: persistedUser.phone ?? trimmedPhone,
+        telegramHandle: persistedUser.telegramHandle ?? trimmedTelegram,
+      };
+      userProfileRef.current = updatedProfile;
+      onUpdateProfile(updatedProfile);
+      setProfileSaveMessage(
+        userProfile.profileLocked
+          ? 'Contact details saved.'
+          : 'Draft saved. Complete required fields to continue to Step 2.'
+      );
+      soundEngine.playUiClick();
+    } catch (err: any) {
+      setProfileErrorMessage(err?.message || 'Unable to save draft.');
+      soundEngine.playErrorAlert();
+    } finally {
+      setIsSavingDetails(false);
+    }
+  };
+
   const handleKycSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setKycFeedbackError(null);
@@ -3229,6 +3301,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           profileErrorMessage={profileErrorMessage}
           profileSaveMessage={profileSaveMessage}
           onSubmitPersonalDetails={handleSaveAndLockPersonalDetails}
+          onSavePersonalDraft={handleSavePersonalDraft}
           docType={docType}
           onChangeDocType={setDocType}
           documentNumber={documentNumber}
