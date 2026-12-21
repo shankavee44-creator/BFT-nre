@@ -113,7 +113,11 @@ async function renderOfficialCertificateCanvas(
       img.src = BFT_BULL_LOGO_SRC;
     });
     if (logoImg) {
-      ctx.drawImage(logoImg, 995, 118, 140, 140);
+      if (logoImg.naturalWidth >= 1800 && logoImg.naturalHeight >= 1800) {
+        ctx.drawImage(logoImg, 482, 492, 1080, 1080, 995, 118, 140, 140);
+      } else {
+        ctx.drawImage(logoImg, 995, 118, 140, 140);
+      }
     }
   } catch {
     // ignore logo image load fallback
@@ -419,11 +423,13 @@ export const PassedChallengeCertificateModal: React.FC<PassedChallengeCertificat
                   </div>
 
                   <div className="flex items-center gap-3 self-start sm:self-center">
-                    <img
-                      src={BFT_BULL_LOGO_SRC}
-                      alt="BFT LLC Official Shield"
-                      className="w-12 h-12 sm:w-16 sm:h-16 object-contain drop-shadow-[0_4px_14px_rgba(234,125,36,0.35)]"
-                    />
+                    <span className="inline-flex items-center justify-center w-12 h-12 sm:w-16 sm:h-16 rounded-xl overflow-hidden bg-[#050709] border border-emerald-500/20 shrink-0">
+                      <img
+                        src={BFT_BULL_LOGO_SRC}
+                        alt="BFT LLC Official Emblem"
+                        className="w-full h-full object-cover scale-[1.82]"
+                      />
+                    </span>
                     <span className="text-2xl sm:text-4xl font-black tracking-tight text-white">
                       BFT LLC
                     </span>

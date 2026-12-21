@@ -41,6 +41,7 @@ export interface DrawingToolsDrawerProps {
       | 'showSupportResistance'
       | 'showFib'
   ) => void;
+  onClearAllIndicators?: () => void;
   onOpenIndicatorSettings: () => void;
 }
 
@@ -113,6 +114,7 @@ export const DrawingToolsDrawer: React.FC<DrawingToolsDrawerProps> = ({
   onClearAllDrawings,
   indicators,
   onToggleIndicator,
+  onClearAllIndicators,
   onOpenIndicatorSettings,
 }) => {
   const activeColor = selectedDrawing?.color || drawingColor;
@@ -425,8 +427,11 @@ export const DrawingToolsDrawer: React.FC<DrawingToolsDrawerProps> = ({
               /* Sleek Indicators View */
               <>
                 <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1">
-                  <div className="px-1 pb-1 text-[11px] text-[#8B94A3]">
-                    Overlays for <span className="text-[#E5E7EB] font-medium">{assetSymbol}</span>
+                  <div className="px-1 pb-1 flex items-center justify-between text-[11px] text-[#8B94A3]">
+                    <span>Synced across all assets</span>
+                    <span className="font-mono tabular-nums text-[10px] text-[#CBD5E1]">
+                      {activeIndicatorCount} active
+                    </span>
                   </div>
 
                   {indicatorRows.map((ind) => (
@@ -461,7 +466,26 @@ export const DrawingToolsDrawer: React.FC<DrawingToolsDrawerProps> = ({
                   ))}
                 </div>
 
-                <div className="px-3 py-2 border-t border-white/10 bg-[#0d1016]">
+                <div className="px-3 py-2 border-t border-white/10 bg-[#0d1016] flex items-center gap-2">
+                  {onClearAllIndicators && (
+                    <button
+                      type="button"
+                      data-testid="clear-all-indicators-btn"
+                      disabled={activeIndicatorCount === 0}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onClearAllIndicators();
+                      }}
+                      className={`h-8 px-2.5 rounded-lg border font-medium text-[11px] flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
+                        activeIndicatorCount > 0
+                          ? 'bg-[#141821] hover:bg-rose-950/50 border-white/10 text-[#E5E7EB] hover:text-rose-300 hover:border-rose-500/30 cursor-pointer'
+                          : 'bg-[#0b0e13] border-white/10 text-[#525B6B] cursor-not-allowed'
+                      }`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Clear</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     data-testid="drawer-open-indicator-params-btn"
@@ -469,10 +493,10 @@ export const DrawingToolsDrawer: React.FC<DrawingToolsDrawerProps> = ({
                       soundEngine.playUiClick();
                       onOpenIndicatorSettings();
                     }}
-                    className="w-full h-8 px-3 rounded-lg bg-[#141821] hover:bg-[#1a202c] border border-white/10 text-[#E5E7EB] hover:text-white font-medium text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    className="flex-1 h-8 px-3 rounded-lg bg-[#141821] hover:bg-[#1a202c] border border-white/10 text-[#E5E7EB] hover:text-white font-medium text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Sliders className="w-3.5 h-3.5 text-[#1ECB7B]" />
-                    <span>Configure Periods</span>
+                    <span>Configure</span>
                   </button>
                 </div>
               </>

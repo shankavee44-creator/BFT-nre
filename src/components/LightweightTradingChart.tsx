@@ -23,6 +23,7 @@ import {
   DEFAULT_INDICATOR_SETTINGS,
   type IndicatorSettings,
 } from '../utils/technicalIndicators';
+import type { IndicatorToggleKey } from '../utils/indicatorPersistence';
 import {
   type DrawingToolId,
   type DrawingLineStyle,
@@ -77,6 +78,7 @@ export interface LightweightTradingChartProps {
   onCompleteDrawingTool?: () => void;
   onLoadMoreHistory?: () => void;
   tradeDurationSeconds?: number;
+  onRemoveIndicator?: (key: IndicatorToggleKey) => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
   onResetView?: () => void;
@@ -195,6 +197,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   onCompleteDrawingTool,
   onLoadMoreHistory,
   tradeDurationSeconds = 60,
+  onRemoveIndicator,
   onZoomIn,
   onZoomOut,
   onResetView,
@@ -1177,7 +1180,88 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   useEffect(() => {
     const chart = chartRef.current;
     const mainSeries = seriesRef.current;
-    if (!chart || !mainSeries || lastLoadedSymbolRef.current !== asset.symbol) return;
+    if (!chart || !mainSeries) return;
+
+    const removeSeriesRef = (ref: React.MutableRefObject<ISeriesApi<any> | null>) => {
+      if (!ref.current) return;
+      try {
+        chart.removeSeries(ref.current);
+      } catch {
+        // ignore
+      }
+      ref.current = null;
+    };
+
+    const removeSubPane = (
+      paneRef: React.MutableRefObject<IPaneApi<any> | null>,
+      seriesRefs: React.MutableRefObject<ISeriesApi<any> | null>[]
+    ) => {
+      for (const sr of seriesRefs) {
+        removeSeriesRef(sr);
+      }
+      if (paneRef.current) {
+        try {
+          const idx = paneRef.current.paneIndex();
+          if (idx > 0) chart.removePane(idx);
+        } catch {
+          // ignore
+        }
+        paneRef.current = null;
+      }
+    };
+
+    // Always clean up disabled indicators immediately—even mid-asset-switch—so no ghost series or sub-panes linger across assets
+    if (!indicators.showSma) removeSeriesRef(smaSeriesRef);
+    if (!indicators.showEma) removeSeriesRef(emaSeriesRef);
+    if (!indicators.showBollinger) {
+      removeSeriesRef(bbUpperSeriesRef);
+      removeSeriesRef(bbMiddleSeriesRef);
+      removeSeriesRef(bbLowerSeriesRef);
+    }
+    if (!indicators.showSupportResistance && srPriceLinesRef.current.length > 0) {
+      for (const line of srPriceLinesRef.current) {
+        try {
+          mainSeries.removePriceLine(line);
+        } catch {
+          // ignore
+        }
+      }
+      srPriceLinesRef.current = [];
+    }
+    if (!indicators.showFib && fibPriceLinesRef.current.length > 0) {
+      for (const line of fibPriceLinesRef.current) {
+        try {
+          mainSeries.removePriceLine(line);
+        } catch {
+          // ignore
+        }
+      }
+      fibPriceLinesRef.current = [];
+    }
+    if (!indicators.showRsi && (rsiPaneRef.current || rsiSeriesRef.current)) {
+      removeSubPane(rsiPaneRef, [rsiSeriesRef]);
+    }
+    if (
+      !indicators.showMacd &&
+      (macdPaneRef.current ||
+        macdHistSeriesRef.current ||
+        macdLineSeriesRef.current ||
+        macdSignalSeriesRef.current)
+    ) {
+      removeSubPane(macdPaneRef, [macdHistSeriesRef, macdLineSeriesRef, macdSignalSeriesRef]);
+    }
+
+    if (lastLoadedSymbolRef.current !== asset.symbol) {
+      lastIndicatorConfigRef.current = '';
+      if (!indicators.showRsi && !indicators.showMacd) {
+        setPaneLayout((prev) =>
+          prev.rsiTop === null && prev.macdTop === null
+            ? prev
+            : { pane0Height: containerSize.height, rsiTop: null, macdTop: null }
+        );
+      }
+      return;
+    }
 
     const minMove = Number(Math.pow(10, -Math.max(0, Math.min(8, asset.pipDecimals))).toFixed(8));
     const priceFormat = {
@@ -1198,14 +1282,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       forceFullSet: boolean
     ) => {
       if (!enabled) {
-        if (ref.current) {
-          try {
-            chart.removeSeries(ref.current);
-          } catch {
-            // ignore
-          }
-          ref.current = null;
-        }
+        removeSeriesRef(ref);
         return;
       }
       if (!ref.current) {
@@ -1248,7 +1325,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       }
     };
 
-    const configSig = `${asset.symbol}|${timeframe}|${chartType}|${indicators.smaPeriod}|${indicators.emaPeriod}|${indicators.bollingerPeriod}|${indicators.bollingerStd}|${indicators.rsiPeriod}|${indicators.macdFast}|${indicators.macdSlow}|${indicators.macdSignal}|${indicators.showSma}|${indicators.showEma}|${indicators.showBollinger}|${indicators.showRsi}|${indicators.showMacd}|${computedIndicators.sma.length}|${computedIndicators.ema.length}|${computedIndicators.bollingerUpper.length}|${computedIndicators.rsi.length}|${computedIndicators.macdLine.length}`;
+    const configSig = `${asset.symbol}|${timeframe}|${chartType}|${indicators.smaPeriod}|${indicators.smaColor}|${indicators.smaWidth}|${indicators.emaPeriod}|${indicators.emaColor}|${indicators.emaWidth}|${indicators.bollingerPeriod}|${indicators.bollingerStd}|${indicators.bollingerColor}|${indicators.rsiPeriod}|${indicators.rsiColor}|${indicators.macdFast}|${indicators.macdSlow}|${indicators.macdSignal}|${indicators.macdColor}|${indicators.macdSignalColor}|${indicators.showSma}|${indicators.showEma}|${indicators.showBollinger}|${indicators.showRsi}|${indicators.showMacd}|${Boolean(indicators.showSupportResistance)}|${Boolean(indicators.showFib)}|${computedIndicators.sma.length}|${computedIndicators.ema.length}|${computedIndicators.bollingerUpper.length}|${computedIndicators.rsi.length}|${computedIndicators.macdLine.length}|${computedIndicators.supportResistance.length}|${computedIndicators.fibonacci.length}`;
     const forceFullSet = lastIndicatorConfigRef.current !== configSig;
     lastIndicatorConfigRef.current = configSig;
 
@@ -2134,10 +2211,17 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   }, []);
 
   const activeIndicatorBadges = useMemo(() => {
-    const items: { id: string; label: string; value?: string; color: string }[] = [];
+    const items: {
+      id: string;
+      toggleKey: IndicatorToggleKey;
+      label: string;
+      value?: string;
+      color: string;
+    }[] = [];
     if (indicators.showSma) {
       items.push({
         id: 'sma',
+        toggleKey: 'showSma',
         label: `SMA(${indicators.smaPeriod})`,
         value:
           computedIndicators.lastSma !== null
@@ -2149,6 +2233,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     if (indicators.showEma) {
       items.push({
         id: 'ema',
+        toggleKey: 'showEma',
         label: `EMA(${indicators.emaPeriod})`,
         value:
           computedIndicators.lastEma !== null
@@ -2160,6 +2245,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     if (indicators.showBollinger) {
       items.push({
         id: 'bb',
+        toggleKey: 'showBollinger',
         label: `BB(${indicators.bollingerPeriod},${indicators.bollingerStd})`,
         color: indicators.bollingerColor || '#00e5ff',
       });
@@ -2167,6 +2253,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     if (indicators.showSupportResistance) {
       items.push({
         id: 'sr',
+        toggleKey: 'showSupportResistance',
         label: 'S/R',
         color: '#1ECB7B',
       });
@@ -2174,6 +2261,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     if (indicators.showFib) {
       items.push({
         id: 'fib',
+        toggleKey: 'showFib',
         label: 'Fib',
         color: '#f59e0b',
       });
@@ -2260,7 +2348,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       {isDataValidAndReady && activeIndicatorBadges.length > 0 && (
         <div
           data-testid="chart-active-indicators-strip"
-          className="pointer-events-none select-none absolute top-[42px] left-2 md:top-[44px] md:left-3 z-[16] hidden sm:flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#090b0f]/80 border border-white/10 font-mono text-[9.5px] text-[#CBD5E1] tabular-nums"
+          className="select-none absolute top-[42px] left-2 md:top-[44px] md:left-3 z-[19] hidden sm:flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#090b0f]/88 border border-white/10 font-mono text-[9.5px] text-[#CBD5E1] tabular-nums"
         >
           {activeIndicatorBadges.map((b) => (
             <span key={b.id} className="inline-flex items-center gap-1">
@@ -2270,6 +2358,22 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
               />
               <span className="text-[#9BA3AF]">{b.label}</span>
               {b.value && <span className="text-white font-semibold">{b.value}</span>}
+              {onRemoveIndicator && (
+                <button
+                  type="button"
+                  data-testid={`remove-indicator-badge-${b.id}`}
+                  aria-label={`Remove ${b.label}`}
+                  title={`Remove ${b.label} across all assets`}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRemoveIndicator(b.toggleKey);
+                  }}
+                  className="ml-0.5 inline-flex items-center justify-center w-3.5 h-3.5 rounded text-[#8B94A3] hover:text-white hover:bg-white/10 transition-colors cursor-pointer leading-none"
+                >
+                  ×
+                </button>
+              )}
             </span>
           ))}
         </div>
@@ -2279,7 +2383,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         <div
           data-testid="rsi-subpane-badge"
           style={{ top: `${paneLayout.rsiTop + 6}px` }}
-          className="pointer-events-none select-none absolute left-[52px] z-[16] inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#090b0f]/88 border border-white/10 font-mono text-[10px] text-[#E5E7EB] tabular-nums"
+          className="select-none absolute left-[52px] z-[19] inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#090b0f]/88 border border-white/10 font-mono text-[10px] text-[#E5E7EB] tabular-nums"
         >
           <span
             className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -2289,6 +2393,22 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           <span className="font-semibold text-white">
             {computedIndicators.lastRsi !== null ? computedIndicators.lastRsi.toFixed(1) : '--'}
           </span>
+          {onRemoveIndicator && (
+            <button
+              type="button"
+              data-testid="remove-indicator-badge-rsi"
+              aria-label={`Remove RSI(${indicators.rsiPeriod})`}
+              title="Remove RSI across all assets"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemoveIndicator('showRsi');
+              }}
+              className="ml-0.5 inline-flex items-center justify-center w-3.5 h-3.5 rounded text-[#8B94A3] hover:text-white hover:bg-white/10 transition-colors cursor-pointer leading-none"
+            >
+              ×
+            </button>
+          )}
         </div>
       )}
 
@@ -2296,7 +2416,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         <div
           data-testid="macd-subpane-badge"
           style={{ top: `${paneLayout.macdTop + 6}px` }}
-          className="pointer-events-none select-none absolute left-[52px] z-[16] inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#090b0f]/88 border border-white/10 font-mono text-[10px] text-[#E5E7EB] tabular-nums"
+          className="select-none absolute left-[52px] z-[19] inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#090b0f]/88 border border-white/10 font-mono text-[10px] text-[#E5E7EB] tabular-nums"
         >
           <span
             className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -2309,6 +2429,22 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
             <span className="font-semibold text-white">
               {computedIndicators.lastMacd.toFixed(Math.min(5, Math.max(2, asset.pipDecimals)))}
             </span>
+          )}
+          {onRemoveIndicator && (
+            <button
+              type="button"
+              data-testid="remove-indicator-badge-macd"
+              aria-label={`Remove MACD(${indicators.macdFast},${indicators.macdSlow},${indicators.macdSignal})`}
+              title="Remove MACD across all assets"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemoveIndicator('showMacd');
+              }}
+              className="ml-0.5 inline-flex items-center justify-center w-3.5 h-3.5 rounded text-[#8B94A3] hover:text-white hover:bg-white/10 transition-colors cursor-pointer leading-none"
+            >
+              ×
+            </button>
           )}
         </div>
       )}

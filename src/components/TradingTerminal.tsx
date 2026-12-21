@@ -158,8 +158,17 @@ import {
   calculateMACD,
   calculateFibonacciLevels,
   IndicatorSettings,
-  DEFAULT_INDICATOR_SETTINGS,
 } from '../utils/technicalIndicators';
+import {
+  INDICATORS_STORAGE_KEY,
+  clearAllIndicators,
+  disableIndicatorFlag,
+  hasActiveIndicators,
+  loadPersistedIndicators,
+  savePersistedIndicators,
+  toggleIndicatorFlag,
+  type IndicatorToggleKey,
+} from '../utils/indicatorPersistence';
 import {
   getOrCreateMasterHistory,
   stepOrganicLiveTick,
@@ -409,7 +418,41 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     if (savedCt && ['candles', 'heikin-ashi', 'line', 'bars'].includes(savedCt)) return savedCt;
     return 'candles';
   });
-  const [indicators, setIndicators] = useState<IndicatorSettings>(DEFAULT_INDICATOR_SETTINGS);
+  const [indicators, setIndicators] = useState<IndicatorSettings>(() => loadPersistedIndicators());
+  const updateIndicators = useCallback(
+    (updater: IndicatorSettings | ((prev: IndicatorSettings) => IndicatorSettings)) => {
+      setIndicators((prev) => {
+        const nextRaw = typeof updater === 'function' ? updater(prev) : updater;
+        return savePersistedIndicators(nextRaw);
+      });
+    },
+    []
+  );
+  const handleToggleIndicator = useCallback(
+    (key: IndicatorToggleKey) => {
+      updateIndicators((prev) => toggleIndicatorFlag(prev, key));
+    },
+    [updateIndicators]
+  );
+  const handleRemoveIndicator = useCallback(
+    (key: IndicatorToggleKey) => {
+      soundEngine.playUiClick();
+      updateIndicators((prev) => disableIndicatorFlag(prev, key));
+    },
+    [updateIndicators]
+  );
+  const handleClearAllIndicators = useCallback(() => {
+    updateIndicators((prev) => clearAllIndicators(prev));
+  }, [updateIndicators]);
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === INDICATORS_STORAGE_KEY) {
+        setIndicators(loadPersistedIndicators());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
   const [zoomLevel, setZoomLevel] = useState<number>(1);
 
   // Mobile Responsiveness, Practice Fallback Account & Canvas Resize State
@@ -4500,9 +4543,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               setCurrentDrawing(null);
             }}
             indicators={indicators}
-            onToggleIndicator={(key) => {
-              setIndicators((prev) => ({ ...prev, [key]: !prev[key] }));
-            }}
+            onToggleIndicator={handleToggleIndicator}
+            onClearAllIndicators={handleClearAllIndicators}
             onOpenIndicatorSettings={() => setIsIndicatorModalOpen(true)}
           />
 
@@ -4785,6 +4827,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               activeTrades={activeTrades}
               tradeResultOverlay={tradeResultOverlay}
               indicators={indicators}
+              onRemoveIndicator={handleRemoveIndicator}
               zoomLevel={zoomLevel}
               tradeDurationSeconds={duration}
               onHoverCandle={setHoveredCandle}
@@ -4939,13 +4982,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 title="Technical Indicators"
               >
                 <Radio className="w-4 h-4" />
-                {[
-                  indicators.showSma,
-                  indicators.showEma,
-                  indicators.showBollinger,
-                  indicators.showRsi,
-                  indicators.showMacd,
-                ].some(Boolean) && (
+                {hasActiveIndicators(indicators) && (
                   <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#1ECB7B]" />
                 )}
               </button>
@@ -5941,7 +5978,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         isOpen={isIndicatorModalOpen}
         onClose={() => setIsIndicatorModalOpen(false)}
         settings={indicators}
-        onSave={(s: IndicatorSettings) => setIndicators(s)}
+        onSave={(s: IndicatorSettings) => updateIndicators(s)}
       />
 
       {/* Real-Time Price Alerts Modal */}

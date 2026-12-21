@@ -34,12 +34,12 @@ export interface IndicatorSettings {
 }
 
 export const DEFAULT_INDICATOR_SETTINGS: IndicatorSettings = {
-  showSma: true,
+  showSma: false,
   smaPeriod: 14,
   smaColor: '#2962ff',
   smaWidth: 2,
 
-  showEma: true,
+  showEma: false,
   emaPeriod: 9,
   emaColor: '#ff9800',
   emaWidth: 2,
@@ -60,9 +60,9 @@ export const DEFAULT_INDICATOR_SETTINGS: IndicatorSettings = {
   macdColor: '#2962ff',
   macdSignalColor: '#ff334b',
 
-  showVolume: true,
+  showVolume: false,
   showFib: false,
-  showSupportResistance: true,
+  showSupportResistance: false,
 };
 
 /**
