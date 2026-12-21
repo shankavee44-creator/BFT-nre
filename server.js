@@ -4837,16 +4837,166 @@ async function getNowPaymentsPaymentStatus(paymentId, apiKey = NOWPAYMENTS_CONFI
 // src/server/neonDb.ts
 import dotenv from "dotenv";
 import pkg from "pg";
+
+// src/utils/serverDatabaseEnv.ts
+var CANDIDATE_ENV_KEYS = [
+  "DATABASE_URL",
+  "NEON_DATABASE_URL",
+  "POSTGRES_URL",
+  "POSTGRES_PRISMA_URL",
+  "POSTGRES_URL_NON_POOLING",
+  "DATABASE_URL_UNPOOLED",
+  "NEON_URL"
+];
+var MISSING_DATABASE_URL_ERROR_CODE = "DATABASE_URL_MISSING";
+var DATABASE_CONNECTION_ERROR_CODE = "DATABASE_CONNECTION_ERROR";
+var MISSING_DATABASE_URL_MESSAGE = "DATABASE_URL is not configured in server environment variables. Set DATABASE_URL in Cloudflare Workers/Pages Settings -> Variables and Secrets (or server .env).";
+function normalizeDatabaseConnectionString(raw) {
+  if (typeof raw !== "string") return null;
+  let value = raw.trim();
+  if (!value) return null;
+  value = value.replace(/^(?:export\s+)?DATABASE_URL\s*=\s*/i, "").trim();
+  const psqlMatch = value.match(/^psql\s+(['"]?)(.+?)\1$/i);
+  if (psqlMatch && psqlMatch[2]) {
+    value = psqlMatch[2].trim();
+  }
+  for (let i = 0; i < 2; i++) {
+    if (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'")) {
+      value = value.slice(1, -1).trim();
+    }
+  }
+  if (!value) return null;
+  if (value === "[object Object]" || value.toLowerCase() === "undefined" || value.toLowerCase() === "null") {
+    return null;
+  }
+  return value;
+}
+function isBrowserRuntime() {
+  return typeof window !== "undefined" && typeof document !== "undefined";
+}
+function readServerProcessEnvRecord() {
+  if (isBrowserRuntime()) {
+    return null;
+  }
+  const g = globalThis;
+  if (g.process && typeof g.process.env === "object" && g.process.env !== null) {
+    return g.process.env;
+  }
+  return null;
+}
+function resolveBindingStringSync(raw) {
+  if (typeof raw === "string") {
+    return normalizeDatabaseConnectionString(raw);
+  }
+  return null;
+}
+function findEnvValueByKey(record, targetKey) {
+  if (Object.prototype.hasOwnProperty.call(record, targetKey)) {
+    return record[targetKey];
+  }
+  const lowerTarget = targetKey.toLowerCase();
+  for (const key of Object.keys(record)) {
+    if (key.trim().toLowerCase() === lowerTarget) {
+      return record[key];
+    }
+  }
+  return void 0;
+}
+function resolveServerDatabaseUrlSync(env, options) {
+  if (env && typeof env === "object") {
+    for (const key of CANDIDATE_ENV_KEYS) {
+      const resolved = resolveBindingStringSync(findEnvValueByKey(env, key));
+      if (resolved) return resolved;
+    }
+    if (env.HYPERDRIVE && typeof env.HYPERDRIVE === "object") {
+      const hdUrl = normalizeDatabaseConnectionString(env.HYPERDRIVE.connectionString);
+      if (hdUrl) return hdUrl;
+    }
+  }
+  if (options?.allowProcessEnvFallback !== false) {
+    const procEnv = readServerProcessEnvRecord();
+    if (procEnv) {
+      for (const key of CANDIDATE_ENV_KEYS) {
+        const resolved = resolveBindingStringSync(findEnvValueByKey(procEnv, key));
+        if (resolved) return resolved;
+      }
+    }
+  }
+  return null;
+}
+function redactDatabaseSecrets(message) {
+  return message.replace(
+    /(postgres(?:ql)?:\/\/)([^:@\s]+):([^@\s]+)@/gi,
+    "$1***:***@"
+  );
+}
+var ServerDatabaseConfigError = class extends Error {
+  constructor(message = MISSING_DATABASE_URL_MESSAGE) {
+    super(message);
+    this.code = MISSING_DATABASE_URL_ERROR_CODE;
+    this.databaseConfigured = false;
+    this.statusCode = 503;
+    this.name = "ServerDatabaseConfigError";
+  }
+};
+function classifyServerDatabaseError(err, databaseConfigured) {
+  if (!databaseConfigured || err instanceof ServerDatabaseConfigError) {
+    return {
+      status: 503,
+      code: MISSING_DATABASE_URL_ERROR_CODE,
+      databaseConfigured: false,
+      error: MISSING_DATABASE_URL_MESSAGE
+    };
+  }
+  const rawMsg = err instanceof Error ? err.message : typeof err === "string" ? err : String(err?.message || "");
+  const safeMsg = redactDatabaseSecrets(rawMsg).trim();
+  const isConnectionOrDriverIssue = /neon|postgres|pg|connect|econnrefused|enotfound|etimedout|timeout|socket|ssl|tls|password authentication failed|role .* does not exist|database .* does not exist|invalid url|connection string|fetch failed|network/i.test(
+    safeMsg
+  );
+  if (isConnectionOrDriverIssue) {
+    if (/invalid url|not a valid url|connection string/i.test(safeMsg)) {
+      return {
+        status: 503,
+        code: DATABASE_CONNECTION_ERROR_CODE,
+        databaseConfigured: true,
+        error: "Database connection error: the configured server connection string format is invalid. Verify your Neon PostgreSQL URI in server settings."
+      };
+    }
+    if (/password authentication failed|role .* does not exist/i.test(safeMsg)) {
+      return {
+        status: 503,
+        code: DATABASE_CONNECTION_ERROR_CODE,
+        databaseConfigured: true,
+        error: "Database connection error: Neon PostgreSQL rejected the configured database credentials."
+      };
+    }
+    return {
+      status: 503,
+      code: DATABASE_CONNECTION_ERROR_CODE,
+      databaseConfigured: true,
+      error: "Database connection error: unable to reach Neon PostgreSQL right now. Please try again shortly."
+    };
+  }
+  return {
+    status: 500,
+    code: "INTERNAL_ERROR",
+    databaseConfigured: true,
+    error: "Authentication service encountered an unexpected server error. Please try again."
+  };
+}
+
+// src/server/neonDb.ts
 dotenv.config();
 var { Pool } = pkg;
 var poolInstance = null;
 var schemaVerifiedPromise = null;
+function isNeonDatabaseConfigured() {
+  return Boolean(resolveServerDatabaseUrlSync());
+}
 function requireDatabaseUrl() {
-  const url = (process.env.DATABASE_URL || "").trim();
+  const url = resolveServerDatabaseUrlSync();
   if (!url) {
-    throw new Error(
-      "DATABASE_URL environment variable is not configured. Set DATABASE_URL in server environment variables to connect to Neon PostgreSQL."
-    );
+    throw new ServerDatabaseConfigError();
   }
   return url;
 }
@@ -6494,21 +6644,26 @@ function registerNeonRoutes(app, deps) {
     next();
   });
   app.get(["/api/health", "/healthz"], async (_req, res) => {
+    const databaseConfigured = isNeonDatabaseConfigured();
     try {
       const dbStatus = await testAndInitNeonConnection();
       return res.status(200).json({
         ok: true,
         status: "healthy",
+        databaseConfigured: true,
         database: "neon_postgresql",
         dbName: dbStatus.database,
         serverTime: dbStatus.serverTime,
         timestamp: Date.now()
       });
     } catch (err) {
-      return res.status(503).json({
+      const classified = classifyServerDatabaseError(err, databaseConfigured);
+      return res.status(classified.status).json({
         ok: false,
-        status: "database_unavailable",
-        error: err?.message || "Failed to connect to Neon PostgreSQL.",
+        status: classified.code === "DATABASE_URL_MISSING" ? "database_not_configured" : "database_connection_error",
+        code: classified.code,
+        databaseConfigured: classified.databaseConfigured,
+        error: classified.error,
         timestamp: Date.now()
       });
     }
@@ -6563,10 +6718,16 @@ function registerNeonRoutes(app, deps) {
         accounts
       });
     } catch (err) {
-      console.error("[POST /api/auth/register] Neon error:", err?.message || err);
-      return res.status(500).json({
+      console.error(
+        "[POST /api/auth/register] Neon error:",
+        redactDatabaseSecrets(String(err?.message || err || ""))
+      );
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured());
+      return res.status(classified.status).json({
         ok: false,
-        error: err?.message || "Failed to register account in Neon PostgreSQL."
+        code: classified.code,
+        databaseConfigured: classified.databaseConfigured,
+        error: classified.error
       });
     }
   });
@@ -6631,10 +6792,16 @@ function registerNeonRoutes(app, deps) {
         accounts
       });
     } catch (err) {
-      console.error("[POST /api/auth/login] Neon error:", err?.message || err);
-      return res.status(500).json({
+      console.error(
+        "[POST /api/auth/login] Neon error:",
+        redactDatabaseSecrets(String(err?.message || err || ""))
+      );
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured());
+      return res.status(classified.status).json({
         ok: false,
-        error: err?.message || "Authentication error."
+        code: classified.code,
+        databaseConfigured: classified.databaseConfigured,
+        error: classified.error
       });
     }
   });

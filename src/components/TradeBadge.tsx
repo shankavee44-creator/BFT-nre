@@ -1,73 +1,138 @@
 import React from 'react';
-import { ArrowUp, ArrowDown } from 'lucide-react';
+import { ArrowUp, ArrowDown, Clock } from 'lucide-react';
+import type { ActiveTradeLiveStatus } from '../utils/tradeChartOverlay';
 
 interface TradeBadgeProps {
+  tradeId?: string;
   direction: 'CALL' | 'PUT';
-  investment: number;
+  formattedStake: string;
   formattedTimer: string;
-  remainingSeconds?: number;
-  totalDuration?: number;
+  progressRatio: number;
   formattedPnl: string;
-  isInTheMoney: boolean;
+  status: ActiveTradeLiveStatus;
   top: number;
   left: number;
+  entryX?: number;
+  entryY?: number;
+  cardWidth?: number;
+  zIndex?: number;
+  stackIndex?: number;
+  stackSize?: number;
+  visible?: boolean;
+  badgeRef?: (el: HTMLDivElement | null) => void;
 }
 
 export const TradeBadge: React.FC<TradeBadgeProps> = React.memo(({
+  tradeId,
   direction,
-  investment,
+  formattedStake,
   formattedTimer,
-  remainingSeconds = 0,
-  totalDuration = 30,
+  progressRatio,
   formattedPnl,
-  isInTheMoney,
+  status,
   top,
   left,
+  entryX,
+  entryY,
+  cardWidth = 196,
+  zIndex = 30,
+  stackIndex = 0,
+  stackSize = 1,
+  visible = true,
+  badgeRef,
 }) => {
   const isCall = direction === 'CALL';
-  const progressPct = totalDuration > 0 ? Math.max(0, Math.min(100, (remainingSeconds / totalDuration) * 100)) : 100;
+  const isWinning = status === 'winning';
+  const isTie = status === 'tie';
+  const clampedScale = Math.max(0, Math.min(1, Number.isFinite(progressRatio) ? progressRatio : 0));
+  const isStacked = stackSize > 1;
 
   return (
     <div
+      ref={badgeRef}
       data-testid="trade-badge"
-      data-entry-y={top}
-      className={`absolute z-30 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl flex flex-col gap-1.5 font-mono text-[11px] font-bold select-none shadow-lg transition-colors duration-75 trade-badge hw-accelerate bg-[#11141A]/95 border pointer-events-none ${
-        isInTheMoney ? 'border-[#22C55E]/45' : 'border-[#F43F5E]/45'
+      data-trade-id={tradeId}
+      data-trade-direction={direction}
+      data-trade-status={status}
+      data-entry-x={entryX !== undefined ? entryX.toFixed(2) : undefined}
+      data-entry-y={(entryY ?? top).toFixed(2)}
+      data-card-left={left.toFixed(2)}
+      data-card-top={top.toFixed(2)}
+      data-stack-index={stackIndex}
+      data-stack-size={stackSize}
+      className={`absolute top-0 left-0 pointer-events-none select-none rounded-[10px] bg-[#0D1117]/95 border px-2.5 py-[7px] flex flex-col gap-[6px] backdrop-blur-sm transition-opacity duration-150 will-change-transform ${
+        isStacked
+          ? 'border-white/[0.13] shadow-[0_8px_22px_rgba(0,0,0,0.68)]'
+          : 'border-white/[0.11] shadow-[0_10px_28px_rgba(0,0,0,0.62)]'
       }`}
       style={{
-        top: `${top}px`,
-        left: `${left}px`,
-        transform: 'translateY(-50%) translateZ(0)',
-        minWidth: '118px',
-        boxShadow: '0 8px 20px rgba(0,0,0,0.65)',
+        opacity: visible ? 1 : 0,
+        zIndex,
+        width: `${cardWidth}px`,
+        transform: `translate3d(${left.toFixed(2)}px, ${top.toFixed(2)}px, 0) translateY(-50%)`,
       }}
     >
-      <div className="flex items-center justify-between gap-2.5">
-        <div className="flex items-center gap-1.5 text-[#F5F7FA]">
-          {isCall ? (
-            <ArrowUp className="w-3.5 h-3.5 stroke-[3] text-[#22C55E]" />
-          ) : (
-            <ArrowDown className="w-3.5 h-3.5 stroke-[3] text-[#F43F5E]" />
-          )}
-          <span className="tracking-wide text-white tabular-nums">${investment}</span>
-        </div>
-        <div className="flex items-center gap-2 tabular-nums">
-          <span className="text-[#9BA3AF] font-medium tabular-nums whitespace-nowrap">{formattedTimer}</span>
-          <span className={`font-black ${isInTheMoney ? 'text-[#22C55E]' : 'text-[#F43F5E]'}`}>
-            {formattedPnl}
+      {/* Top Row: Direction + Stake · Timer + Countdown · Crisp Payout Pill */}
+      <div className="flex items-center justify-between gap-2 whitespace-nowrap">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span
+            className={`inline-flex items-center justify-center w-[18px] h-[18px] rounded-[5px] shrink-0 ${
+              isCall
+                ? 'bg-[#22C55E]/[0.14] text-[#22C55E]'
+                : 'bg-[#EF4444]/[0.14] text-[#F87171]'
+            }`}
+          >
+            {isCall ? (
+              <ArrowUp className="w-3 h-3 stroke-[2.75]" />
+            ) : (
+              <ArrowDown className="w-3 h-3 stroke-[2.75]" />
+            )}
+          </span>
+          <span className="font-mono text-[12px] font-semibold text-[#F5F7FA] tabular-nums tracking-tight leading-none truncate">
+            {formattedStake}
           </span>
         </div>
-      </div>
-      {/* Animated progress bar tracking settlement time */}
-      <div className="w-full h-1 bg-[#171B23] rounded-full overflow-hidden">
-        <div
-          className={`h-full transition-all duration-300 ease-linear ${
-            isInTheMoney ? 'bg-[#22C55E]' : 'bg-[#F43F5E]'
+
+        <div className="flex items-center gap-1 text-[#8E96A4] shrink-0">
+          <Clock className="w-[11px] h-[11px] stroke-[2] text-[#7D8590] shrink-0" />
+          <span
+            data-testid="trade-badge-timer"
+            className="font-mono text-[11px] font-medium text-[#A3ABB8] tabular-nums tracking-tight leading-none"
+          >
+            {formattedTimer}
+          </span>
+        </div>
+
+        <span
+          data-testid="trade-badge-pnl"
+          className={`inline-flex items-center justify-center px-1.5 py-[3px] rounded-[6px] font-mono text-[11px] font-semibold tabular-nums leading-none border shrink-0 transition-colors duration-150 ${
+            isWinning
+              ? 'bg-[#22C55E]/[0.13] border-[#22C55E]/30 text-[#22C55E]'
+              : isTie
+              ? 'bg-white/[0.06] border-white/[0.12] text-[#D1D5DB]'
+              : 'bg-[#EF4444]/[0.13] border-[#EF4444]/30 text-[#F87171]'
           }`}
-          style={{ width: `${progressPct}%` }}
+        >
+          {formattedPnl}
+        </span>
+      </div>
+
+      {/* Bottom Row: Slim, smooth GPU-composited progress bar for remaining trade time */}
+      <div className="w-full h-[2.5px] rounded-full bg-white/[0.08] overflow-hidden">
+        <div
+          data-testid="trade-badge-progress"
+          className={`w-full h-full rounded-full origin-left transition-transform duration-250 ease-linear will-change-transform ${
+            isWinning
+              ? 'bg-[#22C55E]'
+              : isTie
+              ? 'bg-[#9CA3AF]'
+              : 'bg-[#EF4444]'
+          }`}
+          style={{
+            transform: `scaleX(${clampedScale})`,
+          }}
         />
       </div>
     </div>
   );
 });
-

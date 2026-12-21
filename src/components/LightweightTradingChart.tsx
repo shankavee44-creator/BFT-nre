@@ -51,7 +51,11 @@ import {
   getSynchronizedNowMs,
 } from '../utils/priceFeedEngine';
 import { getDevicePerformanceProfile } from '../utils/devicePerformance';
-import { computeTradeBadgePosition } from '../utils/tradeChartOverlay';
+import {
+  computeActiveTradeVisualState,
+  projectTradeAnchorPoint,
+  computeMultiTradeCardLayout,
+} from '../utils/tradeChartOverlay';
 import { formatTradeCountdown } from '../utils/tradeCountdown';
 import { TradeBadge } from './TradeBadge';
 
@@ -304,6 +308,52 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     });
   }, [activeTrades, asset.symbol]);
 
+  // Direct DOM refs for 60fps zero-lag pan/scroll/zoom syncing of active trade overlays
+  const latestActiveTradesRef = useRef<BinaryTrade[]>(assetActiveTrades);
+  latestActiveTradesRef.current = assetActiveTrades;
+
+  const activeTradeDomRefsRef = useRef<
+    Map<
+      string,
+      {
+        leftHairline?: HTMLDivElement | null;
+        entryLine?: HTMLDivElement | null;
+        entryMarker?: HTMLDivElement | null;
+        axisBadge?: HTMLDivElement | null;
+        card?: HTMLDivElement | null;
+        connectorPath?: SVGPathElement | null;
+      }
+    >
+  >(new Map());
+
+  const setActiveTradeDomNode = useCallback(
+    (
+      tradeId: string,
+      key: 'leftHairline' | 'entryLine' | 'entryMarker' | 'axisBadge' | 'card' | 'connectorPath',
+      el: HTMLDivElement | SVGPathElement | null
+    ) => {
+      const map = activeTradeDomRefsRef.current;
+      let entry = map.get(tradeId);
+      if (!entry) {
+        if (!el) return;
+        entry = {};
+        map.set(tradeId, entry);
+      }
+      (entry as any)[key] = el;
+      if (
+        !entry.leftHairline &&
+        !entry.entryLine &&
+        !entry.entryMarker &&
+        !entry.axisBadge &&
+        !entry.card &&
+        !entry.connectorPath
+      ) {
+        map.delete(tradeId);
+      }
+    },
+    []
+  );
+
   // 250ms tick interval for live timers synchronized to authoritative server clock
   useEffect(() => {
     const timer = setInterval(() => {
@@ -450,6 +500,142 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       tradeEndGuideRef.current.style.opacity = showCandle && layout.showTradeEndGuide ? '1' : '0';
       tradeEndGuideRef.current.style.transform = `translate3d(${layout.tradeEndX.toFixed(2)}px, 0, 0)`;
     }
+
+    // 60fps direct DOM coordinate lock for ALL active trade markers, lines, connectors, axis badges & cards
+    const activeList = latestActiveTradesRef.current;
+    if (activeList.length > 0 && activeTradeDomRefsRef.current.size > 0) {
+      const tfSecNow = parseTimeframeSeconds(state.timeframe);
+      const barTimes = barTimesSecRef.current;
+      const isMobileNow =
+        cw < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
+
+      const projectedItems: Array<{
+        id: string;
+        startTime: number;
+        entryX: number;
+        entryY: number;
+        direction: BinaryTrade['direction'];
+      }> = [];
+
+      for (const trade of activeList) {
+        const strikePriceNum = Number(trade.strikePrice) || 0;
+        const startTimeMs = Number(trade.startTime) || 0;
+        const projected = projectTradeAnchorPoint({
+          startTimeMs,
+          strikePrice: strikePriceNum,
+          barTimesSec: barTimes,
+          tfSec: tfSecNow,
+          logicalToX: (logical) => {
+            try {
+              const x = timeScale.logicalToCoordinate(logical as Logical);
+              return typeof x === 'number' && Number.isFinite(x) ? x : null;
+            } catch {
+              return null;
+            }
+          },
+          priceToY: (p) => {
+            try {
+              const y = series.priceToCoordinate(p);
+              return typeof y === 'number' && Number.isFinite(y) ? y : null;
+            } catch {
+              return null;
+            }
+          },
+          fallbackX: layout.candleX,
+          barSpacingPx: spacing,
+        });
+
+        if (projected.isValid) {
+          projectedItems.push({
+            id: trade.id,
+            startTime: startTimeMs,
+            entryX: projected.entryX,
+            entryY: projected.entryY,
+            direction: trade.direction,
+          });
+        }
+      }
+
+      const cardLayouts = computeMultiTradeCardLayout({
+        trades: projectedItems,
+        containerWidth: cw,
+        paneHeight: p0H,
+        plotRightEdge: layout.plotWidth,
+        isMobile: isMobileNow,
+        livePriceY: showLine ? layout.priceY : null,
+      });
+
+      for (const trade of activeList) {
+        const dom = activeTradeDomRefsRef.current.get(trade.id);
+        if (!dom) continue;
+        const itemLayout = cardLayouts[trade.id];
+
+        if (!itemLayout || !itemLayout.isVisible) {
+          if (dom.leftHairline) dom.leftHairline.style.opacity = '0';
+          if (dom.entryLine) dom.entryLine.style.opacity = '0';
+          if (dom.entryMarker) dom.entryMarker.style.opacity = '0';
+          if (dom.axisBadge) dom.axisBadge.style.opacity = '0';
+          if (dom.card) dom.card.style.opacity = '0';
+          if (dom.connectorPath) {
+            dom.connectorPath.style.opacity = '0';
+            dom.connectorPath.setAttribute('d', '');
+          }
+          continue;
+        }
+
+        const { lineGeom } = itemLayout;
+        const lineYStr = lineGeom.y.toFixed(2);
+        const dotXStr = lineGeom.dotX.toFixed(2);
+        const entryXStr = itemLayout.entryX.toFixed(2);
+        const cardLeftStr = itemLayout.cardLeft.toFixed(2);
+        const cardTopStr = itemLayout.cardTop.toFixed(2);
+        const axisYStr = itemLayout.axisBadgeY.toFixed(2);
+
+        if (dom.leftHairline) {
+          const showLeft = lineGeom.leftHairlineWidth > 0.5;
+          dom.leftHairline.style.opacity = showLeft ? '1' : '0';
+          dom.leftHairline.style.width = `${lineGeom.leftHairlineWidth.toFixed(2)}px`;
+          dom.leftHairline.style.transform = `translate3d(0, ${lineYStr}px, 0)`;
+        }
+        if (dom.entryLine) {
+          const showEntryLine = lineGeom.lineWidth > 0.5;
+          dom.entryLine.style.opacity = showEntryLine ? '1' : '0';
+          dom.entryLine.style.width = `${lineGeom.lineWidth.toFixed(2)}px`;
+          dom.entryLine.style.transform = `translate3d(${lineGeom.lineStartX.toFixed(2)}px, ${lineYStr}px, 0)`;
+        }
+        if (dom.entryMarker) {
+          dom.entryMarker.style.opacity = lineGeom.isEntryDotVisible ? '1' : '0';
+          dom.entryMarker.style.transform = `translate3d(${dotXStr}px, ${lineYStr}px, 0) translate(-50%, -50%)`;
+          dom.entryMarker.dataset.entryX = entryXStr;
+          dom.entryMarker.dataset.entryY = lineYStr;
+        }
+        if (dom.axisBadge) {
+          dom.axisBadge.style.opacity = '1';
+          dom.axisBadge.style.transform = `translate3d(0, ${axisYStr}px, 0) translateY(-50%)`;
+          dom.axisBadge.dataset.axisY = axisYStr;
+        }
+        if (dom.card) {
+          dom.card.style.opacity = '1';
+          dom.card.style.zIndex = String(30 + itemLayout.stackIndex);
+          dom.card.style.transform = `translate3d(${cardLeftStr}px, ${cardTopStr}px, 0) translateY(-50%)`;
+          dom.card.dataset.entryX = entryXStr;
+          dom.card.dataset.entryY = lineYStr;
+          dom.card.dataset.cardLeft = cardLeftStr;
+          dom.card.dataset.cardTop = cardTopStr;
+          dom.card.dataset.stackIndex = String(itemLayout.stackIndex);
+          dom.card.dataset.stackSize = String(itemLayout.stackSize);
+        }
+        if (dom.connectorPath) {
+          if (itemLayout.needsConnector && itemLayout.connectorPath) {
+            dom.connectorPath.setAttribute('d', itemLayout.connectorPath);
+            dom.connectorPath.style.opacity = '1';
+          } else {
+            dom.connectorPath.setAttribute('d', '');
+            dom.connectorPath.style.opacity = '0';
+          }
+        }
+      }
+    }
   }, []);
 
   const syncLiveOverlayDOMRef = useRef(syncLiveOverlayDOM);
@@ -535,20 +721,42 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     if (assetActiveTrades.length > 0) {
       const nextCoords: Record<string, { y: number; x: number; entryX: number }> = {};
       const tfSec = parseTimeframeSeconds(timeframe);
+      const spacingPx = Number(timeScale.options().barSpacing) || 10;
+      const barTimes = barTimesSecRef.current;
       for (const t of assetActiveTrades) {
         try {
           const strikePriceNum = Number(t.strikePrice) || 0;
-          const y = series.priceToCoordinate(strikePriceNum);
-          if (typeof y === 'number' && !Number.isNaN(y)) {
-            let entryX = defaultX;
-            if (typeof t.startTime === 'number' && t.startTime > 0 && tfSec > 0) {
-              const bucketSec = (Math.floor(t.startTime / 1000 / tfSec) * tfSec) as UTCTimestamp;
-              const tx = timeScale.timeToCoordinate(bucketSec);
-              if (typeof tx === 'number' && !Number.isNaN(tx)) {
-                entryX = Math.round(tx);
+          const startTimeMs = Number(t.startTime) || 0;
+          const projected = projectTradeAnchorPoint({
+            startTimeMs,
+            strikePrice: strikePriceNum,
+            barTimesSec: barTimes,
+            tfSec,
+            logicalToX: (logical) => {
+              try {
+                const x = timeScale.logicalToCoordinate(logical as Logical);
+                return typeof x === 'number' && Number.isFinite(x) ? x : null;
+              } catch {
+                return null;
               }
-            }
-            nextCoords[t.id] = { y: Math.round(y), x: defaultX, entryX };
+            },
+            priceToY: (p) => {
+              try {
+                const y = series.priceToCoordinate(p);
+                return typeof y === 'number' && Number.isFinite(y) ? y : null;
+              } catch {
+                return null;
+              }
+            },
+            fallbackX: defaultX,
+            barSpacingPx: spacingPx,
+          });
+          if (projected.isValid) {
+            nextCoords[t.id] = {
+              y: projected.entryY,
+              x: Number(defaultX.toFixed(2)),
+              entryX: projected.entryX,
+            };
           }
         } catch {
           // ignore
@@ -561,9 +769,9 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         for (const k of nextKeys) {
           if (
             !prev[k] ||
-            prev[k].x !== nextCoords[k].x ||
-            prev[k].y !== nextCoords[k].y ||
-            prev[k].entryX !== nextCoords[k].entryX
+            Math.abs(prev[k].x - nextCoords[k].x) > 0.05 ||
+            Math.abs(prev[k].y - nextCoords[k].y) > 0.05 ||
+            Math.abs(prev[k].entryX - nextCoords[k].entryX) > 0.05
           ) {
             return nextCoords;
           }
@@ -773,13 +981,14 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       }
 
       syncLiveOverlayDOMRef.current();
-      updateCoordinatesRef.current();
+      updateCoordinatesRef.current(true);
       redrawDrawingsRef.current();
       pumpLiveSyncRef.current(180);
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleLogicalRangeChange);
     chart.timeScale().subscribeVisibleTimeRangeChange(() => {
       syncLiveOverlayDOMRef.current();
+      updateCoordinatesRef.current(true);
       redrawDrawingsRef.current();
     });
 
@@ -790,6 +999,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           chartRef.current.timeScale().resetTimeScale();
           chartRef.current.timeScale().scrollToRealTime();
           setIsScrolledFromLive(false);
+          updateCoordinatesRef.current(true);
+          pumpLiveSyncRef.current(260);
         } catch {
           // ignore
         }
@@ -815,6 +1026,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
                 prev.width === w && prev.height === h ? prev : { width: w, height: h }
               );
               updateCoordinatesRef.current(true);
+              pumpLiveSyncRef.current(180);
             } catch {
               // ignore
             }
@@ -1689,29 +1901,28 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
 
     for (const t of assetActiveTrades) {
       let line = currentLines.get(t.id);
-      const isCall = t.direction === 'CALL';
-      const lineColor = isCall ? '#1ECB7B' : '#F6465D';
-      const investmentNum = Number(t.investment) || 0;
-      const title = `${isCall ? 'CALL' : 'PUT'} $${investmentNum}`;
       const strikePriceNum = Number(t.strikePrice) || 0;
 
       if (!isValidPriceForAsset(asset, strikePriceNum)) continue;
 
+      // Invisible autoscale anchor so Lightweight Charts preserves vertical framing
+      // while our sleek custom dashed entry line and compact right-axis pill render cleanly.
       if (!line) {
         line = series.createPriceLine({
           price: strikePriceNum,
-          color: lineColor,
-          lineWidth: 2,
+          color: 'rgba(0, 0, 0, 0)',
+          lineWidth: 1,
           lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title,
+          axisLabelVisible: false,
+          title: '',
         });
         currentLines.set(t.id, line);
       } else {
         line.applyOptions({
           price: strikePriceNum,
-          color: lineColor,
-          title,
+          color: 'rgba(0, 0, 0, 0)',
+          axisLabelVisible: false,
+          title: '',
         });
       }
     }
@@ -2286,6 +2497,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       onMouseMoveCapture={handleContainerPointerMoveCapture}
       onMouseUpCapture={handleContainerPointerUpCapture}
       onMouseLeave={handleContainerPointerUpCapture}
+      onDoubleClickCapture={() => pumpLiveSyncRef.current(320)}
       onTouchStartCapture={() => pumpLiveSyncRef.current(320)}
       onTouchMoveCapture={() => pumpLiveSyncRef.current(260)}
       onTouchEndCapture={() => pumpLiveSyncRef.current(520)}
@@ -2667,7 +2879,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           data-price-y={currentPriceY.toFixed(2)}
           data-candle-x={currentPriceX.toFixed(2)}
           data-plot-width={plotRightEdge.toFixed(2)}
-          className="absolute top-0 right-[4px] px-2 py-[3px] rounded-full bg-[#F5F7FA] text-[#090B0E] font-mono text-[10.5px] font-bold tabular-nums leading-none shadow-[0_2px_10px_rgba(0,0,0,0.45)]"
+          className="absolute top-0 right-[4px] z-[26] px-2 py-[3px] rounded-full bg-[#F5F7FA] text-[#090B0E] font-mono text-[10.5px] font-bold tabular-nums leading-none shadow-[0_2px_10px_rgba(0,0,0,0.45)]"
           style={{
             opacity: isDataValidAndReady && currentPriceY >= -2 && currentPriceY <= effectivePane0H + 2 ? 1 : 0,
             transform: `translate3d(0, ${currentPriceY.toFixed(2)}px, 0) translateY(-50%)`,
@@ -2690,71 +2902,222 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         </div>
       )}
 
-      {/* Active Trades Entry Anchor Markers & PnL Pill Badges */}
-      {assetActiveTrades.map((trade) => {
-        const coords = badgeCoords[trade.id];
-        if (!coords) return null;
-
-        const investmentNum = Number(trade.investment) || 0;
-        const payoutPct = Number(trade.payoutPercentage) || 92;
-        const strikePriceNum = Number(trade.strikePrice) || 0;
-        const currentPriceNum = Number(currentPrice) || strikePriceNum;
-        const isCall = trade.direction === 'CALL';
-        const isInTheMoney = isCall
-          ? currentPriceNum >= strikePriceNum
-          : currentPriceNum <= strikePriceNum;
-        const livePnl = isInTheMoney ? (investmentNum * payoutPct) / 100 : -investmentNum;
-
-        const durationSec = Number(trade.durationSeconds) || 30;
-        const startTimeMs = Number(trade.startTime) || Date.now();
-        const expiresAt = Number(trade.endTime) || startTimeMs + durationSec * 1000;
-        const remainingMs = Math.max(0, expiresAt - now);
-        const remainingSeconds = Math.ceil(remainingMs / 1000);
-        const formattedTimer = formatTradeCountdown(remainingSeconds);
-        const formattedPnl = livePnl >= 0 ? `+$${livePnl.toFixed(2)}` : `-$${Math.abs(livePnl).toFixed(2)}`;
-
+      {/* Active Trades: Pan/Zoom-Locked Entry Line, Anchor Dot, Elbow Connector, Right-Axis Pill & Anti-Overlap Floating Cards */}
+      {assetActiveTrades.length > 0 && (() => {
         const isMobileChart =
           containerSize.width < 768 || (typeof window !== 'undefined' && window.innerWidth < 768);
-        const pos = computeTradeBadgePosition({
-          entryX: coords.entryX,
-          entryY: coords.y,
+        const layoutInputs = assetActiveTrades
+          .map((trade) => {
+            const coords = badgeCoords[trade.id];
+            if (!coords) return null;
+            return {
+              id: trade.id,
+              startTime: Number(trade.startTime) || 0,
+              entryX: coords.entryX,
+              entryY: coords.y,
+              direction: trade.direction,
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+
+        const tradeLayouts = computeMultiTradeCardLayout({
+          trades: layoutInputs,
           containerWidth: containerSize.width,
-          containerHeight: containerSize.height,
+          paneHeight: effectivePane0H,
+          plotRightEdge,
           isMobile: isMobileChart,
+          livePriceY: isDataValidAndReady && currentPriceY >= 0 ? currentPriceY : null,
         });
 
+        const cardWidthPx = isMobileChart ? 180 : 196;
+
         return (
-          <React.Fragment key={trade.id}>
-            <div
-              data-testid="trade-entry-marker"
-              data-trade-direction={trade.direction}
-              data-strike-price={strikePriceNum.toFixed(asset.pipDecimals)}
-              data-entry-y={coords.y}
-              className={`absolute z-30 w-2.5 h-2.5 rounded-full border-2 border-[#060709] pointer-events-none ${
-                isCall
-                  ? 'bg-[#1ECB7B] shadow-sm'
-                  : 'bg-[#F6465D] shadow-sm'
-              }`}
-              style={{
-                top: `${pos.entryDotY}px`,
-                left: `${pos.entryDotX}px`,
-                transform: 'translate(-50%, -50%) translateZ(0)',
-              }}
-            />
-            <TradeBadge
-              direction={trade.direction}
-              investment={investmentNum}
-              formattedTimer={formattedTimer}
-              remainingSeconds={remainingSeconds}
-              totalDuration={durationSec}
-              formattedPnl={formattedPnl}
-              isInTheMoney={isInTheMoney}
-              top={pos.top}
-              left={pos.left}
-            />
-          </React.Fragment>
+          <div
+            data-testid="active-trades-overlay"
+            className="pointer-events-none select-none absolute inset-x-0 top-0 z-[22] overflow-hidden"
+            style={{ height: `${effectivePane0H}px` }}
+          >
+            {/* Ultra-clean 1px orthogonal elbow connectors linking stacked floating cards to their exact entry dots */}
+            <svg
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full pointer-events-none z-[23] overflow-visible"
+            >
+              {assetActiveTrades.map((trade) => {
+                const itemLayout = tradeLayouts[trade.id];
+                const isCall = trade.direction === 'CALL';
+                return (
+                  <path
+                    key={`conn-${trade.id}`}
+                    ref={(el) => setActiveTradeDomNode(trade.id, 'connectorPath', el)}
+                    data-testid="trade-connector"
+                    data-trade-id={trade.id}
+                    d={itemLayout?.needsConnector ? itemLayout.connectorPath : ''}
+                    fill="none"
+                    stroke={isCall ? 'rgba(34, 197, 94, 0.52)' : 'rgba(239, 68, 68, 0.52)'}
+                    strokeWidth="1"
+                    strokeDasharray="2.5 2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    style={{
+                      opacity: itemLayout?.needsConnector ? 1 : 0,
+                    }}
+                  />
+                );
+              })}
+            </svg>
+
+            {assetActiveTrades.map((trade) => {
+              const coords = badgeCoords[trade.id];
+              if (!coords) return null;
+
+              const itemLayout = tradeLayouts[trade.id];
+              const isVisible = Boolean(itemLayout?.isVisible);
+              const lineGeom = itemLayout?.lineGeom;
+
+              const investmentNum = Number(trade.investment) || 0;
+              const payoutPct = Number(trade.payoutPercentage) || 92;
+              const strikePriceNum = Number(trade.strikePrice) || 0;
+              const currentPriceNum = Number(currentPrice) || strikePriceNum;
+
+              const durationSec = Number(trade.durationSeconds) || 30;
+              const startTimeMs = Number(trade.startTime) || Date.now();
+              const expiresAt = Number(trade.endTime) || startTimeMs + durationSec * 1000;
+              const totalDurationMs = Math.max(1000, expiresAt - startTimeMs);
+              const remainingMs = Math.max(0, expiresAt - now);
+              const remainingSeconds = Math.ceil(remainingMs / 1000);
+              const formattedTimer = formatTradeCountdown(remainingSeconds);
+
+              const visual = computeActiveTradeVisualState({
+                direction: trade.direction,
+                investment: investmentNum,
+                payoutPercentage: payoutPct,
+                strikePrice: strikePriceNum,
+                currentPrice: currentPriceNum,
+                pipDecimals: asset.pipDecimals,
+                remainingMs,
+                totalDurationMs,
+              });
+
+              const yVal = lineGeom ? lineGeom.y : coords.y;
+              const dotXVal = lineGeom ? lineGeom.dotX : coords.entryX;
+              const leftHairlineW = lineGeom ? lineGeom.leftHairlineWidth : 0;
+              const lineStartX = lineGeom ? lineGeom.lineStartX : 0;
+              const lineWidth = lineGeom ? lineGeom.lineWidth : 0;
+              const axisBadgeY = itemLayout ? itemLayout.axisBadgeY : yVal;
+              const cardTop = itemLayout ? itemLayout.cardTop : yVal;
+              const cardLeft = itemLayout ? itemLayout.cardLeft : 10;
+              const stackIndex = itemLayout ? itemLayout.stackIndex : 0;
+              const stackSize = itemLayout ? itemLayout.stackSize : 1;
+
+              return (
+                <React.Fragment key={trade.id}>
+                  {/* Subtle left-of-entry horizontal reference hairline */}
+                  <div
+                    ref={(el) => setActiveTradeDomNode(trade.id, 'leftHairline', el)}
+                    className={`absolute top-0 left-0 h-px ${
+                      visual.isCall ? 'bg-[#22C55E]/[0.16]' : 'bg-[#EF4444]/[0.16]'
+                    }`}
+                    style={{
+                      opacity: isVisible && leftHairlineW > 0.5 ? 1 : 0,
+                      width: `${leftHairlineW.toFixed(2)}px`,
+                      transform: `translate3d(0, ${yVal.toFixed(2)}px, 0)`,
+                      willChange: 'transform, opacity',
+                    }}
+                  />
+
+                  {/* Clean dashed horizontal entry price line extending from entry point to right axis */}
+                  <div
+                    ref={(el) => setActiveTradeDomNode(trade.id, 'entryLine', el)}
+                    data-testid="trade-entry-line"
+                    data-trade-id={trade.id}
+                    data-trade-direction={trade.direction}
+                    data-strike-price={visual.formattedStrikePrice}
+                    className={`absolute top-0 left-0 h-0 border-t border-dashed ${
+                      visual.isCall ? 'border-[#22C55E]/75' : 'border-[#EF4444]/75'
+                    }`}
+                    style={{
+                      opacity: isVisible && lineWidth > 0.5 ? 1 : 0,
+                      width: `${lineWidth.toFixed(2)}px`,
+                      transform: `translate3d(${lineStartX.toFixed(2)}px, ${yVal.toFixed(2)}px, 0)`,
+                      willChange: 'transform, opacity',
+                    }}
+                  />
+
+                  {/* Crisp circular entry anchor dot locked to exact entry candle & strike price */}
+                  <div
+                    ref={(el) => setActiveTradeDomNode(trade.id, 'entryMarker', el)}
+                    data-testid="trade-entry-marker"
+                    data-trade-id={trade.id}
+                    data-trade-direction={trade.direction}
+                    data-strike-price={visual.formattedStrikePrice}
+                    data-entry-x={coords.entryX.toFixed(2)}
+                    data-entry-y={yVal.toFixed(2)}
+                    className={`absolute top-0 left-0 z-[24] w-2.5 h-2.5 rounded-full border-[1.5px] border-[#090B0F] ${
+                      visual.isCall
+                        ? 'bg-[#22C55E] ring-[3px] ring-[#22C55E]/20'
+                        : 'bg-[#EF4444] ring-[3px] ring-[#EF4444]/20'
+                    }`}
+                    style={{
+                      opacity: isVisible && lineGeom?.isEntryDotVisible ? 1 : 0,
+                      transform: `translate3d(${dotXVal.toFixed(2)}px, ${yVal.toFixed(2)}px, 0) translate(-50%, -50%)`,
+                      willChange: 'transform, opacity',
+                    }}
+                  />
+
+                  {/* Compact right-axis pill badge: CALL $50 | 259.98 (or PUT in red/coral) */}
+                  <div
+                    ref={(el) => setActiveTradeDomNode(trade.id, 'axisBadge', el)}
+                    data-testid="trade-axis-badge"
+                    data-trade-id={trade.id}
+                    data-trade-direction={trade.direction}
+                    data-strike-price={visual.formattedStrikePrice}
+                    data-axis-y={axisBadgeY.toFixed(2)}
+                    className={`absolute top-0 right-[4px] z-[25] inline-flex items-center gap-1.5 px-2 py-[3px] rounded-full font-mono text-[10px] leading-none tabular-nums border shadow-[0_3px_12px_rgba(0,0,0,0.55)] whitespace-nowrap ${
+                      visual.isCall
+                        ? 'bg-[#15803D] border-[#4ADE80]/35 text-white'
+                        : 'bg-[#DC2626] border-[#FCA5A5]/35 text-white'
+                    }`}
+                    style={{
+                      opacity: isVisible ? 1 : 0,
+                      transform: `translate3d(0, ${axisBadgeY.toFixed(2)}px, 0) translateY(-50%)`,
+                      willChange: 'transform, opacity',
+                    }}
+                  >
+                    <span className="font-semibold tracking-tight text-white/95">
+                      {visual.formattedAxisTag}
+                    </span>
+                    <span className="w-px h-2.5 bg-white/25 shrink-0" aria-hidden="true" />
+                    <span className="font-bold text-white tabular-nums">
+                      {visual.formattedStrikePrice}
+                    </span>
+                  </div>
+
+                  {/* Minimalist Floating Matte-Dark Trade Card with Anti-Overlap Stacking */}
+                  <TradeBadge
+                    tradeId={trade.id}
+                    badgeRef={(el) => setActiveTradeDomNode(trade.id, 'card', el)}
+                    direction={trade.direction}
+                    formattedStake={visual.formattedStake}
+                    formattedTimer={formattedTimer}
+                    progressRatio={visual.progressRatio}
+                    formattedPnl={visual.formattedPnl}
+                    status={visual.status}
+                    top={cardTop}
+                    left={cardLeft}
+                    entryX={coords.entryX}
+                    entryY={yVal}
+                    cardWidth={cardWidthPx}
+                    zIndex={30 + stackIndex}
+                    stackIndex={stackIndex}
+                    stackSize={stackSize}
+                    visible={isVisible}
+                  />
+                </React.Fragment>
+              );
+            })}
+          </div>
         );
-      })}
+      })()}
 
       {/* Floating Trade Settlement Result Badge directly at exact Candle & Price Settlement Coordinate */}
       {tradeResultOverlay && resultBadgeCoords && (
