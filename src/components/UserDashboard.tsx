@@ -1670,15 +1670,15 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     return (
       <div
         data-testid="minimal-dashboard-view"
-        className="min-h-[calc(100vh-80px)] w-full bg-[#0B0D10] py-6 sm:py-10 px-4 sm:px-6 lg:px-8 font-sans overflow-x-clip"
+        className="min-h-[calc(100vh-80px)] w-full bg-[#090b0f] py-4 sm:py-10 px-3 sm:px-6 lg:px-8 font-sans overflow-x-clip"
       >
-        <div className="max-w-6xl mx-auto space-y-6 sm:space-y-8 min-w-0">
+        <div className="max-w-6xl mx-auto space-y-4 sm:space-y-8 min-w-0">
           {/* Top Bar: Minimal Title + Quick Terminal Action + Compact Vertical Account Switcher */}
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-5">
-            <div className="space-y-3 pt-0.5 min-w-0">
-              <div className="space-y-1.5">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 sm:gap-5">
+            <div className="space-y-2.5 sm:space-y-3 pt-0.5 min-w-0">
+              <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h1 className="text-xl sm:text-2xl font-display font-semibold tracking-tight text-[#F5F7FA]">
+                  <h1 className="text-lg sm:text-2xl font-display font-semibold tracking-tight text-[#F5F7FA]">
                     Dashboard
                   </h1>
                   {isDashboardActiveBreached && (
@@ -1734,7 +1734,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             {/* Compact Top-Right Vertical Account Switcher */}
             <div
               data-testid="dashboard-account-switcher"
-              className="w-full sm:w-[300px] shrink-0 rounded-xl bg-[#101317] border border-white/[0.08] overflow-hidden"
+              className="w-full sm:w-[300px] shrink-0 rounded-xl bg-[#0D1016] border border-white/10 overflow-hidden"
             >
               <div className="flex items-center justify-between px-3 py-2 border-b border-white/[0.07]">
                 <span className="text-[11px] font-medium text-[#9BA3AF]">
@@ -1863,14 +1863,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           </div>
 
           {/* 8 Required Wallet & Trading Metrics Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
             {/* 1. Balance */}
-            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
-              <span className="text-xs font-medium text-[#9BA3AF]">Balance</span>
-              <div className="text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA] truncate">
+            <div className="rounded-xl bg-[#0D1016] border border-white/10 p-3.5 sm:p-5 flex flex-col justify-between gap-2 sm:gap-3 min-w-0">
+              <span className="text-[11px] sm:text-xs font-medium text-[#9BA3AF]">Balance</span>
+              <div className="text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA] truncate">
                 {formatUsdPlain(selectedBalance)}
               </div>
-              <span className="text-[11px] text-[#7D8590] font-mono tabular-nums truncate">
+              <span className="text-[10.5px] sm:text-[11px] text-[#7D8590] font-mono tabular-nums truncate">
                 {isSelectedFunded && selectedLiveMetrics
                   ? `Starting ${formatUsdPlain(selectedLiveMetrics.initialBalance)}`
                   : isSelectedPersonalLive
@@ -1882,17 +1882,17 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </div>
 
             {/* 2. Loss Limit & Remaining Buffer */}
-            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-2.5 min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[#9BA3AF]">Loss Limit</span>
+            <div className="rounded-xl bg-[#0D1016] border border-white/10 p-3.5 sm:p-5 flex flex-col justify-between gap-2 sm:gap-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] sm:text-xs font-medium text-[#9BA3AF] truncate">Loss Limit</span>
                 {isSelectedFunded && (
-                  <span className="text-[11px] font-mono tabular-nums text-[#9BA3AF] font-medium">
-                    {maxLossLimitPercent}% · {formatUsdPlain(maxLossLimitAmount)}
+                  <span className="text-[10px] sm:text-[11px] font-mono tabular-nums text-[#9BA3AF] font-medium shrink-0">
+                    {maxLossLimitPercent}%
                   </span>
                 )}
               </div>
               <div
-                className={`text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${
+                className={`text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${
                   isSelectedFunded && isMaxLossBreached
                     ? 'text-[#F43F5E]'
                     : 'text-[#F5F7FA]'
@@ -1914,29 +1914,29 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       style={{ width: `${maxLossUsedPercent > 0 ? Math.max(4, maxLossUsedPercent) : 0}%` }}
                     />
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-[#7D8590] font-mono tabular-nums">
-                    <span>Remaining buffer</span>
+                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-[#7D8590] font-mono tabular-nums">
+                    <span>Buffer</span>
                     <span>{formatUsdPlain(maxLossUsedAmount)} used</span>
                   </div>
                 </div>
               ) : (
-                <span className="text-[11px] text-[#7D8590]">
+                <span className="text-[10.5px] sm:text-[11px] text-[#7D8590] truncate">
                   {isSelectedPersonalLive ? 'Own capital account' : 'Practice account'}
                 </span>
               )}
             </div>
 
             {/* 3. Profit */}
-            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
-              <span className="text-xs font-medium text-[#9BA3AF]">Profit</span>
+            <div className="rounded-xl bg-[#0D1016] border border-white/10 p-3.5 sm:p-5 flex flex-col justify-between gap-2 sm:gap-3 min-w-0">
+              <span className="text-[11px] sm:text-xs font-medium text-[#9BA3AF]">Profit</span>
               <div
-                className={`text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${pnlToneClass(
+                className={`text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${pnlToneClass(
                   selectedCurrentProfit
                 )}`}
               >
                 {formatSignedUsd(selectedCurrentProfit)}
               </div>
-              <span className="text-[11px] text-[#7D8590] font-mono tabular-nums truncate">
+              <span className="text-[10.5px] sm:text-[11px] text-[#7D8590] font-mono tabular-nums truncate">
                 {isSelectedFunded && selectedLiveMetrics
                   ? `${selectedLiveMetrics.netProfitPercent > 0 ? '+' : ''}${selectedLiveMetrics.netProfitPercent.toFixed(2)}% net change`
                   : 'Current account profit'}
@@ -1944,11 +1944,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </div>
 
             {/* 4. 90% Profit Split */}
-            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[#9BA3AF]">90% Profit Split</span>
+            <div className="rounded-xl bg-[#0D1016] border border-white/10 p-3.5 sm:p-5 flex flex-col justify-between gap-2 sm:gap-3 min-w-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] sm:text-xs font-medium text-[#9BA3AF] truncate">Profit Split</span>
                 <span
-                  className={`text-[11px] font-mono tabular-nums font-semibold ${
+                  className={`text-[10px] sm:text-[11px] font-mono tabular-nums font-semibold shrink-0 ${
                     isSelectedAccountDemo ? 'text-[#7D8590]' : 'text-[#22C55E]'
                   }`}
                 >
@@ -1960,7 +1960,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 </span>
               </div>
               <div
-                className={`text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${
+                className={`text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${
                   !isSelectedAccountDemo && traderProfitSplitAmount > 0
                     ? 'text-[#22C55E]'
                     : 'text-[#F5F7FA]'
@@ -1968,7 +1968,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               >
                 {isSelectedAccountDemo ? '$0.00' : formatUsdPlain(traderProfitSplitAmount)}
               </div>
-              <span className="text-[11px] text-[#7D8590] truncate">
+              <span className="text-[10.5px] sm:text-[11px] text-[#7D8590] truncate">
                 {isSelectedFunded
                   ? traderProfitSplitAmount > 0
                     ? 'Eligible profit share'
@@ -1980,12 +1980,12 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </div>
 
             {/* 5. Total Trades */}
-            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
-              <span className="text-xs font-medium text-[#9BA3AF]">Total Trades</span>
-              <div className="text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA]">
+            <div className="rounded-xl bg-[#0D1016] border border-white/10 p-3.5 sm:p-5 flex flex-col justify-between gap-2 sm:gap-3 min-w-0">
+              <span className="text-[11px] sm:text-xs font-medium text-[#9BA3AF]">Total Trades</span>
+              <div className="text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA]">
                 {effectiveTrades.length.toLocaleString('en-US')}
               </div>
-              <span className="text-[11px] text-[#7D8590] font-mono tabular-nums truncate">
+              <span className="text-[10.5px] sm:text-[11px] text-[#7D8590] font-mono tabular-nums truncate">
                 {effectiveTrades.length === 0
                   ? 'No trades recorded'
                   : openEffectiveTradesCount > 0
@@ -1995,12 +1995,12 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </div>
 
             {/* 6. Win Rate */}
-            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
-              <span className="text-xs font-medium text-[#9BA3AF]">Win Rate</span>
-              <div className="text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA]">
+            <div className="rounded-xl bg-[#0D1016] border border-white/10 p-3.5 sm:p-5 flex flex-col justify-between gap-2 sm:gap-3 min-w-0">
+              <span className="text-[11px] sm:text-xs font-medium text-[#9BA3AF]">Win Rate</span>
+              <div className="text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA]">
                 {totalSettled > 0 ? `${winRatePercent.toFixed(1)}%` : '0.0%'}
               </div>
-              <span className="text-[11px] text-[#7D8590] font-mono tabular-nums truncate">
+              <span className="text-[10.5px] sm:text-[11px] text-[#7D8590] font-mono tabular-nums truncate">
                 {totalSettled > 0
                   ? `${wonTradesCount.toLocaleString('en-US')} Won · ${lostTradesCount.toLocaleString('en-US')} Lost`
                   : '0 Won · 0 Lost'}
@@ -2008,17 +2008,17 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </div>
 
             {/* 7. Net Total Profit / Loss */}
-            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
-              <span className="text-xs font-medium text-[#9BA3AF]">Net Total Profit / Loss</span>
+            <div className="rounded-xl bg-[#0D1016] border border-white/10 p-3.5 sm:p-5 flex flex-col justify-between gap-2 sm:gap-3 min-w-0">
+              <span className="text-[11px] sm:text-xs font-medium text-[#9BA3AF] truncate">Net Profit / Loss</span>
               <div
                 data-testid="dashboard-net-pnl"
-                className={`text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${pnlToneClass(
+                className={`text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${pnlToneClass(
                   netRealizedPnl
                 )}`}
               >
                 {formatSignedUsd(netRealizedPnl)}
               </div>
-              <span className="text-[11px] text-[#7D8590] truncate">
+              <span className="text-[10.5px] sm:text-[11px] text-[#7D8590] truncate">
                 {settledEffectiveTrades.length === 0
                   ? 'No closed trades'
                   : netRealizedPnl > 0.004
@@ -2030,12 +2030,12 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </div>
 
             {/* 8. Total Turnover */}
-            <div className="rounded-xl bg-[#101317] border border-white/[0.08] p-5 flex flex-col justify-between gap-3 min-w-0">
-              <span className="text-xs font-medium text-[#9BA3AF]">Total Turnover</span>
-              <div className="text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA] truncate">
+            <div className="rounded-xl bg-[#0D1016] border border-white/10 p-3.5 sm:p-5 flex flex-col justify-between gap-2 sm:gap-3 min-w-0">
+              <span className="text-[11px] sm:text-xs font-medium text-[#9BA3AF]">Total Turnover</span>
+              <div className="text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA] truncate">
                 {formatUsdPlain(totalTurnover)}
               </div>
-              <span className="text-[11px] text-[#7D8590] truncate">
+              <span className="text-[10.5px] sm:text-[11px] text-[#7D8590] truncate">
                 {effectiveTrades.length === 0 ? 'No volume recorded' : 'Total traded volume'}
               </span>
             </div>
@@ -2049,7 +2049,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     return (
       <div
         data-testid="affiliate-only-view"
-        className="min-h-[calc(100vh-80px)] w-full bg-[#0B0D10] py-6 sm:py-10 px-4 sm:px-6 lg:px-8 font-sans overflow-x-clip"
+        className="min-h-[calc(100vh-80px)] w-full bg-[#090b0f] py-4 sm:py-10 px-3 sm:px-6 lg:px-8 font-sans overflow-x-clip"
       >
         <div className="max-w-5xl mx-auto min-w-0">
           <AffiliateDashboard
@@ -2103,118 +2103,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           </button>
         </div>
       )}
-
-      {/* Navigation Tabs (Mobile & Tablet Glassmorphic Dropdown Popover) */}
-      <div className="lg:hidden mb-4 sm:mb-6 relative font-mono">
-        <label className="text-[10px] uppercase font-mono font-bold tracking-wider text-[#9BA3AF] block mb-1.5">
-          Select Profile Section:
-        </label>
-        <div className="relative">
-          <button
-            type="button"
-            data-testid="mobile-dashboard-tab-dropdown-btn"
-            aria-expanded={isMobileTabDropdownOpen}
-            onClick={() => {
-              soundEngine.playUiClick();
-              setIsMobileTabDropdownOpen(!isMobileTabDropdownOpen);
-            }}
-            className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#11141A] border text-[#F5F7FA] text-xs font-bold flex items-center justify-between transition-all duration-200 cursor-pointer touch-manipulation bft-touch-scale ${
-              isMobileTabDropdownOpen
-                ? 'border-white/25'
-                : 'border-white/[0.1] hover:border-white/20'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 truncate">
-              <span className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0">
-                {activeTab === 'accounts' && <CreditCard className="w-4 h-4 text-[#22C55E]" />}
-                {activeTab === 'kyc' && <ShieldCheck className="w-4 h-4 text-[#22C55E]" />}
-                {activeTab === 'profile' && <User className="w-4 h-4 text-[#22C55E]" />}
-                {activeTab === 'analytics' && <TrendingUp className="w-4 h-4 text-[#22C55E]" />}
-                {activeTab === 'affiliate' && <Sparkles className="w-4 h-4 text-[#22C55E]" />}
-                {activeTab === 'admin_users' && <ShieldCheck className="w-4 h-4 text-purple-400" />}
-              </span>
-
-              <span className="truncate">
-                {activeTab === 'accounts' && `My Trading Accounts (${accounts.length})`}
-                {activeTab === 'kyc' && 'KYC Verification'}
-                {activeTab === 'profile' && 'Profile & Personal Details'}
-                {activeTab === 'analytics' && 'Performance Analytics'}
-                {activeTab === 'affiliate' && 'Affiliate Program'}
-                {activeTab === 'admin_users' && 'Admin Command Center'}
-              </span>
-
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] text-[9.5px] font-bold uppercase tracking-wider shrink-0">
-                <Check className="w-2.5 h-2.5 stroke-[3]" />
-                <span>Active</span>
-              </span>
-            </div>
-            <ChevronDown
-              className={`w-4 h-4 text-[#9BA3AF] transition-transform duration-200 shrink-0 ${
-                isMobileTabDropdownOpen ? 'rotate-180' : ''
-              }`}
-            />
-          </button>
-
-          {isMobileTabDropdownOpen && (
-            <div className="absolute left-0 right-0 top-full mt-2 z-50 rounded-xl bg-[#11141A] border border-white/[0.12] shadow-2xl p-1.5 space-y-1 text-xs">
-              {[
-                { id: 'accounts', label: `My Trading Accounts (${accounts.length})`, icon: <CreditCard className="w-4 h-4 shrink-0" /> },
-                { id: 'kyc', label: 'KYC Verification', icon: <ShieldCheck className="w-4 h-4 shrink-0" />, badge: formatKycStatusBadgeText(userProfile.kycStatus) },
-                { id: 'profile', label: 'Profile & Personal Details', icon: <User className="w-4 h-4 shrink-0" /> },
-                { id: 'analytics', label: 'Performance Analytics', icon: <TrendingUp className="w-4 h-4 shrink-0" /> },
-                { id: 'affiliate', label: 'Affiliate Program', icon: <Sparkles className="w-4 h-4 shrink-0" /> },
-                ...(isUserAdmin ? [{ id: 'admin_users', label: 'Admin Command Center', icon: <ShieldCheck className="w-4 h-4 text-purple-400 shrink-0" /> }] : []),
-              ].map((tab) => {
-                const isTabSelected = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    data-testid={`mobile-tab-item-${tab.id}`}
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      setActiveTab(tab.id as any);
-                      if (tab.id === 'profile') setKycMobileStep(1);
-                      if (tab.id === 'kyc') setKycMobileStep(2);
-                      setIsMobileTabDropdownOpen(false);
-                    }}
-                    className={`w-full min-h-[44px] px-3 py-2.5 rounded-lg flex items-center justify-between font-bold text-left transition-all duration-150 cursor-pointer touch-manipulation bft-touch-scale ${
-                      isTabSelected
-                        ? 'bg-white/[0.08] border border-white/[0.15] text-white font-bold'
-                        : 'text-[#9BA3AF] hover:text-white hover:bg-white/[0.04] border border-transparent'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 truncate">
-                      <span
-                        className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
-                          isTabSelected
-                            ? 'bg-[#22C55E] text-white'
-                            : 'bg-white/5 text-[#9BA3AF] border border-white/10'
-                        }`}
-                      >
-                        {tab.icon}
-                      </span>
-                      <span className="truncate">{tab.label}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0 ml-2">
-                      {tab.badge && (
-                        <span className="text-[9.5px] px-2 py-0.5 rounded font-bold uppercase bg-[#07080A] text-sky-300 border border-white/10">
-                          {tab.badge}
-                        </span>
-                      )}
-                      {isTabSelected && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] text-[10px] font-bold">
-                          <Check className="w-3 h-3 stroke-[3]" />
-                          <span>✓ (Active)</span>
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
 
       {/* Tab 1: My Trading Accounts */}
       {activeTab === 'accounts' && (

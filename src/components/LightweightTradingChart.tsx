@@ -2920,6 +2920,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           })
           .filter((item): item is NonNullable<typeof item> => item !== null);
 
+        const cardWidthPx = isMobileChart ? 166 : 196;
+
         const tradeLayouts = computeMultiTradeCardLayout({
           trades: layoutInputs,
           containerWidth: containerSize.width,
@@ -2927,9 +2929,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           plotRightEdge,
           isMobile: isMobileChart,
           livePriceY: isDataValidAndReady && currentPriceY >= 0 ? currentPriceY : null,
+          cardWidth: cardWidthPx,
         });
-
-        const cardWidthPx = isMobileChart ? 180 : 196;
 
         return (
           <div
@@ -3072,7 +3073,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
                     data-trade-direction={trade.direction}
                     data-strike-price={visual.formattedStrikePrice}
                     data-axis-y={axisBadgeY.toFixed(2)}
-                    className={`absolute top-0 right-[4px] z-[25] inline-flex items-center gap-1.5 px-2 py-[3px] rounded-full font-mono text-[10px] leading-none tabular-nums border shadow-[0_3px_12px_rgba(0,0,0,0.55)] whitespace-nowrap ${
+                    className={`absolute top-0 right-[4px] z-[25] inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-[2.5px] sm:py-[3px] rounded-full font-mono text-[9.5px] sm:text-[10px] leading-none tabular-nums border shadow-[0_3px_12px_rgba(0,0,0,0.55)] whitespace-nowrap ${
                       visual.isCall
                         ? 'bg-[#15803D] border-[#4ADE80]/35 text-white'
                         : 'bg-[#DC2626] border-[#FCA5A5]/35 text-white'

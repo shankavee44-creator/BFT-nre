@@ -821,7 +821,7 @@ export function computeMultiTradeCardLayout(
     plotRightEdge,
     isMobile,
     livePriceY,
-    cardWidth = isMobile ? 180 : 196,
+    cardWidth = isMobile ? 166 : 196,
     cardHeight = 46,
     cardGap = 8,
     axisBadgeGap = 22,

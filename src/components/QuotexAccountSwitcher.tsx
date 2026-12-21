@@ -262,7 +262,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
   return (
     <div className="relative inline-flex items-center gap-1.5 sm:gap-2" ref={dropdownRef}>
       {/* Notification Bell with Badge */}
-      <div className="relative">
+      <div className="relative hidden sm:block">
         <button
           type="button"
           onClick={() => {
@@ -285,7 +285,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
           soundEngine.playUiClick();
           setIsOpen(!isOpen);
         }}
-        className={`flex items-center gap-2 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl transition-all cursor-pointer border select-none ${
+        className={`flex items-center gap-1.5 sm:gap-2 px-2 py-1 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl transition-all cursor-pointer border select-none max-w-[148px] sm:max-w-none ${
           isOpen
             ? 'bg-[#171B23] border-[#22C55E]/50'
             : 'bg-[#11141A] hover:bg-[#171B23] border-white/[0.12]'
@@ -293,7 +293,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
       >
         {/* Paper Plane Icon */}
         <div
-          className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+          className={`hidden sm:flex w-6 h-6 rounded-lg items-center justify-center shrink-0 ${
             isDemoActive
               ? 'bg-amber-400/15 text-amber-400'
               : activeBadge.account_tier === 'REAL_FUNDED'
@@ -352,7 +352,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
           setIsOpen(false);
           onNavigateTab('profile');
         }}
-        className="w-9 h-9 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.12] hover:border-[#22C55E]/50 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-all"
+        className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.12] hover:border-[#22C55E]/50 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-all"
       >
         {customAvatarUrl ? (
           <img
@@ -397,7 +397,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   ? { duration: 0 }
                   : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
               }
-              className="fixed inset-x-3 top-[74px] sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-[552px] max-w-[94vw] mx-auto sm:mx-0 max-h-[calc(100dvh-90px)] overflow-y-auto rounded-2xl bg-[#0D1016] border border-white/[0.11] shadow-[0_24px_64px_rgba(0,0,0,0.88)] z-[70] origin-top-right will-change-transform flex flex-col sm:flex-row"
+              className="fixed inset-x-3 top-[58px] sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-[552px] max-w-[94vw] mx-auto sm:mx-0 max-h-[calc(100dvh-74px)] overflow-y-auto rounded-2xl bg-[#0D1016] border border-white/[0.11] shadow-[0_24px_64px_rgba(0,0,0,0.88)] z-[70] origin-top-right will-change-transform flex flex-col sm:flex-row"
             >
               {/* Left Column: Avatar, Profile Info, Badges, Currency, Live & Demo Cards */}
               <div className="flex-1 min-w-0 p-4 sm:p-5 border-b sm:border-b-0 sm:border-r border-white/[0.08] flex flex-col">

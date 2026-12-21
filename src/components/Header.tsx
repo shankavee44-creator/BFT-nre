@@ -165,10 +165,10 @@ export const Header: React.FC<HeaderProps> = ({
       ];
 
   return (
-    <header className="sticky top-0 z-[45] w-full max-w-[100vw] border-b border-white/[0.08] bg-[#07080A]/95">
+    <header className="sticky top-0 z-[45] w-full max-w-[100vw] border-b border-white/10 bg-[#090b0f]/95 backdrop-blur-md">
 
       {/* Main Navigation Bar */}
-      <div className="max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-[70px] flex items-center justify-between gap-2 sm:gap-4 font-sans">
+      <div className="max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 h-[52px] sm:h-[68px] flex items-center justify-between gap-2 sm:gap-4 font-sans">
         {/* Brand Logo & Single Clean Brand Name */}
         <button
           type="button"
@@ -254,7 +254,7 @@ export const Header: React.FC<HeaderProps> = ({
                   if (onOpenDepositModal) onOpenDepositModal();
                   else onOpenChallengeModal();
                 }}
-                className="flex items-center gap-1 p-2 sm:px-3 sm:py-1.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] text-xs font-bold shadow-[0_6px_16px_-8px_rgba(34,197,94,0.55)] will-change-transform transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[0.5px] active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
+                className="flex items-center justify-center gap-1 w-8 h-8 sm:w-auto sm:h-auto sm:px-3 sm:py-1.5 rounded-lg sm:rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] text-xs font-bold shadow-[0_6px_16px_-8px_rgba(34,197,94,0.55)] will-change-transform transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[0.5px] active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
                 title="Deposit Funds"
               >
                 <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5 stroke-[2.6]" />
@@ -264,11 +264,11 @@ export const Header: React.FC<HeaderProps> = ({
               {/* Instant Withdraw Button */}
               <button
                 onClick={onOpenWithdrawalModal}
-                className="flex items-center gap-1 p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                className="hidden sm:flex items-center justify-center gap-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/10 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
                 title="Withdrawals & Payouts"
               >
-                <Zap className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#22C55E]" />
-                <span className="hidden sm:inline">Payout</span>
+                <Zap className="w-3.5 h-3.5 text-[#22C55E]" />
+                <span>Payout</span>
               </button>
 
               {/* Admin Command Center */}
@@ -277,7 +277,7 @@ export const Header: React.FC<HeaderProps> = ({
                   type="button"
                   data-testid="header-admin-portal-btn"
                   onClick={onOpenAdminDashboard}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#171B23] hover:bg-[#1E2430] border border-white/[0.14] text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                  className="flex items-center justify-center gap-1.5 w-8 h-8 sm:w-auto sm:h-auto sm:px-3 sm:py-1.5 rounded-lg sm:rounded-xl bg-[#171B23] hover:bg-[#1E2430] border border-white/[0.14] text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                   title="Open Administrative Command Center"
                 >
                   <ShieldCheck className="w-3.5 h-3.5 text-[#22C55E]" />
@@ -299,12 +299,12 @@ export const Header: React.FC<HeaderProps> = ({
               />
             </>
           ) : (
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 data-testid="header-login-btn"
                 onClick={() => onOpenAuthModal('login')}
-                className="px-4 py-2 rounded-lg bg-transparent hover:bg-white/[0.06] border border-white/[0.12] hover:border-white/25 text-[13px] font-semibold text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                className="px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg bg-transparent hover:bg-white/[0.06] border border-white/[0.12] hover:border-white/25 text-xs sm:text-[13px] font-semibold text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
               >
                 <span>Sign In</span>
               </button>
@@ -324,7 +324,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             data-testid="mobile-menu-toggle-btn"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden p-2 rounded-lg bg-[#11141A] hover:bg-[#171B23] border border-white/[0.1] text-white cursor-pointer flex items-center justify-center transition-colors"
+            className="lg:hidden w-8 h-8 rounded-lg bg-[#11141A] hover:bg-[#171B23] border border-white/10 text-white cursor-pointer flex items-center justify-center transition-colors"
             aria-label="Toggle Navigation Menu"
           >
             {mobileMenuOpen ? <X className="w-4 h-4 text-[#22C55E]" /> : <Menu className="w-4 h-4 text-white" />}
@@ -334,7 +334,7 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Slide-Down Mobile Drawer Menu */}
       {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-white/[0.08] bg-[#07080A] px-4 py-4 space-y-4">
+        <div className="lg:hidden border-t border-white/10 bg-[#090b0f] px-3.5 py-3 space-y-3">
           {/* Mobile Drawer Brand Header */}
           <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
             <div className="flex items-center gap-2.5">
@@ -612,19 +612,6 @@ export const Header: React.FC<HeaderProps> = ({
               );
             })}
 
-            <a
-              href="https://t.me/bft_admin"
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="mobile-drawer-support-desk-link"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center justify-between p-3 min-h-[44px] rounded-lg text-left transition-colors cursor-pointer text-[#F5F7FA]/80 hover:text-white hover:bg-white/5"
-            >
-              <span className="flex items-center gap-2">
-                <Send className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
-                <span>Support Desk (@bft_admin)</span>
-              </span>
-            </a>
           </div>
 
           {isUserAdmin && onOpenAdminDashboard && (
@@ -646,46 +633,6 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             </button>
           )}
-
-          <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onOpenChallengeModal();
-              }}
-              className="flex-1 py-2.5 px-4 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <span>Get Funded</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Authenticated Mobile Quick Submenu */}
-      {userProfile.isLoggedIn && (
-        <div className="lg:hidden flex items-center gap-1 border-t border-white/[0.08] bg-[#07080A] py-2 px-2 text-xs overflow-x-auto no-scrollbar">
-          {[
-            { id: 'terminal', label: 'Trading' },
-            { id: 'dashboard', label: 'Dashboard' },
-            { id: 'pricing', label: 'Plans' },
-            { id: 'rules', label: 'Rules' },
-            { id: 'affiliate', label: 'Affiliates' },
-            { id: 'withdrawals', label: 'Payouts' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => handleNavClick(tab.id)}
-              className={`px-3 py-1.5 rounded-lg font-semibold text-xs whitespace-nowrap cursor-pointer flex items-center gap-1 transition-colors ${
-                currentTab === tab.id
-                  ? 'bg-[#22C55E] text-[#05130A] font-bold'
-                  : 'text-[#F5F7FA]/80 hover:text-white bg-[#11141A]'
-              }`}
-            >
-              <span>{tab.label}</span>
-            </button>
-          ))}
         </div>
       )}
 

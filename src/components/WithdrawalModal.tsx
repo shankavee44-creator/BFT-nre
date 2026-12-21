@@ -849,19 +849,18 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
   const portalContent = (
     <div
       data-testid="withdrawal-dashboard"
-      className="w-full min-h-[680px] bg-[#090b0f] text-[#F5F7FA] font-sans rounded-xl border border-white/10 overflow-hidden flex flex-col justify-between pb-16 md:pb-0"
+      className="w-full min-h-[560px] sm:min-h-[680px] bg-[#090b0f] text-[#F5F7FA] font-sans rounded-xl border border-white/10 overflow-hidden flex flex-col justify-between"
     >
       <div>
         {/* =====================================================================
-            1. TOP NAVIGATION HEADER (Desktop & Mobile Sub-Header Bar)
+            1. TOP NAVIGATION HEADER (Unified Minimal Matte-Dark Sub-Header Bar)
             ===================================================================== */}
         <div className="bg-[#0D1016] border-b border-white/10 px-3 sm:px-5">
-          {/* Compact Sub-Navigation Bar */}
-          <div className="flex items-center justify-between gap-4">
-            {/* Desktop Tabs (>= 768px) */}
+          {/* Compact Sub-Navigation Bar — Identical on Mobile & Desktop */}
+          <div className="flex items-center justify-between gap-2 sm:gap-4">
             <nav
               aria-label="Account Portal Navigation"
-              className="hidden md:flex items-center gap-1 overflow-x-auto no-scrollbar"
+              className="flex items-center gap-1 overflow-x-auto no-scrollbar"
             >
               {portalNavTabs.map((tab) => {
                 const isActive = activePortalTab === tab.id;
@@ -871,7 +870,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     type="button"
                     data-testid={`quotex-tab-${tab.id}`}
                     onClick={() => handlePortalTabClick(tab.id)}
-                    className={`relative px-3.5 py-2.5 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-[color,border-color,background-color] duration-150 cursor-pointer ${
+                    className={`relative px-3 sm:px-3.5 py-2.5 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-[color,border-color] duration-150 cursor-pointer ${
                       isActive
                         ? 'border-[#22C55E] text-[#F5F7FA]'
                         : 'border-transparent text-[#8E96A4] hover:text-white'
@@ -883,144 +882,13 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
               })}
             </nav>
 
-            {/* Mobile Modern Dark Glassmorphism Dropdown + Quick Deposit (< 768px) */}
-            <div className="md:hidden py-2.5 w-full relative">
-              <label htmlFor="mobile-portal-tab-select" className="sr-only">
-                Select Portal Section
-              </label>
-              {/* Synchronized sr-only native select for accessibility & automated form selectors */}
-              <select
-                id="mobile-portal-tab-select"
-                data-testid="mobile-portal-tab-select"
-                value={activePortalTab}
-                onChange={(e) => {
-                  setMobilePortalDropdownOpen(false);
-                  handlePortalTabClick(e.target.value as QuotexPortalTab);
-                }}
-                className="sr-only"
-              >
-                {portalNavTabs.map((tab) => (
-                  <option key={tab.id} value={tab.id}>
-                    {tab.label} {activePortalTab === tab.id ? '✓ (Active)' : ''}
-                  </option>
-                ))}
-              </select>
-
-              <div className="flex items-center gap-2">
-                {/* Custom BFT Dark Theme Dropdown Trigger Button */}
-                <button
-                  type="button"
-                  data-testid="mobile-portal-dropdown-trigger"
-                  aria-expanded={mobilePortalDropdownOpen}
-                  onClick={() => {
-                    soundEngine.playUiClick();
-                    setMobilePortalDropdownOpen((prev) => !prev);
-                  }}
-                  className={`flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#171B23] border transition-all duration-200 flex items-center justify-between cursor-pointer bft-touch-scale ${
-                    mobilePortalDropdownOpen
-                      ? 'border-[#22C55E]/60'
-                      : 'border-white/[0.12] hover:border-white/[0.2]'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="w-6 h-6 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/40 flex items-center justify-center text-[#22C55E] shrink-0">
-                      {activePortalTab === 'withdrawal' && <CreditCard className="w-3.5 h-3.5" />}
-                      {activePortalTab === 'payments' && <History className="w-3.5 h-3.5" />}
-                      {activePortalTab === 'trades' && <LineChart className="w-3.5 h-3.5" />}
-                    </span>
-                    <span className="font-mono text-xs font-black text-white tracking-wide truncate">
-                      {portalNavTabs.find((t) => t.id === activePortalTab)?.label || 'Withdrawal'}
-                    </span>
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] font-mono text-[9px] font-black uppercase tracking-wider shrink-0">
-                      <Check className="w-2.5 h-2.5 stroke-[3]" />
-                      <span>Active</span>
-                    </span>
-                  </div>
-                  <ChevronDown
-                    className={`w-4 h-4 text-[#9BA3AF] transition-transform duration-200 shrink-0 ml-1 ${
-                      mobilePortalDropdownOpen ? 'rotate-180 text-white' : ''
-                    }`}
-                  />
-                </button>
-
-                {!inlineMode && (
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    aria-label="Close Portal"
-                    className="shrink-0 p-2 rounded-xl bg-[#181c26] border border-[#262c3a] text-[#8c96a6] hover:text-white cursor-pointer bft-touch-scale"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              {/* Smooth Open/Close Animated Dropdown Menu */}
-              <div
-                data-testid="mobile-portal-dropdown-menu"
-                className={`bft-accordion-grid transition-all duration-200 ${
-                  mobilePortalDropdownOpen
-                    ? 'bft-accordion-open opacity-100 scale-100 translate-y-0 mt-2'
-                    : 'bft-accordion-closed opacity-0 scale-95 -translate-y-1 pointer-events-none'
-                }`}
-              >
-                <div className="bft-accordion-inner">
-                  <div className="rounded-xl bg-[#11141A] border border-white/[0.12] shadow-2xl p-1.5 space-y-1 z-50">
-                    {portalNavTabs.map((tab) => {
-                      const isTabActive = activePortalTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          data-testid={`mobile-portal-option-${tab.id}`}
-                          onClick={() => {
-                            setMobilePortalDropdownOpen(false);
-                            handlePortalTabClick(tab.id);
-                          }}
-                          className={`w-full px-3 py-2.5 rounded-lg flex items-center justify-between font-mono text-xs transition-all duration-150 cursor-pointer bft-touch-scale ${
-                            isTabActive
-                              ? 'bg-[#22C55E]/15 border border-[#22C55E]/40 text-white font-black'
-                              : 'text-slate-300 hover:text-white hover:bg-white/[0.06] border border-transparent font-semibold'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span
-                              className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
-                                isTabActive
-                                  ? 'bg-[#22C55E] text-[#07080A]'
-                                  : 'bg-white/5 text-[#9BA3AF] border border-white/10'
-                              }`}
-                            >
-                              {tab.id === 'withdrawal' && <CreditCard className="w-3.5 h-3.5" />}
-                              {tab.id === 'payments' && <History className="w-3.5 h-3.5" />}
-                              {tab.id === 'trades' && <LineChart className="w-3.5 h-3.5" />}
-                            </span>
-                            <span className="truncate">{tab.label}</span>
-                          </div>
-
-                          {isTabActive ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] text-[10px] font-black tracking-wide shrink-0">
-                              <Check className="w-3 h-3 stroke-[3]" />
-                              <span>✓ (Active)</span>
-                            </span>
-                          ) : (
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
-
             {!inlineMode && (
-              <div className="hidden md:flex items-center py-2 shrink-0">
+              <div className="flex items-center py-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={onClose}
                   aria-label="Close Withdrawal Dashboard"
-                  className="p-2 rounded-lg bg-[#181c26] border border-[#262c3a] text-[#8c96a6] hover:text-white cursor-pointer"
+                  className="p-1.5 sm:p-2 rounded-lg bg-[#141820] border border-white/10 text-[#8E96A4] hover:text-white cursor-pointer transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -2354,57 +2222,6 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
         )}
 
       </div>
-
-      {/* =====================================================================
-          MOBILE FIXED BOTTOM NAVIGATION BAR (md:hidden)
-          ===================================================================== */}
-      <nav
-        aria-label="Mobile Bottom Navigation"
-        data-testid="portal-mobile-bottom-nav"
-        className="md:hidden fixed bottom-0 left-0 right-0 bg-[#090b0f]/95 backdrop-blur-md border-t border-white/10 px-2 py-1.5 flex items-center justify-around z-40"
-      >
-        <button
-          type="button"
-          onClick={() => onNavigateTab?.('terminal')}
-          className="flex flex-col items-center justify-center py-1 px-2 text-[#8E96A4] hover:text-white cursor-pointer transition-colors"
-        >
-          <LineChart className="w-4 h-4" />
-          <span className="text-[10px] mt-0.5 font-medium">Trade</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActivePortalTab('withdrawal')}
-          className={`flex flex-col items-center justify-center py-1 px-2 cursor-pointer transition-colors ${
-            activePortalTab === 'withdrawal' ? 'text-[#22C55E]' : 'text-[#8E96A4] hover:text-white'
-          }`}
-        >
-          <CreditCard className="w-4 h-4" />
-          <span className="text-[10px] mt-0.5 font-medium">Withdrawal</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActivePortalTab('payments')}
-          className={`flex flex-col items-center justify-center py-1 px-2 cursor-pointer transition-colors ${
-            activePortalTab === 'payments' ? 'text-[#22C55E]' : 'text-[#8E96A4] hover:text-white'
-          }`}
-        >
-          <History className="w-4 h-4" />
-          <span className="text-[10px] mt-0.5 font-medium">Payments</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActivePortalTab('trades')}
-          className={`flex flex-col items-center justify-center py-1 px-2 cursor-pointer transition-colors ${
-            activePortalTab === 'trades' ? 'text-[#22C55E]' : 'text-[#8E96A4] hover:text-white'
-          }`}
-        >
-          <LineChart className="w-4 h-4" />
-          <span className="text-[10px] mt-0.5 font-medium">Trades</span>
-        </button>
-      </nav>
 
       {/* 2FA Google Authenticator Verification Prompt Modal */}
       {showTwoFactorModal && (

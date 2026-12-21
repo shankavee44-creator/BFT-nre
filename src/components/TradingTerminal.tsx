@@ -3967,10 +3967,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       ref={terminalRootRef}
       data-testid="trading-terminal-root"
       data-fullscreen={isTerminalFullscreen ? 'true' : 'false'}
-      className={`flex flex-col bg-[#07080A] text-[#F5F7FA] overflow-hidden hw-accelerate gpu-accelerated font-sans select-none ${
+      className={`flex flex-col bg-[#090b0f] text-[#F5F7FA] w-full max-w-[100vw] overflow-x-clip md:overflow-hidden hw-accelerate gpu-accelerated font-sans select-none ${
         isTerminalFullscreen
-          ? 'fixed inset-0 z-[120] w-screen h-[100dvh]'
-          : 'h-[100dvh] md:h-[calc(100vh-98px)] md:min-h-[640px] relative'
+          ? 'fixed inset-0 z-[120] w-screen h-[100dvh] overflow-hidden'
+          : 'min-h-[100dvh] md:h-[calc(100vh-98px)] md:min-h-[640px] relative'
       }`}
     >
       {/* Requested Account Loading Overlay (prevents Demo flash while fetching ?accountId=...) */}
@@ -4017,35 +4017,39 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           </div>
         </div>
       )}
-      {/* 0. COMPACT MOBILE TOP NAVIGATION HEADER (Quotex Mobile View) */}
+      {/* 0. COMPACT MOBILE TOP NAVIGATION HEADER (Matte-Dark PC-Parity Bar) */}
       <div
         data-testid="quotex-mobile-top-header"
-        className="flex md:hidden h-10 bg-[#0B0D10] border-b border-white/[0.08] items-center justify-between px-2 shrink-0 relative z-40 mobile-trading-controls"
+        className="flex md:hidden sticky top-0 h-11 bg-[#090b0f]/95 backdrop-blur-md border-b border-white/10 items-center justify-between gap-2 px-2.5 shrink-0 z-40 mobile-trading-controls"
       >
-        <div className="flex items-center gap-1 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <button
+            type="button"
             onClick={() => {
               soundEngine.playUiClick();
-              onNavigateTab?.('home');
+              onNavigateTab?.('dashboard');
             }}
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#11141A] border border-white/[0.08] text-[11px] font-mono font-bold text-[#F5F7FA] shrink-0"
-            title="Return to BFT Portal"
+            className="flex items-center gap-1.5 h-8 px-2 rounded-lg bg-[#11151d] border border-white/10 text-[11px] font-sans font-bold text-[#F5F7FA] shrink-0 cursor-pointer active:scale-[0.97] transition-transform"
+            title="Return to Dashboard"
           >
             <BftLogo
-              imgClassName="h-5 w-auto"
+              imgClassName="h-4.5 w-auto"
               testId="terminal-mobile-bft-logo"
-              alt="BFT Bull Logo"
+              alt="BFT Logo"
             />
-            <span className="font-bold text-white text-[10.5px]">BFT</span>
-            <span className="text-[8px] px-1 py-0.2 rounded bg-white/[0.06] text-[#9BA3AF] font-bold">OTC</span>
+            <span className="font-bold text-white text-[11px] tracking-tight">BFT</span>
           </button>
 
-          {/* Mobile Account Switcher Dropdown */}
-          <div className="relative">
+          {/* Compact Mobile Account Switcher */}
+          <div className="relative min-w-0">
             <button
-              onClick={() => setAccountDropdownOpen(!accountDropdownOpen)}
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                setAccountDropdownOpen(!accountDropdownOpen);
+              }}
               data-testid="mobile-account-switcher"
-              className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#11141A] border border-white/[0.08] text-[11px] font-mono"
+              className="flex items-center gap-1.5 h-8 px-2 rounded-lg bg-[#11151d] border border-white/10 text-[11px] font-mono max-w-full cursor-pointer"
             >
               {(() => {
                 const effBadge = resolveAccountBadgeMeta(effectiveAccount);
@@ -4074,159 +4078,182 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   effBadge.account_tier === 'CHALLENGE' && !effBadge.isPassedChallenge;
                 return (
                   <>
-                    <div className={`w-2 h-2 rounded-full ${dotColor}`} />
+                    <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
                     <span
                       data-testid="terminal-active-account-badge"
                       data-badge-color={effBadge.isPassedChallenge ? 'emerald' : effBadge.badge_color}
-                      className={`text-[9px] uppercase font-black px-1.5 py-0.2 rounded border ${pillStyle}`}
+                      className={`text-[9px] uppercase font-bold px-1 py-0.5 rounded border leading-none shrink-0 ${pillStyle}`}
                     >
-                      {isEffChallenge ? 'LIVE FUNDED' : effBadge.label}
+                      {isEffChallenge ? 'FUNDED' : effBadge.label}
                     </span>
                   </>
                 );
               })()}
-              <span className="text-[11px] font-black font-mono text-white">
+              <span className="text-[11.5px] font-bold font-mono text-white tabular-nums truncate">
                 ${formatMobileAccountBalance(effectiveAccount.currentBalance, 2)}
               </span>
-              <ChevronDown className="w-3 h-3 text-slate-400" />
+              <ChevronDown className="w-3 h-3 text-[#8B94A3] shrink-0" />
             </button>
 
-            {/* Account Switcher Dropdown Modal */}
+            {/* Compact Account Switcher Dropdown */}
             {accountDropdownOpen && (
               <>
                 <div
                   onClick={() => setAccountDropdownOpen(false)}
-                  className="fixed inset-0 z-[60] bg-black/45"
+                  className="fixed inset-0 z-[60] bg-black/50"
                   aria-hidden="true"
                 />
                 <div
                   data-testid="mobile-account-switcher-dropdown"
-                  className="fixed inset-x-3 top-11 sm:absolute sm:inset-x-auto sm:top-full sm:left-0 sm:mt-1.5 sm:w-72 max-h-[calc(100dvh-60px)] overflow-y-auto bg-[#11141A] border border-white/[0.08] rounded-xl shadow-[0_20px_50px_rgba(0,0,0,0.85)] p-2.5 z-[70] font-mono"
+                  className="fixed inset-x-3 top-12 max-h-[calc(100dvh-68px)] overflow-y-auto bg-[#0D1016] border border-white/10 rounded-xl shadow-[0_20px_50px_rgba(0,0,0,0.85)] p-2.5 z-[70] font-mono"
                 >
-                <div className="text-[10px] text-[#9BA3AF] font-bold px-1 py-1 uppercase tracking-wider">
-                  Account Mode Toggle
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 mb-2">
-                  <button
-                    type="button"
-                    data-testid="mobile-switch-mode-personal-btn"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      onSelectAccount?.(personalLiveAccount?.id || 'personal_live');
-                      setAccountDropdownOpen(false);
-                    }}
-                    className={`p-2 rounded-lg border text-left transition-colors ${
-                      isPersonalLiveAccount(effectiveAccount)
-                        ? 'bg-[#22C55E]/15 border-[#22C55E] text-white'
-                        : 'bg-[#171B23] border-white/[0.08] text-[#F5F7FA]'
-                    }`}
-                  >
-                    <div className="text-[9px] font-bold uppercase text-[#22C55E]">
-                      Self-Capital
-                    </div>
-                    <div className="text-[11px] font-bold text-white mt-0.5">
-                      ${personalLiveBalance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="mobile-switch-mode-demo-btn"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      onSelectAccount?.(demoModeAccount?.id || 'BFT-DEMO-001');
-                      setAccountDropdownOpen(false);
-                    }}
-                    className={`p-2 rounded-lg border text-left transition-colors ${
-                      isDemoAccount(effectiveAccount)
-                        ? 'bg-[#171B23] border-white/30 text-white'
-                        : 'bg-[#171B23]/60 border-white/[0.08] text-[#F5F7FA]'
-                    }`}
-                  >
-                    <div className="text-[9px] font-bold uppercase text-[#9BA3AF]">
-                      Demo Mode
-                    </div>
-                    <div className="text-[11px] font-bold text-white mt-0.5">
-                      ${demoModeBalance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                    </div>
-                  </button>
-                </div>
-                <div className="text-[10px] text-[#9BA3AF] font-bold px-2 py-1 uppercase tracking-wider border-t border-white/[0.08]">
-                  Select Trading Account
-                </div>
-                {accounts &&
-                  accounts
-                    .filter((acc) => !isBreachedOrTerminatedAccount(acc, localTerminalWallets))
-                    .map((acc) => {
-                    const accBal = getAuthoritativeAccountBalance(acc, userProfile);
-                    const accBadge = resolveAccountBadgeMeta(acc);
-                    const isAccChallenge =
-                      accBadge.account_tier === 'CHALLENGE' && !accBadge.isPassedChallenge;
-                    const rowBadgeClasses =
-                      accBadge.badge_color === 'green'
-                        ? 'bg-[#00c853]/20 text-[#00e676] border border-[#00e676]/40'
-                        : accBadge.badge_color === 'yellow'
-                        ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
-                        : accBadge.badge_color === 'purple'
-                        ? 'bg-purple-500/20 text-purple-300 border border-purple-500/50'
-                        : accBadge.isPassedChallenge
-                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/45'
-                        : 'bg-red-500/20 text-red-400 border border-red-500/45';
-                    return (
-                      <button
-                        key={acc.id}
-                        onClick={() => {
-                          onSelectAccount?.(acc.id);
-                          setAccountDropdownOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors mb-1 ${
-                          acc.id === effectiveAccount?.id
-                            ? 'bg-[#171B23] border border-white/25 text-white'
-                            : 'hover:bg-[#171B23]/70 text-[#9BA3AF]'
-                        }`}
-                      >
-                        <div>
-                          <div className="font-bold text-xs">
-                            {isPersonalLiveAccount(acc)
-                              ? 'Personal Live (Self-Capital)'
-                              : isDemoAccount(acc)
-                              ? 'Demo Practice Account'
-                              : isAccChallenge
-                              ? 'Direct Live Funded'
-                              : acc.id}
-                          </div>
-                          <div className="text-[10px] text-[#00e676] font-mono">
-                            ${accBal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                          </div>
-                        </div>
-                        <span
-                          data-testid={`terminal-dropdown-badge-${acc.id}`}
-                          data-badge-color={accBadge.isPassedChallenge ? 'emerald' : accBadge.badge_color}
-                          className={`text-[9px] px-1.5 py-0.5 rounded font-black uppercase ${rowBadgeClasses}`}
-                        >
-                          {isAccChallenge ? 'LIVE FUNDED' : accBadge.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                {onOpenChallengeModal && (
-                  <div className="border-t border-white/[0.08] mt-2 pt-2">
+                  <div className="grid grid-cols-2 gap-1.5 mb-2">
                     <button
+                      type="button"
+                      data-testid="mobile-switch-mode-personal-btn"
                       onClick={() => {
+                        soundEngine.playUiClick();
+                        onSelectAccount?.(personalLiveAccount?.id || 'personal_live');
                         setAccountDropdownOpen(false);
-                        onOpenChallengeModal();
                       }}
-                      className="w-full py-1.5 text-xs text-center font-bold text-[#22C55E] hover:text-emerald-300 rounded bg-[#0B0D10] border border-[#22C55E]/30"
+                      className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                        isPersonalLiveAccount(effectiveAccount)
+                          ? 'bg-[#22C55E]/15 border-[#22C55E]/70 text-white'
+                          : 'bg-[#141821] border-white/10 text-[#F5F7FA]'
+                      }`}
                     >
-                      + Buy New Direct Live Funded Account
+                      <div className="text-[9px] font-bold uppercase text-[#22C55E]">
+                        Self-Capital
+                      </div>
+                      <div className="text-[11px] font-bold text-white mt-0.5 tabular-nums">
+                        ${personalLiveBalance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="mobile-switch-mode-demo-btn"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onSelectAccount?.(demoModeAccount?.id || 'BFT-DEMO-001');
+                        setAccountDropdownOpen(false);
+                      }}
+                      className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                        isDemoAccount(effectiveAccount)
+                          ? 'bg-[#161B24] border-white/30 text-white'
+                          : 'bg-[#141821]/70 border-white/10 text-[#F5F7FA]'
+                      }`}
+                    >
+                      <div className="text-[9px] font-bold uppercase text-[#9BA3AF]">
+                        Demo Mode
+                      </div>
+                      <div className="text-[11px] font-bold text-white mt-0.5 tabular-nums">
+                        ${demoModeBalance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                      </div>
                     </button>
                   </div>
-                )}
+                  <div className="text-[10px] text-[#8B94A3] font-semibold px-1.5 py-1 uppercase tracking-wider border-t border-white/[0.08]">
+                    Trading Accounts
+                  </div>
+                  {accounts &&
+                    accounts
+                      .filter((acc) => !isBreachedOrTerminatedAccount(acc, localTerminalWallets))
+                      .map((acc) => {
+                      const accBal = getAuthoritativeAccountBalance(acc, userProfile);
+                      const accBadge = resolveAccountBadgeMeta(acc);
+                      const isAccChallenge =
+                        accBadge.account_tier === 'CHALLENGE' && !accBadge.isPassedChallenge;
+                      const rowBadgeClasses =
+                        accBadge.badge_color === 'green'
+                          ? 'bg-[#00c853]/15 text-[#00e676] border border-[#00e676]/35'
+                          : accBadge.badge_color === 'yellow'
+                          ? 'bg-amber-400/15 text-amber-300 border border-amber-400/35'
+                          : accBadge.badge_color === 'purple'
+                          ? 'bg-purple-500/15 text-purple-300 border border-purple-500/40'
+                          : accBadge.isPassedChallenge
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-red-500/15 text-red-400 border border-red-500/40';
+                      return (
+                        <button
+                          key={acc.id}
+                          type="button"
+                          onClick={() => {
+                            onSelectAccount?.(acc.id);
+                            setAccountDropdownOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors mb-1 cursor-pointer ${
+                            acc.id === effectiveAccount?.id
+                              ? 'bg-[#171B23] border border-white/20 text-white'
+                              : 'hover:bg-[#141821] text-[#9BA3AF]'
+                          }`}
+                        >
+                          <div className="min-w-0 pr-2">
+                            <div className="font-semibold text-xs text-white truncate">
+                              {isPersonalLiveAccount(acc)
+                                ? 'Personal Live (Self-Capital)'
+                                : isDemoAccount(acc)
+                                ? 'Demo Practice'
+                                : isAccChallenge
+                                ? 'Direct Live Funded'
+                                : acc.id}
+                            </div>
+                            <div className="text-[10.5px] text-[#1ECB7B] font-mono tabular-nums">
+                              ${accBal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            </div>
+                          </div>
+                          <span
+                            data-testid={`terminal-dropdown-badge-${acc.id}`}
+                            data-badge-color={accBadge.isPassedChallenge ? 'emerald' : accBadge.badge_color}
+                            className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase shrink-0 ${rowBadgeClasses}`}
+                          >
+                            {isAccChallenge ? 'FUNDED' : accBadge.label}
+                          </span>
+                        </button>
+                      );
+                    })}
                 </div>
               </>
             )}
           </div>
+        </div>
 
-          {/* Compact Profile Icon / Custom Avatar beside Account Badge on Mobile Terminal */}
+        {/* Right Action Buttons (Strictly Matching PC Toolbar & Header: Signals, Deposit, Profile) */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-testid="mobile-signals-btn"
+            onClick={() => {
+              soundEngine.playUiClick();
+              setIsDrawingDrawerOpen(false);
+              setIsLiveChatDrawerOpen(false);
+              setIsSignalsDrawerOpen((prev) => !prev);
+            }}
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center relative transition-colors cursor-pointer ${
+              isSignalsDrawerOpen
+                ? 'bg-[#22C55E]/15 border-[#22C55E]/40 text-[#22C55E]'
+                : 'bg-[#11151d] border-white/10 text-[#9BA3AF] hover:text-white'
+            }`}
+            title="Trading Signals"
+            aria-label="Trading Signals"
+          >
+            <Radio className="w-3.5 h-3.5 text-[#22C55E]" />
+          </button>
+
+          {onOpenDepositModal && (
+            <button
+              type="button"
+              data-testid="terminal-mobile-deposit-btn"
+              onClick={() => {
+                soundEngine.playUiClick();
+                onOpenDepositModal();
+              }}
+              className="w-8 h-8 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] flex items-center justify-center transition-colors cursor-pointer"
+              title="Deposit Funds"
+              aria-label="Deposit Funds"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+            </button>
+          )}
+
           <button
             type="button"
             data-testid="terminal-mobile-profile-avatar-btn"
@@ -4236,7 +4263,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               soundEngine.playUiClick();
               onNavigateTab?.('profile');
             }}
-            className="w-7 h-7 rounded-md bg-[#11141A] border border-white/[0.1] hover:border-[#22C55E]/50 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-colors"
+            className="w-8 h-8 rounded-lg bg-[#11151d] border border-white/10 hover:border-white/25 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-colors"
           >
             {(() => {
               const mobileTermAvatar =
@@ -4255,47 +4282,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             })()}
           </button>
         </div>
-
-        {/* Right Action Buttons */}
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            data-testid="mobile-alerts-btn"
-            onClick={() => {
-              soundEngine.playUiClick();
-              setIsPriceAlertModalOpen(true);
-            }}
-            className="p-1.5 rounded-lg bg-[#11141A] border border-white/[0.08] text-[#F5F7FA] relative"
-            title="Price Alerts"
-          >
-            <BellRing className="w-3.5 h-3.5" />
-            {alerts.filter((a) => a.active && !a.triggered).length > 0 && (
-              <span className="w-2 h-2 rounded-full bg-[#22C55E] absolute top-1 right-1" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            data-testid="mobile-fullscreen-toggle-btn"
-            onClick={handleToggleTerminalFullscreen}
-            className={`p-1.5 rounded-lg border transition-colors ${
-              isTerminalFullscreen
-                ? 'bg-[#22C55E] border-[#22C55E] text-white'
-                : 'bg-[#11141A] border-white/[0.08] text-[#F5F7FA]'
-            }`}
-            title={isTerminalFullscreen ? 'Exit Fullscreen' : 'Fullscreen Terminal'}
-          >
-            {isTerminalFullscreen ? (
-              <Minimize2 className="w-3.5 h-3.5" />
-            ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
-            )}
-          </button>
-        </div>
       </div>
 
       {/* Main Trading Stage: Left Action Toolbar + Central Chart + Right Execution Panel */}
-      <div className="flex-1 flex flex-col md:flex-row overflow-hidden relative min-h-0">
+      <div className="flex-1 flex flex-col md:flex-row md:overflow-hidden relative min-h-0">
         {/* 2. QUOTEX-STYLE LEFT-HAND ACTION & NAVIGATION TOOLBAR */}
         <div
           data-testid="quotex-left-toolbar"
@@ -4338,7 +4328,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         </div>
 
         {/* 3. CENTRAL SUPER-SMOOTH OTC ALGORITHMIC CHART ENGINE */}
-        <div className="flex-1 flex flex-col relative overflow-hidden bg-[#07080A] min-h-0 pb-[136px] md:pb-0">
+        <div className="flex-none md:flex-1 flex flex-col relative overflow-hidden bg-[#07080A] md:min-h-0">
 
           {/* 1. TOP MULTI-ASSET SCROLLING TICKER BAR */}
           <div
@@ -4732,71 +4722,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     {changePct >= 0 ? '+' : ''}
                     {changePct.toFixed(2)}%
                   </span>
-
-                  {/* Mobile Collapsible OHLC Accordion Trigger */}
-                  <button
-                    type="button"
-                    data-testid="mobile-ohlc-details-toggle"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      setIsMobileOhlcExpanded((prev) => !prev);
-                    }}
-                    title="Toggle Detailed Candle Metrics & Timeframes"
-                    className="sm:hidden px-1 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[#9BA3AF] hover:text-white flex items-center gap-0.5 pointer-events-auto cursor-pointer bft-touch-scale"
-                  >
-                    <span className="text-[8px] font-semibold uppercase">OHLC</span>
-                    <ChevronDown
-                      className={`w-2.5 h-2.5 transition-transform duration-200 ${
-                        isMobileOhlcExpanded ? 'rotate-180 text-[#1ECB7B]' : ''
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Mobile Collapsible Accordion Panel for Secondary OHLC Metrics & Timeframes */}
-                <div
-                  data-testid="mobile-ohlc-collapsible-panel"
-                  className={`sm:hidden bft-accordion-grid ${
-                    isMobileOhlcExpanded ? 'bft-accordion-open' : 'bft-accordion-closed'
-                  }`}
-                >
-                  <div className="bft-accordion-inner">
-                    <div className="pt-1 mt-0.5 border-t border-white/[0.08] flex flex-col gap-1 pointer-events-auto">
-                      <div className="flex items-center gap-2 text-[9px] tabular-nums">
-                        <span className="text-[#6E7681]">
-                          O <strong className={isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}>{inspectedCandle.open.toFixed(selectedAsset.pipDecimals)}</strong>
-                        </span>
-                        <span className="text-[#6E7681]">
-                          H <strong className={isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}>{inspectedCandle.high.toFixed(selectedAsset.pipDecimals)}</strong>
-                        </span>
-                        <span className="text-[#6E7681]">
-                          L <strong className={isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}>{inspectedCandle.low.toFixed(selectedAsset.pipDecimals)}</strong>
-                        </span>
-                        <span className={`font-semibold ${isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}`}>
-                          {changePct >= 0 ? '+' : ''}{changePct.toFixed(2)}%
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        {(['5s', '15s', '30s', '1m', '5m', '15m'] as Timeframe[]).map((tf) => (
-                          <button
-                            key={tf}
-                            type="button"
-                            onClick={() => {
-                              soundEngine.playUiClick();
-                              handleSelectTimeframe(tf);
-                            }}
-                            className={`px-1.5 py-0.5 rounded text-[8.5px] font-bold cursor-pointer bft-touch-scale ${
-                              timeframe === tf
-                                ? 'bg-[#1ECB7B] text-[#060709]'
-                                : 'bg-[#07080A] text-[#9BA3AF] border border-white/10'
-                            }`}
-                          >
-                            {tf}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
                 </div>
               </div>
             );
@@ -4806,7 +4731,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           <div
             ref={chartContainerRef}
             data-testid="otc-chart-container"
-            className="tradingview-chart-container tv-chart-container flex-1 min-h-[200px] sm:min-h-[360px] md:min-h-0 relative w-full h-full select-none overflow-hidden hw-accelerate gpu-accelerated"
+            className="tradingview-chart-container tv-chart-container h-[39dvh] min-h-[250px] max-h-[340px] md:h-full md:max-h-none md:min-h-0 md:flex-1 relative w-full select-none overflow-hidden hw-accelerate gpu-accelerated"
             style={{
               touchAction: 'pan-x pan-y pinch-zoom',
               WebkitOverflowScrolling: 'touch',
@@ -5217,91 +5142,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             )}
           </div>
 
-          {/* Bottom Collapsible Trades & History Drawer (Slide-Up Sheet on Mobile with Backdrop Overlay) */}
-          <AnimatePresence>
-            {isTradesDrawerOpen && (
-              <motion.div
-                key="trades-drawer-backdrop"
-                data-testid="mobile-trades-history-panel-wrapper"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="fixed inset-0 z-[60] bg-black/65 md:static md:z-auto md:bg-transparent flex flex-col justify-end"
-                onClick={() => setIsTradesDrawerOpen(false)}
-              >
-                <motion.div
-                  key="trades-drawer-sheet"
-                  initial={{ y: '100%' }}
-                  animate={{ y: 0 }}
-                  exit={{ y: '100%' }}
-                  transition={{ type: 'tween', duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-                  className="w-full max-h-[75vh] md:max-h-60 border-t border-white/[0.1] bg-[#0B0D10] rounded-t-2xl md:rounded-none shrink-0 overflow-hidden shadow-2xl will-change-transform"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {/* Grab handle indicator for mobile sheet */}
-                  <div className="w-12 h-1 bg-white/20 rounded-full mx-auto my-2 md:hidden" />
-                  <TradingDrawer
-                    account={{ ...effectiveAccount, equity: liveEquity }}
-                    trades={trades}
-                    currentPrice={currentPrice}
-                    onDoubleUp={handleDoubleUp}
-                    initialTab={mobileTradesTab === 'history' ? 'history' : 'open'}
-                    onTabChange={(tab) => {
-                      if (tab === 'open') setMobileTradesTab('trades');
-                      else if (tab === 'history') setMobileTradesTab('history');
-                    }}
-                    onClose={() => setIsTradesDrawerOpen(false)}
-                  />
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
         </div>
 
-        {/* Mobile Quotex Bottom Trade Execution Dock */}
-        <QuotexMobileDock
-          selectedAsset={selectedAsset}
-          currentPrice={currentPrice}
-          effectiveInvestment={effectiveInvestment}
-          duration={duration}
-          investment={investment}
-          investmentMode={investmentMode}
-          pendingOrderEnabled={pendingOrderEnabled}
-          isSoftBreached={isSoftBreached}
-          isHardBreached={isHardBreached}
-          riskBarricaded={riskBarricade.barricaded}
-          isFundedRestricted={false}
-          tradeError={tradeError}
-          tradeSuccess={tradeSuccess}
-          activeTradesCount={activeTrades.length}
-          closedTradesCount={closedTrades.length}
-          dailyDrawdownPercent={metrics.dailyDrawdownPercent}
-          isTradesDrawerOpen={isTradesDrawerOpen}
-          activeTradesTab={mobileTradesTab}
-          onSelectTradesTab={(tab) => {
-            const next = resolveMobileTradesDrawerAction(isTradesDrawerOpen, mobileTradesTab, tab);
-            setIsTradesDrawerOpen(next.isOpen);
-            setMobileTradesTab(next.activeTab);
-          }}
-          onOpenAssetModal={() => setIsAssetModalOpen(true)}
-          onTogglePendingTrade={() => setPendingOrderEnabled(!pendingOrderEnabled)}
-          onChangeDuration={(d) => handleSelectDuration(d)}
-          onOpenTimeSelector={() => setIsTimeSelectorOpen((prev) => !prev)}
-          onChangeInvestment={(inv) => handleChangeInvestmentAmount(inv)}
-          onToggleInvestmentMode={() => setInvestmentMode(investmentMode === 'usd' ? 'percent' : 'usd')}
-          onTriggerTrade={handleMobileTriggerTrade}
-          onDismissNotice={() => {
-            setTradeError(null);
-            setTradeSuccess(null);
-          }}
-          onToggleTradesDrawer={() => {
-            const next = resolveMobileTradesDrawerAction(isTradesDrawerOpen, mobileTradesTab, 'toggle');
-            setIsTradesDrawerOpen(next.isOpen);
-            setMobileTradesTab(next.activeTab);
-          }}
-        />
         {isMobileViewport && (
           <TimeTimerSelectorPopover
             isOpen={isTimeSelectorOpen}
@@ -5317,14 +5159,14 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             }}
           />
         )}
-        {/* 4. RIGHT-SIDE MINIMALIST MATTE-DARK ORDER EXECUTION & TRADES PANEL */}
+        {/* 4. UNIFIED MINIMALIST MATTE-DARK ORDER EXECUTION & TRADES PANEL (Mobile + Desktop) */}
         <div
           data-testid="quotex-right-panel"
-          className="hidden md:flex w-[278px] lg:w-[292px] bg-[#090b0f] border-l border-white/[0.08] flex-col shrink-0 z-10 overflow-hidden"
+          className="flex w-full md:w-[278px] lg:w-[292px] bg-[#090b0f] border-t md:border-t-0 md:border-l border-white/10 flex-col shrink-0 z-10 md:overflow-hidden"
         >
-          <div className="px-3.5 pt-3 pb-2.5 space-y-3 shrink-0">
+          <div className="px-3 py-2.5 space-y-2.5 md:px-3.5 md:pt-3 md:pb-2.5 md:space-y-3 shrink-0">
             {/* 1. Compact Asset Selector & Pending Toggle */}
-            <div className="pb-3 border-b border-white/[0.08] space-y-2">
+            <div className="pb-2.5 md:pb-3 border-b border-white/[0.08] space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
@@ -5927,29 +5769,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         </div>
       </div>
 
-            {/* Quotex Mobile Bottom Navigation Bar */}
-      <QuotexMobileNav
-        activeTab={mobileNavTab}
-        onChangeTab={setMobileNavTab}
-        onOpenSignalsDrawer={() => setIsSignalsDrawerOpen(true)}
-        onOpenRules={() => {
-          setIsAssetModalOpen(false);
-          const rulesBtn = document.querySelector('[data-testid="rules-btn"]') as HTMLButtonElement | null;
-          if (rulesBtn) rulesBtn.click();
-        }}
-        onNavigateToHub={() => onNavigateTab?.('dashboard')}
-        onResetChartPan={() => setPanOffset(0)}
-        isSoundMuted={!soundEnabled}
-        onToggleSound={handleToggleSound}
-        onOpenLiveChat={() => {
-          setIsSignalsDrawerOpen(false);
-          setIsDrawingDrawerOpen(false);
-          setUnreadLiveChatCount(0);
-          setIsLiveChatDrawerOpen(true);
-        }}
-        unreadChatCount={unreadLiveChatCount}
-        signalsCount={3}
-      />
       {/* Confirmation Modal (only if One-Click is disabled) */}
       {pendingTradeDirection && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
