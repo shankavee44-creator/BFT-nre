@@ -47,7 +47,11 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`)});const parseCookies=__nam
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
-    const { docType, documentNumber, frontDocumentUrl, backDocumentUrl, selfieUrl, frontFileName, backFileName, selfieFileName, fullName, address, dateOfBirth, country, status, autoVerify } = req.body || {};
+    const { docType, documentNumber, frontDocumentUrl, backDocumentUrl, selfieUrl, frontFileName, backFileName, selfieFileName, fullName, address, dateOfBirth, country } = req.body || {};
+    const cleanDocNumber = documentNumber ? String(documentNumber).trim() : "";
+    if (cleanDocNumber.length < 4) {
+      return res.status(400).json({ ok: false, error: "Please enter a valid document number (minimum 4 characters)." });
+    }
     if (!user.profile_locked && (fullName || user.full_name)) {
       lockUserProfile(user.id, {
         fullName: String(fullName || user.full_name || "Verified Trader"),
@@ -57,12 +61,11 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`)});const parseCookies=__nam
       });
     }
     const cleanDocType = String(docType || "ID Card").trim();
-    const isAutoVerified = autoVerify !== false;
-    const targetStatus = isAutoVerified ? "verified" : (status === "verified" || status === "approved" ? "verified" : "pending");
+    const targetStatus = "pending";
     const updated = updateUserKycStatus(user.id, {
       status: targetStatus,
       docType: cleanDocType,
-      documentNumber: documentNumber ? String(documentNumber).trim() : undefined,
+      documentNumber: cleanDocNumber,
       frontDocumentUrl: frontDocumentUrl ? String(frontDocumentUrl).trim() : undefined,
       backDocumentUrl: backDocumentUrl ? String(backDocumentUrl).trim() : undefined,
       selfieUrl: selfieUrl ? String(selfieUrl).trim() : undefined,
@@ -73,11 +76,10 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`)});const parseCookies=__nam
     const submission = getKycSubmissionForUser(user.id);
     return res.json({
       ok: true,
+      kycStatus: targetStatus,
       user: formatUserResponse(updated),
       kycSubmission: submission || null,
-      message: targetStatus === "verified"
-        ? "KYC Verification Completed! Status updated to Verified and withdrawals unlocked."
-        : "KYC Documents submitted! Status updated to Pending Verification."
+      message: "KYC documents submitted successfully. Your account is now Pending Verification."
     });
   } catch (err: any) {
     return res.status(500).json({ ok: false, error: err?.message || "KYC submission error." });

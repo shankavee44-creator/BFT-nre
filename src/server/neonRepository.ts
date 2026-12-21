@@ -242,6 +242,15 @@ export function formatNeonUserProfile(row: Record<string, any>, latestKyc?: Reco
     row.details_confirmed || kycStatus === "verified" || kycStatus === "pending"
   );
   const country = row.country || "United States";
+  const resolvedDocType = row.kyc_document_type || latestKyc?.document_type || "ID Card";
+  const resolvedDocNumber = row.kyc_document_number || latestKyc?.document_number || "";
+  const rawSubmittedAt = row.kyc_submitted_at || latestKyc?.submitted_at || null;
+  const resolvedSubmittedAt = rawSubmittedAt
+    ? (() => {
+        const d = new Date(rawSubmittedAt);
+        return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+      })()
+    : "";
 
   return {
     id: String(row.id),
@@ -271,16 +280,16 @@ export function formatNeonUserProfile(row: Record<string, any>, latestKyc?: Reco
     profileLocked: detailsConfirmed,
     kycStatus,
     kyc_status: kycStatus,
-    kycDocType: latestKyc?.document_type || "ID Card",
-    kycDocumentType: latestKyc?.document_type || "ID Card",
-    kycDocumentNumber: latestKyc?.document_number || "",
+    kycDocType: resolvedDocType,
+    kycDocumentType: resolvedDocType,
+    kycDocumentNumber: resolvedDocNumber,
     kycFrontDocumentUrl: latestKyc?.document_front_url || "",
     kycBackDocumentUrl: latestKyc?.document_back_url || "",
     kycSelfieUrl: latestKyc?.selfie_url || "",
     kycDocumentFileName: latestKyc?.front_file_name || "",
     kycBackDocumentFileName: latestKyc?.back_file_name || "",
     kycSelfieFileName: latestKyc?.selfie_file_name || "",
-    kycSubmittedAt: latestKyc?.submitted_at ? new Date(latestKyc.submitted_at).toISOString() : "",
+    kycSubmittedAt: resolvedSubmittedAt,
     is2faEnabled: Boolean(row.is_2fa_enabled),
     twoFactorEnabled: Boolean(row.is_2fa_enabled),
     balance: Number(row.balance ?? 0),
@@ -807,51 +816,126 @@ export async function submitNeonKycVerification(params: {
   const kycId = `KYC-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   const reviewedAt = params.status === "verified" ? new Date().toISOString() : null;
 
-  const kycRows = await queryNeon(
+  let kycRow: Record<string, any> | null = null;
+  try {
+    const kycRows = await queryNeon(
+      `
+      INSERT INTO kyc_verifications (
+        id, user_id, full_name, date_of_birth, document_type, document_number,
+        document_front_url, document_back_url, selfie_url,
+        front_file_name, back_file_name, selfie_file_name,
+        status, submitted_at, reviewed_at
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6,
+        $7, $8, $9,
+        $10, $11, $12,
+        $13, NOW(), $14
+      )
+      RETURNING *
+      `,
+      [
+        kycId,
+        ensuredUser.id,
+        cleanName,
+        validSqlDate,
+        cleanDocType,
+        cleanDocNum,
+        cleanFrontUrl,
+        cleanBackUrl,
+        cleanSelfieUrl,
+        params.frontFileName || null,
+        params.backFileName || null,
+        params.selfieFileName || null,
+        params.status,
+        reviewedAt,
+      ]
+    );
+    kycRow = kycRows[0] || null;
+  } catch (err) {
+    console.warn("[submitNeonKycVerification] Primary insert fallback:", (err as Error)?.message);
+    const fallbackRows = await queryNeon(
+      `
+      INSERT INTO kyc_verifications (
+        id, user_id, full_name, document_type, document_number,
+        document_front_url, document_back_url, selfie_url,
+        status, submitted_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+      RETURNING *
+      `,
+      [
+        kycId,
+        ensuredUser.id,
+        cleanName,
+        cleanDocType,
+        cleanDocNum,
+        cleanFrontUrl,
+        cleanBackUrl,
+        cleanSelfieUrl,
+        params.status,
+      ]
+    ).catch(() => []);
+    kycRow = fallbackRows[0] || null;
+  }
+
+  const updatedRows = await queryNeon(
     `
-    INSERT INTO kyc_verifications (
-      id, user_id, full_name, date_of_birth, document_type, document_number,
-      document_front_url, document_back_url, selfie_url,
-      front_file_name, back_file_name, selfie_file_name,
-      status, submitted_at, reviewed_at
-    ) VALUES (
-      $1, $2, $3, $4, $5, $6,
-      $7, $8, $9,
-      $10, $11, $12,
-      $13, NOW(), $14
-    )
+    UPDATE user_profiles
+    SET kyc_status = $1,
+        kyc_document_type = $2,
+        kyc_document_number = $3,
+        kyc_submitted_at = NOW(),
+        details_confirmed = TRUE,
+        full_name = COALESCE(NULLIF(full_name, ''), NULLIF($4::text, ''), full_name),
+        address = COALESCE(NULLIF(address, ''), NULLIF($5::text, ''), address),
+        date_of_birth = COALESCE(NULLIF(date_of_birth, ''), NULLIF($6::text, ''), date_of_birth),
+        country = COALESCE(NULLIF(country, ''), NULLIF($7::text, ''), country),
+        updated_at = NOW()
+    WHERE id = $8
     RETURNING *
     `,
     [
-      kycId,
-      ensuredUser.id,
-      cleanName,
-      validSqlDate,
+      params.status,
       cleanDocType,
       cleanDocNum,
-      cleanFrontUrl,
-      cleanBackUrl,
-      cleanSelfieUrl,
-      params.frontFileName || null,
-      params.backFileName || null,
-      params.selfieFileName || null,
-      params.status,
-      reviewedAt,
+      cleanName,
+      String(params.address || "").trim(),
+      validSqlDate || "",
+      String(params.country || "").trim(),
+      ensuredUser.id,
     ]
   );
 
-  const updatedUser = await updateNeonUserProfile({
-    userId: ensuredUser.id,
-    email: ensuredUser.email,
-    fullName: cleanName,
-    address: params.address,
-    dateOfBirth: rawDob || undefined,
-    country: params.country,
-    detailsConfirmed: true,
-    kycStatus: params.status,
-  });
+  const updatedUser =
+    updatedRows[0] ||
+    (await updateNeonUserProfile({
+      userId: ensuredUser.id,
+      email: ensuredUser.email,
+      fullName: cleanName,
+      address: params.address,
+      dateOfBirth: rawDob || undefined,
+      country: params.country,
+      detailsConfirmed: true,
+      kycStatus: params.status,
+    }));
 
-  return { userRow: updatedUser, kycRow: kycRows[0] };
+  const fallbackKycRow = kycRow || {
+    id: kycId,
+    user_id: ensuredUser.id,
+    full_name: cleanName,
+    date_of_birth: validSqlDate,
+    document_type: cleanDocType,
+    document_number: cleanDocNum,
+    document_front_url: cleanFrontUrl,
+    document_back_url: cleanBackUrl,
+    selfie_url: cleanSelfieUrl,
+    front_file_name: params.frontFileName || null,
+    back_file_name: params.backFileName || null,
+    selfie_file_name: params.selfieFileName || null,
+    status: params.status,
+    submitted_at: new Date().toISOString(),
+  };
+
+  return { userRow: updatedUser, kycRow: fallbackKycRow };
 }
 
 // ============================================================================

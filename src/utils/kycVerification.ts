@@ -612,40 +612,40 @@ export function filterAccountsForUser(
 export interface ProfileSecuritySummary {
   headerTierLabel: string;
   verificationLabel: string;
-  verificationTone: 'emerald' | 'amber';
+  verificationTone: 'muted' | 'emerald' | 'amber' | 'rose';
   securityLevelLabel: string;
   securityTone: 'emerald' | 'rose';
 }
 
 /**
- * Pure helper: Derives consistent header tier, KYC verification tier label, and
- * security level status for the redesigned Profile & Security Summary view.
+ * Pure helper: Derives consistent header tier, KYC verification status label, and
+ * security level status for the Profile & Account Security Summary view.
+ * Keeps status strictly 'Unverified' until Step 2 KYC is actually submitted,
+ * preventing conflicting states between the header badge, step indicator, and summary card.
  */
 export function resolveProfileSecuritySummary(params: {
   kycStatus?: string | null;
   isProfileLocked: boolean;
   twoFactorEnabled: boolean;
 }): ProfileSecuritySummary {
-  const status = String(params.kycStatus || 'unverified').trim().toLowerCase();
-  const isVerified = status === 'verified' || status === 'approved';
-  const isPending = status === 'pending';
+  const normalized = normalizeKycStatus(params.kycStatus) ?? 'unverified';
 
-  let headerTierLabel = 'Tier 1 (In Progress)';
-  let verificationLabel = 'Tier 1: Personal Info';
-  let verificationTone: 'emerald' | 'amber' = 'amber';
+  let headerTierLabel = params.isProfileLocked ? 'Step 1 Confirmed · Unverified' : 'Unverified';
+  let verificationLabel = 'Unverified';
+  let verificationTone: 'muted' | 'emerald' | 'amber' | 'rose' = 'muted';
 
-  if (isVerified) {
-    headerTierLabel = 'Tier 2 (Verified)';
-    verificationLabel = 'Tier 2: Verified';
+  if (normalized === 'verified') {
+    headerTierLabel = 'Verified';
+    verificationLabel = 'Verified';
     verificationTone = 'emerald';
-  } else if (isPending) {
-    headerTierLabel = 'Tier 2 (Under Review)';
-    verificationLabel = 'Tier 2: Under Review';
+  } else if (normalized === 'pending') {
+    headerTierLabel = 'Pending Verification';
+    verificationLabel = 'Pending Verification';
     verificationTone = 'amber';
-  } else if (params.isProfileLocked) {
-    headerTierLabel = 'Tier 1 (Completed)';
-    verificationLabel = 'Tier 2: ID Pending';
-    verificationTone = 'amber';
+  } else if (normalized === 'rejected') {
+    headerTierLabel = 'Verification Rejected';
+    verificationLabel = 'Rejected';
+    verificationTone = 'rose';
   }
 
   return {
@@ -656,4 +656,333 @@ export function resolveProfileSecuritySummary(params: {
     securityTone: params.twoFactorEnabled ? 'emerald' : 'rose',
   };
 }
+
+export const ALLOWED_KYC_DOCUMENT_TYPES: readonly KYCDocumentType[] = [
+  'ID Card',
+  'Passport',
+  'Driving License',
+] as const;
+
+export const MAX_KYC_INLINE_DATA_URL_CHARS = 350_000;
+export const MAX_KYC_ACCEPTED_DATA_URL_CHARS = 2_000_000;
+
+const SAFE_KYC_DATA_URL_REGEX =
+  /^data:(?:image\/(?:jpeg|jpg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/=\s]+$/i;
+const SAFE_KYC_PATH_REGEX = /^(?:https:\/\/[^\s"'<>]+|\/uploads\/kyc\/[A-Za-z0-9._/-]+|kyc-selfie:\/\/[A-Za-z0-9._/-]+)$/;
+
+export function normalizeKycDocumentType(raw: unknown): KYCDocumentType | null {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) return 'ID Card';
+  if (clean === 'id card' || clean === 'id_card' || clean === 'national id') return 'ID Card';
+  if (clean === 'passport') return 'Passport';
+  if (
+    clean === 'driving license' ||
+    clean === 'driving_license' ||
+    clean === 'driver license' ||
+    clean === "driver's license"
+  ) {
+    return 'Driving License';
+  }
+  return null;
+}
+
+export function sanitizeKycFileName(raw: unknown, fallback: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const cleaned = trimmed.replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 140);
+  return cleaned || fallback;
+}
+
+/**
+ * Validates and bounds an uploaded document URL / data URL for safe persistence in Neon PostgreSQL.
+ * Blocks unsafe schemes (javascript:, data:text/html, SVG XSS) and falls back to a clean metadata path
+ * if a valid data URL exceeds the inline column budget, or returns a clear 413 error if excessively large.
+ */
+export function sanitizeKycDocumentReference(params: {
+  rawUrl?: unknown;
+  fileName?: string;
+  userId: string;
+  slot: 'front' | 'back' | 'selfie';
+  nowMs?: number;
+}): { ok: true; value: string } | { ok: false; status: number; error: string } {
+  const raw = typeof params.rawUrl === 'string' ? params.rawUrl.trim() : '';
+  const safeUser = String(params.userId || 'user').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'user';
+  const safeFile =
+    sanitizeKycFileName(params.fileName, `${params.slot}.jpg`).replace(/\s+/g, '_') ||
+    `${params.slot}.jpg`;
+  const metadataRef = `/uploads/kyc/${safeUser}/${params.slot}_${params.nowMs ?? Date.now()}_${safeFile}`;
+
+  if (!raw) {
+    return { ok: true, value: params.fileName ? metadataRef : '' };
+  }
+
+  const lower = raw.toLowerCase();
+  if (
+    lower.startsWith('javascript:') ||
+    lower.startsWith('vbscript:') ||
+    lower.startsWith('data:text/html') ||
+    lower.startsWith('data:image/svg')
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Unsupported document file format. Please upload a PNG, JPG, WebP, or PDF file.',
+    };
+  }
+
+  if (lower.startsWith('data:')) {
+    if (raw.length > MAX_KYC_ACCEPTED_DATA_URL_CHARS) {
+      return {
+        ok: false,
+        status: 413,
+        error: 'Uploaded document file is too large. Please choose an image under 2 MB.',
+      };
+    }
+    if (!SAFE_KYC_DATA_URL_REGEX.test(raw)) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Unsupported file type. Please upload a PNG, JPG, WebP, or PDF document.',
+      };
+    }
+    if (raw.length > MAX_KYC_INLINE_DATA_URL_CHARS) {
+      // Keep database row compact and prevent Cloudflare/Neon payload bloat while retaining verified metadata reference
+      return { ok: true, value: metadataRef };
+    }
+    return { ok: true, value: raw };
+  }
+
+  if (SAFE_KYC_PATH_REGEX.test(raw) && raw.length <= 1024) {
+    return { ok: true, value: raw };
+  }
+
+  return { ok: true, value: metadataRef };
+}
+
+export interface SanitizedKycSubmission {
+  fullName: string;
+  address: string;
+  dateOfBirth: string | null;
+  country: string;
+  docType: KYCDocumentType;
+  documentNumber: string;
+  frontDocumentUrl: string;
+  backDocumentUrl: string;
+  selfieUrl: string;
+  frontFileName: string;
+  backFileName: string;
+  selfieFileName: string;
+}
+
+/**
+ * Pure server-side validator & sanitizer shared by both Cloudflare Worker and Express Neon routes.
+ * Ensures clean 400/413 JSON errors on invalid inputs and safe parameterized values for PostgreSQL.
+ */
+export function validateAndSanitizeKycSubmissionInput(
+  body: Record<string, any> | null | undefined,
+  user: Record<string, any>,
+  nowMs: number = Date.now()
+): { ok: true; data: SanitizedKycSubmission } | { ok: false; status: number; error: string } {
+  const input = body && typeof body === 'object' ? body : {};
+  const docType = normalizeKycDocumentType(
+    input.docType ?? input.documentType ?? input.document_type ?? 'ID Card'
+  );
+  if (!docType) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Invalid document type. Please choose ID Card, Passport, or Driving License.',
+    };
+  }
+
+  const documentNumber = String(input.documentNumber ?? input.document_number ?? '')
+    .trim()
+    .slice(0, 64);
+  if (documentNumber.length < 4) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Please enter a valid ${docType} number (minimum 4 characters).`,
+    };
+  }
+
+  const frontFileName = sanitizeKycFileName(
+    input.frontFileName ?? input.front_file_name,
+    'id_front.jpg'
+  );
+  const backFileName = sanitizeKycFileName(
+    input.backFileName ?? input.back_file_name,
+    'id_back.jpg'
+  );
+  const selfieFileName = sanitizeKycFileName(
+    input.selfieFileName ?? input.selfie_file_name,
+    'selfie.jpg'
+  );
+
+  const rawFrontUrl = input.frontDocumentUrl ?? input.document_front_url ?? '';
+  const rawBackUrl = input.backDocumentUrl ?? input.document_back_url ?? '';
+  const rawSelfieUrl = input.selfieUrl ?? input.selfie_url ?? '';
+
+  if (!frontFileName && !String(rawFrontUrl || '').trim()) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Please upload the front side of your ${docType}.`,
+    };
+  }
+
+  if (requiresDualSidedUpload(docType) && !backFileName && !String(rawBackUrl || '').trim()) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Please upload the back side of your ${docType}. Both front and back sides are required.`,
+    };
+  }
+
+  if (!selfieFileName && !String(rawSelfieUrl || '').trim()) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Please upload a clear selfie photo for identity verification.',
+    };
+  }
+
+  const userId = String(user?.id || 'user');
+  const frontCheck = sanitizeKycDocumentReference({
+    rawUrl: rawFrontUrl,
+    fileName: frontFileName || 'id_front.jpg',
+    userId,
+    slot: 'front',
+    nowMs,
+  });
+  if (!frontCheck.ok) return frontCheck;
+
+  const backCheck = requiresDualSidedUpload(docType) || backFileName || rawBackUrl
+    ? sanitizeKycDocumentReference({
+        rawUrl: rawBackUrl,
+        fileName: backFileName || (requiresDualSidedUpload(docType) ? 'id_back.jpg' : ''),
+        userId,
+        slot: 'back',
+        nowMs,
+      })
+    : ({ ok: true, value: '' } as const);
+  if (!backCheck.ok) return backCheck;
+
+  const selfieCheck = sanitizeKycDocumentReference({
+    rawUrl: rawSelfieUrl,
+    fileName: selfieFileName || 'selfie.jpg',
+    userId,
+    slot: 'selfie',
+    nowMs,
+  });
+  if (!selfieCheck.ok) return selfieCheck;
+
+  const rawDob = String(
+    input.dateOfBirth ?? input.date_of_birth ?? user?.date_of_birth ?? ''
+  ).trim();
+  const validSqlDob = /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : null;
+
+  const fullName = String(
+    input.fullName ?? input.full_name ?? user?.full_name ?? 'Verified Trader'
+  )
+    .trim()
+    .slice(0, 120);
+  const address = String(input.address ?? user?.address ?? '')
+    .trim()
+    .slice(0, 240);
+  const country = String(input.country ?? user?.country ?? 'United States')
+    .trim()
+    .slice(0, 80);
+
+  return {
+    ok: true,
+    data: {
+      fullName: fullName || 'Verified Trader',
+      address,
+      dateOfBirth: validSqlDob,
+      country: country || 'United States',
+      docType,
+      documentNumber,
+      frontDocumentUrl: frontCheck.value,
+      backDocumentUrl: backCheck.value,
+      selfieUrl: selfieCheck.value,
+      frontFileName: frontFileName || 'id_front.jpg',
+      backFileName: requiresDualSidedUpload(docType) ? backFileName || 'id_back.jpg' : backFileName,
+      selfieFileName: selfieFileName || 'selfie.jpg',
+    },
+  };
+}
+
+/**
+ * Browser helper: compresses uploaded KYC images into compact JPEG data URLs so uploads
+ * stay fast and well below Cloudflare Worker & Neon JSON payload limits.
+ * Falls back cleanly to a metadata reference if the file is a PDF or cannot be rasterized.
+ */
+export async function prepareKycUploadDataUrl(
+  file: File | null,
+  fallbackPath: string,
+  maxDimension: number = 960,
+  quality: number = 0.78
+): Promise<string> {
+  if (!file) return fallbackPath;
+  if (typeof window === 'undefined' || typeof document === 'undefined') return fallbackPath;
+
+  const isRasterImage =
+    file.type.startsWith('image/') && !file.type.toLowerCase().includes('svg');
+
+  if (!isRasterImage) {
+    // For PDFs or non-raster files, inline only if compact; otherwise store clean metadata reference
+    if (file.type === 'application/pdf' && file.size <= 180_000) {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          resolve(
+            typeof reader.result === 'string' && reader.result.length <= MAX_KYC_INLINE_DATA_URL_CHARS
+              ? reader.result
+              : fallbackPath
+          );
+        reader.onerror = () => resolve(fallbackPath);
+        reader.readAsDataURL(file);
+      });
+    }
+    return fallbackPath;
+  }
+
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxDimension / Math.max(img.width || 1, img.height || 1));
+        const width = Math.max(1, Math.round((img.width || 1) * scale));
+        const height = Math.max(1, Math.round((img.height || 1) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(fallbackPath);
+          return;
+        }
+        ctx.fillStyle = '#090b0f';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        resolve(
+          compressed.length <= MAX_KYC_INLINE_DATA_URL_CHARS ? compressed : fallbackPath
+        );
+      } catch {
+        resolve(fallbackPath);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(fallbackPath);
+    };
+    img.src = objectUrl;
+  });
+}
+
 

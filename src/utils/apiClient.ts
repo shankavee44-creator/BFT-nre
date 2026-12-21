@@ -343,6 +343,8 @@ export async function apiLockProfile(data: {
     const res = await fetch(`${API_BASE}/api/profile/lock`, {
       method: 'POST',
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
       body: JSON.stringify(data),
     });
     return await safeJsonResponse(res);
@@ -372,6 +374,8 @@ export async function apiUpdateProfile(data: {
     const res = await fetch(`${API_BASE}/api/profile/update`, {
       method: 'POST',
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
       body: JSON.stringify(data),
     });
     return await safeJsonResponse(res);
@@ -402,6 +406,8 @@ export async function apiSubmitKyc(data: {
     const res = await fetch(`${API_BASE}/api/kyc/submit`, {
       method: 'POST',
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
       body: JSON.stringify(data),
     });
     return await safeJsonResponse(res);
@@ -418,6 +424,8 @@ export async function apiGetKycStatus(params?: { userId?: string; email?: string
     const qs = query.toString() ? `?${query.toString()}` : '';
     const res = await fetch(`${API_BASE}/api/kyc/status${qs}`, {
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
     });
     return await safeJsonResponse(res);
   } catch (e: any) {

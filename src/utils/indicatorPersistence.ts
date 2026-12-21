@@ -224,3 +224,52 @@ export function countActiveIndicators(settings: IndicatorSettings): number {
 export function hasActiveIndicators(settings: IndicatorSettings): boolean {
   return countActiveIndicators(settings) > 0;
 }
+
+export const INDICATOR_COLOR_PALETTE = [
+  { hex: '#2962ff', label: 'Royal Blue' },
+  { hex: '#00e5ff', label: 'Cyan' },
+  { hex: '#00e676', label: 'Emerald' },
+  { hex: '#ff9800', label: 'Amber' },
+  { hex: '#ff334b', label: 'Crimson' },
+  { hex: '#e040fb', label: 'Violet' },
+  { hex: '#ffffff', label: 'White' },
+] as const;
+
+export const INDICATOR_LINE_WIDTH_OPTIONS = [
+  { value: 1, label: '1px (Thin)' },
+  { value: 2, label: '2px (Medium)' },
+  { value: 3, label: '3px (Bold)' },
+] as const;
+
+/**
+ * Matches a stored indicator color (including legacy rgba strings like Bollinger's default cyan)
+ * to one of the circular palette swatches so the active ring always highlights cleanly.
+ */
+export function resolveSelectedSwatchColor(color: string | undefined | null): string {
+  const normalized = typeof color === 'string' ? color.trim().toLowerCase() : '';
+  if (!normalized) return INDICATOR_COLOR_PALETTE[0].hex;
+  const direct = INDICATOR_COLOR_PALETTE.find((swatch) => swatch.hex.toLowerCase() === normalized);
+  if (direct) return direct.hex;
+  if (normalized.includes('0, 229, 255') || normalized.includes('0,229,255')) return '#00e5ff';
+  if (normalized.includes('41, 98, 255') || normalized.includes('41,98,255')) return '#2962ff';
+  if (normalized.includes('0, 230, 118') || normalized.includes('0,230,118')) return '#00e676';
+  if (normalized.includes('255, 152, 0') || normalized.includes('255,152,0')) return '#ff9800';
+  if (normalized.includes('255, 51, 75') || normalized.includes('255,51,75')) return '#ff334b';
+  if (normalized.includes('224, 64, 251') || normalized.includes('224,64,251')) return '#e040fb';
+  if (normalized.includes('255, 255, 255') || normalized.includes('255,255,255')) return '#ffffff';
+  return normalized;
+}
+
+export function clampIndicatorDraftValue(
+  raw: string,
+  fallback: number,
+  min: number,
+  max: number,
+  allowFloat = false
+): number {
+  const parsed = allowFloat ? Number.parseFloat(raw) : Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  const clamped = Math.max(min, Math.min(max, parsed));
+  return allowFloat ? Number(clamped.toFixed(2)) : Math.round(clamped);
+}
+

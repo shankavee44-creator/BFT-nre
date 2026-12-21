@@ -85,10 +85,14 @@ export async function testAndInitNeonConnection(): Promise<{
         ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS telegram_handle TEXT;
         ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS password_hash TEXT;
         ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'trader';
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_type TEXT;
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_number TEXT;
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_submitted_at TIMESTAMPTZ;
 
         ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS front_file_name TEXT;
         ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS back_file_name TEXT;
         ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS selfie_file_name TEXT;
+        ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
 
         ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS tier TEXT DEFAULT 'instant';
         ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS phase TEXT DEFAULT 'funded';

@@ -38,6 +38,7 @@ import {
   resolveNeonAccountType,
 } from "./neonRepository.ts";
 import { validateDemoBalance } from "../utils/serverSharedHelpers.ts";
+import { validateAndSanitizeKycSubmissionInput } from "../utils/kycVerification.ts";
 
 function parseCookiesHeader(req: Request): Record<string, string> {
   const list: Record<string, string> = {};
@@ -474,7 +475,6 @@ export function registerNeonRoutes(
             : undefined,
         detailsConfirmed:
           body.detailsConfirmed !== undefined ? Boolean(body.detailsConfirmed) : undefined,
-        kycStatus: body.kycStatus !== undefined ? String(body.kycStatus) : undefined,
         demoBalance:
           body.demoBalance !== undefined ? Number(body.demoBalance) : undefined,
         selfBalance:
@@ -591,62 +591,60 @@ export function registerNeonRoutes(
         return res.status(401).json({ ok: false, error: "Unauthenticated" });
       }
 
-      const {
-        docType,
-        documentNumber,
-        frontDocumentUrl,
-        backDocumentUrl,
-        selfieUrl,
-        frontFileName,
-        backFileName,
-        selfieFileName,
-        fullName,
-        address,
-        dateOfBirth,
-        country,
-        status,
-        autoVerify,
-      } = req.body || {};
+      const validation = validateAndSanitizeKycSubmissionInput(req.body || {}, user);
+      if (!validation.ok) {
+        return res.status(validation.status).json({
+          ok: false,
+          code: validation.status === 413 ? "PAYLOAD_TOO_LARGE" : "VALIDATION_ERROR",
+          error: validation.error,
+        });
+      }
 
-      const targetStatus: "pending" | "verified" | "rejected" =
-        forceVerify || autoVerify !== false || status === "verified" || status === "approved"
-          ? "verified"
-          : status === "rejected"
-          ? "rejected"
-          : "pending";
+      const clean = validation.data;
+      const isAdminCaller =
+        Boolean(user.is_admin) || String(user.role || "").toLowerCase() === "admin";
+      const targetStatus: "pending" | "verified" =
+        forceVerify && isAdminCaller ? "verified" : "pending";
 
       const { userRow, kycRow } = await submitNeonKycVerification({
         userId: String(user.id),
         email: String(user.email),
-        fullName: fullName ? String(fullName) : undefined,
-        address: address ? String(address) : undefined,
-        dateOfBirth: dateOfBirth ? String(dateOfBirth) : undefined,
-        country: country ? String(country) : undefined,
-        docType: String(docType || "ID Card").trim(),
-        documentNumber: documentNumber ? String(documentNumber).trim() : undefined,
-        frontDocumentUrl: frontDocumentUrl ? String(frontDocumentUrl).trim() : undefined,
-        backDocumentUrl: backDocumentUrl ? String(backDocumentUrl).trim() : undefined,
-        selfieUrl: selfieUrl ? String(selfieUrl).trim() : undefined,
-        frontFileName: frontFileName ? String(frontFileName).trim() : undefined,
-        backFileName: backFileName ? String(backFileName).trim() : undefined,
-        selfieFileName: selfieFileName ? String(selfieFileName).trim() : undefined,
+        fullName: clean.fullName,
+        address: clean.address,
+        dateOfBirth: clean.dateOfBirth || undefined,
+        country: clean.country,
+        docType: clean.docType,
+        documentNumber: clean.documentNumber,
+        frontDocumentUrl: clean.frontDocumentUrl,
+        backDocumentUrl: clean.backDocumentUrl,
+        selfieUrl: clean.selfieUrl,
+        frontFileName: clean.frontFileName,
+        backFileName: clean.backFileName,
+        selfieFileName: clean.selfieFileName,
         status: targetStatus,
       });
 
       return res.json({
         ok: true,
+        kycStatus: targetStatus,
         user: formatNeonUserProfile(userRow, kycRow),
         kycSubmission: kycRow,
         message:
           targetStatus === "verified"
             ? "KYC Verification Completed! Status updated to Verified and withdrawals unlocked."
-            : "KYC Documents submitted! Status updated to Pending Verification.",
+            : "KYC documents submitted successfully. Your account is now Pending Verification.",
       });
     } catch (err: any) {
-      console.error("[POST /api/kyc/submit] Neon error:", err?.message || err);
-      return res.status(500).json({
+      console.error(
+        "[POST /api/kyc/submit] Neon error:",
+        redactDatabaseSecrets(String(err?.message || err || ""))
+      );
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured());
+      return res.status(classified.status).json({
         ok: false,
-        error: err?.message || "Failed to save KYC verification to Neon PostgreSQL.",
+        code: classified.code,
+        databaseConfigured: classified.databaseConfigured,
+        error: classified.error,
       });
     }
   };

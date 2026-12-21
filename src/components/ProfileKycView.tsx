@@ -407,21 +407,22 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
         <div
           role="tablist"
           aria-label="Profile and KYC Steps"
-          className="mt-5 mb-6 flex items-center justify-center gap-3 sm:gap-5 max-w-md mx-auto"
+          className="mt-5 mb-6 flex items-center justify-center gap-2 sm:gap-5 max-w-md mx-auto px-1"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeStep === 1}
             data-testid="kyc-mobile-step1-btn"
+            data-step-completed={isProfileLocked ? 'true' : 'false'}
             onClick={() => onStepChange(1)}
-            className={`px-3.5 sm:px-4 py-1.5 min-h-[34px] rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap border ${
+            className={`px-2.5 sm:px-4 py-1.5 min-h-[34px] rounded-full text-[11.5px] sm:text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap border ${
               activeStep === 1
                 ? 'bg-[#0E2419] border-[#22C55E]/35 text-[#22C55E]'
                 : 'bg-transparent border-transparent text-[#9BA3AF] hover:text-white'
             }`}
           >
-            {(activeStep === 1 || isProfileLocked) && (
+            {isProfileLocked && (
               <Check className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
             )}
             <span>1. Personal Details</span>
@@ -429,7 +430,7 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
 
           <div
             aria-hidden="true"
-            className="h-px w-12 sm:w-20 border-t border-dashed border-white/15 shrink-0"
+            className="h-px w-5 sm:w-20 border-t border-dashed border-white/15 shrink-0"
           />
 
           <button
@@ -437,15 +438,35 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
             role="tab"
             aria-selected={activeStep === 2}
             data-testid="kyc-mobile-step2-btn"
+            data-kyc-state={normalizedKycStatus}
             onClick={() => onStepChange(2)}
-            className={`px-3.5 sm:px-4 py-1.5 min-h-[34px] rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap border ${
+            className={`px-2.5 sm:px-4 py-1.5 min-h-[34px] rounded-full text-[11.5px] sm:text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap border ${
               activeStep === 2
-                ? 'bg-[#0E2419] border-[#22C55E]/35 text-[#22C55E]'
+                ? isPending
+                  ? 'bg-[#221A0C] border-amber-500/35 text-amber-300'
+                  : isRejected
+                  ? 'bg-[#2A1117] border-[#F43F5E]/35 text-rose-300'
+                  : 'bg-[#0E2419] border-[#22C55E]/35 text-[#22C55E]'
+                : isPending
+                ? 'bg-transparent border-amber-500/20 text-amber-300/90 hover:text-amber-200'
+                : isRejected
+                ? 'bg-transparent border-[#F43F5E]/20 text-rose-300/90 hover:text-rose-200'
                 : 'bg-transparent border-transparent text-[#8E96A4] hover:text-white'
             }`}
           >
-            {isVerified && <Check className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />}
+            {isVerified ? (
+              <Check className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
+            ) : isPending ? (
+              <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            ) : isRejected ? (
+              <AlertTriangle className="w-3.5 h-3.5 text-[#F43F5E] shrink-0" />
+            ) : null}
             <span>2. ID &amp; Selfie</span>
+            {isPending && (
+              <span className="hidden sm:inline text-[10px] font-mono uppercase tracking-wider text-amber-300/90">
+                · Pending
+              </span>
+            )}
           </button>
         </div>
 
@@ -681,12 +702,15 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
                     </div>
                     <span
                       data-testid="kyc-panel-status-pill"
+                      data-kyc-state={normalizedKycStatus}
                       className={`px-2.5 py-1 rounded-md text-[10.5px] font-mono font-semibold uppercase tracking-wider border shrink-0 ${
                         isVerified
                           ? 'bg-[#0E2419] text-[#22C55E] border-[#22C55E]/35'
                           : isPending
-                          ? 'bg-amber-500/15 text-amber-300 border-amber-400/35'
-                          : 'bg-[#241117] text-[#F87171] border-[#F43F5E]/30'
+                          ? 'bg-[#221A0C] text-amber-300 border-amber-400/35'
+                          : isRejected
+                          ? 'bg-[#241117] text-[#F87171] border-[#F43F5E]/30'
+                          : 'bg-[#11151C] text-[#9BA3AF] border-white/10'
                       }`}
                     >
                       {kycLabel}
@@ -1331,6 +1355,7 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
                   <div className="text-[11px] text-[#8E96A4]">Verification</div>
                   <div
                     data-testid="summary-verification-status"
+                    data-kyc-state={normalizedKycStatus}
                     className="mt-1 flex items-center gap-1.5 text-xs font-medium text-[#E5E7EB]"
                   >
                     <span
@@ -1338,7 +1363,11 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
                       className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                         securitySummary.verificationTone === 'emerald'
                           ? 'bg-[#22C55E]'
-                          : 'bg-amber-400'
+                          : securitySummary.verificationTone === 'amber'
+                          ? 'bg-amber-400'
+                          : securitySummary.verificationTone === 'rose'
+                          ? 'bg-[#F43F5E]'
+                          : 'bg-[#64748B]'
                       }`}
                     />
                     <span className="truncate">{securitySummary.verificationLabel}</span>

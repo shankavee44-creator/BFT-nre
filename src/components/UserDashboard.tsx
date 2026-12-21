@@ -73,6 +73,7 @@ import {
   formatKycStatusBadgeText,
   KYC_WITHDRAWAL_LOCK_MESSAGE,
   markKycVerifiedLock,
+  prepareKycUploadDataUrl,
   resolveDeterministicKycStatus,
   resolveStableKycStatus,
 } from '../utils/kycVerification';
@@ -1121,42 +1122,29 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
     setIsUploadingKyc(true);
 
-    const readFileAsDataUrl = (file: File | null): Promise<string | null> =>
-      new Promise((resolve) => {
-        if (!file) return resolve(null);
-        const reader = new FileReader();
-        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-        reader.onerror = () => resolve(null);
-        reader.readAsDataURL(file);
-      });
-
     const ts = Date.now();
-    const safeUserId = userProfile.id || 'user';
+    const safeUserId = (userProfile.id || 'user').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'user';
     const safeFrontName = fName.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const safeBackName = (bName || 'back.png').replace(/[^a-zA-Z0-9._-]/g, '_');
-    const safeSelfieName = (sName || 'selfie.png').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const safeBackName = (bName || 'back.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const safeSelfieName = (sName || 'selfie.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
+
+    const fallbackFrontPath =
+      userProfile.kycFrontDocumentUrl || `/uploads/kyc/${safeUserId}/front_${ts}_${safeFrontName}`;
+    const fallbackBackPath =
+      requiresDualSidedUpload(docType) || bName
+        ? userProfile.kycBackDocumentUrl || `/uploads/kyc/${safeUserId}/back_${ts}_${safeBackName}`
+        : '';
+    const fallbackSelfiePath =
+      userProfile.kycSelfieUrl || `/uploads/kyc/${safeUserId}/selfie_${ts}_${safeSelfieName}`;
 
     try {
-      const [frontDataUrl, backDataUrl, selfieDataUrl] = await Promise.all([
-        readFileAsDataUrl(selectedFrontFile),
-        readFileAsDataUrl(selectedBackFile),
-        readFileAsDataUrl(selectedSelfieFile),
-      ]);
-
-      const frontUrl =
-        frontDataUrl ||
-        userProfile.kycFrontDocumentUrl ||
-        `/uploads/kyc/${safeUserId}/front_${ts}_${safeFrontName}`;
-      const backUrl =
+      const [frontUrl, backUrl, selfieUrl] = await Promise.all([
+        prepareKycUploadDataUrl(selectedFrontFile, fallbackFrontPath),
         requiresDualSidedUpload(docType) || bName
-          ? backDataUrl ||
-            userProfile.kycBackDocumentUrl ||
-            `/uploads/kyc/${safeUserId}/back_${ts}_${safeBackName}`
-          : '';
-      const selfieUrl =
-        selfieDataUrl ||
-        userProfile.kycSelfieUrl ||
-        `/uploads/kyc/${safeUserId}/selfie_${ts}_${safeSelfieName}`;
+          ? prepareKycUploadDataUrl(selectedBackFile, fallbackBackPath)
+          : Promise.resolve(''),
+        prepareKycUploadDataUrl(selectedSelfieFile, fallbackSelfiePath),
+      ]);
 
       const apiRes = await apiSubmitKyc({
         userId: userProfile.id,
@@ -1173,8 +1161,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         address: userProfile.address,
         dateOfBirth: userProfile.dateOfBirth,
         country: userProfile.country,
-        status: 'verified',
-        autoVerify: true,
       });
 
       if (!apiRes?.ok || !apiRes?.user) {
@@ -1187,14 +1173,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       const persistedKycStatus = resolveDeterministicKycStatus({
         serverProfileStatus: persistedUser.kycStatus,
         serverSubmissionStatus: apiRes.kycSubmission?.status,
-        fallbackLocalStatus: 'unverified',
+        fallbackLocalStatus: 'pending',
         userId: userProfile.id,
         email: userProfile.email,
       });
       if (persistedKycStatus === 'verified') {
         markKycVerifiedLock({ userId: userProfile.id, email: userProfile.email });
       }
-      const verifiedProfile: UserProfile = {
+      const submittedProfile: UserProfile = {
         ...userProfileRef.current,
         ...evalResult.updatedProfile,
         kycStatus: persistedKycStatus,
@@ -1207,14 +1193,20 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         kycFrontDocumentUrl: persistedUser.kycFrontDocumentUrl || frontUrl,
         kycBackDocumentUrl: persistedUser.kycBackDocumentUrl || backUrl || undefined,
         kycSelfieUrl: persistedUser.kycSelfieUrl || selfieUrl || undefined,
-        kycSubmittedAt: apiRes.kycSubmission?.submitted_at || new Date(ts).toISOString(),
+        kycSubmittedAt:
+          persistedUser.kycSubmittedAt ||
+          apiRes.kycSubmission?.submitted_at ||
+          new Date(ts).toISOString(),
       };
 
-      userProfileRef.current = verifiedProfile;
-      onUpdateProfile(verifiedProfile);
+      userProfileRef.current = submittedProfile;
+      onUpdateProfile(submittedProfile);
       setKycMobileStep(2);
       setKycFeedbackSuccess(
-        `KYC Documents & Live Selfie verified successfully! Your account is now Verified and withdrawals are fully unlocked.`
+        persistedKycStatus === 'verified'
+          ? 'KYC Documents & Live Selfie verified successfully! Your account is now Verified and withdrawals are unlocked.'
+          : apiRes.message ||
+              'KYC documents submitted successfully. Your account status is now Pending Verification.'
       );
       soundEngine.playTradeWin();
     } catch (err: any) {

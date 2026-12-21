@@ -8,6 +8,10 @@ import {
   type RuntimeDatabaseEnv,
 } from "./utils/serverDatabaseEnv";
 import { tryHandleMarketApiRequest } from "./utils/workerMarketRoutes";
+import {
+  normalizeKycStatus,
+  validateAndSanitizeKycSubmissionInput,
+} from "./utils/kycVerification";
 
 export interface WorkerEnv extends RuntimeDatabaseEnv {
   ASSETS?: {
@@ -480,9 +484,30 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
     "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS telegram_handle TEXT",
     "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS password_hash TEXT",
     "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'trader'",
+    "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_type TEXT",
+    "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_number TEXT",
+    "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_submitted_at TIMESTAMPTZ",
+    `CREATE TABLE IF NOT EXISTS kyc_verifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      full_name TEXT,
+      date_of_birth DATE,
+      document_type TEXT,
+      document_number TEXT,
+      document_front_url TEXT,
+      document_back_url TEXT,
+      selfie_url TEXT,
+      front_file_name TEXT,
+      back_file_name TEXT,
+      selfie_file_name TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      submitted_at TIMESTAMPTZ DEFAULT NOW(),
+      reviewed_at TIMESTAMPTZ
+    )`,
     "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS front_file_name TEXT",
     "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS back_file_name TEXT",
     "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS selfie_file_name TEXT",
+    "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ",
   ];
   for (const stmt of statements) {
     await query(stmt).catch(() => {});
@@ -497,7 +522,7 @@ function formatUserProfile(row: Record<string, any>, latestKyc?: Record<string, 
     Boolean(row.is_admin) ||
     String(row.role || "").toLowerCase() === "admin" ||
     ADMIN_EMAILS.has(email);
-  const kycStatus = String(row.kyc_status || "unverified").toLowerCase();
+  const kycStatus = normalizeKycStatus(row.kyc_status) ?? "unverified";
   const detailsConfirmed = Boolean(
     row.details_confirmed || kycStatus === "verified" || kycStatus === "pending"
   );
@@ -505,6 +530,15 @@ function formatUserProfile(row: Record<string, any>, latestKyc?: Record<string, 
   const numericId = row.numeric_id
     ? String(row.numeric_id)
     : String(generateStableNumericId(String(row.id || email)));
+  const resolvedDocType = row.kyc_document_type || latestKyc?.document_type || "ID Card";
+  const resolvedDocNumber = row.kyc_document_number || latestKyc?.document_number || "";
+  const rawSubmittedAt = row.kyc_submitted_at || latestKyc?.submitted_at || null;
+  const resolvedSubmittedAt = rawSubmittedAt
+    ? (() => {
+        const d = new Date(rawSubmittedAt);
+        return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+      })()
+    : "";
 
   return {
     id: String(row.id),
@@ -534,16 +568,16 @@ function formatUserProfile(row: Record<string, any>, latestKyc?: Record<string, 
     profileLocked: detailsConfirmed,
     kycStatus,
     kyc_status: kycStatus,
-    kycDocType: latestKyc?.document_type || "ID Card",
-    kycDocumentType: latestKyc?.document_type || "ID Card",
-    kycDocumentNumber: latestKyc?.document_number || "",
+    kycDocType: resolvedDocType,
+    kycDocumentType: resolvedDocType,
+    kycDocumentNumber: resolvedDocNumber,
     kycFrontDocumentUrl: latestKyc?.document_front_url || "",
     kycBackDocumentUrl: latestKyc?.document_back_url || "",
     kycSelfieUrl: latestKyc?.selfie_url || "",
     kycDocumentFileName: latestKyc?.front_file_name || "",
     kycBackDocumentFileName: latestKyc?.back_file_name || "",
     kycSelfieFileName: latestKyc?.selfie_file_name || "",
-    kycSubmittedAt: latestKyc?.submitted_at ? new Date(latestKyc.submitted_at).toISOString() : "",
+    kycSubmittedAt: resolvedSubmittedAt,
     is2faEnabled: Boolean(row.is_2fa_enabled),
     twoFactorEnabled: Boolean(row.is_2fa_enabled),
     balance: Number(row.balance ?? 0),
@@ -1175,21 +1209,25 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       const fullName = body.fullName ?? body.full_name;
       const avatarUrl = body.avatarUrl ?? body.avatar_url;
       const detailsConfirmed = body.detailsConfirmed ?? body.details_confirmed;
-      const kycStatus = body.kycStatus ?? body.kyc_status;
       const dateOfBirth = body.dateOfBirth ?? body.date_of_birth;
       const telegramHandle = body.telegramHandle ?? body.telegram_handle;
+      const isProfileLocked = Boolean(
+        user.details_confirmed ||
+          String(user.kyc_status || "").toLowerCase() === "verified" ||
+          String(user.kyc_status || "").toLowerCase() === "pending"
+      );
 
+      // Regular profile updates cannot overwrite kyc_status or locked Step 1 identity fields
       const updatedRows = await query(
         `UPDATE user_profiles
-         SET full_name = COALESCE($1, full_name),
+         SET full_name = CASE WHEN $10::boolean THEN full_name ELSE COALESCE($1, full_name) END,
              phone = COALESCE($2, phone),
-             country = COALESCE($3, country),
-             address = COALESCE($4, address),
-             date_of_birth = COALESCE($5, date_of_birth),
+             country = CASE WHEN $10::boolean THEN country ELSE COALESCE($3, country) END,
+             address = CASE WHEN $10::boolean THEN address ELSE COALESCE($4, address) END,
+             date_of_birth = CASE WHEN $10::boolean THEN date_of_birth ELSE COALESCE($5, date_of_birth) END,
              telegram_handle = COALESCE($6, telegram_handle),
              avatar_url = CASE WHEN $7::boolean THEN $8 ELSE avatar_url END,
              details_confirmed = COALESCE($9, details_confirmed),
-             kyc_status = COALESCE($10, kyc_status),
              updated_at = NOW()
          WHERE id = $11
          RETURNING *`,
@@ -1203,7 +1241,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           avatarUrl !== undefined,
           avatarUrl !== undefined ? (avatarUrl === null ? "" : String(avatarUrl)) : null,
           detailsConfirmed !== undefined ? Boolean(detailsConfirmed) : null,
-          kycStatus !== undefined ? String(kycStatus).trim().toLowerCase() : null,
+          isProfileLocked,
           user.id,
         ]
       );
@@ -1290,58 +1328,183 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
 
     // 10. KYC submit & status
     if ((rawPath === "/api/kyc/submit" || rawPath === "/api/kyc/auto-verify") && method === "POST") {
+      const contentLength = Number(request.headers.get("content-length") || 0);
+      if (Number.isFinite(contentLength) && contentLength > 6_000_000) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "PAYLOAD_TOO_LARGE",
+            error: "Uploaded verification files are too large. Please upload images under 2 MB each.",
+          },
+          413
+        );
+      }
+
       const body = await readJsonBody(request);
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) {
         return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
       }
-      const isAutoVerify = rawPath === "/api/kyc/auto-verify";
-      const kycStatus = isAutoVerify ? "verified" : "pending";
-      const kycId = `kyc_${randomHex(6)}`;
-      await query(
-        `INSERT INTO kyc_verifications (
-          id, user_id, full_name, date_of_birth, document_type, document_number,
-          document_front_url, document_back_url, selfie_url,
-          front_file_name, back_file_name, selfie_file_name,
-          status, submitted_at, verified_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), $14)`,
+
+      const validation = validateAndSanitizeKycSubmissionInput(body, user);
+      if (!validation.ok) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: validation.status === 413 ? "PAYLOAD_TOO_LARGE" : "VALIDATION_ERROR",
+            error: validation.error,
+          },
+          validation.status
+        );
+      }
+
+      const clean = validation.data;
+      const isAdminCaller =
+        Boolean(user.is_admin) ||
+        String(user.role || "").toLowerCase() === "admin" ||
+        ADMIN_EMAILS.has(String(user.email || "").trim().toLowerCase());
+      const kycStatus: "pending" | "verified" =
+        rawPath === "/api/kyc/auto-verify" && isAdminCaller ? "verified" : "pending";
+      const kycId = `KYC-${Date.now().toString(36).toUpperCase()}-${randomHex(3).toUpperCase()}`;
+      const reviewedAt = kycStatus === "verified" ? new Date().toISOString() : null;
+
+      let insertedKyc: Record<string, any> | null = null;
+      try {
+        const kycRows = await query(
+          `INSERT INTO kyc_verifications (
+            id, user_id, full_name, date_of_birth, document_type, document_number,
+            document_front_url, document_back_url, selfie_url,
+            front_file_name, back_file_name, selfie_file_name,
+            status, submitted_at, reviewed_at
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), $14)
+          RETURNING *`,
+          [
+            kycId,
+            user.id,
+            clean.fullName,
+            clean.dateOfBirth,
+            clean.docType,
+            clean.documentNumber,
+            clean.frontDocumentUrl || null,
+            clean.backDocumentUrl || null,
+            clean.selfieUrl || null,
+            clean.frontFileName || null,
+            clean.backFileName || null,
+            clean.selfieFileName || null,
+            kycStatus,
+            reviewedAt,
+          ]
+        );
+        insertedKyc = kycRows[0] || null;
+      } catch (kycInsertErr: any) {
+        console.warn(
+          "[Worker POST /api/kyc/submit] Primary kyc_verifications insert fallback:",
+          redactDatabaseSecrets(String(kycInsertErr?.message || kycInsertErr || ""))
+        );
+        try {
+          const fallbackRows = await query(
+            `INSERT INTO kyc_verifications (
+              id, user_id, full_name, document_type, document_number,
+              document_front_url, document_back_url, selfie_url,
+              status, submitted_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+            RETURNING *`,
+            [
+              kycId,
+              user.id,
+              clean.fullName,
+              clean.docType,
+              clean.documentNumber,
+              clean.frontDocumentUrl || null,
+              clean.backDocumentUrl || null,
+              clean.selfieUrl || null,
+              kycStatus,
+            ]
+          );
+          insertedKyc = fallbackRows[0] || null;
+        } catch (fallbackErr: any) {
+          console.warn(
+            "[Worker POST /api/kyc/submit] Fallback kyc_verifications insert skipped:",
+            redactDatabaseSecrets(String(fallbackErr?.message || fallbackErr || ""))
+          );
+        }
+      }
+
+      const updatedRows = await query(
+        `UPDATE user_profiles
+         SET kyc_status = $1,
+             kyc_document_type = $2,
+             kyc_document_number = $3,
+             kyc_submitted_at = NOW(),
+             details_confirmed = TRUE,
+             full_name = COALESCE(NULLIF(full_name, ''), NULLIF($4::text, ''), full_name),
+             address = COALESCE(NULLIF(address, ''), NULLIF($5::text, ''), address),
+             date_of_birth = COALESCE(NULLIF(date_of_birth, ''), NULLIF($6::text, ''), date_of_birth),
+             country = COALESCE(NULLIF(country, ''), NULLIF($7::text, ''), country),
+             updated_at = NOW()
+         WHERE id = $8
+         RETURNING *`,
         [
-          kycId,
-          user.id,
-          String(body.fullName || body.full_name || user.full_name || "").trim(),
-          body.dateOfBirth || body.date_of_birth || user.date_of_birth || null,
-          String(body.docType || body.documentType || body.document_type || "ID Card"),
-          String(body.documentNumber || body.document_number || "").trim(),
-          String(body.frontDocumentUrl || body.document_front_url || ""),
-          String(body.backDocumentUrl || body.document_back_url || ""),
-          String(body.selfieUrl || body.selfie_url || ""),
-          String(body.frontFileName || body.front_file_name || ""),
-          String(body.backFileName || body.back_file_name || ""),
-          String(body.selfieFileName || body.selfie_file_name || ""),
           kycStatus,
-          isAutoVerify ? new Date().toISOString() : null,
+          clean.docType,
+          clean.documentNumber,
+          clean.fullName,
+          clean.address,
+          clean.dateOfBirth || "",
+          clean.country,
+          user.id,
         ]
       );
-      const updatedRows = await query(
-        `UPDATE user_profiles SET kyc_status = $1, details_confirmed = TRUE, updated_at = NOW() WHERE id = $2 RETURNING *`,
-        [kycStatus, user.id]
-      );
-      const latestKyc = await getLatestKyc(query, String(user.id));
+
+      const updatedUserRow = updatedRows[0] || {
+        ...user,
+        kyc_status: kycStatus,
+        kyc_document_type: clean.docType,
+        kyc_document_number: clean.documentNumber,
+        kyc_submitted_at: new Date().toISOString(),
+        details_confirmed: true,
+      };
+      const latestKyc =
+        insertedKyc ||
+        (await getLatestKyc(query, String(user.id)).catch(() => null)) || {
+          id: kycId,
+          user_id: user.id,
+          full_name: clean.fullName,
+          date_of_birth: clean.dateOfBirth,
+          document_type: clean.docType,
+          document_number: clean.documentNumber,
+          document_front_url: clean.frontDocumentUrl,
+          document_back_url: clean.backDocumentUrl,
+          selfie_url: clean.selfieUrl,
+          front_file_name: clean.frontFileName,
+          back_file_name: clean.backFileName,
+          selfie_file_name: clean.selfieFileName,
+          status: kycStatus,
+          submitted_at: new Date().toISOString(),
+        };
+
       return jsonResponse(request, {
         ok: true,
         kycStatus,
-        user: formatUserProfile(updatedRows[0] || user, latestKyc),
+        user: formatUserProfile(updatedUserRow, latestKyc),
         kycSubmission: latestKyc,
+        message:
+          kycStatus === "verified"
+            ? "KYC Verification Completed! Status updated to Verified and withdrawals unlocked."
+            : "KYC documents submitted successfully. Your account is now Pending Verification.",
       });
     }
 
     if (rawPath === "/api/kyc/status" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
-      const latestKyc = await getLatestKyc(query, String(user.id));
+      const latestKyc = await getLatestKyc(query, String(user.id)).catch(() => null);
+      const normalizedStatus = normalizeKycStatus(user.kyc_status) ?? "unverified";
       return jsonResponse(request, {
         ok: true,
-        kycStatus: String(user.kyc_status || "unverified"),
+        kycStatus: normalizedStatus,
         user: formatUserProfile(user, latestKyc),
         kycSubmission: latestKyc,
       });

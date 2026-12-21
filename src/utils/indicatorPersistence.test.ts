@@ -121,3 +121,20 @@ test('sanitizeIndicatorSettings ignores truthy non-boolean values and clamps inv
   assert.equal(sanitized.rsiPeriod, 100);
   assert.equal(sanitized.emaColor, DEFAULT_INDICATOR_SETTINGS.emaColor);
 });
+
+test('resolveSelectedSwatchColor matches exact hex and legacy rgba Bollinger cyan cleanly', async () => {
+  const { resolveSelectedSwatchColor, clampIndicatorDraftValue } = await import(
+    './indicatorPersistence'
+  );
+  assert.equal(resolveSelectedSwatchColor('#2962ff'), '#2962ff');
+  assert.equal(resolveSelectedSwatchColor('#FF9800'), '#ff9800');
+  assert.equal(resolveSelectedSwatchColor('rgba(0, 229, 255, 0.5)'), '#00e5ff');
+  assert.equal(resolveSelectedSwatchColor(''), '#2962ff');
+
+  assert.equal(clampIndicatorDraftValue('14', 14, 2, 200), 14);
+  assert.equal(clampIndicatorDraftValue('0', 14, 2, 200), 2);
+  assert.equal(clampIndicatorDraftValue('500', 14, 2, 200), 200);
+  assert.equal(clampIndicatorDraftValue('', 14, 2, 200), 14);
+  assert.equal(clampIndicatorDraftValue('2.5', 2, 0.5, 5, true), 2.5);
+});
+

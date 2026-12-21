@@ -3910,6 +3910,178 @@ var OTC_ASSETS_CATALOG = [
 // src/utils/kycVerification.ts
 var KYC_VERIFICATION_DURATION_SECONDS = 120;
 var KYC_VERIFICATION_DURATION_MS = KYC_VERIFICATION_DURATION_SECONDS * 1e3;
+function requiresDualSidedUpload(docType) {
+  return docType !== "Passport";
+}
+var MAX_KYC_INLINE_DATA_URL_CHARS = 35e4;
+var MAX_KYC_ACCEPTED_DATA_URL_CHARS = 2e6;
+var SAFE_KYC_DATA_URL_REGEX = /^data:(?:image\/(?:jpeg|jpg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/=\s]+$/i;
+var SAFE_KYC_PATH_REGEX = /^(?:https:\/\/[^\s"'<>]+|\/uploads\/kyc\/[A-Za-z0-9._/-]+|kyc-selfie:\/\/[A-Za-z0-9._/-]+)$/;
+function normalizeKycDocumentType(raw) {
+  const clean = String(raw || "").trim().toLowerCase();
+  if (!clean) return "ID Card";
+  if (clean === "id card" || clean === "id_card" || clean === "national id") return "ID Card";
+  if (clean === "passport") return "Passport";
+  if (clean === "driving license" || clean === "driving_license" || clean === "driver license" || clean === "driver's license") {
+    return "Driving License";
+  }
+  return null;
+}
+function sanitizeKycFileName(raw, fallback) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  const cleaned = trimmed.replace(/[^a-zA-Z0-9._ -]/g, "_").slice(0, 140);
+  return cleaned || fallback;
+}
+function sanitizeKycDocumentReference(params) {
+  const raw = typeof params.rawUrl === "string" ? params.rawUrl.trim() : "";
+  const safeUser = String(params.userId || "user").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48) || "user";
+  const safeFile = sanitizeKycFileName(params.fileName, `${params.slot}.jpg`).replace(/\s+/g, "_") || `${params.slot}.jpg`;
+  const metadataRef = `/uploads/kyc/${safeUser}/${params.slot}_${params.nowMs ?? Date.now()}_${safeFile}`;
+  if (!raw) {
+    return { ok: true, value: params.fileName ? metadataRef : "" };
+  }
+  const lower = raw.toLowerCase();
+  if (lower.startsWith("javascript:") || lower.startsWith("vbscript:") || lower.startsWith("data:text/html") || lower.startsWith("data:image/svg")) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Unsupported document file format. Please upload a PNG, JPG, WebP, or PDF file."
+    };
+  }
+  if (lower.startsWith("data:")) {
+    if (raw.length > MAX_KYC_ACCEPTED_DATA_URL_CHARS) {
+      return {
+        ok: false,
+        status: 413,
+        error: "Uploaded document file is too large. Please choose an image under 2 MB."
+      };
+    }
+    if (!SAFE_KYC_DATA_URL_REGEX.test(raw)) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Unsupported file type. Please upload a PNG, JPG, WebP, or PDF document."
+      };
+    }
+    if (raw.length > MAX_KYC_INLINE_DATA_URL_CHARS) {
+      return { ok: true, value: metadataRef };
+    }
+    return { ok: true, value: raw };
+  }
+  if (SAFE_KYC_PATH_REGEX.test(raw) && raw.length <= 1024) {
+    return { ok: true, value: raw };
+  }
+  return { ok: true, value: metadataRef };
+}
+function validateAndSanitizeKycSubmissionInput(body, user, nowMs = Date.now()) {
+  const input = body && typeof body === "object" ? body : {};
+  const docType = normalizeKycDocumentType(
+    input.docType ?? input.documentType ?? input.document_type ?? "ID Card"
+  );
+  if (!docType) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Invalid document type. Please choose ID Card, Passport, or Driving License."
+    };
+  }
+  const documentNumber = String(input.documentNumber ?? input.document_number ?? "").trim().slice(0, 64);
+  if (documentNumber.length < 4) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Please enter a valid ${docType} number (minimum 4 characters).`
+    };
+  }
+  const frontFileName = sanitizeKycFileName(
+    input.frontFileName ?? input.front_file_name,
+    "id_front.jpg"
+  );
+  const backFileName = sanitizeKycFileName(
+    input.backFileName ?? input.back_file_name,
+    "id_back.jpg"
+  );
+  const selfieFileName = sanitizeKycFileName(
+    input.selfieFileName ?? input.selfie_file_name,
+    "selfie.jpg"
+  );
+  const rawFrontUrl = input.frontDocumentUrl ?? input.document_front_url ?? "";
+  const rawBackUrl = input.backDocumentUrl ?? input.document_back_url ?? "";
+  const rawSelfieUrl = input.selfieUrl ?? input.selfie_url ?? "";
+  if (!frontFileName && !String(rawFrontUrl || "").trim()) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Please upload the front side of your ${docType}.`
+    };
+  }
+  if (requiresDualSidedUpload(docType) && !backFileName && !String(rawBackUrl || "").trim()) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Please upload the back side of your ${docType}. Both front and back sides are required.`
+    };
+  }
+  if (!selfieFileName && !String(rawSelfieUrl || "").trim()) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Please upload a clear selfie photo for identity verification."
+    };
+  }
+  const userId = String(user?.id || "user");
+  const frontCheck = sanitizeKycDocumentReference({
+    rawUrl: rawFrontUrl,
+    fileName: frontFileName || "id_front.jpg",
+    userId,
+    slot: "front",
+    nowMs
+  });
+  if (!frontCheck.ok) return frontCheck;
+  const backCheck = requiresDualSidedUpload(docType) || backFileName || rawBackUrl ? sanitizeKycDocumentReference({
+    rawUrl: rawBackUrl,
+    fileName: backFileName || (requiresDualSidedUpload(docType) ? "id_back.jpg" : ""),
+    userId,
+    slot: "back",
+    nowMs
+  }) : { ok: true, value: "" };
+  if (!backCheck.ok) return backCheck;
+  const selfieCheck = sanitizeKycDocumentReference({
+    rawUrl: rawSelfieUrl,
+    fileName: selfieFileName || "selfie.jpg",
+    userId,
+    slot: "selfie",
+    nowMs
+  });
+  if (!selfieCheck.ok) return selfieCheck;
+  const rawDob = String(
+    input.dateOfBirth ?? input.date_of_birth ?? user?.date_of_birth ?? ""
+  ).trim();
+  const validSqlDob = /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : null;
+  const fullName = String(
+    input.fullName ?? input.full_name ?? user?.full_name ?? "Verified Trader"
+  ).trim().slice(0, 120);
+  const address = String(input.address ?? user?.address ?? "").trim().slice(0, 240);
+  const country = String(input.country ?? user?.country ?? "United States").trim().slice(0, 80);
+  return {
+    ok: true,
+    data: {
+      fullName: fullName || "Verified Trader",
+      address,
+      dateOfBirth: validSqlDob,
+      country: country || "United States",
+      docType,
+      documentNumber,
+      frontDocumentUrl: frontCheck.value,
+      backDocumentUrl: backCheck.value,
+      selfieUrl: selfieCheck.value,
+      frontFileName: frontFileName || "id_front.jpg",
+      backFileName: requiresDualSidedUpload(docType) ? backFileName || "id_back.jpg" : backFileName,
+      selfieFileName: selfieFileName || "selfie.jpg"
+    }
+  };
+}
 
 // src/utils/storage.ts
 var DEFAULT_ASSETS = OTC_ASSETS_CATALOG;
@@ -5035,10 +5207,14 @@ async function testAndInitNeonConnection() {
         ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS telegram_handle TEXT;
         ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS password_hash TEXT;
         ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'trader';
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_type TEXT;
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_number TEXT;
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_submitted_at TIMESTAMPTZ;
 
         ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS front_file_name TEXT;
         ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS back_file_name TEXT;
         ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS selfie_file_name TEXT;
+        ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
 
         ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS tier TEXT DEFAULT 'instant';
         ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS phase TEXT DEFAULT 'funded';
@@ -5264,6 +5440,13 @@ function formatNeonUserProfile(row, latestKyc) {
     row.details_confirmed || kycStatus === "verified" || kycStatus === "pending"
   );
   const country = row.country || "United States";
+  const resolvedDocType = row.kyc_document_type || latestKyc?.document_type || "ID Card";
+  const resolvedDocNumber = row.kyc_document_number || latestKyc?.document_number || "";
+  const rawSubmittedAt = row.kyc_submitted_at || latestKyc?.submitted_at || null;
+  const resolvedSubmittedAt = rawSubmittedAt ? (() => {
+    const d = new Date(rawSubmittedAt);
+    return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+  })() : "";
   return {
     id: String(row.id),
     email,
@@ -5288,16 +5471,16 @@ function formatNeonUserProfile(row, latestKyc) {
     profileLocked: detailsConfirmed,
     kycStatus,
     kyc_status: kycStatus,
-    kycDocType: latestKyc?.document_type || "ID Card",
-    kycDocumentType: latestKyc?.document_type || "ID Card",
-    kycDocumentNumber: latestKyc?.document_number || "",
+    kycDocType: resolvedDocType,
+    kycDocumentType: resolvedDocType,
+    kycDocumentNumber: resolvedDocNumber,
     kycFrontDocumentUrl: latestKyc?.document_front_url || "",
     kycBackDocumentUrl: latestKyc?.document_back_url || "",
     kycSelfieUrl: latestKyc?.selfie_url || "",
     kycDocumentFileName: latestKyc?.front_file_name || "",
     kycBackDocumentFileName: latestKyc?.back_file_name || "",
     kycSelfieFileName: latestKyc?.selfie_file_name || "",
-    kycSubmittedAt: latestKyc?.submitted_at ? new Date(latestKyc.submitted_at).toISOString() : "",
+    kycSubmittedAt: resolvedSubmittedAt,
     is2faEnabled: Boolean(row.is_2fa_enabled),
     twoFactorEnabled: Boolean(row.is_2fa_enabled),
     balance: Number(row.balance ?? 0),
@@ -5652,39 +5835,94 @@ async function submitNeonKycVerification(params) {
   const validSqlDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : null;
   const kycId = `KYC-${Date.now().toString(36).toUpperCase()}-${crypto2.randomBytes(3).toString("hex").toUpperCase()}`;
   const reviewedAt = params.status === "verified" ? (/* @__PURE__ */ new Date()).toISOString() : null;
-  const kycRows = await queryNeon(
+  let kycRow = null;
+  try {
+    const kycRows = await queryNeon(
+      `
+      INSERT INTO kyc_verifications (
+        id, user_id, full_name, date_of_birth, document_type, document_number,
+        document_front_url, document_back_url, selfie_url,
+        front_file_name, back_file_name, selfie_file_name,
+        status, submitted_at, reviewed_at
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6,
+        $7, $8, $9,
+        $10, $11, $12,
+        $13, NOW(), $14
+      )
+      RETURNING *
+      `,
+      [
+        kycId,
+        ensuredUser.id,
+        cleanName,
+        validSqlDate,
+        cleanDocType,
+        cleanDocNum,
+        cleanFrontUrl,
+        cleanBackUrl,
+        cleanSelfieUrl,
+        params.frontFileName || null,
+        params.backFileName || null,
+        params.selfieFileName || null,
+        params.status,
+        reviewedAt
+      ]
+    );
+    kycRow = kycRows[0] || null;
+  } catch (err) {
+    console.warn("[submitNeonKycVerification] Primary insert fallback:", err?.message);
+    const fallbackRows = await queryNeon(
+      `
+      INSERT INTO kyc_verifications (
+        id, user_id, full_name, document_type, document_number,
+        document_front_url, document_back_url, selfie_url,
+        status, submitted_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+      RETURNING *
+      `,
+      [
+        kycId,
+        ensuredUser.id,
+        cleanName,
+        cleanDocType,
+        cleanDocNum,
+        cleanFrontUrl,
+        cleanBackUrl,
+        cleanSelfieUrl,
+        params.status
+      ]
+    ).catch(() => []);
+    kycRow = fallbackRows[0] || null;
+  }
+  const updatedRows = await queryNeon(
     `
-    INSERT INTO kyc_verifications (
-      id, user_id, full_name, date_of_birth, document_type, document_number,
-      document_front_url, document_back_url, selfie_url,
-      front_file_name, back_file_name, selfie_file_name,
-      status, submitted_at, reviewed_at
-    ) VALUES (
-      $1, $2, $3, $4, $5, $6,
-      $7, $8, $9,
-      $10, $11, $12,
-      $13, NOW(), $14
-    )
+    UPDATE user_profiles
+    SET kyc_status = $1,
+        kyc_document_type = $2,
+        kyc_document_number = $3,
+        kyc_submitted_at = NOW(),
+        details_confirmed = TRUE,
+        full_name = COALESCE(NULLIF(full_name, ''), NULLIF($4::text, ''), full_name),
+        address = COALESCE(NULLIF(address, ''), NULLIF($5::text, ''), address),
+        date_of_birth = COALESCE(NULLIF(date_of_birth, ''), NULLIF($6::text, ''), date_of_birth),
+        country = COALESCE(NULLIF(country, ''), NULLIF($7::text, ''), country),
+        updated_at = NOW()
+    WHERE id = $8
     RETURNING *
     `,
     [
-      kycId,
-      ensuredUser.id,
-      cleanName,
-      validSqlDate,
+      params.status,
       cleanDocType,
       cleanDocNum,
-      cleanFrontUrl,
-      cleanBackUrl,
-      cleanSelfieUrl,
-      params.frontFileName || null,
-      params.backFileName || null,
-      params.selfieFileName || null,
-      params.status,
-      reviewedAt
+      cleanName,
+      String(params.address || "").trim(),
+      validSqlDate || "",
+      String(params.country || "").trim(),
+      ensuredUser.id
     ]
   );
-  const updatedUser = await updateNeonUserProfile({
+  const updatedUser = updatedRows[0] || await updateNeonUserProfile({
     userId: ensuredUser.id,
     email: ensuredUser.email,
     fullName: cleanName,
@@ -5694,7 +5932,23 @@ async function submitNeonKycVerification(params) {
     detailsConfirmed: true,
     kycStatus: params.status
   });
-  return { userRow: updatedUser, kycRow: kycRows[0] };
+  const fallbackKycRow = kycRow || {
+    id: kycId,
+    user_id: ensuredUser.id,
+    full_name: cleanName,
+    date_of_birth: validSqlDate,
+    document_type: cleanDocType,
+    document_number: cleanDocNum,
+    document_front_url: cleanFrontUrl,
+    document_back_url: cleanBackUrl,
+    selfie_url: cleanSelfieUrl,
+    front_file_name: params.frontFileName || null,
+    back_file_name: params.backFileName || null,
+    selfie_file_name: params.selfieFileName || null,
+    status: params.status,
+    submitted_at: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  return { userRow: updatedUser, kycRow: fallbackKycRow };
 }
 async function ensureDefaultNeonAccounts(userId) {
   await testAndInitNeonConnection();
@@ -6912,7 +7166,6 @@ function registerNeonRoutes(app, deps) {
         telegramHandle: body.telegramHandle !== void 0 ? String(body.telegramHandle) : void 0,
         avatarUrl: body.avatarUrl !== void 0 ? body.avatarUrl === null ? null : String(body.avatarUrl) : void 0,
         detailsConfirmed: body.detailsConfirmed !== void 0 ? Boolean(body.detailsConfirmed) : void 0,
-        kycStatus: body.kycStatus !== void 0 ? String(body.kycStatus) : void 0,
         demoBalance: body.demoBalance !== void 0 ? Number(body.demoBalance) : void 0,
         selfBalance: body.selfBalance !== void 0 ? Number(body.selfBalance) : void 0,
         fundedBalance: body.fundedBalance !== void 0 ? Number(body.fundedBalance) : void 0,
@@ -7010,51 +7263,52 @@ function registerNeonRoutes(app, deps) {
       if (!user) {
         return res.status(401).json({ ok: false, error: "Unauthenticated" });
       }
-      const {
-        docType,
-        documentNumber,
-        frontDocumentUrl,
-        backDocumentUrl,
-        selfieUrl,
-        frontFileName,
-        backFileName,
-        selfieFileName,
-        fullName,
-        address,
-        dateOfBirth,
-        country,
-        status,
-        autoVerify
-      } = req.body || {};
-      const targetStatus = forceVerify || autoVerify !== false || status === "verified" || status === "approved" ? "verified" : status === "rejected" ? "rejected" : "pending";
+      const validation = validateAndSanitizeKycSubmissionInput(req.body || {}, user);
+      if (!validation.ok) {
+        return res.status(validation.status).json({
+          ok: false,
+          code: validation.status === 413 ? "PAYLOAD_TOO_LARGE" : "VALIDATION_ERROR",
+          error: validation.error
+        });
+      }
+      const clean = validation.data;
+      const isAdminCaller = Boolean(user.is_admin) || String(user.role || "").toLowerCase() === "admin";
+      const targetStatus = forceVerify && isAdminCaller ? "verified" : "pending";
       const { userRow, kycRow } = await submitNeonKycVerification({
         userId: String(user.id),
         email: String(user.email),
-        fullName: fullName ? String(fullName) : void 0,
-        address: address ? String(address) : void 0,
-        dateOfBirth: dateOfBirth ? String(dateOfBirth) : void 0,
-        country: country ? String(country) : void 0,
-        docType: String(docType || "ID Card").trim(),
-        documentNumber: documentNumber ? String(documentNumber).trim() : void 0,
-        frontDocumentUrl: frontDocumentUrl ? String(frontDocumentUrl).trim() : void 0,
-        backDocumentUrl: backDocumentUrl ? String(backDocumentUrl).trim() : void 0,
-        selfieUrl: selfieUrl ? String(selfieUrl).trim() : void 0,
-        frontFileName: frontFileName ? String(frontFileName).trim() : void 0,
-        backFileName: backFileName ? String(backFileName).trim() : void 0,
-        selfieFileName: selfieFileName ? String(selfieFileName).trim() : void 0,
+        fullName: clean.fullName,
+        address: clean.address,
+        dateOfBirth: clean.dateOfBirth || void 0,
+        country: clean.country,
+        docType: clean.docType,
+        documentNumber: clean.documentNumber,
+        frontDocumentUrl: clean.frontDocumentUrl,
+        backDocumentUrl: clean.backDocumentUrl,
+        selfieUrl: clean.selfieUrl,
+        frontFileName: clean.frontFileName,
+        backFileName: clean.backFileName,
+        selfieFileName: clean.selfieFileName,
         status: targetStatus
       });
       return res.json({
         ok: true,
+        kycStatus: targetStatus,
         user: formatNeonUserProfile(userRow, kycRow),
         kycSubmission: kycRow,
-        message: targetStatus === "verified" ? "KYC Verification Completed! Status updated to Verified and withdrawals unlocked." : "KYC Documents submitted! Status updated to Pending Verification."
+        message: targetStatus === "verified" ? "KYC Verification Completed! Status updated to Verified and withdrawals unlocked." : "KYC documents submitted successfully. Your account is now Pending Verification."
       });
     } catch (err) {
-      console.error("[POST /api/kyc/submit] Neon error:", err?.message || err);
-      return res.status(500).json({
+      console.error(
+        "[POST /api/kyc/submit] Neon error:",
+        redactDatabaseSecrets(String(err?.message || err || ""))
+      );
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured());
+      return res.status(classified.status).json({
         ok: false,
-        error: err?.message || "Failed to save KYC verification to Neon PostgreSQL."
+        code: classified.code,
+        databaseConfigured: classified.databaseConfigured,
+        error: classified.error
       });
     }
   };
@@ -8082,7 +8336,11 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
     try {
       const user = getAuthenticatedUser(req);
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
-      const { docType, documentNumber, frontDocumentUrl, backDocumentUrl, selfieUrl, frontFileName, backFileName, selfieFileName, fullName, address, dateOfBirth, country, status, autoVerify } = req.body || {};
+      const { docType, documentNumber, frontDocumentUrl, backDocumentUrl, selfieUrl, frontFileName, backFileName, selfieFileName, fullName, address, dateOfBirth, country } = req.body || {};
+      const cleanDocNumber = documentNumber ? String(documentNumber).trim() : "";
+      if (cleanDocNumber.length < 4) {
+        return res.status(400).json({ ok: false, error: "Please enter a valid document number (minimum 4 characters)." });
+      }
       if (!user.profile_locked && (fullName || user.full_name)) {
         lockUserProfile(user.id, {
           fullName: String(fullName || user.full_name || "Verified Trader"),
@@ -8092,12 +8350,11 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
         });
       }
       const cleanDocType = String(docType || "ID Card").trim();
-      const isAutoVerified = autoVerify !== false;
-      const targetStatus = isAutoVerified ? "verified" : status === "verified" || status === "approved" ? "verified" : "pending";
+      const targetStatus = "pending";
       const updated = updateUserKycStatus(user.id, {
         status: targetStatus,
         docType: cleanDocType,
-        documentNumber: documentNumber ? String(documentNumber).trim() : void 0,
+        documentNumber: cleanDocNumber,
         frontDocumentUrl: frontDocumentUrl ? String(frontDocumentUrl).trim() : void 0,
         backDocumentUrl: backDocumentUrl ? String(backDocumentUrl).trim() : void 0,
         selfieUrl: selfieUrl ? String(selfieUrl).trim() : void 0,
@@ -8108,9 +8365,10 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
       const submission = getKycSubmissionForUser(user.id);
       return res.json({
         ok: true,
+        kycStatus: targetStatus,
         user: formatUserResponse(updated),
         kycSubmission: submission || null,
-        message: targetStatus === "verified" ? "KYC Verification Completed! Status updated to Verified and withdrawals unlocked." : "KYC Documents submitted! Status updated to Pending Verification."
+        message: "KYC documents submitted successfully. Your account is now Pending Verification."
       });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err?.message || "KYC submission error." });
