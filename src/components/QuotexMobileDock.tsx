@@ -26,6 +26,8 @@ interface QuotexMobileDockProps {
   investment: number;
   investmentMode: 'usd' | 'percent';
   pendingOrderEnabled: boolean;
+  pendingTriggerPrice?: string;
+  onChangePendingTriggerPrice?: (val: string) => void;
   isSoftBreached: boolean;
   isHardBreached: boolean;
   riskBarricaded: boolean;
@@ -40,6 +42,7 @@ interface QuotexMobileDockProps {
   onOpenAssetModal: () => void;
   onTogglePendingTrade: () => void;
   onChangeDuration: (duration: number) => void;
+  onStepDuration?: (dir: 'up' | 'down') => void;
   onOpenTimeSelector?: () => void;
   onChangeInvestment: (investment: number) => void;
   onToggleInvestmentMode: () => void;
@@ -56,415 +59,501 @@ export function formatSecondsToTimer(sec: number): string {
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
-export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(({
-  selectedAsset,
-  effectiveInvestment,
-  duration,
-  investment,
-  investmentMode,
-  pendingOrderEnabled,
-  isSoftBreached,
-  isHardBreached,
-  riskBarricaded,
-  isFundedRestricted = false,
-  tradeError = null,
-  tradeSuccess = null,
-  activeTradesCount,
-  closedTradesCount,
-  dailyDrawdownPercent,
-  isTradesDrawerOpen,
-  activeTradesTab = 'trades',
-  onOpenAssetModal,
-  onTogglePendingTrade,
-  onChangeDuration,
-  onOpenTimeSelector,
-  onChangeInvestment,
-  onToggleInvestmentMode,
-  onTriggerTrade,
-  onToggleTradesDrawer,
-  onSelectTradesTab,
-  onDismissNotice,
-}) => {
-  const potentialProfit = (effectiveInvestment * selectedAsset.payout) / 100;
-  const totalPayout = effectiveInvestment + potentialProfit;
+function formatShortDurationBadge(sec: number): string {
+  if (sec < 60) return `${sec}s`;
+  if (sec % 3600 === 0) return `${sec / 3600}h`;
+  if (sec % 60 === 0) return `${sec / 60}m`;
+  return `${Math.floor(sec / 60)}m${sec % 60}s`;
+}
 
-  return (
-    <div
-      data-testid="quotex-mobile-dock"
-      className="md:hidden fixed bottom-[48px] left-0 right-0 z-40 bg-[#0B0D10] border-t border-white/[0.08] px-2 py-1 shrink-0 font-mono select-none w-full max-w-[100vw] overflow-x-clip mobile-trading-controls shadow-[0_-8px_24px_rgba(0,0,0,0.9)] space-y-1"
-    >
-      {/* Mobile Rule / Trade Notification Banner */}
-      {(tradeError || tradeSuccess) && (
-        <div
-          data-testid="mobile-trade-notification"
-          className={`px-2 py-1 rounded-md border text-[9.5px] flex items-center justify-between gap-1.5 font-sans leading-tight ${
-            tradeError
-              ? 'bg-rose-950/95 border-rose-500/60 text-rose-200'
-              : 'bg-emerald-950/95 border-[#00e676]/60 text-emerald-200'
-          }`}
-        >
-          <div className="flex items-center gap-1.5 min-w-0">
-            {tradeError ? (
-              <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-            ) : (
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#00e676] shrink-0" />
-            )}
-            <span className="break-words">{tradeError || tradeSuccess}</span>
-          </div>
-          {onDismissNotice && (
-            <button
-              type="button"
-              aria-label="Dismiss Notification"
-              onClick={onDismissNotice}
-              className="p-0.5 text-slate-300 hover:text-white shrink-0 cursor-pointer"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
-        </div>
-      )}
-      {/* 1. Compact Asset Selector, Inline Payout Pill & Pending Switch */}
-      <div className="flex items-center justify-between gap-1.5">
-        <button
-          type="button"
-          data-testid="mobile-dock-asset-btn"
-          onClick={() => {
-            soundEngine.playUiClick();
-            onOpenAssetModal();
-          }}
-          className="flex items-center gap-1 text-left py-0.5 px-2 rounded-md bg-[#11141A] border border-white/[0.08] active:bg-[#171B23] text-white cursor-pointer min-w-0 shrink bft-touch-scale"
-        >
-          <AssetFlagIcon symbol={selectedAsset.symbol} category={selectedAsset.category} flagEmoji={selectedAsset.flag} size="xs" />
-          <span className="font-black text-[11px] tracking-tight truncate">{selectedAsset.symbol}</span>
-          <span className="text-[10px] font-black text-[#22C55E] ml-0.5 shrink-0 tabular-nums">
-            {selectedAsset.payout}%
-          </span>
-          <ChevronDown className="w-3 h-3 text-[#9BA3AF] shrink-0" />
-        </button>
+export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
+  ({
+    selectedAsset,
+    effectiveInvestment,
+    duration,
+    investment,
+    investmentMode,
+    pendingOrderEnabled,
+    pendingTriggerPrice = '',
+    onChangePendingTriggerPrice,
+    isSoftBreached,
+    isHardBreached,
+    riskBarricaded,
+    isFundedRestricted = false,
+    tradeError = null,
+    tradeSuccess = null,
+    activeTradesCount,
+    closedTradesCount,
+    dailyDrawdownPercent,
+    isTradesDrawerOpen,
+    activeTradesTab = 'trades',
+    onOpenAssetModal,
+    onTogglePendingTrade,
+    onChangeDuration,
+    onStepDuration,
+    onOpenTimeSelector,
+    onChangeInvestment,
+    onToggleInvestmentMode,
+    onTriggerTrade,
+    onToggleTradesDrawer,
+    onSelectTradesTab,
+    onDismissNotice,
+  }) => {
+    const potentialProfit = (effectiveInvestment * selectedAsset.payout) / 100;
+    const totalPayout = effectiveInvestment + potentialProfit;
+    const cleanSymbol = selectedAsset.symbol.replace(/\s*\(OTC\)/i, '');
 
-        {/* Inline Compact Payout Display */}
-        <div
-          data-testid="mobile-payout-display"
-          className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#11141A] border border-white/[0.08] text-[9.5px] font-mono tabular-nums shrink-0"
-        >
-          <span className="text-[#9BA3AF] font-bold hidden xs:inline">Payout</span>
-          <span className="font-black text-white text-[10.5px]">${totalPayout.toFixed(2)}</span>
-          <span className="text-[9px] font-black text-[#22C55E]">
-            (+${potentialProfit.toFixed(2)})
-          </span>
-        </div>
-
-        <button
-          type="button"
-          data-testid="mobile-dock-pending-trade"
-          onClick={() => {
-            soundEngine.playUiClick();
-            onTogglePendingTrade();
-          }}
-          className="flex items-center gap-1 py-0.5 px-1.5 rounded-md bg-[#11141A] border border-white/[0.08] active:bg-[#171B23] text-[9px] font-bold text-[#9BA3AF] cursor-pointer shrink-0 bft-touch-scale"
-        >
-          <span className="text-[#F5F7FA] font-bold text-[8.5px]">PENDING</span>
+    return (
+      <div
+        data-testid="quotex-mobile-dock"
+        className="md:hidden relative z-30 bg-[#090b0f] border-t border-white/10 px-2.5 pt-2 pb-1.5 shrink-0 select-none w-full max-w-[100vw] overflow-x-clip mobile-trading-controls space-y-2"
+      >
+        {/* Mobile Rule / Trade Notification Banner */}
+        {(tradeError || tradeSuccess) && (
           <div
-            className={`w-5 h-2.5 rounded-full p-0.5 transition-colors flex items-center ${
-              pendingOrderEnabled ? 'bg-[#22C55E] justify-end' : 'bg-[#171B23] border border-white/10 justify-start'
+            data-testid="mobile-trade-notification"
+            className={`px-2.5 py-1.5 rounded-lg border text-[10.5px] flex items-center justify-between gap-2 font-sans leading-tight ${
+              tradeError
+                ? 'bg-rose-950/90 border-rose-500/45 text-rose-200'
+                : 'bg-emerald-950/90 border-[#1ECB7B]/45 text-emerald-200'
             }`}
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-white" />
-          </div>
-        </button>
-      </div>
-
-      {/* 2. Ultra-Compact Sticky Duration & Amount Selectors */}
-      <div className="grid grid-cols-2 gap-1.5">
-        {/* Duration / Time Box */}
-        <div className="px-1.5 py-0.5 rounded-md bg-[#11141A] border border-white/[0.08] font-mono">
-          <div className="flex items-center justify-between text-[8.5px] text-[#9BA3AF] leading-tight mb-0.5">
-            <span>Duration</span>
-            <div className="flex gap-0.5">
-              {[5, 30, 60, 300].map((s) => {
-                const lockedForFunded = isFundedRestricted && s < 30;
-                return (
-                  <button
-                    key={s}
-                    type="button"
-                    data-testid={`mobile-quick-duration-${s}s`}
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      onChangeDuration(s);
-                    }}
-                    className={`px-1 rounded text-[8px] font-bold cursor-pointer flex items-center gap-0.5 ${
-                      duration === s
-                        ? 'bg-[#22C55E] text-[#07080A] font-black'
-                        : lockedForFunded
-                        ? 'bg-[#07080A] text-[#9BA3AF] border border-rose-500/30'
-                        : 'bg-[#07080A] text-[#9BA3AF]'
-                    }`}
-                  >
-                    {lockedForFunded && <Lock className="w-2 h-2 text-rose-400" />}
-                    <span>{s >= 60 ? `${s / 60}m` : `${s}s`}</span>
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-1.5 min-w-0">
+              {tradeError ? (
+                <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#1ECB7B] shrink-0" />
+              )}
+              <span className="truncate">{tradeError || tradeSuccess}</span>
             </div>
+            {onDismissNotice && (
+              <button
+                type="button"
+                aria-label="Dismiss Notification"
+                onClick={onDismissNotice}
+                className="p-0.5 text-slate-300 hover:text-white shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
-          <div className="flex items-center justify-between bg-[#07080A] border border-white/[0.08] rounded px-1 py-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playUiClick();
-                onChangeDuration(Math.max(5, duration - (duration <= 60 ? 5 : 60)));
-              }}
-              className="w-4 h-4 rounded bg-[#171B23] text-white font-black flex items-center justify-center text-[11px] cursor-pointer active:bg-white/10"
-            >
-              -
-            </button>
-            <button
-              type="button"
-              data-testid="mobile-dock-time-value"
-              onClick={() => {
-                soundEngine.playUiClick();
-                onOpenTimeSelector?.();
-              }}
-              className="font-black text-white hover:text-[#22C55E] text-[10.5px] tracking-wider tabular-nums cursor-pointer px-1 rounded"
-              title="Open Custom Time & Timer Selector"
-            >
-              {formatSecondsToTimer(duration)}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playUiClick();
-                onChangeDuration(Math.min(14400, duration + (duration < 60 ? 5 : 60)));
-              }}
-              className="w-4 h-4 rounded bg-[#171B23] text-white font-black flex items-center justify-center text-[11px] cursor-pointer active:bg-white/10"
-            >
-              +
-            </button>
-          </div>
-        </div>
+        )}
 
-        {/* Investment / Amount Box */}
-        <div className="px-1.5 py-0.5 rounded-md bg-[#11141A] border border-white/[0.08] font-mono">
-          <div className="flex items-center justify-between text-[8.5px] text-[#9BA3AF] leading-tight mb-0.5">
-            <span>Amount</span>
+        {/* 1. Compact Asset + Payout Readout + Pending Toggle */}
+        <div className="flex items-center justify-between gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
             <button
               type="button"
+              data-testid="mobile-dock-asset-btn"
               onClick={() => {
                 soundEngine.playUiClick();
-                onToggleInvestmentMode();
+                onOpenAssetModal();
               }}
-              className="text-[#F5F7FA] hover:text-[#22C55E] font-bold cursor-pointer text-[8px]"
+              className="flex items-center gap-1.5 text-left text-white cursor-pointer shrink-0 active:opacity-80 transition-opacity"
             >
-              {investmentMode === 'usd' ? '$ → %' : '% → $'}
-            </button>
-          </div>
-          <div
-            className={`flex items-center justify-between bg-[#07080A] border rounded px-1 py-0.5 transition-colors ${
-              effectiveInvestment > MAX_SINGLE_TRADE_INVESTMENT_USD
-                ? 'border-rose-500/70'
-                : 'border-white/[0.08]'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playUiClick();
-                onChangeInvestment(Math.max(1, investment - (investment <= 10 ? 1 : 10)));
-              }}
-              className="w-4 h-4 rounded bg-[#171B23] text-white font-black flex items-center justify-center text-[11px] cursor-pointer active:bg-white/10"
-            >
-              -
-            </button>
-            <div className="flex items-center gap-0.5 font-black text-white text-[10.5px]">
-              <input
-                aria-label="Trade Investment Amount"
-                data-testid="mobile-investment-input"
-                type="number"
-                min={1}
-                max={investmentMode === 'usd' ? MAX_SINGLE_TRADE_INVESTMENT_USD : 100}
-                value={investment}
-                onChange={(e) => onChangeInvestment(Math.max(1, Number(e.target.value)))}
-                className="w-11 bg-transparent text-center focus:outline-none font-black text-white"
+              <AssetFlagIcon
+                symbol={selectedAsset.symbol}
+                category={selectedAsset.category}
+                flagEmoji={selectedAsset.flag}
+                size="xs"
               />
-              <span className="text-[10px] text-[#9BA3AF]">{investmentMode === 'usd' ? '$' : '%'}</span>
+              <span className="font-semibold text-[12px] tracking-tight text-white whitespace-nowrap">
+                {cleanSymbol}
+              </span>
+              <span className="text-[11.5px] font-mono font-semibold text-[#1ECB7B] tabular-nums">
+                {selectedAsset.payout}%
+              </span>
+              <ChevronDown className="w-3 h-3 text-[#8B94A3] shrink-0" />
+            </button>
+
+            <span className="text-white/20 text-[10px] shrink-0" aria-hidden="true">
+              ·
+            </span>
+
+            <div
+              data-testid="mobile-payout-display"
+              className="flex items-center gap-1 text-[11px] font-mono tabular-nums min-w-0 truncate"
+            >
+              <span className="text-[#8B94A3] font-sans text-[10.5px] shrink-0">Payout:</span>
+              <span className="font-semibold text-white shrink-0">${totalPayout.toFixed(2)}</span>
+              <span className="text-[#1ECB7B] font-medium text-[10.5px] truncate">
+                (+${potentialProfit.toFixed(2)})
+              </span>
             </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid="mobile-dock-pending-trade"
+            role="switch"
+            aria-checked={pendingOrderEnabled}
+            onClick={() => {
+              soundEngine.playUiClick();
+              onTogglePendingTrade();
+            }}
+            className="flex items-center gap-1.5 cursor-pointer shrink-0 group"
+          >
+            <span className="text-[11px] font-medium text-[#9BA3AF] group-hover:text-white transition-colors">
+              Pending
+            </span>
+            <span
+              className={`relative inline-flex items-center w-8 h-4 rounded-full border transition-colors duration-200 ${
+                pendingOrderEnabled
+                  ? 'bg-[#16B978]/25 border-[#1ECB7B]/75'
+                  : 'bg-[#12161E] border-white/15'
+              }`}
+            >
+              <span
+                className={`w-2.5 h-2.5 rounded-full transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  pendingOrderEnabled
+                    ? 'translate-x-[17px] bg-[#1ECB7B]'
+                    : 'translate-x-[3px] bg-white/80'
+                }`}
+              />
+            </span>
+          </button>
+        </div>
+
+        {/* Inline Trigger Price when Pending Mode Enabled */}
+        {pendingOrderEnabled && onChangePendingTriggerPrice && (
+          <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-[#0d1016] border border-white/10 font-mono text-[11px]">
+            <span className="text-[#8B94A3]">Trigger Price</span>
+            <input
+              type="text"
+              aria-label="Pending Trigger Price"
+              value={pendingTriggerPrice}
+              onChange={(e) => onChangePendingTriggerPrice(e.target.value)}
+              className="w-28 px-2 py-0.5 rounded bg-[#141821] border border-white/10 text-white text-right font-semibold text-[11px] tabular-nums focus:outline-none focus:border-[#1ECB7B]"
+            />
+          </div>
+        )}
+
+        {/* 2. Tight Two-Column Duration & Investment Row */}
+        <div className="grid grid-cols-2 gap-2">
+          {/* Left Column: Duration */}
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center justify-between gap-1 text-[10px] leading-none">
+              <span className="text-[#9BA3AF] font-mono font-medium shrink-0">
+                {formatShortDurationBadge(duration)}
+              </span>
+              <div className="flex items-center gap-0.5">
+                {[5, 30, 60, 300].map((s) => {
+                  const isActive = duration === s;
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      data-testid={`mobile-quick-duration-${s}s`}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onChangeDuration(s);
+                      }}
+                      className={`px-1.5 py-[3px] rounded border font-mono text-[9.5px] tabular-nums cursor-pointer transition-colors flex items-center ${
+                        isActive
+                          ? 'bg-[#1c222d] border-white/25 text-white font-semibold'
+                          : 'bg-[#0d1016] border-white/[0.08] text-[#8B94A3] hover:text-white'
+                      }`}
+                    >
+                      <span>{s >= 60 ? `${s / 60}m` : `${s}s`}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="h-9 flex items-center justify-between bg-[#0d1016] border border-white/10 rounded-lg px-1">
+              <button
+                type="button"
+                data-testid="mobile-time-step-down-btn"
+                aria-label="Decrease Duration"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  if (onStepDuration) {
+                    onStepDuration('down');
+                  } else {
+                    onChangeDuration(Math.max(5, duration - (duration <= 60 ? 5 : 60)));
+                  }
+                }}
+                className="w-6 h-6 rounded-md bg-[#161b24] active:bg-[#1e2531] text-[#E5E7EB] font-medium text-sm flex items-center justify-center cursor-pointer transition-transform active:scale-95 shrink-0"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-dock-time-value"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onOpenTimeSelector?.();
+                }}
+                className="flex-1 mx-1 h-7 rounded font-mono font-semibold text-white text-[12.5px] tracking-wider tabular-nums cursor-pointer flex items-center justify-center hover:text-[#1ECB7B] transition-colors truncate"
+                title="Open Custom Time & Timer Selector"
+              >
+                {formatSecondsToTimer(duration)}
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-time-step-up-btn"
+                aria-label="Increase Duration"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  if (onStepDuration) {
+                    onStepDuration('up');
+                  } else {
+                    onChangeDuration(Math.min(14400, duration + (duration < 60 ? 5 : 60)));
+                  }
+                }}
+                className="w-6 h-6 rounded-md bg-[#161b24] active:bg-[#1e2531] text-[#E5E7EB] font-medium text-sm flex items-center justify-center cursor-pointer transition-transform active:scale-95 shrink-0"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          {/* Right Column: Investment Amount */}
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center justify-between gap-1 text-[10px] leading-none">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onToggleInvestmentMode();
+                }}
+                className="text-[#9BA3AF] hover:text-white font-medium cursor-pointer shrink-0 transition-colors"
+                title="Toggle USD / Percent Stake"
+              >
+                {investmentMode === 'usd' ? 'Amount' : 'Amount %'}
+              </button>
+              <div className="flex items-center gap-0.5">
+                {[10, 50, 500].map((amt) => {
+                  const isActive = investmentMode === 'usd' && investment === amt;
+                  return (
+                    <button
+                      key={amt}
+                      type="button"
+                      data-testid={`mobile-quick-investment-${amt}`}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        if (investmentMode !== 'usd') onToggleInvestmentMode();
+                        onChangeInvestment(amt);
+                      }}
+                      className={`px-1.5 py-[3px] rounded border font-mono text-[9.5px] tabular-nums cursor-pointer transition-colors ${
+                        isActive
+                          ? 'bg-[#1c222d] border-white/25 text-white font-semibold'
+                          : 'bg-[#0d1016] border-white/[0.08] text-[#8B94A3] hover:text-white'
+                      }`}
+                    >
+                      ${amt}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div
+              className={`h-9 flex items-center justify-between bg-[#0d1016] border rounded-lg px-1 transition-colors ${
+                effectiveInvestment > MAX_SINGLE_TRADE_INVESTMENT_USD
+                  ? 'border-rose-500/70'
+                  : 'border-white/10 focus-within:border-white/25'
+              }`}
+            >
+              <button
+                type="button"
+                data-testid="mobile-investment-step-down-btn"
+                aria-label="Decrease Investment"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onChangeInvestment(Math.max(1, investment - (investment <= 10 ? 1 : 10)));
+                }}
+                className="w-6 h-6 rounded-md bg-[#161b24] active:bg-[#1e2531] text-[#E5E7EB] font-medium text-sm flex items-center justify-center cursor-pointer transition-transform active:scale-95 shrink-0"
+              >
+                −
+              </button>
+              <div className="flex-1 flex items-center justify-center font-mono font-semibold text-white text-[12.5px] tabular-nums min-w-0">
+                {investmentMode === 'usd' && <span className="text-white select-none">$</span>}
+                <input
+                  aria-label="Trade Investment Amount"
+                  data-testid="mobile-investment-input"
+                  type="number"
+                  min={1}
+                  max={investmentMode === 'usd' ? MAX_SINGLE_TRADE_INVESTMENT_USD : 100}
+                  value={investment}
+                  onChange={(e) => onChangeInvestment(Math.max(1, Number(e.target.value)))}
+                  style={{ width: `${Math.max(2, String(investment).length + 0.5)}ch` }}
+                  className="bg-transparent text-center focus:outline-none font-mono font-semibold text-white tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                />
+                {investmentMode === 'percent' && <span className="text-[#9BA3AF] ml-0.5">%</span>}
+              </div>
+              <button
+                type="button"
+                data-testid="mobile-investment-step-up-btn"
+                aria-label="Increase Investment"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  const step = investment < 10 ? 1 : investment < 100 ? 10 : 100;
+                  onChangeInvestment(investment + step);
+                }}
+                className="w-6 h-6 rounded-md bg-[#161b24] active:bg-[#1e2531] text-[#E5E7EB] font-medium text-sm flex items-center justify-center cursor-pointer transition-transform active:scale-95 shrink-0"
+              >
+                +
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* 3. Side-by-Side Full-Width Buy & Sell Action Buttons */}
+        {isSoftBreached ? (
+          <div className="h-10 rounded-lg bg-rose-950/50 border border-rose-500/40 flex items-center justify-center gap-1.5 font-mono text-[11px] text-rose-200">
+            <Clock className="w-3.5 h-3.5 text-rose-400" />
+            <span className="font-semibold text-white">Daily Pause (Soft Breach)</span>
+          </div>
+        ) : isHardBreached ? (
+          <div className="h-10 rounded-lg bg-rose-950/60 border border-rose-500/50 flex items-center justify-center gap-1.5 font-mono text-[11px] text-rose-200">
+            <Lock className="w-3.5 h-3.5 text-rose-400" />
+            <span className="font-semibold text-white">Terminal Locked (Hard Breach)</span>
+          </div>
+        ) : riskBarricaded ? (
+          <div className="h-10 rounded-lg bg-rose-950/50 border border-rose-500/45 flex items-center justify-center text-[10.5px] text-rose-200 font-medium px-2 text-center">
+            Risk Barricade Active: Orders locked at 80% loss threshold.
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2 font-sans">
             <button
               type="button"
+              data-testid="quotex-mobile-buy-btn"
               onClick={() => {
-                soundEngine.playUiClick();
-                onChangeInvestment(investment + (investment < 10 ? 1 : 10));
+                soundEngine.playTradePlacement('CALL');
+                onTriggerTrade('CALL');
               }}
-              className="w-4 h-4 rounded bg-[#171B23] text-white font-black flex items-center justify-center text-[11px] cursor-pointer active:bg-white/10"
+              className="h-10 rounded-lg bg-[#0ECB81] hover:bg-[#15db8d] text-white font-semibold text-[14px] flex items-center justify-center gap-1.5 cursor-pointer transition-[transform,opacity,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]"
             >
-              +
+              <span>Buy</span>
+              <TrendingUp className="w-4 h-4 stroke-[2.25]" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="quotex-mobile-sell-btn"
+              onClick={() => {
+                soundEngine.playTradePlacement('PUT');
+                onTriggerTrade('PUT');
+              }}
+              className="h-10 rounded-lg bg-[#F6465D] hover:bg-[#ff566d] text-white font-semibold text-[14px] flex items-center justify-center gap-1.5 cursor-pointer transition-[transform,opacity,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]"
+            >
+              <span>Sell</span>
+              <TrendingDown className="w-4 h-4 stroke-[2.25]" />
             </button>
           </div>
-        </div>
-      </div>
+        )}
 
-      {/* 3. Prominent Instant-Touch Buy & Sell Action Buttons */}
-      {isSoftBreached ? (
-        <div className="p-1 rounded-md bg-rose-950/60 border border-rose-500/40 text-center font-mono text-[9.5px] text-rose-200">
-          <div className="font-black uppercase flex items-center justify-center gap-1 text-white">
-            <Clock className="w-3 h-3 text-rose-400" />
-            <span>Daily Pause (Soft Breach)</span>
-          </div>
-        </div>
-      ) : isHardBreached ? (
-        <div className="p-1 rounded-md bg-rose-950/60 border border-rose-500/60 text-center font-mono text-[9.5px] text-rose-200">
-          <div className="font-black uppercase flex items-center justify-center gap-1 text-white">
-            <Lock className="w-3 h-3 text-rose-400" />
-            <span>Terminal Locked (Hard Breach)</span>
-          </div>
-        </div>
-      ) : riskBarricaded ? (
-        <div className="p-1 rounded-md bg-rose-950/60 border border-rose-500/50 text-center text-[9.5px] text-rose-200 font-bold">
-          Risk Barricade Active: Orders blocked at 80% loss threshold.
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-1.5 font-sans">
-          {/* Clean Matte Green "Buy" Button */}
-          <button
-            type="button"
-            data-testid="quotex-mobile-buy-btn"
-            onClick={() => {
-              soundEngine.playTradePlacement('CALL');
-              onTriggerTrade('CALL');
-            }}
-            style={{ willChange: 'transform' }}
-            className="h-9 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-white font-bold text-xs flex items-center justify-between px-3 cursor-pointer transition-colors"
-          >
-            <span>Buy</span>
-            <span className="w-5 h-5 rounded-full bg-black/15 flex items-center justify-center">
-              <TrendingUp className="w-3 h-3 stroke-[2.5]" />
-            </span>
-          </button>
-
-          {/* Clean Matte Coral-Red "Sell" Button */}
-          <button
-            type="button"
-            data-testid="quotex-mobile-sell-btn"
-            onClick={() => {
-              soundEngine.playTradePlacement('PUT');
-              onTriggerTrade('PUT');
-            }}
-            style={{ willChange: 'transform' }}
-            className="h-9 rounded-lg bg-[#F43F5E] hover:bg-[#E11D48] text-white font-bold text-xs flex items-center justify-between px-3 cursor-pointer transition-colors"
-          >
-            <span>Sell</span>
-            <span className="w-5 h-5 rounded-full bg-black/15 flex items-center justify-center">
-              <TrendingDown className="w-3 h-3 stroke-[2.5]" />
-            </span>
-          </button>
-        </div>
-      )}
-
-      {/* 4. Compact Trades & History Drawer Toggle Bar */}
-      <div className="flex items-center justify-between pt-0.5 border-t border-white/10 text-[9.5px] gap-1">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            data-testid="mobile-dock-trades-tab"
-            onClick={() => {
-              soundEngine.playUiClick();
-              if (onSelectTradesTab) {
-                onSelectTradesTab('trades');
-              } else {
-                onToggleTradesDrawer();
-              }
-            }}
-            className={`px-1.5 py-0.5 rounded font-bold flex items-center gap-1 cursor-pointer transition-colors ${
-              isTradesDrawerOpen && activeTradesTab === 'trades'
-                ? 'bg-[#22C55E] text-[#07080A] font-black'
-                : activeTradesCount > 0
-                ? 'bg-[#11141A] text-[#22C55E] border border-[#22C55E]/40'
-                : 'bg-[#11141A] text-slate-200 hover:text-white border border-white/[0.08]'
-            }`}
-          >
-            {activeTradesCount > 0 ? (
-              <span className="relative flex h-1.5 w-1.5 shrink-0">
-                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#22C55E]" />
-              </span>
-            ) : (
-              <Layers className="w-2.5 h-2.5 shrink-0" />
-            )}
-            <span>Trades ({activeTradesCount})</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="mobile-dock-history-tab"
-            onClick={() => {
-              soundEngine.playUiClick();
-              if (onSelectTradesTab) {
-                onSelectTradesTab('history');
-              } else {
-                onToggleTradesDrawer();
-              }
-            }}
-            className={`px-1.5 py-0.5 rounded font-bold flex items-center gap-1 cursor-pointer transition-colors ${
-              isTradesDrawerOpen && activeTradesTab === 'history'
-                ? 'bg-[#22C55E] text-[#07080A] font-black'
-                : 'bg-[#11141A] text-slate-200 hover:text-white border border-white/[0.08]'
-            }`}
-          >
-            <History className="w-2.5 h-2.5 shrink-0" />
-            <span>History ({closedTradesCount})</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="mobile-dock-drawer-toggle"
-            aria-label="Toggle Trades and History Panel"
-            onClick={() => {
-              soundEngine.playUiClick();
-              onToggleTradesDrawer();
-            }}
-            className="p-0.5 rounded bg-[#11141A] border border-white/[0.08] text-[#9BA3AF] hover:text-white cursor-pointer"
-          >
-            <ChevronUp
-              className={`w-3 h-3 transition-transform duration-200 ${
-                isTradesDrawerOpen ? 'rotate-180 text-[#22C55E]' : ''
+        {/* 4. Compact Trades / History Bar & Daily DD Readout */}
+        <div className="flex items-center justify-between pt-1 border-t border-white/[0.08] text-[11px] gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              data-testid="mobile-dock-trades-tab"
+              onClick={() => {
+                soundEngine.playUiClick();
+                if (onSelectTradesTab) {
+                  onSelectTradesTab('trades');
+                } else {
+                  onToggleTradesDrawer();
+                }
+              }}
+              className={`flex items-center gap-1.5 py-0.5 font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                isTradesDrawerOpen && activeTradesTab === 'trades'
+                  ? 'text-[#1ECB7B] font-semibold'
+                  : activeTradesCount > 0
+                  ? 'text-white font-semibold'
+                  : 'text-[#CBD5E1] hover:text-white'
               }`}
-            />
-          </button>
-        </div>
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0 text-[#9BA3AF]" />
+              <span className="tabular-nums">Trades ({activeTradesCount})</span>
+            </button>
 
-        <div className="text-[9px] text-slate-400 shrink-0 tabular-nums">
-          Daily DD:{' '}
-          <span
-            className={`font-black ${
-              dailyDrawdownPercent >= 8 ? 'text-rose-400' : 'text-[#00e676]'
-            }`}
+            <button
+              type="button"
+              data-testid="mobile-dock-history-tab"
+              onClick={() => {
+                soundEngine.playUiClick();
+                if (onSelectTradesTab) {
+                  onSelectTradesTab('history');
+                } else {
+                  onToggleTradesDrawer();
+                }
+              }}
+              className={`flex items-center gap-1.5 py-0.5 font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                isTradesDrawerOpen && activeTradesTab === 'history'
+                  ? 'text-[#1ECB7B] font-semibold'
+                  : 'text-[#9BA3AF] hover:text-white'
+              }`}
+            >
+              <History className="w-3.5 h-3.5 shrink-0" />
+              <span className="tabular-nums">History ({closedTradesCount})</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="mobile-dock-drawer-toggle"
+              aria-label="Toggle Trades and History Panel"
+              onClick={() => {
+                soundEngine.playUiClick();
+                onToggleTradesDrawer();
+              }}
+              className="p-0.5 text-[#8B94A3] hover:text-white cursor-pointer"
+            >
+              <ChevronUp
+                className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                  isTradesDrawerOpen ? 'rotate-180 text-[#1ECB7B]' : ''
+                }`}
+              />
+            </button>
+          </div>
+
+          <div
+            data-testid="mobile-daily-dd-readout"
+            className="text-[11px] font-mono text-[#8B94A3] shrink-0 tabular-nums whitespace-nowrap"
           >
-            {dailyDrawdownPercent.toFixed(1)}%
-          </span>
+            Daily DD:{' '}
+            <span
+              className={`font-semibold ${
+                dailyDrawdownPercent >= 8
+                  ? 'text-rose-400'
+                  : dailyDrawdownPercent >= 5
+                  ? 'text-amber-400'
+                  : 'text-[#1ECB7B]'
+              }`}
+            >
+              {dailyDrawdownPercent.toFixed(1)}%
+            </span>
+          </div>
         </div>
       </div>
-    </div>
-  );
-}, (prev, next) => {
-  return (
-    prev.selectedAsset.symbol === next.selectedAsset.symbol &&
-    prev.selectedAsset.payout === next.selectedAsset.payout &&
-    prev.effectiveInvestment === next.effectiveInvestment &&
-    prev.duration === next.duration &&
-    prev.investment === next.investment &&
-    prev.investmentMode === next.investmentMode &&
-    prev.pendingOrderEnabled === next.pendingOrderEnabled &&
-    prev.isSoftBreached === next.isSoftBreached &&
-    prev.isHardBreached === next.isHardBreached &&
-    prev.riskBarricaded === next.riskBarricaded &&
-    prev.isFundedRestricted === next.isFundedRestricted &&
-    prev.tradeError === next.tradeError &&
-    prev.tradeSuccess === next.tradeSuccess &&
-    prev.activeTradesCount === next.activeTradesCount &&
-    prev.closedTradesCount === next.closedTradesCount &&
-    prev.dailyDrawdownPercent === next.dailyDrawdownPercent &&
-    prev.isTradesDrawerOpen === next.isTradesDrawerOpen &&
-    prev.activeTradesTab === next.activeTradesTab
-  );
-});
+    );
+  },
+  (prev, next) => {
+    return (
+      prev.selectedAsset.symbol === next.selectedAsset.symbol &&
+      prev.selectedAsset.payout === next.selectedAsset.payout &&
+      prev.effectiveInvestment === next.effectiveInvestment &&
+      prev.duration === next.duration &&
+      prev.investment === next.investment &&
+      prev.investmentMode === next.investmentMode &&
+      prev.pendingOrderEnabled === next.pendingOrderEnabled &&
+      prev.pendingTriggerPrice === next.pendingTriggerPrice &&
+      prev.isSoftBreached === next.isSoftBreached &&
+      prev.isHardBreached === next.isHardBreached &&
+      prev.riskBarricaded === next.riskBarricaded &&
+      prev.isFundedRestricted === next.isFundedRestricted &&
+      prev.tradeError === next.tradeError &&
+      prev.tradeSuccess === next.tradeSuccess &&
+      prev.activeTradesCount === next.activeTradesCount &&
+      prev.closedTradesCount === next.closedTradesCount &&
+      prev.dailyDrawdownPercent === next.dailyDrawdownPercent &&
+      prev.isTradesDrawerOpen === next.isTradesDrawerOpen &&
+      prev.activeTradesTab === next.activeTradesTab
+    );
+  }
+);
 
 QuotexMobileDock.displayName = 'QuotexMobileDock';
-

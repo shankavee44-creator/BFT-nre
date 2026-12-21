@@ -2719,7 +2719,7 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-[#0b0d10] text-white flex flex-col selection:bg-[#00c864] selection:text-[#07110b] w-full max-w-[100vw] overflow-x-hidden relative">
+    <div className="min-h-screen bg-[#090b0f] text-white flex flex-col selection:bg-[#00c864] selection:text-[#07110b] w-full max-w-[100vw] overflow-x-hidden relative">
       {/* Top Header (Hidden on mobile when inside full-screen Trading Terminal) */}
       <div className={currentTab === 'terminal' ? 'hidden md:block' : 'block'}>
         <Header

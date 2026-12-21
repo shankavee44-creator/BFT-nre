@@ -2504,7 +2504,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       onWheel={() => {
         pumpLiveSyncRef.current(360);
       }}
-      className="relative w-full h-full overflow-hidden select-none tradingview-chart-container tv-chart-container chart-container hw-accelerate gpu-accelerated bg-[#060709] [&>.tv-lightweight-charts]:relative [&>.tv-lightweight-charts]:z-[2]"
+      className="relative w-full h-full overflow-hidden select-none tradingview-chart-container tv-chart-container chart-container hw-accelerate gpu-accelerated bg-[#090b0f] [&>.tv-lightweight-charts]:relative [&>.tv-lightweight-charts]:z-[2]"
       style={{
         transform: 'translateZ(0)',
         willChange: 'transform',
@@ -2665,20 +2665,20 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         aria-hidden="true"
         className="pointer-events-none select-none absolute inset-0 z-0 overflow-hidden"
       >
-        {/* Deep obsidian sky blending smoothly into subtle warm-slate horizon haze behind the mountain silhouette */}
+        {/* Deep obsidian sky blending smoothly into subtle warm-slate horizon haze on desktop, pure matte #090b0f on mobile */}
         <div
-          className="absolute inset-0"
+          className="hidden md:block absolute inset-0"
           style={{
             background:
               'linear-gradient(180deg, #060709 0%, #090B0E 38%, #13151A 60%, rgba(92, 90, 85, 0.34) 78%, rgba(118, 115, 108, 0.28) 87%, #080A0D 100%)',
           }}
         />
 
-        {/* Refined monochrome jagged alpine ridge silhouette anchored cleanly to the bottom edge */}
+        {/* Refined monochrome jagged alpine ridge silhouette anchored cleanly to the bottom edge (desktop accent) */}
         <svg
           viewBox="0 0 1440 280"
           preserveAspectRatio="none"
-          className="absolute bottom-0 inset-x-0 w-full h-[25%] max-h-[195px] min-h-[76px] opacity-[0.62]"
+          className="hidden md:block absolute bottom-0 inset-x-0 w-full h-[25%] max-h-[195px] min-h-[76px] opacity-[0.62]"
         >
           <defs>
             <linearGradient id="bft-alpine-far" x1="0" y1="0" x2="0" y2="1">
@@ -2788,7 +2788,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
             willChange: 'transform, opacity',
           }}
         >
-          <div className="absolute top-9 sm:top-2.5 right-1.5 text-right leading-[1.15] font-sans text-[9px] sm:text-[9.5px] font-medium tracking-wide text-white/30 whitespace-nowrap">
+          <div className="absolute top-7 sm:top-2.5 right-1.5 text-right leading-[1.15] font-sans text-[9.5px] font-medium tracking-wide text-white/35 whitespace-nowrap">
             <div>Trade</div>
             <div>start</div>
           </div>
@@ -2804,7 +2804,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
             willChange: 'transform, opacity',
           }}
         >
-          <div className="absolute top-9 sm:top-2.5 left-1.5 text-left leading-[1.15] font-sans text-[9px] sm:text-[9.5px] font-medium tracking-wide text-white/30 whitespace-nowrap">
+          <div className="absolute top-7 sm:top-2.5 left-1.5 text-left leading-[1.15] font-sans text-[9.5px] font-medium tracking-wide text-white/35 whitespace-nowrap">
             <div>Trade</div>
             <div>end</div>
           </div>

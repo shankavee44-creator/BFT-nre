@@ -5,12 +5,14 @@ import {
   MessageSquare,
   User,
   MoreHorizontal,
-  BookOpen,
+  LayoutDashboard,
+  Wallet,
+  CreditCard,
+  ShieldCheck,
+  Users,
   Volume2,
   VolumeX,
-  Target,
-  ExternalLink,
-  Shield,
+  Plus,
   X,
 } from 'lucide-react';
 import { soundEngine } from '../utils/soundEffects';
@@ -20,9 +22,11 @@ interface QuotexMobileNavProps {
   activeTab: 'chart' | 'signals' | 'chat' | 'hub';
   onChangeTab: (tab: 'chart' | 'signals' | 'chat' | 'hub') => void;
   onOpenSignalsDrawer: () => void;
-  onOpenRules: () => void;
+  onOpenRules?: () => void;
   onNavigateToHub: () => void;
-  onResetChartPan: () => void;
+  onNavigateTab?: (tab: string) => void;
+  onOpenDepositModal?: () => void;
+  onResetChartPan?: () => void;
   isSoundMuted: boolean;
   onToggleSound: () => void;
   onOpenLiveChat?: () => void;
@@ -30,284 +34,305 @@ interface QuotexMobileNavProps {
   signalsCount?: number;
 }
 
-export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(({
-  activeTab,
-  onChangeTab,
-  onOpenSignalsDrawer,
-  onOpenRules,
-  onNavigateToHub,
-  onResetChartPan,
-  isSoundMuted,
-  onToggleSound,
-  onOpenLiveChat,
-  unreadChatCount = 0,
-  signalsCount = 3,
-}) => {
-  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
+  ({
+    activeTab,
+    onChangeTab,
+    onOpenSignalsDrawer,
+    onNavigateToHub,
+    onNavigateTab,
+    onOpenDepositModal,
+    isSoundMuted,
+    onToggleSound,
+    onOpenLiveChat,
+    unreadChatCount = 0,
+    signalsCount = 3,
+  }) => {
+    const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
 
-  return (
-    <>
-      {/* Bottom Navigation Bar for Mobile Terminal */}
-      <nav
-        data-testid="quotex-mobile-nav"
-        style={{ willChange: 'transform', transform: 'translateZ(0)' }}
-        className="md:hidden h-[48px] shrink-0 z-40 bg-[#0B0D10] border-t border-white/[0.08] py-0.5 px-1 flex items-center justify-around select-none safe-area-pb max-w-[100vw] overflow-x-hidden w-full hw-accelerate gpu-accelerated mobile-trading-controls"
-      >
-        {/* Chart Button */}
-        <button
-          type="button"
-          data-testid="mobile-nav-chart"
-          onClick={() => {
-            onChangeTab('chart');
-            soundEngine.playUiClick();
-          }}
-          className={`flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 transition-colors cursor-pointer ${
-            activeTab === 'chart'
-              ? 'text-[#22C55E]'
-              : 'text-[#9BA3AF] hover:text-white'
-          }`}
+    return (
+      <>
+        {/* Sleek 5-Item Mobile Bottom Navigation Bar */}
+        <nav
+          data-testid="quotex-mobile-nav"
+          aria-label="Mobile Terminal Navigation"
+          className="md:hidden h-[54px] shrink-0 z-40 bg-[#090b0f] border-t border-white/10 px-1 grid grid-cols-5 items-center select-none safe-area-pb max-w-[100vw] overflow-x-hidden w-full mobile-trading-controls"
         >
-          <LineChart className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-medium tracking-tight">Chart</span>
-        </button>
+          {/* 1. Chart */}
+          <button
+            type="button"
+            data-testid="mobile-nav-chart"
+            onClick={() => {
+              onChangeTab('chart');
+              soundEngine.playUiClick();
+            }}
+            className={`flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
+              activeTab === 'chart'
+                ? 'text-[#0ECB81]'
+                : 'text-[#8B94A3] hover:text-white'
+            }`}
+          >
+            <LineChart className="w-[19px] h-[19px] mb-0.5 stroke-[2]" />
+            <span className="text-[10px] font-medium tracking-tight leading-none">Chart</span>
+          </button>
 
-        {/* Live Chat Button */}
-        {onOpenLiveChat ? (
+          {/* 2. Live Chat */}
           <button
             type="button"
             data-testid="mobile-nav-chat"
             onClick={() => {
               onChangeTab('chat');
-              onOpenLiveChat();
+              onOpenLiveChat?.();
               soundEngine.playUiClick();
             }}
-            className={`flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 relative transition-colors cursor-pointer ${
+            className={`flex flex-col items-center justify-center h-full relative transition-colors cursor-pointer ${
               activeTab === 'chat'
-                ? 'text-[#22C55E]'
-                : 'text-[#9BA3AF] hover:text-white'
+                ? 'text-[#0ECB81]'
+                : 'text-[#8B94A3] hover:text-white'
             }`}
           >
             <div className="relative">
-              <MessageSquare className="w-5 h-5 mb-0.5" />
+              <MessageSquare className="w-[19px] h-[19px] mb-0.5 stroke-[1.9]" />
               {unreadChatCount > 0 && (
-                <span className="absolute -top-1 -right-2 bg-[#22C55E] text-[#07080A] text-[8px] font-black px-1 rounded-full min-w-[13px] text-center leading-3">
+                <span className="absolute -top-1 -right-2 bg-[#0ECB81] text-[#070A0D] text-[8.5px] font-bold px-1 rounded-full min-w-[14px] h-[14px] flex items-center justify-center leading-none tabular-nums">
                   {unreadChatCount > 9 ? '9+' : unreadChatCount}
                 </span>
               )}
             </div>
-            <span className="text-[10px] font-medium tracking-tight">Live Chat</span>
+            <span className="text-[10px] font-medium tracking-tight leading-none whitespace-nowrap">
+              Live Chat
+            </span>
           </button>
-        ) : (
-          <a
-            href="https://t.me/bft_admin"
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="mobile-nav-chat"
+
+          {/* 3. Profile / KYC */}
+          <button
+            type="button"
+            data-testid="mobile-nav-hub"
             onClick={() => {
+              onChangeTab('hub');
+              onNavigateToHub();
               soundEngine.playUiClick();
             }}
-            className={`flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 relative transition-colors cursor-pointer ${
-              activeTab === 'chat'
-                ? 'text-[#22C55E]'
-                : 'text-[#9BA3AF] hover:text-white'
+            className={`flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
+              activeTab === 'hub'
+                ? 'text-[#0ECB81]'
+                : 'text-[#8B94A3] hover:text-white'
+            }`}
+          >
+            <User className="w-[19px] h-[19px] mb-0.5 stroke-[1.9]" />
+            <span className="text-[10px] font-medium tracking-tight leading-none whitespace-nowrap">
+              Profile/KYC
+            </span>
+          </button>
+
+          {/* 4. Signals */}
+          <button
+            type="button"
+            data-testid="mobile-nav-signals"
+            onClick={() => {
+              onChangeTab('signals');
+              onOpenSignalsDrawer();
+              soundEngine.playUiClick();
+            }}
+            className={`flex flex-col items-center justify-center h-full relative transition-colors cursor-pointer ${
+              activeTab === 'signals'
+                ? 'text-[#0ECB81]'
+                : 'text-[#8B94A3] hover:text-white'
             }`}
           >
             <div className="relative">
-              <MessageSquare className="w-5 h-5 mb-0.5" />
-              <span className="absolute -top-1 -right-2 bg-[#22C55E] text-black text-[8px] font-black px-1 rounded-full min-w-[13px] text-center leading-3">
-                1
-              </span>
+              <Zap className="w-[19px] h-[19px] mb-0.5 stroke-[1.9]" />
+              {signalsCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 bg-[#0ECB81] text-[#05100A] text-[9px] font-bold px-1 rounded-full min-w-[15px] h-[15px] flex items-center justify-center leading-none tabular-nums">
+                  {signalsCount}
+                </span>
+              )}
             </div>
-            <span className="text-[10px] font-medium tracking-tight">Support Desk</span>
-          </a>
-        )}
+            <span className="text-[10px] font-medium tracking-tight leading-none">Signals</span>
+          </button>
 
-        {/* Profile / KYC Button */}
-        <button
-          type="button"
-          data-testid="mobile-nav-hub"
-          onClick={() => {
-            onChangeTab('hub');
-            onNavigateToHub();
-            soundEngine.playUiClick();
-          }}
-          className={`flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 transition-colors cursor-pointer ${
-            activeTab === 'hub'
-              ? 'text-[#22C55E]'
-              : 'text-[#9BA3AF] hover:text-white'
-          }`}
-        >
-          <User className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-medium tracking-tight">Profile/KYC</span>
-        </button>
-
-        {/* Signals Quick Tab */}
-        <button
-          type="button"
-          data-testid="mobile-nav-signals"
-          onClick={() => {
-            onChangeTab('signals');
-            onOpenSignalsDrawer();
-            soundEngine.playUiClick();
-          }}
-          className={`flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 relative transition-colors cursor-pointer ${
-            activeTab === 'signals'
-              ? 'text-[#22C55E]'
-              : 'text-[#9BA3AF] hover:text-white'
-          }`}
-        >
-          <div className="relative">
-            <Zap className="w-5 h-5 mb-0.5" />
-            {signalsCount > 0 && (
-              <span className="absolute -top-1 -right-2 bg-[#22C55E] text-slate-950 text-[9px] font-black px-1 rounded-full min-w-[14px] text-center leading-3">
-                {signalsCount}
-              </span>
-            )}
-          </div>
-          <span className="text-[10px] font-medium tracking-tight">Signals</span>
-        </button>
-
-        {/* More Menu (...) */}
-        <button
-          type="button"
-          data-testid="mobile-nav-more"
-          onClick={() => {
-            setIsMoreMenuOpen(true);
-            soundEngine.playUiClick();
-          }}
-          className="flex flex-col items-center justify-center flex-1 min-h-[44px] py-1 text-[#9BA3AF] hover:text-white transition-colors cursor-pointer"
-        >
-          <MoreHorizontal className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px] font-medium tracking-tight">More</span>
-        </button>
-      </nav>
-
-      {/* Slide-Up Bottom Sheet for More Options */}
-      {isMoreMenuOpen && (
-        <div
-          data-testid="mobile-more-sheet-overlay"
-          className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex flex-col justify-end md:hidden animate-fade-in"
-          onClick={() => setIsMoreMenuOpen(false)}
-        >
-          <div
-            data-testid="mobile-more-sheet"
-            className="bg-[#11141A] border-t border-white/[0.1] rounded-t-2xl p-4 shadow-2xl max-h-[80vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
+          {/* 5. More */}
+          <button
+            type="button"
+            data-testid="mobile-nav-more"
+            onClick={() => {
+              setIsMoreMenuOpen(true);
+              soundEngine.playUiClick();
+            }}
+            className={`flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
+              isMoreMenuOpen ? 'text-white' : 'text-[#8B94A3] hover:text-white'
+            }`}
           >
-            {/* Sheet Handle */}
-            <div className="w-10 h-1 bg-white/15 rounded-full mx-auto mb-3" />
+            <MoreHorizontal className="w-[19px] h-[19px] mb-0.5 stroke-[2]" />
+            <span className="text-[10px] font-medium tracking-tight leading-none">More</span>
+          </button>
+        </nav>
 
-            <div className="flex items-center justify-between pb-3 border-b border-white/[0.08] mb-3">
-              <div className="flex items-center gap-2">
-                <BftLogo
-                  imgClassName="h-7 w-auto"
-                  testId="mobile-sheet-bft-logo"
-                  alt="BFT Bull Logo"
-                />
-                <span className="text-sm font-bold text-white tracking-wide">Terminal Controls & Tools</span>
-                <span className="text-[10px] bg-white/[0.06] text-[#F5F7FA] border border-white/[0.1] px-2 py-0.5 rounded font-mono font-semibold">BFT OTC</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsMoreMenuOpen(false)}
-                className="text-[#9BA3AF] hover:text-white p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              {/* Trading Rules */}
-              <button
-                type="button"
-                data-testid="mobile-sheet-rules"
-                onClick={() => {
-                  setIsMoreMenuOpen(false);
-                  onOpenRules();
-                  soundEngine.playUiClick();
-                }}
-                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors"
-              >
-                <BookOpen className="w-4 h-4 text-[#F5F7FA] shrink-0" />
-                <div>
-                  <div className="font-semibold text-white">Trading Rules</div>
-                  <div className="text-[10px] text-[#9BA3AF]">Drawdowns & limits</div>
-                </div>
-              </button>
-
-              {/* Reset Chart View */}
-              <button
-                type="button"
-                data-testid="mobile-sheet-reset-chart"
-                onClick={() => {
-                  setIsMoreMenuOpen(false);
-                  onResetChartPan();
-                  soundEngine.playUiClick();
-                }}
-                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors"
-              >
-                <Target className="w-4 h-4 text-[#22C55E] shrink-0" />
-                <div>
-                  <div className="font-semibold text-white">Reset Chart</div>
-                  <div className="text-[10px] text-[#9BA3AF]">Snap to latest tick</div>
-                </div>
-              </button>
-
-              {/* Sound Effects Toggle */}
-              <button
-                type="button"
-                data-testid="mobile-sheet-sound-toggle"
-                onClick={() => {
-                  onToggleSound();
-                  soundEngine.playUiClick();
-                }}
-                className="flex items-center gap-2.5 p-3 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-left transition-colors"
-              >
-                {isSoundMuted ? (
-                  <VolumeX className="w-4 h-4 text-red-400 shrink-0" />
-                ) : (
-                  <Volume2 className="w-4 h-4 text-[#22C55E] shrink-0" />
-                )}
-                <div>
-                  <div className="font-semibold text-white">
-                    Sound: {isSoundMuted ? 'Muted' : 'Active'}
-                  </div>
-                  <div className="text-[10px] text-[#9BA3AF]">Toggle FX audio</div>
-                </div>
-              </button>
-            </div>
-
-            {/* Quick System Status & Institutional badge */}
-            <div className="mt-3 p-3 rounded-xl bg-[#0B0D10] border border-white/[0.08] flex items-center justify-between text-[11px]">
-              <div className="flex items-center gap-2 text-[#9BA3AF]">
-                <Shield className="w-3.5 h-3.5 text-[#22C55E]" />
-                <span>BFT Ultra-Low Latency Engine</span>
-              </div>
-              <span className="text-[#22C55E] font-mono font-semibold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] inline-block" />
-                Live 60fps
-              </span>
-            </div>
-
-            {/* Return to Main Portal Button */}
-            <button
-              type="button"
-              data-testid="mobile-sheet-return-portal"
-              onClick={() => {
-                setIsMoreMenuOpen(false);
-                onNavigateToHub();
-              }}
-              className="mt-3 w-full py-2.5 px-4 rounded-xl bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors"
+        {/* Minimalist Matte-Dark Slide-Up Sheet for More Options (Strict PC Parity) */}
+        {isMoreMenuOpen && (
+          <div
+            data-testid="mobile-more-sheet-overlay"
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex flex-col justify-end md:hidden"
+            onClick={() => setIsMoreMenuOpen(false)}
+          >
+            <div
+              data-testid="mobile-more-sheet"
+              className="bg-[#090b0f] border-t border-white/10 rounded-t-2xl p-4 shadow-2xl max-h-[80vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
             >
-              <ExternalLink className="w-3.5 h-3.5 text-[#9BA3AF]" />
-              Return to Trader Portal & Dashboard
-            </button>
+              <div className="w-10 h-1 bg-white/15 rounded-full mx-auto mb-3" />
+
+              <div className="flex items-center justify-between pb-3 border-b border-white/[0.08] mb-3">
+                <div className="flex items-center gap-2">
+                  <BftLogo
+                    imgClassName="h-6 w-6"
+                    testId="mobile-sheet-bft-logo"
+                    alt="BFT Logo"
+                  />
+                  <span className="text-sm font-semibold text-white tracking-tight">
+                    Navigation & Settings
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close More Menu"
+                  onClick={() => setIsMoreMenuOpen(false)}
+                  className="text-[#8B94A3] hover:text-white p-1.5 rounded-lg cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <button
+                  type="button"
+                  data-testid="mobile-sheet-dashboard"
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    soundEngine.playUiClick();
+                    onNavigateTab?.('dashboard');
+                  }}
+                  className="flex items-center gap-2.5 p-3 rounded-xl bg-[#11151d] hover:bg-[#171c26] border border-white/10 text-left transition-colors cursor-pointer"
+                >
+                  <LayoutDashboard className="w-4 h-4 text-[#0ECB81] shrink-0" />
+                  <div>
+                    <div className="font-semibold text-white">Dashboard</div>
+                    <div className="text-[10px] text-[#8B94A3]">Accounts & metrics</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="mobile-sheet-withdrawals"
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    soundEngine.playUiClick();
+                    onNavigateTab?.('withdrawals');
+                  }}
+                  className="flex items-center gap-2.5 p-3 rounded-xl bg-[#11151d] hover:bg-[#171c26] border border-white/10 text-left transition-colors cursor-pointer"
+                >
+                  <Wallet className="w-4 h-4 text-[#0ECB81] shrink-0" />
+                  <div>
+                    <div className="font-semibold text-white">Withdrawals</div>
+                    <div className="text-[10px] text-[#8B94A3]">Payouts & trades</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="mobile-sheet-pricing"
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    soundEngine.playUiClick();
+                    onNavigateTab?.('pricing');
+                  }}
+                  className="flex items-center gap-2.5 p-3 rounded-xl bg-[#11151d] hover:bg-[#171c26] border border-white/10 text-left transition-colors cursor-pointer"
+                >
+                  <CreditCard className="w-4 h-4 text-[#CBD5E1] shrink-0" />
+                  <div>
+                    <div className="font-semibold text-white">Funded Plans</div>
+                    <div className="text-[10px] text-[#8B94A3]">Direct funded tiers</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="mobile-sheet-rules"
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    soundEngine.playUiClick();
+                    onNavigateTab?.('rules');
+                  }}
+                  className="flex items-center gap-2.5 p-3 rounded-xl bg-[#11151d] hover:bg-[#171c26] border border-white/10 text-left transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4 text-[#CBD5E1] shrink-0" />
+                  <div>
+                    <div className="font-semibold text-white">Trading Rules</div>
+                    <div className="text-[10px] text-[#8B94A3]">Drawdowns & limits</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="mobile-sheet-affiliates"
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    soundEngine.playUiClick();
+                    onNavigateTab?.('affiliate');
+                  }}
+                  className="flex items-center gap-2.5 p-3 rounded-xl bg-[#11151d] hover:bg-[#171c26] border border-white/10 text-left transition-colors cursor-pointer"
+                >
+                  <Users className="w-4 h-4 text-[#CBD5E1] shrink-0" />
+                  <div>
+                    <div className="font-semibold text-white">Affiliates</div>
+                    <div className="text-[10px] text-[#8B94A3]">10% / 5% / 8% rewards</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="mobile-sheet-sound-toggle"
+                  onClick={() => {
+                    onToggleSound();
+                    soundEngine.playUiClick();
+                  }}
+                  className="flex items-center gap-2.5 p-3 rounded-xl bg-[#11151d] hover:bg-[#171c26] border border-white/10 text-left transition-colors cursor-pointer"
+                >
+                  {isSoundMuted ? (
+                    <VolumeX className="w-4 h-4 text-rose-400 shrink-0" />
+                  ) : (
+                    <Volume2 className="w-4 h-4 text-[#0ECB81] shrink-0" />
+                  )}
+                  <div>
+                    <div className="font-semibold text-white">
+                      Sound: {isSoundMuted ? 'Muted' : 'On'}
+                    </div>
+                    <div className="text-[10px] text-[#8B94A3]">Order audio cues</div>
+                  </div>
+                </button>
+              </div>
+
+              {onOpenDepositModal && (
+                <button
+                  type="button"
+                  data-testid="mobile-sheet-deposit-btn"
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    soundEngine.playUiClick();
+                    onOpenDepositModal();
+                  }}
+                  className="mt-3 w-full h-10 rounded-xl bg-[#0ECB81] hover:bg-[#15db8d] text-[#05120A] font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 stroke-[2.5]" />
+                  <span>Deposit Funds</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      )}
-    </>
-  );
-});
+        )}
+      </>
+    );
+  }
+);
 
 QuotexMobileNav.displayName = 'QuotexMobileNav';
-
