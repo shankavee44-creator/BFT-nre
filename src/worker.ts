@@ -7,6 +7,7 @@ import {
   ServerDatabaseConfigError,
   type RuntimeDatabaseEnv,
 } from "./utils/serverDatabaseEnv";
+import { tryHandleMarketApiRequest } from "./utils/workerMarketRoutes";
 
 export interface WorkerEnv extends RuntimeDatabaseEnv {
   ASSETS?: {
@@ -883,6 +884,18 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       status: 204,
       headers: buildCorsHeaders(request),
     });
+  }
+
+  // Stateless edge market data routes (/api/market/snapshot, /api/market/live-prices,
+  // /api/market/ticker, /api/market/candles, /api/market/stream) do not require DATABASE_URL.
+  const marketResponse = tryHandleMarketApiRequest(
+    request,
+    rawPath,
+    method,
+    buildCorsHeaders(request)
+  );
+  if (marketResponse) {
+    return marketResponse;
   }
 
   let databaseConfigured = false;

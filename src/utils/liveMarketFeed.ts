@@ -201,6 +201,18 @@ export class LiveMarketFeedEngine {
     return true;
   }
 
+  private isMissingApiEndpoint(res: Response): boolean {
+    if (!res) return false;
+    const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    return res.status === 404 || contentType.includes('text/html');
+  }
+
+  private handleNonJsonApiResponse(res: Response) {
+    if (this.isMissingApiEndpoint(res)) {
+      this.disableServerApiStreamAndPolling();
+    }
+  }
+
   private disableServerApiStreamAndPolling() {
     this.serverApiAvailable = false;
     if (this.eventSource) {
@@ -377,10 +389,11 @@ export class LiveMarketFeedEngine {
 
       es.onopen = () => {
         this.sseRetryCount = 0;
+        this.lastServerHeartbeatMs = Date.now();
       };
 
       es.onerror = () => {
-        // Explicitly close EventSource on error to halt browser native infinite auto-retry loops
+        // Explicitly close EventSource on error/EOF to halt browser native uncontrolled retry loops
         try {
           es.close();
         } catch {
@@ -389,19 +402,28 @@ export class LiveMarketFeedEngine {
         if (this.eventSource === es) {
           this.eventSource = null;
         }
-        this.updateStatus({
-          binanceStatus: 'fallback',
-          forexStatus: 'synchronized',
-        });
 
-        // Exponential backoff retry only when backend JSON API is confirmed available
+        // Only mark fallback after consecutive failures; a clean ~25s Cloudflare Worker SSE cycle
+        // reconnects quietly while REST snapshot/ticker and synchronized ticks maintain zero-gap pricing.
+        if (this.sseRetryCount >= 2) {
+          this.updateStatus({
+            binanceStatus: 'fallback',
+            forexStatus: 'synchronized',
+          });
+        }
+
+        // Controlled exponential backoff capped at 30s (max 5 consecutive retries before resting on REST)
         if (
           !this.isDestroyed &&
           this.serverApiAvailable === true &&
           this.currentActiveSymbol === symbol &&
-          !this.sseRetryTimer
+          !this.sseRetryTimer &&
+          this.sseRetryCount < 5
         ) {
-          const delay = Math.min(30000, 2000 * Math.pow(2, Math.min(4, this.sseRetryCount)));
+          const delay =
+            this.sseRetryCount === 0
+              ? 1500
+              : Math.min(30000, 3000 * Math.pow(2, Math.min(3, this.sseRetryCount - 1)));
           this.sseRetryCount++;
           this.sseRetryTimer = setTimeout(() => {
             this.sseRetryTimer = null;
@@ -450,7 +472,7 @@ export class LiveMarketFeedEngine {
           }
         );
         if (!this.isJsonApiResponse(res)) {
-          this.disableServerApiStreamAndPolling();
+          this.handleNonJsonApiResponse(res);
         } else {
           const data = await res.json();
           if (data?.ok) {
@@ -659,7 +681,7 @@ export class LiveMarketFeedEngine {
         }
       );
       if (!this.isJsonApiResponse(res)) {
-        this.disableServerApiStreamAndPolling();
+        this.handleNonJsonApiResponse(res);
         return;
       }
       const data = await res.json();
@@ -704,7 +726,7 @@ export class LiveMarketFeedEngine {
         headers: { Accept: 'application/json' },
       });
       if (!this.isJsonApiResponse(res)) {
-        this.disableServerApiStreamAndPolling();
+        this.handleNonJsonApiResponse(res);
         return;
       }
       const data = await res.json();

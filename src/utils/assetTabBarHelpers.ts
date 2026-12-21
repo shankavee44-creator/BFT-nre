@@ -2,23 +2,12 @@
  * Pure formatting and divider layout helpers for the Asset Favorite / Tab Bar.
  */
 
-/**
- * Formats an asset symbol into a clean, compact display label for the tab strip
- * by removing redundant "(OTC)" suffixes while keeping synthetic and pair tickers exact.
- */
 export function formatAssetTabDisplayLabel(symbol: string): string {
   const trimmed = (symbol || '').trim();
   if (!trimmed) return '';
   return trimmed.replace(/\s*\(OTC\)\s*$/i, '').trim();
 }
 
-/**
- * Determines whether to render the subtle vertical hairline divider
- * between tab `index` and tab `index + 1`.
- *
- * Dividers are hidden immediately adjacent to the active elevated tab so the
- * active tab's surface border and emerald bottom accent stand out cleanly.
- */
 export function shouldShowTabDivider(
   index: number,
   activeIndex: number,
@@ -30,10 +19,6 @@ export function shouldShowTabDivider(
   return true;
 }
 
-/**
- * Determines whether to render the vertical hairline divider between the
- * "+ Asset" trigger on the left and the first asset tab.
- */
 export function shouldShowLeadingAddDivider(
   activeIndex: number,
   totalTabs: number
@@ -42,10 +27,6 @@ export function shouldShowLeadingAddDivider(
   return activeIndex !== 0;
 }
 
-/**
- * Resolves a concise synthetic/volatility badge label matching the compact
- * cyan badge aesthetic (e.g. R_100 -> R_1, R_25 -> R_2, R_10 -> R_1, R_50 -> R_5).
- */
 export function resolveSyntheticBadgeCode(symbol: string): string | null {
   const clean = formatAssetTabDisplayLabel(symbol).toUpperCase();
   const rMatch = clean.match(/^(R_\d)/);
