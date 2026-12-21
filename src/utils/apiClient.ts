@@ -37,7 +37,11 @@ import {
   issueTwoFactorEmailOtp,
   verifyTwoFactorEmailOtpCode,
 } from './authOtpLogic';
-import { resolveStableKycStatus } from './kycVerification';
+import { resolveStableKycStatus, clearKycVerifiedLocks } from './kycVerification';
+import {
+  clearClientAuthStorage,
+  clearDocumentSessionCookies,
+} from './authSessionCleanup';
 import {
   formatPurchasedPackageLabel,
   recordAffiliateUserPurchase,
@@ -269,13 +273,9 @@ export async function apiEmailSessionSync(params: {
   }
 }
 
-export async function apiGetMe(params?: { userId?: string; email?: string }): Promise<Record<string, any>> {
+export async function apiGetMe(_params?: { userId?: string; email?: string }): Promise<Record<string, any>> {
   try {
-    const query = new URLSearchParams();
-    if (params?.userId) query.set('userId', params.userId);
-    if (params?.email) query.set('email', params.email);
-    const qs = query.toString() ? `?${query.toString()}` : '';
-    const res = await fetch(`${API_BASE}/api/auth/me${qs}`, {
+    const res = await fetch(`${API_BASE}/api/auth/me`, {
       headers: getAuthHeaders(),
       credentials: 'include',
       cache: 'no-store',
@@ -304,24 +304,28 @@ export async function apiGetAccounts(params?: { userId?: string; email?: string 
 }
 
 export async function apiLogout(): Promise<Record<string, any>> {
+  const authHeaders = getAuthHeaders();
+  // Clear client auth storage synchronously before awaiting network so an immediate refresh never restores stale local state
+  clearClientAuthStorage();
+  clearDocumentSessionCookies();
+  clearKycVerifiedLocks();
+
   try {
     await fetch(`${API_BASE}/api/auth/logout`, {
       method: 'POST',
-      headers: getAuthHeaders(),
+      headers: authHeaders,
       credentials: 'include',
       cache: 'no-store',
+      keepalive: true,
     }).catch(() => {});
-    try {
-      localStorage.removeItem('bft_jwt_session');
-      sessionStorage.removeItem('bft_jwt_session');
-      localStorage.removeItem('bft_neon_token');
-      sessionStorage.removeItem('bft_neon_token');
-    } catch {
-      // ignore
-    }
-    return { ok: true, message: 'Logged out successfully.' };
+    await supabase.auth.signOut().catch(() => {});
+    return { ok: true, authenticated: false, message: 'Logged out successfully.' };
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Logout failed' };
+  } finally {
+    clearClientAuthStorage();
+    clearDocumentSessionCookies();
+    clearKycVerifiedLocks();
   }
 }
 

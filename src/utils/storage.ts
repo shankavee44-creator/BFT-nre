@@ -1,5 +1,11 @@
 import type { TradingAccount, UserProfile, WithdrawalRequest, BinaryTrade, AssetInfo, Candle } from '../types/index.ts';
 import { OTC_ASSETS_CATALOG } from './otcAssetsCatalog.ts';
+import {
+  clearClientAuthStorage,
+  clearDocumentSessionCookies,
+  createLoggedOutProfile,
+} from './authSessionCleanup.ts';
+import { clearKycVerifiedLocks, normalizeKycStatus } from './kycVerification.ts';
 
 export const DEFAULT_ASSETS: AssetInfo[] = OTC_ASSETS_CATALOG;
 
@@ -231,27 +237,19 @@ const STORAGE_KEYS = {
 export function loadProfile(): UserProfile {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.PROFILE);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          ...parsed,
+          kycStatus: normalizeKycStatus(parsed.kycStatus) ?? 'unverified',
+        };
+      }
+    }
   } catch {
     // fallback
   }
-  return {
-    id: 'trader_' + Math.floor(Math.random() * 900000 + 100000),
-    email: 'trader@bft.io',
-    fullName: 'Elite Trader',
-    avatarUrl: BUILTIN_AVATARS[0],
-    telegramHandle: '@elitetrader',
-    country: 'United States',
-    kycStatus: 'unverified',
-    kycDocumentType: 'Passport',
-    profileLocked: false,
-    twoFactorEnabled: false,
-    activeAccountId: '',
-    selfBalance: undefined,
-    demoBalance: undefined,
-    fundedBalance: undefined,
-    isLoggedIn: false,
-  };
+  return createLoggedOutProfile();
 }
 
 function sanitizeProfileForStorage(profile: UserProfile): UserProfile {
@@ -357,16 +355,9 @@ export function saveProfile(profile: UserProfile): void {
 }
 
 export function clearAuthSession(): void {
-  try {
-    const current = loadProfile();
-    const cleared: UserProfile = {
-      ...current,
-      isLoggedIn: false,
-    };
-    saveProfile(cleared);
-  } catch {
-    // fallback
-  }
+  clearClientAuthStorage();
+  clearDocumentSessionCookies();
+  clearKycVerifiedLocks();
 }
 
 export function loadOrCreateUserProfileByEmail(params: {
@@ -418,6 +409,10 @@ export function loadOrCreateUserProfileByEmail(params: {
               existing.onboardingCompleted ??
               false
           );
+          const authoritativeKyc =
+            normalizeKycStatus(params.kycStatus) ??
+            normalizeKycStatus(existing.kycStatus) ??
+            'unverified';
           const updated: UserProfile = {
             ...existing,
             id: params.userId || existing.id,
@@ -426,12 +421,7 @@ export function loadOrCreateUserProfileByEmail(params: {
             fullName: params.fullName || existing.fullName,
             referralCode: params.referralCode || existing.referralCode,
             referredBy: params.referredBy ?? existing.referredBy,
-            kycStatus:
-              params.kycStatus === 'verified' || existing.kycStatus === 'verified'
-                ? 'verified'
-                : params.kycStatus === 'pending' || existing.kycStatus === 'pending'
-                ? 'pending'
-                : 'unverified',
+            kycStatus: authoritativeKyc,
             kycDocumentType: params.kycDocType || existing.kycDocumentType || 'ID Card',
             kycDocumentNumber: params.kycDocumentNumber || existing.kycDocumentNumber,
             kycFrontDocumentUrl: params.kycFrontDocumentUrl || existing.kycFrontDocumentUrl,
@@ -463,10 +453,11 @@ export function loadOrCreateUserProfileByEmail(params: {
             has_used_bft100:
               params.hasUsedBft100 !== undefined ? params.hasUsedBft100 : existing.has_used_bft100,
             profileLocked: Boolean(
-              params.profileLocked ||
-                existing.profileLocked ||
-                params.kycStatus === 'verified' ||
-                params.kycStatus === 'pending'
+              params.profileLocked !== undefined
+                ? params.profileLocked
+                : existing.profileLocked ||
+                  authoritativeKyc === 'verified' ||
+                  authoritativeKyc === 'pending'
             ),
             onboarding_completed: resolvedOnboarding,
             onboardingCompleted: resolvedOnboarding,
@@ -521,12 +512,7 @@ export function loadOrCreateUserProfileByEmail(params: {
     country: params.country || 'United States',
     avatarUrl: params.avatarUrl !== undefined ? params.avatarUrl : BUILTIN_AVATARS[0],
     telegramHandle: params.telegramHandle || '',
-    kycStatus:
-      params.kycStatus === 'verified'
-        ? 'verified'
-        : params.kycStatus === 'pending'
-        ? 'pending'
-        : 'unverified',
+    kycStatus: normalizeKycStatus(params.kycStatus) ?? 'unverified',
     kycDocumentType: params.kycDocType || 'ID Card',
     kycDocumentNumber: params.kycDocumentNumber,
     kycFrontDocumentUrl: params.kycFrontDocumentUrl,

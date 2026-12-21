@@ -3907,6 +3907,10 @@ var OTC_ASSETS_CATALOG = [
   { symbol: "ABT", name: "Abbott Laboratories", payout: 88, category: "Stocks & Indices", basePrice: 115, volatility: 0.3, pipDecimals: 2, flag: "\u{1FA7A}" }
 ];
 
+// src/utils/kycVerification.ts
+var KYC_VERIFICATION_DURATION_SECONDS = 120;
+var KYC_VERIFICATION_DURATION_MS = KYC_VERIFICATION_DURATION_SECONDS * 1e3;
+
 // src/utils/storage.ts
 var DEFAULT_ASSETS = OTC_ASSETS_CATALOG;
 var BUILTIN_AVATARS = [
@@ -4997,14 +5001,60 @@ function verifyPasswordScrypt(password, storedHash) {
   }
   return false;
 }
+var revokedNeonTokens = /* @__PURE__ */ new Map();
+function hashSessionTokenKey(token) {
+  return crypto2.createHash("sha256").update(token).digest("hex");
+}
+function pruneRevokedNeonTokens(nowSec) {
+  if (revokedNeonTokens.size < 64) return;
+  for (const [key, expSec] of revokedNeonTokens.entries()) {
+    if (expSec > 0 && expSec < nowSec) {
+      revokedNeonTokens.delete(key);
+    }
+  }
+}
+function revokeNeonSessionToken(token) {
+  if (!token || typeof token !== "string") return;
+  const trimmed = token.trim();
+  if (!trimmed) return;
+  const nowSec = Math.floor(Date.now() / 1e3);
+  pruneRevokedNeonTokens(nowSec);
+  let expSec = nowSec + 30 * 24 * 60 * 60;
+  let jti = "";
+  try {
+    const parts = trimmed.split(".");
+    if (parts.length === 3) {
+      const decoded = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+      if (decoded?.exp && Number.isFinite(Number(decoded.exp))) {
+        expSec = Number(decoded.exp);
+      }
+      if (decoded?.jti) {
+        jti = String(decoded.jti);
+      }
+    }
+  } catch {
+  }
+  revokedNeonTokens.set(hashSessionTokenKey(trimmed), expSec);
+  if (jti) {
+    revokedNeonTokens.set(`jti:${jti}`, expSec);
+  }
+}
+function isNeonSessionTokenRevoked(token, jti) {
+  if (!token) return false;
+  if (revokedNeonTokens.has(hashSessionTokenKey(token))) return true;
+  if (jti && revokedNeonTokens.has(`jti:${jti}`)) return true;
+  return false;
+}
 function createNeonSessionToken(userId, email, rememberMe = true) {
   const ttlMs = (rememberMe ? 30 : 1) * 24 * 60 * 60 * 1e3;
   const expiresAt = Date.now() + ttlMs;
+  const jti = crypto2.randomBytes(12).toString("hex");
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
   const payload = Buffer.from(
     JSON.stringify({
       sub: userId,
       email: email.toLowerCase(),
+      jti,
       iat: Math.floor(Date.now() / 1e3),
       exp: Math.floor(expiresAt / 1e3)
     })
@@ -5014,7 +5064,8 @@ function createNeonSessionToken(userId, email, rememberMe = true) {
 }
 function verifyNeonSessionToken(token) {
   if (!token || typeof token !== "string") return null;
-  const parts = token.split(".");
+  const trimmed = token.trim();
+  const parts = trimmed.split(".");
   if (parts.length !== 3) return null;
   const [header, payload, sig] = parts;
   try {
@@ -5026,11 +5077,16 @@ function verifyNeonSessionToken(token) {
     if (decoded?.exp && Date.now() / 1e3 > Number(decoded.exp)) {
       return null;
     }
+    const jti = decoded?.jti ? String(decoded.jti) : void 0;
+    if (isNeonSessionTokenRevoked(trimmed, jti)) {
+      return null;
+    }
     if (isSignedByUs && (decoded?.sub || decoded?.email)) {
       return {
         sub: String(decoded.sub || ""),
         email: decoded.email ? String(decoded.email).toLowerCase() : void 0,
-        exp: Number(decoded.exp || 0)
+        exp: Number(decoded.exp || 0),
+        jti
       };
     }
     return null;
@@ -6373,16 +6429,37 @@ function setSessionCookie(req, res, token, expiresAt) {
     `bft_session=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; ${sameSite}`
   );
 }
-async function resolveAuthenticatedNeonUser(req, options) {
-  const authHeader = req.headers.authorization;
-  let token = authHeader && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
-  if (!token) {
-    const cookies = parseCookiesHeader(req);
-    token = cookies["bft_session"] || null;
+function clearSessionCookie(req, res) {
+  const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https";
+  const base = "bft_session=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly";
+  if (isHttps) {
+    res.setHeader("Set-Cookie", [
+      `${base}; SameSite=None; Secure; Partitioned`,
+      `${base}; SameSite=None; Secure`,
+      `${base}; SameSite=Lax`
+    ]);
+  } else {
+    res.setHeader("Set-Cookie", [
+      `${base}; SameSite=Lax`,
+      `${base}; SameSite=None; Secure; Partitioned`
+    ]);
   }
+}
+function extractRequestSessionTokens(req) {
+  const authHeader = req.headers.authorization;
+  const bearerToken = authHeader && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() || null : null;
+  const cookies = parseCookiesHeader(req);
+  const cookieToken = cookies["bft_session"] ? String(cookies["bft_session"]).trim() || null : null;
+  return { bearerToken, cookieToken };
+}
+async function resolveAuthenticatedNeonUser(req, options) {
+  const { bearerToken, cookieToken } = extractRequestSessionTokens(req);
+  const candidateTokens = [bearerToken, cookieToken].filter(
+    (t) => Boolean(t && t.length > 0)
+  );
   let tokenSub = "";
   let tokenEmail = "";
-  if (token) {
+  for (const token of candidateTokens) {
     const decoded = verifyNeonSessionToken(token);
     if (decoded) {
       tokenSub = decoded.sub || "";
@@ -6390,6 +6467,9 @@ async function resolveAuthenticatedNeonUser(req, options) {
       const found = await findNeonUser({ userId: tokenSub, email: tokenEmail });
       if (found) return found;
     }
+  }
+  if (options?.requireValidToken) {
+    return null;
   }
   const fallbackId = String(req.body?.userId || req.query?.userId || tokenSub || "").trim();
   const fallbackEmail = String(req.body?.email || req.query?.email || tokenEmail || "").trim().toLowerCase();
@@ -6602,8 +6682,15 @@ function registerNeonRoutes(app, deps) {
   });
   app.get("/api/auth/me", async (req, res) => {
     try {
-      const userRow = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      const userRow = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true
+      });
       if (!userRow) {
+        const { cookieToken } = extractRequestSessionTokens(req);
+        if (cookieToken) {
+          clearSessionCookie(req, res);
+        }
         return res.status(200).json({
           ok: false,
           authenticated: false,
@@ -6630,9 +6717,12 @@ function registerNeonRoutes(app, deps) {
       });
     }
   });
-  app.post("/api/auth/logout", (_req, res) => {
-    res.setHeader("Set-Cookie", "bft_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
-    return res.json({ ok: true, message: "Logged out successfully." });
+  app.post("/api/auth/logout", (req, res) => {
+    const { bearerToken, cookieToken } = extractRequestSessionTokens(req);
+    if (bearerToken) revokeNeonSessionToken(bearerToken);
+    if (cookieToken) revokeNeonSessionToken(cookieToken);
+    clearSessionCookie(req, res);
+    return res.json({ ok: true, authenticated: false, message: "Logged out successfully." });
   });
   app.post("/api/profile/update", async (req, res) => {
     try {

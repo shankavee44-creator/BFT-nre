@@ -57,8 +57,16 @@ import {
 } from './utils/authRouting';
 import {
   checkKycTimerCompletion,
+  clearKycVerifiedLocks,
   filterAccountsForUser,
+  resolveDeterministicKycStatus,
 } from './utils/kycVerification';
+import {
+  clearClientAuthStorage,
+  clearDocumentSessionCookies,
+  createLoggedOutProfile,
+  hasStoredAuthToken,
+} from './utils/authSessionCleanup';
 import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from './utils/profileAvatar';
 import { BUILTIN_AVATARS } from './utils/storage';
 import {
@@ -270,6 +278,13 @@ export default function App() {
   });
   const [protectedRouteNotice, setProtectedRouteNotice] = useState<string | null>(null);
   const [directBannerDismissed, setDirectBannerDismissed] = useState<boolean>(false);
+  const [isProfileHydrating, setIsProfileHydrating] = useState<boolean>(() => {
+    const stored = loadProfile();
+    return Boolean(stored?.isLoggedIn || hasStoredAuthToken());
+  });
+
+  const authSessionEpochRef = useRef<number>(0);
+  const isLoggingOutRef = useRef<boolean>(false);
 
   const userProfileRef = React.useRef<UserProfile>(userProfile);
   userProfileRef.current = userProfile;
@@ -280,10 +295,34 @@ export default function App() {
   const tradesRef = React.useRef<BinaryTrade[]>(trades);
   tradesRef.current = trades;
 
+  const resetClientSessionState = useCallback((navigateHome: boolean = true) => {
+    clearClientAuthStorage();
+    clearDocumentSessionCookies();
+    clearKycVerifiedLocks();
+    const loggedOut = createLoggedOutProfile();
+    userProfileRef.current = loggedOut;
+    setUserProfile(loggedOut);
+    setAccounts([]);
+    setActiveAccountId('');
+    setWithdrawals([]);
+    setPurchases([]);
+    setTrades([]);
+    setProtectedRouteNotice(null);
+    setIsProfileHydrating(false);
+    if (navigateHome) {
+      setCurrentTab('home');
+      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+        window.history.replaceState(null, '', '/');
+      }
+    }
+  }, []);
+
   const applyProfileRowToState = React.useCallback(
     (profileRow: Record<string, any> | null | undefined, source: ProfileSyncSource = 'realtime') => {
       if (!profileRow || typeof profileRow !== 'object') return;
+      if (isLoggingOutRef.current || !userProfileRef.current.isLoggedIn) return;
       setUserProfile((prevProfile) => {
+        if (!prevProfile.isLoggedIn) return prevProfile;
         const { updatedProfile, changed } = applyRealtimeProfileUpdate(
           prevProfile,
           [],
@@ -401,35 +440,33 @@ export default function App() {
       }
     }
 
-    // Check live database session on backend
-    apiGetMe(
-      initialStored?.isLoggedIn && (initialStored.id || initialStored.email)
-        ? { userId: initialStored.id, email: initialStored.email }
-        : undefined
-    ).then((res) => {
-      if (res && res.ok && res.user) {
-        setUserProfile((prev) => {
-          const isSameUser =
-            prev.email &&
-            res.user.email &&
-            prev.email.toLowerCase() === res.user.email.toLowerCase();
-          const localVerified = isSameUser && prev.kycStatus === 'verified';
-          const localPending = isSameUser && prev.kycStatus === 'pending';
+    // Check live database session on backend (strictly requires a valid server session token/cookie)
+    const mountSessionEpoch = authSessionEpochRef.current;
+    apiGetMe()
+      .then((res) => {
+        if (mountSessionEpoch !== authSessionEpochRef.current || isLoggingOutRef.current) {
+          return;
+        }
+        if (res && res.ok && res.authenticated !== false && res.user) {
+          setUserProfile((prev) => {
+            const isSameUser =
+              prev.email &&
+              res.user.email &&
+              prev.email.toLowerCase() === res.user.email.toLowerCase();
 
-          const effectiveKycStatus =
-            res.user.kycStatus === 'verified' || res.user.kycStatus === 'approved' || localVerified
-              ? 'verified'
-              : res.user.kycStatus === 'pending' || localPending
-              ? 'pending'
-              : res.user.kycStatus || (isSameUser ? prev.kycStatus : 'unverified');
+            const effectiveKycStatus = resolveDeterministicKycStatus({
+              serverProfileStatus: res.user.kycStatus,
+              fallbackLocalStatus: isSameUser ? prev.kycStatus : 'unverified',
+              userId: res.user.id || prev.id,
+              email: res.user.email || prev.email,
+            });
 
-          const effectiveProfileLocked = Boolean(
-            res.user.detailsConfirmed ||
-              res.user.profileLocked ||
-              (isSameUser && prev.profileLocked) ||
-              effectiveKycStatus === 'verified' ||
-              effectiveKycStatus === 'pending'
-          );
+            const effectiveProfileLocked = Boolean(
+              res.user.detailsConfirmed ||
+                res.user.profileLocked ||
+                effectiveKycStatus === 'verified' ||
+                effectiveKycStatus === 'pending'
+            );
 
           const resolvedAvatarUrl =
             res.user.avatarUrl !== undefined && res.user.avatarUrl !== null
@@ -618,6 +655,7 @@ export default function App() {
           userEmail: res.user.email,
         })
           .then((pRow) => {
+            if (mountSessionEpoch !== authSessionEpochRef.current || isLoggingOutRef.current) return;
             if (pRow) {
               applyProfileRowToState(pRow, 'poll');
             }
@@ -626,6 +664,7 @@ export default function App() {
 
         apiGetWithdrawals()
           .then((wRes) => {
+            if (mountSessionEpoch !== authSessionEpochRef.current || isLoggingOutRef.current) return;
             if (wRes && wRes.ok && Array.isArray(wRes.withdrawals) && wRes.withdrawals.length > 0) {
               const mappedW: WithdrawalRequest[] = wRes.withdrawals.map((row: any) => ({
                 id: row.id,
@@ -661,6 +700,7 @@ export default function App() {
 
         apiGetUserPurchases({ userId: res.user.id, email: res.user.email })
           .then((pRes) => {
+            if (mountSessionEpoch !== authSessionEpochRef.current || isLoggingOutRef.current) return;
             if (pRes && pRes.ok && Array.isArray(pRes.purchases) && pRes.purchases.length > 0) {
               setPurchases((prev) => {
                 let next = [...prev];
@@ -672,10 +712,19 @@ export default function App() {
             }
           })
           .catch(() => {});
+      } else if (res && res.authenticated === false && !isAutostart) {
+        // Server explicitly confirms no active session: clear any stale local profile/tokens so refresh stays logged out
+        resetClientSessionState(Boolean(initialStored?.isLoggedIn));
       }
-    }).catch(() => {
-      // offline or storage fallback
-    });
+    })
+      .catch(() => {
+        // offline or network error fallback
+      })
+      .finally(() => {
+        if (mountSessionEpoch === authSessionEpochRef.current) {
+          setIsProfileHydrating(false);
+        }
+      });
 
     // Check if user visited with ?ref=USERCODE
     const directUrlRef = hasDirectReferralUrlParam();
@@ -949,6 +998,11 @@ export default function App() {
         }
       } else if (msg.type === 'PROFILE_UPDATED') {
         if (msg.payload) {
+          if (msg.payload.isLoggedIn === false) {
+            authSessionEpochRef.current += 1;
+            resetClientSessionState(true);
+            return;
+          }
           setUserProfile(msg.payload);
           applyProfileRowToState({
             id: msg.payload.id,
@@ -1409,14 +1463,21 @@ export default function App() {
     let isSyncing = false;
 
     async function syncNeonBalancesAndProfile() {
-      if (isSyncing || !isMounted) return;
+      if (isSyncing || !isMounted || isLoggingOutRef.current || !userProfileRef.current.isLoggedIn) {
+        return;
+      }
+      const syncEpoch = authSessionEpochRef.current;
       isSyncing = true;
       try {
-        const res = await apiGetMe({
-          userId: userProfileRef.current.id,
-          email: userProfileRef.current.email,
-        });
-        if (!res?.ok || !res.user || !isMounted) return;
+        const res = await apiGetMe();
+        if (!isMounted || syncEpoch !== authSessionEpochRef.current || isLoggingOutRef.current) {
+          return;
+        }
+        if (res && res.authenticated === false && !isAutostart) {
+          resetClientSessionState(true);
+          return;
+        }
+        if (!res?.ok || !res.user) return;
 
         const u = res.user;
         const protectedIds = getProtectedAccountIds();
@@ -1504,8 +1565,13 @@ export default function App() {
             u.dateOfBirth !== undefined && u.dateOfBirth !== null ? String(u.dateOfBirth) : prev.dateOfBirth;
           const nextAvatar =
             u.avatarUrl !== undefined && u.avatarUrl !== null ? String(u.avatarUrl) : prev.avatarUrl;
-          const nextLocked = Boolean(u.detailsConfirmed || u.profileLocked || prev.profileLocked);
-          const nextKyc = (u.kycStatus as UserProfile['kycStatus']) || prev.kycStatus;
+          const nextLocked = Boolean(u.detailsConfirmed || u.profileLocked);
+          const nextKyc = resolveDeterministicKycStatus({
+            serverProfileStatus: u.kycStatus,
+            fallbackLocalStatus: prev.kycStatus,
+            userId: u.id || prev.id,
+            email: u.email || prev.email,
+          });
           const nextFullName = u.fullName || prev.fullName;
 
           const nextBonus =
@@ -2460,14 +2526,32 @@ export default function App() {
     }
   }, [currentTab, userProfile.isLoggedIn]);
 
-  const handleLogout = () => {
-    apiLogout().catch(() => {});
-    clearAuthSession();
-    handleUpdateProfile({ ...userProfile, isLoggedIn: false });
+  const handleLogout = async () => {
+    authSessionEpochRef.current += 1;
+    isLoggingOutRef.current = true;
+
+    const loggedOut = createLoggedOutProfile();
+    userProfileRef.current = loggedOut;
+    setUserProfile(loggedOut);
+    setAccounts([]);
+    setActiveAccountId('');
+    setWithdrawals([]);
+    setPurchases([]);
+    setTrades([]);
+    setIsProfileHydrating(false);
     setProtectedRouteNotice(null);
+    setIsAuthModalOpen(false);
     setCurrentTab('home');
     if (typeof window !== 'undefined' && window.location.pathname !== '/') {
       window.history.replaceState(null, '', '/');
+    }
+
+    try {
+      await apiLogout();
+    } finally {
+      clearAuthSession();
+      broadcastSyncEvent('PROFILE_UPDATED', loggedOut);
+      isLoggingOutRef.current = false;
     }
   };
 
@@ -2852,6 +2936,7 @@ export default function App() {
             initialTab={currentTab === 'affiliate' ? 'affiliate' : dashboardSubTab}
             onLogout={handleLogout}
             onOpenAdminDashboard={() => setIsAdminDashboardOpen(true)}
+            isProfileLoading={isProfileHydrating}
           />
         )}
       </main>
@@ -3000,6 +3085,9 @@ export default function App() {
           serverUser,
           serverAccounts,
         }) => {
+          authSessionEpochRef.current += 1;
+          isLoggingOutRef.current = false;
+          setIsProfileHydrating(false);
           if (updatedAffiliateUsers) {
             setAffiliateUsers(updatedAffiliateUsers);
             saveAffiliateUsers(updatedAffiliateUsers);

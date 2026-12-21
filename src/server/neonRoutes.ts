@@ -6,6 +6,7 @@ import {
   verifyPasswordScrypt,
   createNeonSessionToken,
   verifyNeonSessionToken,
+  revokeNeonSessionToken,
   formatNeonUserProfile,
   findNeonUser,
   ensureNeonUserProfile,
@@ -58,22 +59,48 @@ function setSessionCookie(req: Request, res: Response, token: string, expiresAt:
   );
 }
 
+function clearSessionCookie(req: Request, res: Response) {
+  const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https";
+  const base = "bft_session=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly";
+  if (isHttps) {
+    res.setHeader("Set-Cookie", [
+      `${base}; SameSite=None; Secure; Partitioned`,
+      `${base}; SameSite=None; Secure`,
+      `${base}; SameSite=Lax`,
+    ]);
+  } else {
+    res.setHeader("Set-Cookie", [
+      `${base}; SameSite=Lax`,
+      `${base}; SameSite=None; Secure; Partitioned`,
+    ]);
+  }
+}
+
+function extractRequestSessionTokens(req: Request): {
+  bearerToken: string | null;
+  cookieToken: string | null;
+} {
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    authHeader && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() || null : null;
+  const cookies = parseCookiesHeader(req);
+  const cookieToken = cookies["bft_session"] ? String(cookies["bft_session"]).trim() || null : null;
+  return { bearerToken, cookieToken };
+}
+
 async function resolveAuthenticatedNeonUser(
   req: Request,
-  options?: { allowAutoProvision?: boolean }
+  options?: { allowAutoProvision?: boolean; requireValidToken?: boolean }
 ): Promise<Record<string, any> | null> {
-  const authHeader = req.headers.authorization;
-  let token =
-    authHeader && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
-  if (!token) {
-    const cookies = parseCookiesHeader(req);
-    token = cookies["bft_session"] || null;
-  }
+  const { bearerToken, cookieToken } = extractRequestSessionTokens(req);
+  const candidateTokens = [bearerToken, cookieToken].filter(
+    (t): t is string => Boolean(t && t.length > 0)
+  );
 
   let tokenSub = "";
   let tokenEmail = "";
 
-  if (token) {
+  for (const token of candidateTokens) {
     const decoded = verifyNeonSessionToken(token);
     if (decoded) {
       tokenSub = decoded.sub || "";
@@ -81,6 +108,10 @@ async function resolveAuthenticatedNeonUser(
       const found = await findNeonUser({ userId: tokenSub, email: tokenEmail });
       if (found) return found;
     }
+  }
+
+  if (options?.requireValidToken) {
+    return null;
   }
 
   const fallbackId = String(req.body?.userId || req.query?.userId || tokenSub || "").trim();
@@ -338,8 +369,15 @@ export function registerNeonRoutes(
   // 5. Current Authenticated User & Accounts (Reads directly from Neon PostgreSQL)
   app.get("/api/auth/me", async (req, res) => {
     try {
-      const userRow = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      const userRow = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true,
+      });
       if (!userRow) {
+        const { cookieToken } = extractRequestSessionTokens(req);
+        if (cookieToken) {
+          clearSessionCookie(req, res);
+        }
         return res.status(200).json({
           ok: false,
           authenticated: false,
@@ -369,10 +407,13 @@ export function registerNeonRoutes(
     }
   });
 
-  // 6. Logout
-  app.post("/api/auth/logout", (_req, res) => {
-    res.setHeader("Set-Cookie", "bft_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
-    return res.json({ ok: true, message: "Logged out successfully." });
+  // 6. Logout (Revokes active bearer & cookie session tokens and expires HttpOnly cookie)
+  app.post("/api/auth/logout", (req, res) => {
+    const { bearerToken, cookieToken } = extractRequestSessionTokens(req);
+    if (bearerToken) revokeNeonSessionToken(bearerToken);
+    if (cookieToken) revokeNeonSessionToken(cookieToken);
+    clearSessionCookie(req, res);
+    return res.json({ ok: true, authenticated: false, message: "Logged out successfully." });
   });
 
   // 7. Profile Update — writes directly to Neon `user_profiles` with UPSERT + RETURNING *

@@ -822,24 +822,35 @@ async function upsertUserProfile(
   return user;
 }
 
+function buildClearSessionCookieHeader(request: Request): string {
+  const isHttps =
+    request.url.startsWith("https://") ||
+    request.headers.get("x-forwarded-proto") === "https";
+  const sameSite = isHttps ? "SameSite=None; Secure; Partitioned" : "SameSite=Lax";
+  return `bft_session=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; ${sameSite}`;
+}
+
 async function resolveAuthUser(
   request: Request,
   env: WorkerEnv,
   query: ReturnType<typeof createQueryRunner>,
-  body?: Record<string, any>
+  body?: Record<string, any>,
+  options?: { requireValidToken?: boolean }
 ) {
   const authHeader = request.headers.get("Authorization") || "";
-  let token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
-  if (!token) {
-    const cookies = parseCookies(request.headers.get("Cookie"));
-    token = cookies["bft_session"] || null;
-  }
-  if (token) {
+  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() || null : null;
+  const cookies = parseCookies(request.headers.get("Cookie"));
+  const cookieToken = cookies["bft_session"] ? String(cookies["bft_session"]).trim() || null : null;
+  for (const token of [bearerToken, cookieToken]) {
+    if (!token) continue;
     const decoded = await verifySessionToken(env, token);
     if (decoded) {
       const found = await findUser(query, { userId: decoded.sub, email: decoded.email });
       if (found) return found;
     }
+  }
+  if (options?.requireValidToken) {
+    return null;
   }
   const url = new URL(request.url);
   const fallbackId = String(body?.userId || url.searchParams.get("userId") || "").trim();
@@ -1081,7 +1092,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
 
     // 5. Current authenticated user
     if (rawPath === "/api/auth/me" && method === "GET") {
-      const userRow = await resolveAuthUser(request, env, query);
+      const userRow = await resolveAuthUser(request, env, query, undefined, {
+        requireValidToken: true,
+      });
       if (!userRow) {
         return jsonResponse(request, {
           ok: false,
@@ -1107,9 +1120,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     if (rawPath === "/api/auth/logout" && method === "POST") {
       return jsonResponse(
         request,
-        { ok: true, message: "Logged out successfully." },
+        { ok: true, authenticated: false, message: "Logged out successfully." },
         200,
-        { "Set-Cookie": "bft_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" }
+        { "Set-Cookie": buildClearSessionCookieHeader(request) }
       );
     }
 

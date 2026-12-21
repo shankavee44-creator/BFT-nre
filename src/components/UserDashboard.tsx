@@ -73,6 +73,7 @@ import {
   formatKycStatusBadgeText,
   KYC_WITHDRAWAL_LOCK_MESSAGE,
   markKycVerifiedLock,
+  resolveDeterministicKycStatus,
   resolveStableKycStatus,
 } from '../utils/kycVerification';
 import {
@@ -180,6 +181,7 @@ interface UserDashboardProps {
     | 'admin_users';
   onLogout?: () => void;
   onOpenAdminDashboard?: () => void;
+  isProfileLoading?: boolean;
 }
 
 export const UserDashboard: React.FC<UserDashboardProps> = ({
@@ -203,6 +205,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   initialTab = 'accounts',
   onLogout,
   onOpenAdminDashboard,
+  isProfileLoading = false,
 }) => {
   const ADMIN_EMAILS = ['shankavee44@gmail.com', 'admin@bft.io', 'viktor.v@quant-prop.io'];
   const isUserAdmin = Boolean(
@@ -643,15 +646,18 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             .catch(() => ({ ok: false, deposits: [] })),
         ]);
 
-        if (isMounted && (meRes?.user || kycRes?.user || kycRes?.kycSubmission)) {
+        if (isMounted && userProfileRef.current.isLoggedIn && (meRes?.user || kycRes?.user || kycRes?.kycSubmission)) {
           const latest = userProfileRef.current;
           const bUser = meRes?.user || kycRes?.user;
           const bSub = kycRes?.kycSubmission;
 
-          const resolvedKycStatus: UserProfile['kycStatus'] = resolveStableKycStatus(
-            [bUser?.kycStatus, bSub?.status, latest.kycStatus],
-            { userId: targetUserId, email: targetEmail }
-          );
+          const resolvedKycStatus: UserProfile['kycStatus'] = resolveDeterministicKycStatus({
+            serverProfileStatus: bUser?.kycStatus,
+            serverSubmissionStatus: bSub?.status,
+            fallbackLocalStatus: latest.kycStatus,
+            userId: targetUserId,
+            email: targetEmail,
+          });
 
           const resolvedAddress = bSub?.address || bUser?.address || latest.address || '';
           const resolvedDob = bSub?.date_of_birth || bUser?.dateOfBirth || latest.dateOfBirth || '';
@@ -1177,13 +1183,21 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         return;
       }
 
-      markKycVerifiedLock({ userId: userProfile.id, email: userProfile.email });
-
       const persistedUser = apiRes.user;
+      const persistedKycStatus = resolveDeterministicKycStatus({
+        serverProfileStatus: persistedUser.kycStatus,
+        serverSubmissionStatus: apiRes.kycSubmission?.status,
+        fallbackLocalStatus: 'unverified',
+        userId: userProfile.id,
+        email: userProfile.email,
+      });
+      if (persistedKycStatus === 'verified') {
+        markKycVerifiedLock({ userId: userProfile.id, email: userProfile.email });
+      }
       const verifiedProfile: UserProfile = {
         ...userProfileRef.current,
         ...evalResult.updatedProfile,
-        kycStatus: (persistedUser.kycStatus as UserProfile['kycStatus']) || 'verified',
+        kycStatus: persistedKycStatus,
         profileLocked: true,
         kycDocumentType: (persistedUser.kycDocType as KYCDocumentType) || docType,
         kycDocumentNumber: persistedUser.kycDocumentNumber || documentNumber.trim(),
@@ -3281,6 +3295,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         <ProfileKycView
           embeddedInDashboard
           userProfile={userProfile}
+          isProfileLoading={isProfileLoading}
           activeStep={kycMobileStep}
           onStepChange={(step) => {
             setKycMobileStep(step);

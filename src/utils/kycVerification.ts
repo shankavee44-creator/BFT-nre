@@ -9,9 +9,52 @@ export const KYC_WITHDRAWAL_LOCK_MESSAGE =
 const KYC_VERIFIED_LOCK_PREFIX = 'bft_kyc_verified_lock_';
 const memoryKycVerifiedLocks = new Set<string>();
 
+export type CanonicalKycStatus = 'unverified' | 'pending' | 'verified' | 'rejected';
+
+export interface ProfileVerificationBadgeState {
+  state: 'loading' | CanonicalKycStatus;
+  label: string;
+  shortLabel: string;
+  tone: 'muted' | 'emerald' | 'amber' | 'rose';
+}
+
 /**
- * Permanently records in local storage (and memory) that a user's KYC status has reached 'verified'
- * so background polling or stale profile rows can never revert it back to 'unverified'.
+ * Normalizes any raw KYC status string into a canonical status or null if empty/unknown.
+ */
+export function normalizeKycStatus(status: string | undefined | null): CanonicalKycStatus | null {
+  const clean = String(status || '').trim().toLowerCase();
+  if (!clean) return null;
+  if (clean === 'verified' || clean === 'approved') return 'verified';
+  if (clean === 'pending' || clean === 'pending verification' || clean === 'pending_verification') {
+    return 'pending';
+  }
+  if (clean === 'rejected' || clean === 'declined') return 'rejected';
+  if (clean === 'unverified' || clean === 'none' || clean === 'not_verified') return 'unverified';
+  return null;
+}
+
+/**
+ * Clears all in-memory and localStorage KYC verified locks (used on logout and session reset).
+ */
+export function clearKycVerifiedLocks(): void {
+  memoryKycVerifiedLocks.clear();
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(KYC_VERIFIED_LOCK_PREFIX)) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Records that an account has been confirmed 'verified' in persisted backend storage.
  */
 export function markKycVerifiedLock(
   userIdOrParams?: string | null | { userId?: string | null; email?: string | null },
@@ -46,73 +89,170 @@ export function markKycVerifiedLock(
 }
 
 /**
- * Checks whether the user's KYC status is already locked as 'verified'.
+ * Removes any stale local 'verified' lock for a specific user when the authoritative
+ * database record reports a non-verified status.
+ */
+export function clearKycVerifiedLockForUser(
+  userId?: string | null,
+  email?: string | null
+): void {
+  const cleanId = (userId || '').trim().toLowerCase();
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (cleanId) memoryKycVerifiedLocks.delete(cleanId);
+  if (cleanEmail) memoryKycVerifiedLocks.delete(cleanEmail);
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (cleanId) localStorage.removeItem(`${KYC_VERIFIED_LOCK_PREFIX}${cleanId}`);
+    if (cleanEmail) localStorage.removeItem(`${KYC_VERIFIED_LOCK_PREFIX}${cleanEmail}`);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Checks whether the provided status explicitly reflects a verified KYC state.
+ * Only checks local lock when no authoritative non-verified status is provided.
  */
 export function isKycVerifiedLocked(
   userId?: string | null,
   email?: string | null,
   currentStatus?: string | null
 ): boolean {
-  const cleanStatus = (currentStatus || '').trim().toLowerCase();
-  if (cleanStatus === 'verified' || cleanStatus === 'approved') {
-    markKycVerifiedLock(userId, email);
+  const normalizedCurrent = normalizeKycStatus(currentStatus);
+  if (normalizedCurrent === 'verified') {
     return true;
+  }
+  if (normalizedCurrent !== null) {
+    // Explicit non-verified status ('unverified' | 'pending' | 'rejected') is authoritative
+    return false;
   }
   const cleanId = (userId || '').trim().toLowerCase();
   const cleanEmail = (email || '').trim().toLowerCase();
   if (cleanId && memoryKycVerifiedLocks.has(cleanId)) return true;
   if (cleanEmail && memoryKycVerifiedLocks.has(cleanEmail)) return true;
-
-  try {
-    if (typeof localStorage === 'undefined') return false;
-    if (cleanId && localStorage.getItem(`${KYC_VERIFIED_LOCK_PREFIX}${cleanId}`) === 'verified') {
-      memoryKycVerifiedLocks.add(cleanId);
-      return true;
-    }
-    if (cleanEmail && localStorage.getItem(`${KYC_VERIFIED_LOCK_PREFIX}${cleanEmail}`) === 'verified') {
-      memoryKycVerifiedLocks.add(cleanEmail);
-      return true;
-    }
-  } catch {
-    // ignore
-  }
   return false;
 }
 
 /**
- * Resolves a stable, non-flapping KYC status across multiple sources (local state, Supabase profile,
- * Supabase Auth user_metadata, and backend KYC records). Once 'verified' is reached in any source
- * or locked in storage, it stays 'verified' permanently without reverting to 'unverified'.
+ * Deterministically resolves KYC verification status from authoritative persisted
+ * database fields without optimistic overrides or stale local lock flipping.
+ */
+export function resolveDeterministicKycStatus(params: {
+  serverProfileStatus?: string | null;
+  serverSubmissionStatus?: string | null;
+  fallbackLocalStatus?: string | null;
+  userId?: string | null;
+  email?: string | null;
+}): CanonicalKycStatus {
+  const fromProfile = normalizeKycStatus(params.serverProfileStatus);
+  const fromSubmission = normalizeKycStatus(params.serverSubmissionStatus);
+
+  if (fromProfile !== null || fromSubmission !== null) {
+    let resolved: CanonicalKycStatus = 'unverified';
+    if (fromProfile === 'verified' || fromSubmission === 'verified') {
+      resolved = 'verified';
+    } else if (fromProfile === 'pending' || fromSubmission === 'pending') {
+      resolved = 'pending';
+    } else if (fromProfile === 'rejected' || fromSubmission === 'rejected') {
+      resolved = 'rejected';
+    } else {
+      resolved = 'unverified';
+    }
+
+    if (resolved === 'verified') {
+      markKycVerifiedLock(params.userId, params.email);
+    } else {
+      clearKycVerifiedLockForUser(params.userId, params.email);
+    }
+    return resolved;
+  }
+
+  return normalizeKycStatus(params.fallbackLocalStatus) ?? 'unverified';
+}
+
+/**
+ * Resolves a deterministic KYC status from ordered status candidates (authoritative sources first).
+ * Never promotes an explicit 'unverified' status to 'verified' via stale storage locks.
  */
 export function resolveStableKycStatus(
   statuses: Array<string | undefined | null>,
   options?: { userId?: string | null; email?: string | null }
-): 'unverified' | 'pending' | 'verified' | 'rejected' {
+): CanonicalKycStatus {
   const normalized = statuses
-    .filter(Boolean)
-    .map((s) => String(s).trim().toLowerCase());
+    .map((s) => normalizeKycStatus(s))
+    .filter((s): s is CanonicalKycStatus => s !== null);
 
-  if (
-    normalized.some((s) => s === 'verified' || s === 'approved') ||
-    isKycVerifiedLocked(options?.userId, options?.email)
-  ) {
+  if (normalized.length === 0) {
+    return 'unverified';
+  }
+
+  if (normalized.includes('verified')) {
     markKycVerifiedLock(options?.userId, options?.email);
     return 'verified';
   }
 
-  if (
-    normalized.some(
-      (s) => s === 'pending' || s === 'pending verification' || s === 'pending_verification'
-    )
-  ) {
+  if (normalized.includes('pending')) {
+    clearKycVerifiedLockForUser(options?.userId, options?.email);
     return 'pending';
   }
 
-  if (normalized.some((s) => s === 'rejected' || s === 'declined')) {
+  if (normalized.includes('rejected')) {
+    clearKycVerifiedLockForUser(options?.userId, options?.email);
     return 'rejected';
   }
 
+  clearKycVerifiedLockForUser(options?.userId, options?.email);
   return 'unverified';
+}
+
+/**
+ * Pure UI helper: computes the exact steady verification badge state & label for Profile & Header views.
+ * Shows a loading skeleton state while profile data is loading, and ONLY shows 'Account Verified' / 'Verified'
+ * when persisted status is genuinely 'verified' or 'approved'.
+ */
+export function resolveProfileVerificationBadge(params: {
+  kycStatus?: string | null;
+  isLoading?: boolean;
+}): ProfileVerificationBadgeState {
+  if (params.isLoading) {
+    return {
+      state: 'loading',
+      label: 'Checking status...',
+      shortLabel: 'Checking...',
+      tone: 'muted',
+    };
+  }
+  const normalized = normalizeKycStatus(params.kycStatus) ?? 'unverified';
+  if (normalized === 'verified') {
+    return {
+      state: 'verified',
+      label: 'Account Verified',
+      shortLabel: 'Verified',
+      tone: 'emerald',
+    };
+  }
+  if (normalized === 'pending') {
+    return {
+      state: 'pending',
+      label: 'Pending Verification',
+      shortLabel: 'Pending Verification',
+      tone: 'amber',
+    };
+  }
+  if (normalized === 'rejected') {
+    return {
+      state: 'rejected',
+      label: 'Verification Rejected',
+      shortLabel: 'Rejected',
+      tone: 'rose',
+    };
+  }
+  return {
+    state: 'unverified',
+    label: 'Unverified',
+    shortLabel: 'Unverified',
+    tone: 'muted',
+  };
 }
 
 export function normalizeIdentityString(val: string | undefined | null): string {
@@ -153,12 +293,8 @@ export function canUserWithdraw(profile: UserProfile | null | undefined): {
   allowed: boolean;
   message: string;
 } {
-  if (
-    !profile ||
-    (profile.kycStatus !== 'verified' &&
-      profile.kycStatus !== 'approved' &&
-      !isKycVerifiedLocked(profile.id, profile.email, profile.kycStatus))
-  ) {
+  const status = normalizeKycStatus(profile?.kycStatus);
+  if (!profile || status !== 'verified') {
     return {
       allowed: false,
       message: KYC_WITHDRAWAL_LOCK_MESSAGE,

@@ -387,12 +387,20 @@ export const Header: React.FC<HeaderProps> = ({
                       <span className="truncate">{userProfile.fullName || userProfile.email}</span>
                       <span
                         className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase shrink-0 ${
-                          userProfile.kycStatus === 'verified'
+                          userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
                             ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                            : userProfile.kycStatus === 'pending'
+                            ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
                             : 'bg-white/10 text-slate-300 border border-white/15'
                         }`}
                       >
-                        {userProfile.kycStatus}
+                        {userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
+                          ? 'verified'
+                          : userProfile.kycStatus === 'pending'
+                          ? 'pending'
+                          : userProfile.kycStatus === 'rejected'
+                          ? 'rejected'
+                          : 'unverified'}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-400 mt-0.5 truncate">
@@ -455,14 +463,20 @@ export const Header: React.FC<HeaderProps> = ({
                     </div>
                     <span
                       className={`text-[9px] px-1.5 py-0.5 rounded-md font-semibold uppercase tracking-wide border shrink-0 ${
-                        userProfile.kycStatus === 'verified'
+                        userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
                           ? 'bg-[#22C55E]/10 text-[#22C55E] border-[#22C55E]/30'
                           : userProfile.kycStatus === 'pending'
                           ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
                           : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
                       }`}
                     >
-                      {userProfile.kycStatus}
+                      {userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
+                        ? 'verified'
+                        : userProfile.kycStatus === 'pending'
+                        ? 'pending'
+                        : userProfile.kycStatus === 'rejected'
+                        ? 'rejected'
+                        : 'unverified'}
                     </span>
                   </button>
 

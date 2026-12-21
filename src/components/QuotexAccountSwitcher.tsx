@@ -839,14 +839,20 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                       <span
                         data-testid="dropdown-kyc-badge"
                         className={`text-[9.5px] px-2 py-0.5 rounded-md font-bold uppercase tracking-[0.04em] border shrink-0 ${
-                          userProfile.kycStatus === 'verified'
+                          userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
                             ? 'bg-[#0F2418] text-[#22C55E] border-[#22C55E]/35'
                             : userProfile.kycStatus === 'pending'
                             ? 'bg-[#261D0D] text-amber-400 border-amber-500/35'
                             : 'bg-[#361219] text-[#F87171] border-[#EF4444]/40'
                         }`}
                       >
-                        {userProfile.kycStatus || 'unverified'}
+                        {userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
+                          ? 'verified'
+                          : userProfile.kycStatus === 'pending'
+                          ? 'pending'
+                          : userProfile.kycStatus === 'rejected'
+                          ? 'rejected'
+                          : 'unverified'}
                       </span>
                       <ChevronRight className="w-3.5 h-3.5 text-[#64748B] group-hover:text-white group-hover:translate-x-0.5 transition-all duration-150 shrink-0" />
                     </span>

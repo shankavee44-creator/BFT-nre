@@ -21,8 +21,10 @@ import { KYCDocumentType, UserProfile } from '../types';
 import { BUILTIN_AVATARS, SUPPORTED_COUNTRIES } from '../utils/storage';
 import {
   formatKycStatusBadgeText,
+  normalizeKycStatus,
   requiresDualSidedUpload,
   resolveProfileSecuritySummary,
+  resolveProfileVerificationBadge,
 } from '../utils/kycVerification';
 import {
   compressAvatarFileToDataUrl,
@@ -33,6 +35,7 @@ import { resolveUserNumericId } from '../utils/p2pTransfer';
 
 export interface ProfileKycViewProps {
   userProfile: UserProfile;
+  isProfileLoading?: boolean;
   activeStep: 1 | 2;
   onStepChange: (step: 1 | 2) => void;
   fullName: string;
@@ -93,6 +96,7 @@ const SMOOTH_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
   userProfile,
+  isProfileLoading = false,
   activeStep,
   onStepChange,
   fullName,
@@ -160,13 +164,19 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
   const traderNumericId = resolveUserNumericId(userProfile);
   const displayName =
     userProfile.fullName || fullName || userProfile.email?.split('@')[0] || 'Trader';
-  const kycLabel = formatKycStatusBadgeText(userProfile.kycStatus);
-  const isVerified = userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved';
-  const isPending = userProfile.kycStatus === 'pending';
+  const normalizedKycStatus = normalizeKycStatus(userProfile.kycStatus) ?? 'unverified';
+  const kycLabel = formatKycStatusBadgeText(normalizedKycStatus);
+  const isVerified = normalizedKycStatus === 'verified';
+  const isPending = normalizedKycStatus === 'pending';
+  const isRejected = normalizedKycStatus === 'rejected';
+  const verificationBadge = resolveProfileVerificationBadge({
+    kycStatus: normalizedKycStatus,
+    isLoading: isProfileLoading,
+  });
   const needsBackSide = requiresDualSidedUpload(docType);
 
   const securitySummary = resolveProfileSecuritySummary({
-    kycStatus: userProfile.kycStatus,
+    kycStatus: normalizedKycStatus,
     isProfileLocked,
     twoFactorEnabled,
   });
@@ -323,17 +333,42 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
 
           {/* Compact Action / Status Pills */}
           <div className="mt-2.5 flex items-center justify-center flex-wrap gap-2">
-            <span
-              data-testid="kyc-tab-status-badge"
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#11151C] border border-white/10 text-[11.5px] font-medium text-[#D1D5DB] whitespace-nowrap"
-            >
-              {isPending ? (
-                <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              ) : (
-                <Check className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
-              )}
-              <span>{isPending ? 'Pending Verification' : 'Account Verified'}</span>
-            </span>
+            {verificationBadge.state === 'loading' ? (
+              <span
+                data-testid="kyc-tab-status-badge"
+                data-kyc-state="loading"
+                aria-busy="true"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#11151C] border border-white/10 text-[11.5px] font-medium text-[#8E96A4] whitespace-nowrap"
+              >
+                <span className="w-2 h-2 rounded-full bg-white/25 animate-pulse shrink-0" />
+                <span className="inline-block w-20 h-3 rounded bg-white/10 animate-pulse" />
+              </span>
+            ) : (
+              <span
+                data-testid="kyc-tab-status-badge"
+                data-kyc-state={verificationBadge.state}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11.5px] font-medium whitespace-nowrap ${
+                  verificationBadge.state === 'verified'
+                    ? 'bg-[#0E2419] border-[#22C55E]/30 text-[#D1FAE5]'
+                    : verificationBadge.state === 'pending'
+                    ? 'bg-[#221A0C] border-amber-500/30 text-amber-200'
+                    : verificationBadge.state === 'rejected'
+                    ? 'bg-[#2A1117] border-[#F43F5E]/35 text-rose-200'
+                    : 'bg-[#11151C] border-white/10 text-[#9BA3AF]'
+                }`}
+              >
+                {isVerified ? (
+                  <Check className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
+                ) : isPending ? (
+                  <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                ) : isRejected ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-[#F43F5E] shrink-0" />
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#64748B] shrink-0" />
+                )}
+                <span>{verificationBadge.label}</span>
+              </span>
+            )}
 
             <button
               type="button"

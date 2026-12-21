@@ -96,6 +96,58 @@ export function verifyPasswordScrypt(password: string, storedHash?: string | nul
   return false;
 }
 
+const revokedNeonTokens = new Map<string, number>();
+
+function hashSessionTokenKey(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+function pruneRevokedNeonTokens(nowSec: number): void {
+  if (revokedNeonTokens.size < 64) return;
+  for (const [key, expSec] of revokedNeonTokens.entries()) {
+    if (expSec > 0 && expSec < nowSec) {
+      revokedNeonTokens.delete(key);
+    }
+  }
+}
+
+export function revokeNeonSessionToken(token: string | null | undefined): void {
+  if (!token || typeof token !== "string") return;
+  const trimmed = token.trim();
+  if (!trimmed) return;
+  const nowSec = Math.floor(Date.now() / 1000);
+  pruneRevokedNeonTokens(nowSec);
+
+  let expSec = nowSec + 30 * 24 * 60 * 60;
+  let jti = "";
+  try {
+    const parts = trimmed.split(".");
+    if (parts.length === 3) {
+      const decoded = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+      if (decoded?.exp && Number.isFinite(Number(decoded.exp))) {
+        expSec = Number(decoded.exp);
+      }
+      if (decoded?.jti) {
+        jti = String(decoded.jti);
+      }
+    }
+  } catch {
+    // still revoke raw token hash
+  }
+
+  revokedNeonTokens.set(hashSessionTokenKey(trimmed), expSec);
+  if (jti) {
+    revokedNeonTokens.set(`jti:${jti}`, expSec);
+  }
+}
+
+export function isNeonSessionTokenRevoked(token: string, jti?: string): boolean {
+  if (!token) return false;
+  if (revokedNeonTokens.has(hashSessionTokenKey(token))) return true;
+  if (jti && revokedNeonTokens.has(`jti:${jti}`)) return true;
+  return false;
+}
+
 export function createNeonSessionToken(
   userId: string,
   email: string,
@@ -103,11 +155,13 @@ export function createNeonSessionToken(
 ): { token: string; expiresAt: number } {
   const ttlMs = (rememberMe ? 30 : 1) * 24 * 60 * 60 * 1000;
   const expiresAt = Date.now() + ttlMs;
+  const jti = crypto.randomBytes(12).toString("hex");
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
   const payload = Buffer.from(
     JSON.stringify({
       sub: userId,
       email: email.toLowerCase(),
+      jti,
       iat: Math.floor(Date.now() / 1000),
       exp: Math.floor(expiresAt / 1000),
     })
@@ -121,9 +175,10 @@ export function createNeonSessionToken(
 
 export function verifyNeonSessionToken(
   token: string
-): { sub: string; email?: string; exp?: number } | null {
+): { sub: string; email?: string; exp?: number; jti?: string } | null {
   if (!token || typeof token !== "string") return null;
-  const parts = token.split(".");
+  const trimmed = token.trim();
+  const parts = trimmed.split(".");
   if (parts.length !== 3) return null;
   const [header, payload, sig] = parts;
   try {
@@ -140,11 +195,16 @@ export function verifyNeonSessionToken(
     if (decoded?.exp && Date.now() / 1000 > Number(decoded.exp)) {
       return null;
     }
+    const jti = decoded?.jti ? String(decoded.jti) : undefined;
+    if (isNeonSessionTokenRevoked(trimmed, jti)) {
+      return null;
+    }
     if (isSignedByUs && (decoded?.sub || decoded?.email)) {
       return {
         sub: String(decoded.sub || ""),
         email: decoded.email ? String(decoded.email).toLowerCase() : undefined,
         exp: Number(decoded.exp || 0),
+        jti,
       };
     }
     return null;

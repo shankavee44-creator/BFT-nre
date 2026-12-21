@@ -9,6 +9,7 @@ import {
   verifyPasswordScrypt,
   createNeonSessionToken,
   verifyNeonSessionToken,
+  revokeNeonSessionToken,
   formatNeonUserProfile,
   ensureNeonUserProfile,
   updateNeonUserProfile,
@@ -36,12 +37,21 @@ test("password hashing and verification with scrypt", () => {
   assert.equal(verifyPasswordScrypt("WrongPass!", hash), false);
 });
 
-test("signed HMAC session token roundtrip", () => {
+test("signed HMAC session token roundtrip and logout revocation", () => {
   const { token, expiresAt } = createNeonSessionToken("usr_test_123", "trader@example.com", true);
   assert.ok(expiresAt > Date.now());
   const decoded = verifyNeonSessionToken(token);
   assert.equal(decoded?.sub, "usr_test_123");
   assert.equal(decoded?.email, "trader@example.com");
+  assert.ok(decoded?.jti);
+
+  // Revoking the session token immediately invalidates it
+  revokeNeonSessionToken(token);
+  assert.equal(verifyNeonSessionToken(token), null);
+
+  // A freshly issued token for the same user gets a new jti and remains valid
+  const fresh = createNeonSessionToken("usr_test_123", "trader@example.com", true);
+  assert.equal(verifyNeonSessionToken(fresh.token)?.sub, "usr_test_123");
 });
 
 test("Neon PostgreSQL live persistence roundtrip across all 9 tables", async (t) => {

@@ -36,7 +36,10 @@ import {
 } from '../config/directDeposit.ts';
 import { isTwoFactorEnabledOnProfile } from './authOtpLogic.ts';
 import { ensureTradeUuid } from './supabaseTradeSync.ts';
-import { resolveStableKycStatus, markKycVerifiedLock } from './kycVerification.ts';
+import {
+  resolveDeterministicKycStatus,
+  markKycVerifiedLock,
+} from './kycVerification.ts';
 import {
   mapPurchasedFundedWalletToTradingAccount,
   normalizeSupabaseFundedWalletRow,
@@ -1118,24 +1121,12 @@ export function applyRealtimeProfileUpdate(
   const syncEmail =
     (typeof row.email === 'string' && row.email) || options?.userEmail || prevProfile.email;
 
-  const resolvedKycStatus: KYCStatus = resolveStableKycStatus(
-    [prevProfile.kycStatus, row.kyc_status],
-    { userId: syncUid, email: syncEmail }
-  );
-
-  // If the user is verified locally/in auth metadata, ensure Supabase `profiles.kyc_status` stays locked as 'verified'
-  if (
-    resolvedKycStatus === 'verified' &&
-    typeof row.kyc_status === 'string' &&
-    row.kyc_status.trim().toLowerCase() !== 'verified' &&
-    row.kyc_status.trim().toLowerCase() !== 'approved'
-  ) {
-    commitKycVerifiedToSupabase({
-      userId: syncUid,
-      userEmail: syncEmail,
-      fullName: prevProfile.fullName,
-    }).catch(() => {});
-  }
+  const resolvedKycStatus: KYCStatus = resolveDeterministicKycStatus({
+    serverProfileStatus: typeof row.kyc_status === 'string' ? row.kyc_status : null,
+    fallbackLocalStatus: prevProfile.kycStatus,
+    userId: syncUid,
+    email: syncEmail,
+  });
 
   const nextSelf = newSelf !== undefined ? newSelf : prevProfile.selfBalance;
   const nextDemo = newDemo !== undefined ? newDemo : prevProfile.demoBalance;
