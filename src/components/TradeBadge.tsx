@@ -62,12 +62,12 @@ export const TradeBadge: React.FC<TradeBadgeProps> = React.memo(({
       data-card-top={top.toFixed(2)}
       data-stack-index={stackIndex}
       data-stack-size={stackSize}
-      className={`absolute top-0 left-0 pointer-events-none select-none rounded-[10px] bg-[#0D1117]/95 border flex flex-col backdrop-blur-sm transition-opacity duration-150 will-change-transform ${
+      className={`absolute top-0 left-0 pointer-events-none select-none rounded-[10px] bg-[#0D1117] border flex flex-col transition-opacity duration-150 will-change-transform ${
         isCompact ? 'px-2 py-[6px] gap-[5px]' : 'px-2.5 py-[7px] gap-[6px]'
       } ${
         isStacked
-          ? 'border-white/[0.13] shadow-[0_8px_22px_rgba(0,0,0,0.68)]'
-          : 'border-white/[0.11] shadow-[0_10px_28px_rgba(0,0,0,0.62)]'
+          ? 'border-white/[0.14] shadow-sm'
+          : 'border-white/[0.11] shadow-sm'
       }`}
       style={{
         opacity: visible ? 1 : 0,

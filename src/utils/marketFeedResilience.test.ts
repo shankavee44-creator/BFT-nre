@@ -5,6 +5,9 @@ import {
   computeBackoffDelayMs,
   createInitialReconnectState,
   DEFAULT_WS_BACKOFF_CONFIG,
+  fetchJsonWithTimeout,
+  isPageVisible,
+  PollBackoffController,
   recordConnectionFailure,
   recordConnectionSuccess,
 } from './marketFeedResilience';
@@ -69,4 +72,66 @@ test('recordConnectionSuccess resets failure counters and backoff delay clamps a
   assert.equal(computeBackoffDelayMs(2), 15000);
   assert.equal(computeBackoffDelayMs(3), 45000);
   assert.equal(computeBackoffDelayMs(4), 60000);
+});
+
+test('PollBackoffController enforces capped exponential backoff and resets on success', () => {
+  const backoff = new PollBackoffController({ baseDelayMs: 2000, maxDelayMs: 10000 });
+  const t0 = 1_700_000_000_000;
+
+  assert.equal(backoff.canAttempt(t0), true);
+  assert.equal(backoff.recordFailure(t0), 2000);
+  assert.equal(backoff.canAttempt(t0 + 1999), false);
+  assert.equal(backoff.canAttempt(t0 + 2000), true);
+
+  assert.equal(backoff.recordFailure(t0 + 2000), 4000);
+  assert.equal(backoff.recordFailure(t0 + 6000), 8000);
+  assert.equal(backoff.recordFailure(t0 + 14000), 10000); // capped at maxDelayMs
+  assert.equal(backoff.getFailureCount(), 4);
+
+  backoff.recordSuccess();
+  assert.equal(backoff.getFailureCount(), 0);
+  assert.equal(backoff.canAttempt(t0 + 14001), true);
+});
+
+test('fetchJsonWithTimeout aborts hung requests cleanly and rejects HTML fallbacks', async () => {
+  assert.equal(isPageVisible(), true);
+
+  // Hung request aborts after timeoutMs
+  const hungFetch = ((_url: string, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error('Aborted')), { once: true });
+    })) as unknown as typeof fetch;
+
+  const timedOut = await fetchJsonWithTimeout('https://example.test/api', {
+    timeoutMs: 250,
+    fetchImpl: hungFetch,
+  });
+  assert.equal(timedOut.ok, false);
+  assert.equal(timedOut.aborted, true);
+
+  // HTML SPA fallback rejected cleanly
+  const htmlFetch = (async () =>
+    new Response('<!doctype html><html></html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    })) as unknown as typeof fetch;
+
+  const htmlRes = await fetchJsonWithTimeout('https://example.test/api', {
+    fetchImpl: htmlFetch,
+  });
+  assert.equal(htmlRes.ok, false);
+  assert.equal(htmlRes.isHtmlFallback, true);
+
+  // Valid JSON succeeds
+  const okFetch = (async () =>
+    new Response(JSON.stringify({ ok: true, price: 1.0845 }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })) as unknown as typeof fetch;
+
+  const okRes = await fetchJsonWithTimeout<{ ok: boolean; price: number }>('https://example.test/api', {
+    fetchImpl: okFetch,
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.data?.price, 1.0845);
 });

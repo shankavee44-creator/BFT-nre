@@ -3,11 +3,16 @@ import { normalizeAssetSymbol, findAssetBySymbol, DEFAULT_ASSETS } from './stora
 import {
   setMarketBroadcastListener,
   appendLiveTick,
+  hasMasterHistoryInMemory,
   setServerTimeOffset,
   getSynchronizedNowMs,
   syncAssetStoreWithServerTime,
 } from './priceFeedEngine.ts';
-import { safeJsonResponse } from './apiClient.ts';
+import {
+  fetchJsonWithTimeout,
+  isPageVisible,
+  PollBackoffController,
+} from './marketFeedResilience.ts';
 
 export interface MarketTickPayload {
   symbol: string;
@@ -34,106 +39,79 @@ export type MarketTickCallback = (payload: MarketTickPayload) => void;
 export class SupabaseMarketSyncEngine {
   private listeners: Set<MarketTickCallback> = new Set();
   private lastBroadcastMs: Record<string, number> = {};
-  private pollInterval: any = null;
+  private latestRemotePrices: Map<string, number> = new Map();
   private serverApiAvailable: boolean = true;
+  private isFetchAssetsInFlight = false;
+  private fetchAssetsBackoff = new PollBackoffController({ baseDelayMs: 2500, maxDelayMs: 30000 });
+  private snapshotBackoff = new PollBackoffController({ baseDelayMs: 2000, maxDelayMs: 30000 });
 
   constructor() {
     if (typeof window !== 'undefined') {
-      this.initRealtimeChannel();
       setMarketBroadcastListener((payload) => this.broadcastTick(payload));
     }
   }
 
-  private isJsonApiResponse(res: Response): boolean {
-    if (!res || !res.ok) return false;
-    const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
-    return !ct.includes('text/html');
-  }
-
   /**
-   * Initializes live server synchronization against `/api/market/live-prices` with `cache: 'no-store'`
-   * and synchronizes the local clock offset with `serverTime`.
+   * Kept as a lightweight no-op hook: server price polling is consolidated into
+   * `liveMarketFeed` to avoid duplicate `/api/market/live-prices` loops and main-thread stalls.
    */
   public initRealtimeChannel() {
-    if (this.pollInterval || typeof window === 'undefined' || !this.serverApiAvailable) return;
-
-    const pollServerPrices = async () => {
-      if (!this.serverApiAvailable) return;
-      try {
-        const res = await fetch(`/api/market/live-prices?_t=${Date.now()}`, {
-          cache: 'no-store',
-          headers: { Accept: 'application/json' },
-        });
-        if (!this.isJsonApiResponse(res)) {
-          this.serverApiAvailable = false;
-          if (this.pollInterval) {
-            clearInterval(this.pollInterval);
-            this.pollInterval = null;
-          }
-          return;
-        }
-        const data = await safeJsonResponse(res);
-        if (data?.ok && data.prices && typeof data.prices === 'object') {
-          if (data.serverTime || data.timestamp) {
-            setServerTimeOffset(Number(data.serverTime || data.timestamp));
-          }
-          const now = getSynchronizedNowMs();
-          Object.entries(data.prices).forEach(([symbol, priceVal]) => {
-            const price = Number(priceVal);
-            if (!Number.isNaN(price) && price > 0) {
-              this.handleRemoteTick({
-                symbol,
-                price,
-                prevPrice: price,
-                timestamp: now,
-                serverTime: data.serverTime || now,
-              });
-            }
-          });
-        }
-      } catch {
-        // Fail silently
-      }
-    };
-
-    pollServerPrices();
-    this.pollInterval = setInterval(pollServerPrices, 2000);
+    // Polling is centrally managed by liveMarketFeed with visibility throttling & backoff.
   }
 
   /**
-   * Returns all 268+ synchronized OTC assets and primes their live prices from `/api/market/live-prices`.
+   * Returns all 268+ synchronized OTC assets and primes lightweight price cache from `/api/market/live-prices`
+   * without synchronously building 268 full historical candle stores on the main UI thread.
    */
   public async fetchAllOtcAssets(): Promise<AssetInfo[]> {
-    if (!this.serverApiAvailable) return DEFAULT_ASSETS;
+    if (!this.serverApiAvailable || !isPageVisible()) return DEFAULT_ASSETS;
+    if (this.isFetchAssetsInFlight || !this.fetchAssetsBackoff.canAttempt()) {
+      return DEFAULT_ASSETS;
+    }
+
+    this.isFetchAssetsInFlight = true;
     try {
-      const res = await fetch(`/api/market/live-prices?_t=${Date.now()}`, {
-        cache: 'no-store',
-        headers: { Accept: 'application/json' },
-      });
-      if (!this.isJsonApiResponse(res)) {
+      const res = await fetchJsonWithTimeout<{
+        ok?: boolean;
+        serverTime?: number;
+        timestamp?: number;
+        prices?: Record<string, number>;
+      }>(`/api/market/live-prices?_t=${Date.now()}`, { timeoutMs: 4000 });
+
+      if (res.status === 404 || res.isHtmlFallback) {
         this.serverApiAvailable = false;
-        if (this.pollInterval) {
-          clearInterval(this.pollInterval);
-          this.pollInterval = null;
-        }
         return DEFAULT_ASSETS;
       }
-      const data = await safeJsonResponse(res);
-      if (data?.ok && data.prices && typeof data.prices === 'object') {
-        if (data.serverTime || data.timestamp) {
-          setServerTimeOffset(Number(data.serverTime || data.timestamp));
-        }
-        const now = getSynchronizedNowMs();
-        for (const asset of DEFAULT_ASSETS) {
-          const canonical = normalizeAssetSymbol(asset.symbol);
-          const livePrice = Number(data.prices[canonical] ?? data.prices[asset.symbol]);
-          if (!Number.isNaN(livePrice) && livePrice > 0) {
-            appendLiveTick(asset, livePrice, true, now);
+
+      if (!res.ok || !res.data?.ok || !res.data.prices) {
+        this.fetchAssetsBackoff.recordFailure();
+        return DEFAULT_ASSETS;
+      }
+
+      this.fetchAssetsBackoff.recordSuccess();
+      if (res.data.serverTime || res.data.timestamp) {
+        setServerTimeOffset(Number(res.data.serverTime || res.data.timestamp));
+      }
+
+      const now = getSynchronizedNowMs();
+      for (const [sym, priceVal] of Object.entries(res.data.prices)) {
+        const livePrice = Number(priceVal);
+        if (!Number.isNaN(livePrice) && livePrice > 0) {
+          this.latestRemotePrices.set(sym, livePrice);
+          // Only update an asset's candle store if the user has already opened that asset in memory
+          const canonical = normalizeAssetSymbol(sym);
+          if (hasMasterHistoryInMemory(canonical)) {
+            const asset = findAssetBySymbol(canonical);
+            if (asset) {
+              appendLiveTick(asset, livePrice, true, now);
+            }
           }
         }
       }
     } catch {
-      // Fallback to default assets
+      this.fetchAssetsBackoff.recordFailure();
+    } finally {
+      this.isFetchAssetsInFlight = false;
     }
     return DEFAULT_ASSETS;
   }
@@ -162,23 +140,16 @@ export class SupabaseMarketSyncEngine {
     const symKey = normalizeAssetSymbol(payload.symbol);
     const now = getSynchronizedNowMs();
 
+    this.latestRemotePrices.set(symKey, payload.price);
     this.notifySubscribers(payload);
     this.lastBroadcastMs[symKey] = now;
   }
 
   /**
-   * Handles incoming remote ticks from server sync
+   * Returns cached remote price if present without triggering synchronous candle synthesis.
    */
-  private handleRemoteTick(payload: MarketTickPayload) {
-    if (!payload || !payload.symbol || typeof payload.price !== 'number') return;
-
-    const canonical = normalizeAssetSymbol(payload.symbol);
-    const asset = findAssetBySymbol(canonical);
-    if (asset) {
-      appendLiveTick(asset, payload.price, true, payload.timestamp);
-    }
-
-    this.notifySubscribers(payload);
+  public getCachedPrice(symbol: string): number | undefined {
+    return this.latestRemotePrices.get(normalizeAssetSymbol(symbol)) ?? this.latestRemotePrices.get(symbol);
   }
 
   private notifySubscribers(payload: MarketTickPayload) {
@@ -195,62 +166,73 @@ export class SupabaseMarketSyncEngine {
    * No-op or lightweight persistence
    */
   public async persistSnapshotToSupabase(_payload: MarketTickPayload): Promise<void> {
-    // Handled by backend SQLite & server memory cache
+    // Handled by backend server memory cache
   }
 
   /**
-   * Fetches latest synchronized market state snapshot from `/api/market/snapshot` (with no-store cache)
+   * Fetches latest synchronized market state snapshot from `/api/market/snapshot` (with timeout & backoff)
    */
   public async fetchMarketSnapshot(symbol: string, timeframeSeconds: number = 60): Promise<MarketSnapshot | null> {
+    if (!this.serverApiAvailable || !this.snapshotBackoff.canAttempt()) {
+      return null;
+    }
+
     const canonical = normalizeAssetSymbol(symbol);
     const asset = findAssetBySymbol(canonical);
     try {
-      const res = await fetch(
+      const res = await fetchJsonWithTimeout<{
+        ok?: boolean;
+        price?: number;
+        prevPrice?: number;
+        serverTime?: number;
+        activeCandle?: Candle;
+      }>(
         `/api/market/snapshot?symbol=${encodeURIComponent(canonical)}&timeframe=${encodeURIComponent(
           String(timeframeSeconds)
         )}&count=250&_t=${Date.now()}`,
-        {
-          cache: 'no-store',
-        }
+        { timeoutMs: 4500 }
       );
-      if (res.ok) {
-        const data = await safeJsonResponse(res);
-        const price = Number(data?.price);
+
+      if (res.status === 404 || res.isHtmlFallback) {
+        this.serverApiAvailable = false;
+        return null;
+      }
+
+      if (res.ok && res.data) {
+        const price = Number(res.data.price);
         if (!Number.isNaN(price) && price > 0) {
-          if (data?.serverTime) {
-            setServerTimeOffset(Number(data.serverTime));
+          this.snapshotBackoff.recordSuccess();
+          if (res.data.serverTime) {
+            setServerTimeOffset(Number(res.data.serverTime));
           }
           const syncedCandles = syncAssetStoreWithServerTime(
             asset,
             timeframeSeconds,
-            data?.serverTime,
+            res.data.serverTime,
             price
           );
           return {
             symbol: canonical,
             lastPrice: price,
-            prevPrice: Number(data?.prevPrice) || price,
+            prevPrice: Number(res.data.prevPrice) || price,
             updatedAt: getSynchronizedNowMs(),
-            serverTime: Number(data?.serverTime) || getSynchronizedNowMs(),
-            activeCandle: data?.activeCandle,
+            serverTime: Number(res.data.serverTime) || getSynchronizedNowMs(),
+            activeCandle: res.data.activeCandle,
             candles: syncedCandles,
           };
         }
       }
+      this.snapshotBackoff.recordFailure();
     } catch {
-      // Fallback
+      this.snapshotBackoff.recordFailure();
     }
     return null;
   }
 
   /**
-   * Cleans up polling resources
+   * Cleans up resources
    */
   public cleanup() {
-    if (this.pollInterval) {
-      clearInterval(this.pollInterval);
-      this.pollInterval = null;
-    }
     this.listeners.clear();
   }
 }

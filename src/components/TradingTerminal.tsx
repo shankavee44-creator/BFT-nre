@@ -714,10 +714,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     setHoveredDrawingId(null);
   }, [selectedAsset.symbol]);
 
-  // Smooth 60fps interpolated price state
-  const [smoothPrice, setSmoothPrice] = useState<number>(1.08425);
-  const targetPriceRef = useRef<number>(1.08425);
-  const smoothPriceRef = useRef<number>(1.08425);
+  // Derived smoothPrice keeps 100% parity with currentPrice without triggering a redundant second render per tick
+  const smoothPrice = currentPrice;
+  const targetPriceRef = useRef<number>(currentPrice);
+  const smoothPriceRef = useRef<number>(currentPrice);
+  smoothPriceRef.current = currentPrice;
   const candlesRef = useRef<Candle[]>([]);
   candlesRef.current = candles;
   const lastSmoothStateUpdateRef = useRef<number>(0);
@@ -848,14 +849,21 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const [selectedTradeMarker, setSelectedTradeMarker] = useState<TradeChartMarkerPoint | null>(null);
   const tradeMarkersRef = useRef<TradeChartMarkerPoint[]>([]);
 
-  // Fast tick interval for instant trade expiration & countdown precision
+  // Tick interval for trade expiration & countdown precision (paused when tab is hidden)
   const [terminalTick, setTerminalTick] = useState(() => Date.now());
   useEffect(() => {
-    const hasOpenTrades = trades.some((t) => isTradeActiveOrOpen(t));
-    if (!hasOpenTrades) return;
+    const openTrades = trades.filter((t) => isTradeActiveOrOpen(t));
+    if (openTrades.length === 0) return;
+    const nowInit = Date.now();
+    const soonestRemaining = openTrades.reduce(
+      (min, t) => Math.min(min, Math.max(0, t.endTime - nowInit)),
+      Infinity
+    );
+    const cadenceMs = soonestRemaining <= 3500 ? 250 : 500;
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       setTerminalTick(Date.now());
-    }, 250);
+    }, cadenceMs);
     return () => clearInterval(interval);
   }, [trades]);
 
@@ -1276,7 +1284,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     setCandlesTimeframe(nextTf);
     setCandles(aggregated);
     setCurrentPrice(store.lastPrice);
-    setSmoothPrice(store.lastPrice);
     targetPriceRef.current = store.lastPrice;
     setCandleCountdown(immediateCountdown);
     isLoadingChartRef.current = false;
@@ -1317,7 +1324,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       setCandlesTimeframe(timeframe);
       setCandles(aggregated);
       setCurrentPrice(store.lastPrice);
-      setSmoothPrice(store.lastPrice);
       targetPriceRef.current = store.lastPrice;
       isLoadingChartRef.current = false;
       setIsLoadingChart(false);
@@ -1360,22 +1366,29 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
     liveMarketFeed.setActiveSymbol(selectedAsset.symbol, activeTfSeconds);
     const unsubStatus = liveMarketFeed.addStatusListener((status) => {
-      setFeedStatus(status);
+      setFeedStatus((prev) =>
+        prev.binanceStatus === status.binanceStatus &&
+        prev.forexStatus === status.forexStatus &&
+        prev.activePairsCount === status.activePairsCount
+          ? prev
+          : status
+      );
     });
 
     const applyIncomingTickForSelectedAsset = (price: number) => {
       if (isLoadingChartRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (normalizeAssetSymbol(selectedAssetRef.current.symbol) !== activeSymNormalized) return;
       if (!isValidPriceForAsset(selectedAssetRef.current, price)) return;
 
       const decimals = selectedAssetRef.current.pipDecimals ?? 5;
       const roundedPrice = Number(price.toFixed(decimals));
-      // Always keep authoritative ref synced on every tick (even during mobile UI throttling)
+      // Always keep authoritative ref synced on every tick (even during UI throttling)
       targetPriceRef.current = roundedPrice;
 
       const nowMs = getSynchronizedNowMs();
       const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-      const minThrottleMs = isMobile ? 550 : 220;
+      const minThrottleMs = isMobile ? 550 : 320;
       if (nowMs - lastUiTickUpdateMsRef.current < minThrottleMs) return;
       lastUiTickUpdateMsRef.current = nowMs;
 
@@ -1391,7 +1404,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         const hasMatchingInterval =
           prevCandles.length >= 2 &&
           prevCandles[prevCandles.length - 1].time - prevCandles[prevCandles.length - 2].time === bucketMs;
-        if (isMobile && hasMatchingInterval) {
+        if (hasMatchingInterval) {
           const last = prevCandles[prevCandles.length - 1];
           if (last && last.time === currentBucketTime) {
             const detActive = computeDeterministicCandleForBucket(
@@ -1433,13 +1446,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     };
 
     const unsubLiveTicks = liveMarketFeed.addTickListener((tick) => {
+      if (normalizeAssetSymbol(tick.symbol) !== activeSymNormalized) return;
       const matchedAsset = findAssetBySymbol(tick.symbol);
       if (matchedAsset && isValidPriceForAsset(matchedAsset, tick.price)) {
         appendLiveTick(matchedAsset, tick.price, true, tick.timestamp);
       }
-      if (normalizeAssetSymbol(tick.symbol) === activeSymNormalized) {
-        applyIncomingTickForSelectedAsset(tick.price);
-      }
+      applyIncomingTickForSelectedAsset(tick.price);
     });
 
     // Subscribe to full snapshot & auto-reconnection catch-up events from the server stream
@@ -1450,7 +1462,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       if (!isValidPriceForAsset(selectedAssetRef.current, resync.price)) return;
 
       setCurrentPrice(resync.price);
-      setSmoothPrice(resync.price);
       targetPriceRef.current = resync.price;
 
       const freshCandles =
@@ -1493,42 +1504,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       });
     }
 
-    let isCancelled = false;
-
-    // Fetch latest authoritative server snapshot on mount / asset pair switch for instant state alignment
-    supabaseMarketSync.fetchMarketSnapshot(selectedAsset.symbol, activeTfSeconds).then((snapshot) => {
-      if (
-        isCancelled ||
-        normalizeAssetSymbol(selectedAssetRef.current.symbol) !== activeSymNormalized
-      ) {
-        return;
-      }
-      if (
-        snapshot &&
-        snapshot.lastPrice &&
-        isValidPriceForAsset(selectedAssetRef.current, snapshot.lastPrice)
-      ) {
-        const store = getOrCreateMasterHistory(selectedAssetRef.current);
-        store.prevPrice = snapshot.prevPrice || snapshot.lastPrice;
-        store.lastPrice = snapshot.lastPrice;
-        setCurrentPrice(snapshot.lastPrice);
-        targetPriceRef.current = snapshot.lastPrice;
-
-        const sec = TIMEFRAME_SECONDS[timeframe];
-        const liveCandlesSeries =
-          snapshot.candles && snapshot.candles.length >= 2500
-            ? snapshot.candles
-            : aggregateCandlesForTimeframe(selectedAssetRef.current, sec);
-        setCandlesAssetSymbol(selectedAssetRef.current.symbol);
-        setCandlesTimeframe(timeframe);
-        setCandles(liveCandlesSeries);
-        isLoadingChartRef.current = false;
-        setIsLoadingChart(false);
-      }
-    });
-
     return () => {
-      isCancelled = true;
       unsubStatus();
       unsubLiveTicks();
       unsubResync();
@@ -1538,13 +1514,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       liveMarketFeed.unsubscribeActiveSymbol();
     };
   }, [selectedAsset, timeframe]);
-
-  // 1b. Synchronize smoothPrice with currentPrice without triggering 30fps full-component React re-renders
-  useEffect(() => {
-    targetPriceRef.current = currentPrice;
-    smoothPriceRef.current = currentPrice;
-    setSmoothPrice(currentPrice);
-  }, [currentPrice]);
 
   // 1c. Initial Global Market Bootstrap ONCE on mount
   const alertsRef = useRef(alerts);
@@ -1635,20 +1604,21 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     };
   }, []);
 
-  // 1d. Real-Time Price Pulse Interval Synchronized to Server Clock (Throttled on Mobile Viewports to Prevent Lag)
+  // 1d. Real-Time Price Pulse Interval Synchronized to Server Clock (Paused when hidden, O(1) incremental candle updates)
   useEffect(() => {
     const isMobileViewport =
       typeof window !== 'undefined' && window.innerWidth < 768;
-    const tickIntervalMs = isMobileViewport ? 600 : 250;
+    const tickIntervalMs = isMobileViewport ? 600 : 400;
 
     const interval = setInterval(() => {
       if (isLoadingChartRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const activeAsset = selectedAssetRef.current;
       if (!activeAsset || activeAsset.symbol !== selectedAsset.symbol) return;
 
       const nowMs = getSynchronizedNowMs();
       // Skip synthetic pulse if a real-time SSE/WebSocket tick already updated the UI moments ago
-      if (nowMs - lastUiTickUpdateMsRef.current < (isMobileViewport ? 480 : 180)) {
+      if (nowMs - lastUiTickUpdateMsRef.current < (isMobileViewport ? 500 : 320)) {
         return;
       }
 
@@ -1680,7 +1650,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         const hasMatchingInterval =
           prevCandles.length >= 2 &&
           prevCandles[prevCandles.length - 1].time - prevCandles[prevCandles.length - 2].time === bucketMs;
-        if (isMobileViewport && hasMatchingInterval) {
+        if (hasMatchingInterval) {
           const last = prevCandles[prevCandles.length - 1];
           if (last && last.time === currentBucketTime) {
             const detActive = computeDeterministicCandleForBucket(
@@ -1720,19 +1690,21 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         prev.remainingSeconds === nextCountdown.remainingSeconds ? prev : nextCountdown
       );
 
-      // Stagger background tab updates to every 12 ticks
+      // Stagger background tab updates to every 12 ticks, ONLY for tabs with active trades
       bgTickCounterRef.current = (bgTickCounterRef.current + 1) % 12;
-      if (bgTickCounterRef.current === 0) {
+      if (bgTickCounterRef.current === 0 && activeTradesRef.current.length > 0) {
         openTabsRef.current.forEach((tab) => {
           if (tab.symbol !== activeAsset.symbol) {
             const tabTrades = activeTradesRef.current.filter(
               (t) => t.asset === tab.symbol && t.status === 'active'
             );
-            stepOrganicLiveTick(tab, {
-              timeframeSeconds: sec,
-              activeTrades: tabTrades,
-              nowMs,
-            });
+            if (tabTrades.length > 0) {
+              stepOrganicLiveTick(tab, {
+                timeframeSeconds: sec,
+                activeTrades: tabTrades,
+                nowMs,
+              });
+            }
           }
         });
       }

@@ -117,3 +117,179 @@ export function recordConnectionSuccess(): ReconnectState {
     mode: 'connected',
   };
 }
+
+/**
+ * Returns true when the browser tab is visible (or when running outside a DOM, e.g. SSR/Worker/tests).
+ */
+export function isPageVisible(): boolean {
+  if (typeof document === 'undefined') return true;
+  return document.visibilityState !== 'hidden';
+}
+
+export interface PollBackoffConfig {
+  baseDelayMs: number;
+  maxDelayMs: number;
+}
+
+export const DEFAULT_POLL_BACKOFF_CONFIG: PollBackoffConfig = {
+  baseDelayMs: 2000,
+  maxDelayMs: 30000,
+};
+
+/**
+ * Controlled exponential backoff gate for periodic REST polling loops.
+ * Prevents failed fetches from hammering the server or UI thread in tight retry loops.
+ */
+export class PollBackoffController {
+  private failures = 0;
+  private nextAllowedAtMs = 0;
+  private readonly config: PollBackoffConfig;
+
+  constructor(config: Partial<PollBackoffConfig> = {}) {
+    this.config = {
+      baseDelayMs: config.baseDelayMs ?? DEFAULT_POLL_BACKOFF_CONFIG.baseDelayMs,
+      maxDelayMs: config.maxDelayMs ?? DEFAULT_POLL_BACKOFF_CONFIG.maxDelayMs,
+    };
+  }
+
+  public canAttempt(nowMs: number = Date.now()): boolean {
+    return nowMs >= this.nextAllowedAtMs;
+  }
+
+  public getFailureCount(): number {
+    return this.failures;
+  }
+
+  public getNextAllowedAtMs(): number {
+    return this.nextAllowedAtMs;
+  }
+
+  public recordSuccess(): void {
+    this.failures = 0;
+    this.nextAllowedAtMs = 0;
+  }
+
+  public recordFailure(nowMs: number = Date.now()): number {
+    this.failures += 1;
+    const rawDelay = this.config.baseDelayMs * Math.pow(2, Math.min(6, this.failures - 1));
+    const delayMs = Math.min(this.config.maxDelayMs, rawDelay);
+    this.nextAllowedAtMs = nowMs + delayMs;
+    return delayMs;
+  }
+
+  public reset(): void {
+    this.failures = 0;
+    this.nextAllowedAtMs = 0;
+  }
+}
+
+export interface FetchJsonTimeoutOptions {
+  timeoutMs?: number;
+  headers?: Record<string, string>;
+  cache?: RequestCache;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+}
+
+export interface FetchJsonResult<T = any> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+  aborted: boolean;
+  isHtmlFallback: boolean;
+}
+
+/**
+ * Fetches JSON with an AbortController timeout and HTML-fallback guard.
+ * Never throws on abort/timeout/network failure; returns a clean structured result.
+ */
+export async function fetchJsonWithTimeout<T = any>(
+  url: string,
+  options: FetchJsonTimeoutOptions = {}
+): Promise<FetchJsonResult<T>> {
+  const timeoutMs = Math.max(250, options.timeoutMs ?? 4500);
+  const fetchFn = options.fetchImpl ?? (typeof fetch !== 'undefined' ? fetch : null);
+  if (!fetchFn) {
+    return { ok: false, status: 0, data: null, aborted: false, isHtmlFallback: false };
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timedOut = false;
+
+  const onExternalAbort = () => {
+    try {
+      controller?.abort();
+    } catch {
+      // ignore
+    }
+  };
+
+  if (options.signal) {
+    if (options.signal.aborted) {
+      return { ok: false, status: 0, data: null, aborted: true, isHtmlFallback: false };
+    }
+    options.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  const timeoutHandle =
+    controller !== null
+      ? setTimeout(() => {
+          timedOut = true;
+          try {
+            controller.abort();
+          } catch {
+            // ignore
+          }
+        }, timeoutMs)
+      : null;
+
+  try {
+    const res = await fetchFn(url, {
+      cache: options.cache ?? 'no-store',
+      headers: {
+        Accept: 'application/json',
+        ...(options.headers ?? {}),
+      },
+      signal: controller?.signal,
+    });
+
+    const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    const isHtmlFallback = contentType.includes('text/html');
+    if (!res.ok || isHtmlFallback) {
+      return {
+        ok: false,
+        status: res.status || 0,
+        data: null,
+        aborted: false,
+        isHtmlFallback,
+      };
+    }
+
+    const text = await res.text();
+    if (!text) {
+      return { ok: false, status: res.status, data: null, aborted: false, isHtmlFallback: false };
+    }
+    const trimmed = text.trim();
+    if (trimmed.startsWith('<')) {
+      return { ok: false, status: res.status, data: null, aborted: false, isHtmlFallback: true };
+    }
+    const data = JSON.parse(trimmed) as T;
+    return { ok: true, status: res.status, data, aborted: false, isHtmlFallback: false };
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      aborted: timedOut || Boolean(options.signal?.aborted),
+      isHtmlFallback: false,
+    };
+  } finally {
+    if (timeoutHandle !== null) {
+      clearTimeout(timeoutHandle);
+    }
+    if (options.signal) {
+      options.signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+

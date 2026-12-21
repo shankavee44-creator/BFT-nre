@@ -621,6 +621,13 @@ function foldBaseTicksIntoTimeframeSeries(
 const lastSteppedTimeBySymbol: Map<string, number> = new Map();
 
 /**
+ * Returns true if the asset's candle history has already been initialized in memory.
+ */
+export function hasMasterHistoryInMemory(symbol: string): boolean {
+  return masterStores.has(normalizeAssetSymbol(symbol));
+}
+
+/**
  * Creates or retrieves the isolated state machine for a specific asset pair.
  */
 export function getOrCreateMasterHistory(asset: AssetInfo): AssetMarketState {
@@ -1036,7 +1043,17 @@ export function stepOrganicLiveTick(
 }
 
 const lastStorageSaveBySymbolTf: Map<string, number> = new Map();
-const STORAGE_SAVE_THROTTLE_MS = 10000;
+const STORAGE_SAVE_THROTTLE_MS = 25000;
+let cachedSelectedSymbol = '';
+let cachedSelectedSymbolAtMs = 0;
+
+function getCachedSelectedAssetSymbol(nowMs: number): string {
+  if (nowMs - cachedSelectedSymbolAtMs >= 2000 || !cachedSelectedSymbol) {
+    cachedSelectedSymbol = loadSelectedAssetSymbol();
+    cachedSelectedSymbolAtMs = nowMs;
+  }
+  return cachedSelectedSymbol;
+}
 
 /**
  * Appends live tick to all active timeframe candle series using the unified deterministic bucket engine.
@@ -1059,7 +1076,7 @@ export function appendLiveTick(
       ? explicitNowMs
       : Math.max(getSynchronizedNowMs(), lastSteppedTimeBySymbol.get(store.symbol) || 0);
   lastSteppedTimeBySymbol.set(store.symbol, now);
-  const activeSym = loadSelectedAssetSymbol();
+  const activeSym = getCachedSelectedAssetSymbol(now);
 
   // Always update the underlying 5s base series first so all higher timeframes share identical extremes
   const base5sInMap = store.timeframeSeries.get(5);
@@ -1070,7 +1087,7 @@ export function appendLiveTick(
   store.timeframeSeries.forEach((series, tfSeconds) => {
     updateCandleArrayWithTick(series, asset, tfSeconds, newPrice, now);
 
-    // Throttle localStorage JSON serialization to once every 10s for the active asset
+    // Throttle localStorage JSON serialization to once every 25s for the active asset
     if (asset.symbol === activeSym) {
       const storageKey = `${asset.symbol}:${tfSeconds}`;
       const lastSaved = lastStorageSaveBySymbolTf.get(storageKey) || 0;

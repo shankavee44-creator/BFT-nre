@@ -57,6 +57,7 @@ import {
   computeMultiTradeCardLayout,
 } from '../utils/tradeChartOverlay';
 import { formatTradeCountdown } from '../utils/tradeCountdown';
+import { isPageVisible } from '../utils/marketFeedResilience';
 import { TradeBadge } from './TradeBadge';
 
 export interface LightweightTradingChartProps {
@@ -354,30 +355,45 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     []
   );
 
-  // 250ms tick interval for live timers synchronized to authoritative server clock
+  // Active-trade countdown timer: runs ONLY when this asset has active trades & tab is visible
+  const hasAssetActiveTrades = assetActiveTrades.length > 0;
   useEffect(() => {
+    if (!hasAssetActiveTrades) return;
+    setNow(getSynchronizedNowMs());
     const timer = setInterval(() => {
+      if (!isPageVisible()) return;
       setNow(getSynchronizedNowMs());
-    }, 250);
+    }, 500);
     return () => clearInterval(timer);
-  }, []);
+  }, [hasAssetActiveTrades]);
 
-  // Candle expiry countdown calculation
+  // Lightweight 1s candle expiry countdown (updates only when visible MM:SS string changes, paused when hidden)
   useEffect(() => {
     const tfSec = parseTimeframeSeconds(timeframe);
-    const lastBar = candles.length > 0 ? candles[candles.length - 1] : null;
-    if (!lastBar) return;
+    const computeCountdown = () => {
+      const lastBar = lastFormattedBarRef.current;
+      const rawBarTime = lastBar
+        ? Number(lastBar.time) * 1000
+        : candles.length > 0
+        ? Number(candles[candles.length - 1].time)
+        : getSynchronizedNowMs();
+      const barStartTime = rawBarTime < 1e11 ? rawBarTime * 1000 : rawBarTime;
+      const barEndTime = barStartTime + tfSec * 1000;
+      const remainingMs = Math.max(0, barEndTime - getSynchronizedNowMs());
+      const remSec = Math.floor(remainingMs / 1000);
+      const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+      const ss = String(remSec % 60).padStart(2, '0');
+      const formatted = `${mm}:${ss}`;
+      setCandleCountdown((prev) => (prev === formatted ? prev : formatted));
+    };
 
-    const rawBarTime = Number(lastBar.time) || getSynchronizedNowMs();
-    const barStartTime = rawBarTime < 1e11 ? rawBarTime * 1000 : rawBarTime;
-    const barEndTime = barStartTime + tfSec * 1000;
-    const remainingMs = Math.max(0, barEndTime - now);
-    const remSec = Math.floor(remainingMs / 1000);
-    const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
-    const ss = String(remSec % 60).padStart(2, '0');
-    const formatted = `${mm}:${ss}`;
-    setCandleCountdown((prev) => (prev === formatted ? prev : formatted));
-  }, [candles, timeframe, now]);
+    computeCountdown();
+    const timer = setInterval(() => {
+      if (!isPageVisible()) return;
+      computeCountdown();
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [candles.length, timeframe, asset.symbol]);
 
   const syncLiveOverlayDOM = useCallback(() => {
     const chart = chartRef.current;
@@ -385,9 +401,9 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     const state = latestLiveStateRef.current;
     if (!chart || !series || lastLoadedSymbolRef.current !== state.asset.symbol) return;
 
-    const container = containerRef.current;
-    const cw = container?.clientWidth || state.containerSize.width || 800;
-    const ch = container?.clientHeight || state.containerSize.height || 500;
+    // Use ResizeObserver-cached dimensions to avoid forced synchronous layout reads inside RAF/tick loops
+    const cw = state.containerSize.width || 800;
+    const ch = state.containerSize.height || 500;
     let p0W = cw;
     let p0H = state.pane0Height > 40 ? state.pane0Height : Math.max(120, ch - 28);
     try {
@@ -657,15 +673,6 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       lastCoordUpdateMsRef.current = nowMs;
     } else {
       lastCoordUpdateMsRef.current = performance.now();
-    }
-
-    const container = containerRef.current;
-    if (container && container.clientWidth > 0 && container.clientHeight > 0) {
-      const nextW = Math.round(container.clientWidth);
-      const nextH = Math.round(container.clientHeight);
-      setContainerSize((prev) =>
-        prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
-      );
     }
 
     const series = seriesRef.current;
@@ -2850,8 +2857,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
             willChange: 'transform, opacity',
           }}
         >
-          <span className="absolute w-4 h-4 rounded-full bg-white/20 blur-[2px]" />
-          <svg className="w-3 h-3 text-white drop-shadow-[0_0_4px_rgba(255,255,255,0.9)]" viewBox="0 0 12 12" fill="currentColor">
+          <span className="absolute w-3.5 h-3.5 rounded-full bg-white/15" />
+          <svg className="w-3 h-3 text-white" viewBox="0 0 12 12" fill="currentColor">
             <path d="M6 0.5 L7.5 4.5 L11.5 6 L7.5 7.5 L6 11.5 L4.5 7.5 L0.5 6 L4.5 4.5 Z" />
           </svg>
         </div>
@@ -2862,7 +2869,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           data-testid="candle-expiry-timer"
           data-candle-x={currentPriceX.toFixed(2)}
           data-price-y={currentPriceY.toFixed(2)}
-          className="absolute top-0 left-0 px-1.5 py-[2px] rounded-[5px] bg-[#181B21]/92 border border-white/[0.1] shadow-sm font-mono text-[10px] font-semibold text-[#E5E7EB] tabular-nums tracking-tight"
+          className="absolute top-0 left-0 px-1.5 py-[2px] rounded-[5px] bg-[#181B21] border border-white/[0.1] font-mono text-[10px] font-semibold text-[#E5E7EB] tabular-nums tracking-tight"
           style={{
             opacity: showLiveAnchor ? 1 : 0,
             transform: `translate3d(${(showCountdownOnRight ? currentPriceX + 10 : Math.max(8, currentPriceX - 46)).toFixed(2)}px, ${currentPriceY.toFixed(2)}px, 0) translateY(-50%)`,
@@ -2879,7 +2886,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           data-price-y={currentPriceY.toFixed(2)}
           data-candle-x={currentPriceX.toFixed(2)}
           data-plot-width={plotRightEdge.toFixed(2)}
-          className="absolute top-0 right-[4px] z-[26] px-2 py-[3px] rounded-full bg-[#F5F7FA] text-[#090B0E] font-mono text-[10.5px] font-bold tabular-nums leading-none shadow-[0_2px_10px_rgba(0,0,0,0.45)]"
+          className="absolute top-0 right-[4px] z-[26] px-2 py-[3px] rounded-full bg-[#F5F7FA] text-[#090B0E] font-mono text-[10.5px] font-bold tabular-nums leading-none border border-black/15"
           style={{
             opacity: isDataValidAndReady && currentPriceY >= -2 && currentPriceY <= effectivePane0H + 2 ? 1 : 0,
             transform: `translate3d(0, ${currentPriceY.toFixed(2)}px, 0) translateY(-50%)`,
@@ -3073,7 +3080,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
                     data-trade-direction={trade.direction}
                     data-strike-price={visual.formattedStrikePrice}
                     data-axis-y={axisBadgeY.toFixed(2)}
-                    className={`absolute top-0 right-[4px] z-[25] inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-[2.5px] sm:py-[3px] rounded-full font-mono text-[9.5px] sm:text-[10px] leading-none tabular-nums border shadow-[0_3px_12px_rgba(0,0,0,0.55)] whitespace-nowrap ${
+                    className={`absolute top-0 right-[4px] z-[25] inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-[2.5px] sm:py-[3px] rounded-full font-mono text-[9.5px] sm:text-[10px] leading-none tabular-nums border whitespace-nowrap ${
                       visual.isCall
                         ? 'bg-[#15803D] border-[#4ADE80]/35 text-white'
                         : 'bg-[#DC2626] border-[#FCA5A5]/35 text-white'
@@ -3158,7 +3165,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         data-testid="chart-zoom-controls"
         className="absolute bottom-7 left-1/2 -translate-x-1/2 z-25 flex items-center gap-1.5 select-none"
       >
-        <div className="flex items-center rounded-lg overflow-hidden bg-[#1D2026]/75 backdrop-blur-md border border-white/[0.08] shadow-md">
+        <div className="flex items-center rounded-lg overflow-hidden bg-[#181B21]/95 border border-white/[0.08]">
           <button
             type="button"
             data-testid="chart-zoom-out-btn"
@@ -3190,10 +3197,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           type="button"
           data-testid="chart-reset-view-btn"
           onClick={handleGoToLive}
-          className={`w-7 h-7 sm:w-8 sm:h-7 rounded-lg flex items-center justify-center backdrop-blur-md border shadow-md active:scale-95 transition-colors cursor-pointer ${
+          className={`w-7 h-7 sm:w-8 sm:h-7 rounded-lg flex items-center justify-center border active:scale-95 transition-colors cursor-pointer ${
             isScrolledFromLive
               ? 'bg-[#1ECB7B]/20 border-[#1ECB7B]/45 text-[#1ECB7B] hover:bg-[#1ECB7B]/30'
-              : 'bg-[#1D2026]/75 border-white/[0.08] text-[#D1D5DB] hover:text-white hover:bg-white/[0.08]'
+              : 'bg-[#181B21]/95 border-white/[0.08] text-[#D1D5DB] hover:text-white hover:bg-white/[0.08]'
           }`}
           title="Reset Zoom & Snap to Live"
           aria-label="Reset Zoom and Snap to Live"

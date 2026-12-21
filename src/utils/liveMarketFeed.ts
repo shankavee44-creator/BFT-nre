@@ -20,6 +20,11 @@ import {
   syncAssetStoreWithServerTime,
 } from './priceFeedEngine.ts';
 import { findAssetBySymbol, normalizeAssetSymbol } from './storage.ts';
+import {
+  fetchJsonWithTimeout,
+  isPageVisible,
+  PollBackoffController,
+} from './marketFeedResilience.ts';
 
 export interface LiveMarketTick {
   symbol: string;
@@ -75,17 +80,26 @@ export class LiveMarketFeedEngine {
   private currentActiveSymbol: string | null = null;
   private currentTimeframeSeconds: number = 60;
   private isDestroyed = false;
-  private restPollInterval: any = null;
-  private activeSymbolPollInterval: any = null;
+  private restPollInterval: ReturnType<typeof setInterval> | null = null;
+  private activeSymbolPollInterval: ReturnType<typeof setInterval> | null = null;
   private activeSymbolAbortController: AbortController | null = null;
-  private microTickInterval: any = null;
-  private heartbeatWatchdogInterval: any = null;
+  private microTickInterval: ReturnType<typeof setInterval> | null = null;
+  private heartbeatWatchdogInterval: ReturnType<typeof setInterval> | null = null;
   private eventSource: EventSource | null = null;
   private sseRetryCount: number = 0;
-  private sseRetryTimer: any = null;
+  private sseRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private lastServerHeartbeatMs: number = Date.now();
+  private lastSseEventMs: number = 0;
   private reconnectCount: number = 0;
   private serverApiAvailable: boolean | null = null;
+
+  // In-flight deduplication guards and capped exponential backoffs
+  private isRestPollInFlight = false;
+  private isTickerPollInFlight = false;
+  private isSnapshotSyncInFlight = false;
+  private restPollBackoff = new PollBackoffController({ baseDelayMs: 2500, maxDelayMs: 30000 });
+  private tickerPollBackoff = new PollBackoffController({ baseDelayMs: 2000, maxDelayMs: 30000 });
+  private snapshotBackoff = new PollBackoffController({ baseDelayMs: 2000, maxDelayMs: 30000 });
 
   private latestPrices: Map<string, number> = new Map();
   private prevPrices: Map<string, number> = new Map();
@@ -95,6 +109,7 @@ export class LiveMarketFeedEngine {
 
   private boundVisibilityHandler: (() => void) | null = null;
   private boundOnlineHandler: (() => void) | null = null;
+  private lastReconnectMs: number = 0;
 
   private status: LiveFeedStatus = {
     binanceStatus: 'connected',
@@ -191,26 +206,9 @@ export class LiveMarketFeedEngine {
       clearTimeout(this.sseRetryTimer);
       this.sseRetryTimer = null;
     }
+    this.isTickerPollInFlight = false;
+    this.lastSseEventMs = 0;
     this.currentActiveSymbol = null;
-  }
-
-  private isJsonApiResponse(res: Response): boolean {
-    if (!res || !res.ok) return false;
-    const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
-    if (contentType.includes('text/html')) return false;
-    return true;
-  }
-
-  private isMissingApiEndpoint(res: Response): boolean {
-    if (!res) return false;
-    const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
-    return res.status === 404 || contentType.includes('text/html');
-  }
-
-  private handleNonJsonApiResponse(res: Response) {
-    if (this.isMissingApiEndpoint(res)) {
-      this.disableServerApiStreamAndPolling();
-    }
   }
 
   private disableServerApiStreamAndPolling() {
@@ -237,6 +235,14 @@ export class LiveMarketFeedEngine {
     }
   }
 
+  private isSseHealthy(): boolean {
+    if (!this.eventSource) return false;
+    if (typeof EventSource !== 'undefined' && this.eventSource.readyState !== EventSource.OPEN) {
+      return false;
+    }
+    return Date.now() - this.lastSseEventMs < 4500;
+  }
+
   /**
    * Sets the currently active symbol & timeframe, connects to the live SSE stream,
    * and immediately fetches the authoritative server snapshot so no manual refresh is needed.
@@ -245,6 +251,9 @@ export class LiveMarketFeedEngine {
     this.unsubscribeActiveSymbol();
     this.currentActiveSymbol = normalizeAssetSymbol(symbol);
     this.currentTimeframeSeconds = Math.max(5, Number(timeframeSeconds) || 60);
+    this.sseRetryCount = 0;
+    this.tickerPollBackoff.reset();
+    this.snapshotBackoff.reset();
 
     if (this.currentActiveSymbol && typeof window !== 'undefined') {
       const targetSym = this.currentActiveSymbol;
@@ -255,16 +264,22 @@ export class LiveMarketFeedEngine {
 
       if (this.serverApiAvailable !== false) {
         // 2. Connect to unified Server-Sent Events (/api/market/stream) real-time push feed once server JSON API is verified
-        if (this.serverApiAvailable === true) {
+        if (this.serverApiAvailable === true && isPageVisible()) {
           this.connectServerStream(targetSym, targetTf);
         }
 
-        // 3. Keep 1s active ticker verification poll as continuous redundancy
+        // 3. Fallback 1.5s active ticker poll ONLY when SSE is not actively streaming & tab is visible
         this.activeSymbolPollInterval = setInterval(() => {
-          if (!this.isDestroyed && this.currentActiveSymbol === targetSym && this.serverApiAvailable !== false) {
+          if (
+            !this.isDestroyed &&
+            isPageVisible() &&
+            this.currentActiveSymbol === targetSym &&
+            this.serverApiAvailable !== false &&
+            !this.isSseHealthy()
+          ) {
             this.pollActiveSymbolFromServerProxy(targetSym);
           }
-        }, 1000);
+        }, 1500);
       }
     }
   }
@@ -277,6 +292,7 @@ export class LiveMarketFeedEngine {
       typeof window === 'undefined' ||
       typeof EventSource === 'undefined' ||
       this.isDestroyed ||
+      !isPageVisible() ||
       this.serverApiAvailable === false
     ) {
       return;
@@ -304,7 +320,9 @@ export class LiveMarketFeedEngine {
           if (data?.serverTime) {
             setServerTimeOffset(Number(data.serverTime));
           }
-          this.lastServerHeartbeatMs = Date.now();
+          const nowWall = Date.now();
+          this.lastServerHeartbeatMs = nowWall;
+          this.lastSseEventMs = nowWall;
           const asset = findAssetBySymbol(symbol);
           const freshCandles = syncAssetStoreWithServerTime(
             asset,
@@ -337,21 +355,15 @@ export class LiveMarketFeedEngine {
       });
 
       es.addEventListener('tick', (event: MessageEvent) => {
-        if (this.isDestroyed || this.currentActiveSymbol !== symbol) return;
+        if (this.isDestroyed || this.currentActiveSymbol !== symbol || !isPageVisible()) return;
         try {
           const data = JSON.parse(event.data);
           if (data?.serverTime) {
             setServerTimeOffset(Number(data.serverTime));
           }
-          this.lastServerHeartbeatMs = Date.now();
-          if (data?.prices && typeof data.prices === 'object') {
-            Object.entries(data.prices).forEach(([sym, val]) => {
-              const num = Number(val);
-              if (!Number.isNaN(num) && num > 0) {
-                this.latestPrices.set(sym, num);
-              }
-            });
-          }
+          const nowWall = Date.now();
+          this.lastServerHeartbeatMs = nowWall;
+          this.lastSseEventMs = nowWall;
           const livePrice = Number(data?.price);
           if (!Number.isNaN(livePrice) && livePrice > 0) {
             this.dispatchTick({
@@ -376,7 +388,9 @@ export class LiveMarketFeedEngine {
           if (data?.serverTime) {
             setServerTimeOffset(Number(data.serverTime));
           }
-          this.lastServerHeartbeatMs = Date.now();
+          const nowWall = Date.now();
+          this.lastServerHeartbeatMs = nowWall;
+          this.lastSseEventMs = nowWall;
           this.updateStatus({
             binanceStatus: 'connected',
             forexStatus: 'synchronized',
@@ -389,7 +403,9 @@ export class LiveMarketFeedEngine {
 
       es.onopen = () => {
         this.sseRetryCount = 0;
-        this.lastServerHeartbeatMs = Date.now();
+        const nowWall = Date.now();
+        this.lastServerHeartbeatMs = nowWall;
+        this.lastSseEventMs = nowWall;
       };
 
       es.onerror = () => {
@@ -403,8 +419,6 @@ export class LiveMarketFeedEngine {
           this.eventSource = null;
         }
 
-        // Only mark fallback after consecutive failures; a clean ~25s Cloudflare Worker SSE cycle
-        // reconnects quietly while REST snapshot/ticker and synchronized ticks maintain zero-gap pricing.
         if (this.sseRetryCount >= 2) {
           this.updateStatus({
             binanceStatus: 'fallback',
@@ -412,9 +426,10 @@ export class LiveMarketFeedEngine {
           });
         }
 
-        // Controlled exponential backoff capped at 30s (max 5 consecutive retries before resting on REST)
+        // Controlled exponential backoff capped at 30s (paused when hidden)
         if (
           !this.isDestroyed &&
+          isPageVisible() &&
           this.serverApiAvailable === true &&
           this.currentActiveSymbol === symbol &&
           !this.sseRetryTimer &&
@@ -422,13 +437,14 @@ export class LiveMarketFeedEngine {
         ) {
           const delay =
             this.sseRetryCount === 0
-              ? 1500
+              ? 2000
               : Math.min(30000, 3000 * Math.pow(2, Math.min(3, this.sseRetryCount - 1)));
           this.sseRetryCount++;
           this.sseRetryTimer = setTimeout(() => {
             this.sseRetryTimer = null;
             if (
               !this.isDestroyed &&
+              isPageVisible() &&
               this.serverApiAvailable === true &&
               this.currentActiveSymbol === symbol &&
               !this.eventSource
@@ -444,7 +460,7 @@ export class LiveMarketFeedEngine {
   }
 
   /**
-   * Fetches the authoritative server market snapshot (`/api/market/snapshot`) with `cache: 'no-store'`,
+   * Fetches the authoritative server market snapshot (`/api/market/snapshot`) with timeout & backoff,
    * aligns the local server clock offset, rebuilds the deterministic candle state, and notifies subscribers.
    */
   public async syncActiveSymbolSnapshot(
@@ -456,84 +472,92 @@ export class LiveMarketFeedEngine {
     const asset = findAssetBySymbol(targetSymbol);
     const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-    try {
-      if (typeof fetch !== 'undefined' && this.serverApiAvailable !== false) {
-        const res = await fetch(
+    if (
+      !this.isSnapshotSyncInFlight &&
+      typeof fetch !== 'undefined' &&
+      this.serverApiAvailable !== false &&
+      this.snapshotBackoff.canAttempt()
+    ) {
+      this.isSnapshotSyncInFlight = true;
+      try {
+        const res = await fetchJsonWithTimeout<{
+          ok?: boolean;
+          price?: number;
+          prevPrice?: number;
+          serverTime?: number;
+          activeCandle?: Candle;
+        }>(
           `/api/market/snapshot?symbol=${encodeURIComponent(targetSymbol)}&timeframe=${encodeURIComponent(
             String(targetTf)
           )}&count=250&_t=${Date.now()}`,
-          {
-            cache: 'no-store',
-            headers: {
-              Accept: 'application/json',
-              'Cache-Control': 'no-cache, no-store, must-revalidate',
-              Pragma: 'no-cache',
-            },
-          }
+          { timeoutMs: 4500 }
         );
-        if (!this.isJsonApiResponse(res)) {
-          this.handleNonJsonApiResponse(res);
-        } else {
-          const data = await res.json();
-          if (data?.ok) {
-            this.serverApiAvailable = true;
-            if (this.currentActiveSymbol === targetSymbol && !this.eventSource) {
-              this.connectServerStream(targetSymbol, targetTf);
-            }
-            const rttMs = Math.max(
-              4,
-              Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startMs)
-            );
-            const estimatedServerNow = Number(data.serverTime || Date.now()) + Math.round(rttMs / 2);
-            setServerTimeOffset(estimatedServerNow);
-            this.lastServerHeartbeatMs = Date.now();
 
-            const authoritativePrice = Number(data.price);
-            const syncedCandles = syncAssetStoreWithServerTime(
-              asset,
-              targetTf,
-              estimatedServerNow,
-              authoritativePrice
-            );
-            const finalPrice =
-              !Number.isNaN(authoritativePrice) && authoritativePrice > 0
-                ? authoritativePrice
-                : syncedCandles[syncedCandles.length - 1]?.close || asset.basePrice;
-
-            this.dispatchTick({
-              symbol: targetSymbol,
-              price: finalPrice,
-              prevPrice: Number(data.prevPrice) || finalPrice,
-              timestamp: getSynchronizedNowMs(),
-              serverTime: estimatedServerNow,
-              activeCandle: data.activeCandle,
-              source: 'server_sync',
-            });
-
-            this.updateStatus({
-              binanceStatus: 'connected',
-              forexStatus: 'synchronized',
-              latencyMs: rttMs,
-              lastTickTime: Date.now(),
-              lastHeartbeatTime: this.lastServerHeartbeatMs,
-            });
-
-            const payload: LiveMarketResyncPayload = {
-              symbol: targetSymbol,
-              timeframeSeconds: targetTf,
-              price: finalPrice,
-              prevPrice: Number(data.prevPrice) || finalPrice,
-              serverTime: estimatedServerNow,
-              activeCandle: syncedCandles[syncedCandles.length - 1],
-              candles: syncedCandles,
-            };
-            this.notifyResyncListeners(payload);
-            return payload;
+        if (res.status === 404 || res.isHtmlFallback) {
+          this.disableServerApiStreamAndPolling();
+        } else if (res.ok && res.data?.ok) {
+          this.snapshotBackoff.recordSuccess();
+          this.serverApiAvailable = true;
+          if (this.currentActiveSymbol === targetSymbol && !this.eventSource && isPageVisible()) {
+            this.connectServerStream(targetSymbol, targetTf);
           }
+          const rttMs = Math.max(
+            4,
+            Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startMs)
+          );
+          const estimatedServerNow = Number(res.data.serverTime || Date.now()) + Math.round(rttMs / 2);
+          setServerTimeOffset(estimatedServerNow);
+          this.lastServerHeartbeatMs = Date.now();
+
+          const authoritativePrice = Number(res.data.price);
+          const syncedCandles = syncAssetStoreWithServerTime(
+            asset,
+            targetTf,
+            estimatedServerNow,
+            authoritativePrice
+          );
+          const finalPrice =
+            !Number.isNaN(authoritativePrice) && authoritativePrice > 0
+              ? authoritativePrice
+              : syncedCandles[syncedCandles.length - 1]?.close || asset.basePrice;
+
+          this.dispatchTick({
+            symbol: targetSymbol,
+            price: finalPrice,
+            prevPrice: Number(res.data.prevPrice) || finalPrice,
+            timestamp: getSynchronizedNowMs(),
+            serverTime: estimatedServerNow,
+            activeCandle: res.data.activeCandle,
+            source: 'server_sync',
+          });
+
+          this.updateStatus({
+            binanceStatus: 'connected',
+            forexStatus: 'synchronized',
+            latencyMs: rttMs,
+            lastTickTime: Date.now(),
+            lastHeartbeatTime: this.lastServerHeartbeatMs,
+          });
+
+          const payload: LiveMarketResyncPayload = {
+            symbol: targetSymbol,
+            timeframeSeconds: targetTf,
+            price: finalPrice,
+            prevPrice: Number(res.data.prevPrice) || finalPrice,
+            serverTime: estimatedServerNow,
+            activeCandle: syncedCandles[syncedCandles.length - 1],
+            candles: syncedCandles,
+          };
+          this.notifyResyncListeners(payload);
+          return payload;
+        } else if (!res.aborted) {
+          this.snapshotBackoff.recordFailure();
         }
+      } catch {
+        this.snapshotBackoff.recordFailure();
+      } finally {
+        this.isSnapshotSyncInFlight = false;
       }
-    } catch {
-      // Deterministic server-aligned fallback below
     }
 
     const syncedNow = getSynchronizedNowMs();
@@ -554,50 +578,84 @@ export class LiveMarketFeedEngine {
 
   /**
    * Automatic Heartbeat & Reconnection Watchdog:
-   * Monitors connection health every 2 seconds. If the connection lags (> 4s without server heartbeat),
-   * automatically reconnects the real-time stream and catches up to the current global market state.
+   * Monitors connection health every 5 seconds while tab is visible.
    */
   private startHeartbeatWatchdog() {
     if (this.heartbeatWatchdogInterval) clearInterval(this.heartbeatWatchdogInterval);
 
     this.heartbeatWatchdogInterval = setInterval(() => {
-      if (this.isDestroyed || typeof window === 'undefined' || this.serverApiAvailable === false) return;
+      if (
+        this.isDestroyed ||
+        typeof window === 'undefined' ||
+        !isPageVisible() ||
+        this.serverApiAvailable === false
+      ) {
+        return;
+      }
       const elapsedSinceHeartbeat = Date.now() - this.lastServerHeartbeatMs;
-      if (elapsedSinceHeartbeat > 4000) {
+      if (elapsedSinceHeartbeat > 12000 && this.snapshotBackoff.canAttempt()) {
         this.reconnectAndCatchUp();
       }
-    }, 2000);
+    }, 5000);
   }
 
   private attachBrowserLifecycleListeners() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
     this.boundVisibilityHandler = () => {
-      if (document.visibilityState === 'visible' && !this.isDestroyed) {
+      if (this.isDestroyed) return;
+      if (document.visibilityState === 'hidden') {
+        // Close SSE stream cleanly while tab is hidden to save network & CPU
+        if (this.eventSource) {
+          try {
+            this.eventSource.close();
+          } catch {
+            // ignore
+          }
+          this.eventSource = null;
+        }
+        if (this.sseRetryTimer) {
+          clearTimeout(this.sseRetryTimer);
+          this.sseRetryTimer = null;
+        }
+        if (this.activeSymbolAbortController) {
+          try {
+            this.activeSymbolAbortController.abort();
+          } catch {
+            // ignore
+          }
+          this.activeSymbolAbortController = null;
+        }
+      } else if (document.visibilityState === 'visible') {
+        this.sseRetryCount = 0;
+        this.restPollBackoff.reset();
+        this.tickerPollBackoff.reset();
+        this.snapshotBackoff.reset();
         this.reconnectAndCatchUp();
       }
     };
     this.boundOnlineHandler = () => {
-      if (!this.isDestroyed) {
+      if (!this.isDestroyed && isPageVisible()) {
+        this.sseRetryCount = 0;
+        this.restPollBackoff.reset();
+        this.tickerPollBackoff.reset();
+        this.snapshotBackoff.reset();
         this.reconnectAndCatchUp();
       }
     };
 
     document.addEventListener('visibilitychange', this.boundVisibilityHandler);
     window.addEventListener('online', this.boundOnlineHandler);
-    window.addEventListener('focus', this.boundOnlineHandler);
   }
 
-  private lastReconnectMs: number = 0;
-
   /**
-   * Forces an immediate reconnection of the real-time stream and catches up the chart state.
+   * Forces a debounced reconnection of the real-time stream and catches up the chart state.
    */
   public reconnectAndCatchUp() {
-    if (this.isDestroyed) return;
+    if (this.isDestroyed || !isPageVisible()) return;
     const now = Date.now();
-    if (now - this.lastReconnectMs < 4000) {
-      return; // Skip rapid reconnection attempts within 4 seconds
+    if (now - this.lastReconnectMs < 5000) {
+      return;
     }
     this.lastReconnectMs = now;
     this.reconnectCount += 1;
@@ -617,9 +675,6 @@ export class LiveMarketFeedEngine {
       this.connectServerStream(activeSym, activeTf);
     }
     this.syncActiveSymbolSnapshot(activeSym, activeTf).catch(() => {});
-    if (this.serverApiAvailable !== false) {
-      this.fetchInitialSnapshots().catch(() => {});
-    }
   }
 
   public resolveBinanceSymbol(symbol: string): string | null {
@@ -644,54 +699,74 @@ export class LiveMarketFeedEngine {
   private startRestPollingEngine() {
     if (this.restPollInterval) clearInterval(this.restPollInterval);
 
-    this.fetchInitialSnapshots();
+    if (isPageVisible()) {
+      this.fetchInitialSnapshots();
+    }
 
+    // Throttled 4s background multi-asset sync, paused when tab is hidden
     this.restPollInterval = setInterval(() => {
-      if (!this.isDestroyed && this.serverApiAvailable !== false) {
+      if (!this.isDestroyed && isPageVisible() && this.serverApiAvailable !== false) {
         this.fetchInitialSnapshots();
       }
-    }, 1500);
+    }, 4000);
   }
 
   private async pollActiveSymbolFromServerProxy(symbol: string) {
-    if (this.serverApiAvailable === false) return;
+    if (
+      this.serverApiAvailable === false ||
+      !isPageVisible() ||
+      this.isTickerPollInFlight ||
+      !this.tickerPollBackoff.canAttempt()
+    ) {
+      return;
+    }
     const canonical = normalizeAssetSymbol(symbol);
     if (this.currentActiveSymbol !== canonical) return;
 
-    if (this.activeSymbolAbortController) {
-      try {
-        this.activeSymbolAbortController.abort();
-      } catch {
-        // ignore
-      }
-    }
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     this.activeSymbolAbortController = controller;
+    this.isTickerPollInFlight = true;
 
-    const startMs = performance.now();
+    const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
-      const res = await fetch(
+      const res = await fetchJsonWithTimeout<{
+        ok?: boolean;
+        price?: number;
+        serverTime?: number;
+        activeCandle?: Candle;
+      }>(
         `/api/market/ticker?symbol=${encodeURIComponent(canonical)}&timeframe=${encodeURIComponent(
           String(this.currentTimeframeSeconds)
         )}&_t=${Date.now()}`,
         {
-          cache: 'no-store',
-          headers: { Accept: 'application/json' },
-          ...(controller ? { signal: controller.signal } : {}),
+          timeoutMs: 4000,
+          signal: controller?.signal,
         }
       );
-      if (!this.isJsonApiResponse(res)) {
-        this.handleNonJsonApiResponse(res);
+
+      if (res.status === 404 || res.isHtmlFallback) {
+        this.disableServerApiStreamAndPolling();
         return;
       }
-      const data = await res.json();
+
+      if (!res.ok || !res.data) {
+        if (!res.aborted) {
+          this.tickerPollBackoff.recordFailure();
+        }
+        return;
+      }
+
+      this.tickerPollBackoff.recordSuccess();
       if (this.currentActiveSymbol !== canonical) return;
-      const rtt = Math.max(4, Math.round(performance.now() - startMs));
-      if (data?.serverTime) {
-        setServerTimeOffset(Number(data.serverTime) + Math.round(rtt / 2));
+      const rtt = Math.max(
+        4,
+        Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startMs)
+      );
+      if (res.data.serverTime) {
+        setServerTimeOffset(Number(res.data.serverTime) + Math.round(rtt / 2));
       }
       this.lastServerHeartbeatMs = Date.now();
-      const rawPrice = Number(data?.price);
+      const rawPrice = Number(res.data.price);
       if (!Number.isNaN(rawPrice) && rawPrice > 0) {
         const now = getSynchronizedNowMs();
         this.dispatchTick({
@@ -699,84 +774,104 @@ export class LiveMarketFeedEngine {
           price: rawPrice,
           prevPrice: this.latestPrices.get(canonical) || rawPrice,
           timestamp: now,
-          serverTime: data?.serverTime,
-          activeCandle: data?.activeCandle,
+          serverTime: res.data.serverTime,
+          activeCandle: res.data.activeCandle,
           source: 'server_sync',
-        });
-        this.updateStatus({
-          binanceStatus: 'connected',
-          forexStatus: 'synchronized',
-          latencyMs: rtt,
-          lastTickTime: now,
-          lastHeartbeatTime: this.lastServerHeartbeatMs,
         });
       }
     } catch {
-      // Deterministic micro-tick generator maintains continuity
+      this.tickerPollBackoff.recordFailure();
+    } finally {
+      this.isTickerPollInFlight = false;
+      if (this.activeSymbolAbortController === controller) {
+        this.activeSymbolAbortController = null;
+      }
     }
   }
 
   public async fetchInitialSnapshots() {
-    if (this.serverApiAvailable === false) return;
+    if (
+      this.serverApiAvailable === false ||
+      !isPageVisible() ||
+      this.isRestPollInFlight ||
+      !this.restPollBackoff.canAttempt()
+    ) {
+      return;
+    }
+
+    this.isRestPollInFlight = true;
     const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     try {
-      const res = await fetch(`/api/market/live-prices?_t=${Date.now()}`, {
-        cache: 'no-store',
-        headers: { Accept: 'application/json' },
-      });
-      if (!this.isJsonApiResponse(res)) {
-        this.handleNonJsonApiResponse(res);
+      const res = await fetchJsonWithTimeout<{
+        ok?: boolean;
+        serverTime?: number;
+        timestamp?: number;
+        prices?: Record<string, number>;
+      }>(`/api/market/live-prices?_t=${Date.now()}`, { timeoutMs: 4000 });
+
+      if (res.status === 404 || res.isHtmlFallback) {
+        this.disableServerApiStreamAndPolling();
         return;
       }
-      const data = await res.json();
-      if (data?.ok && data.prices && typeof data.prices === 'object') {
-        this.serverApiAvailable = true;
-        if (this.currentActiveSymbol && !this.eventSource) {
-          this.connectServerStream(this.currentActiveSymbol, this.currentTimeframeSeconds);
-        }
-        const latency = Math.max(
-          4,
-          Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startMs)
-        );
-        if (data.serverTime || data.timestamp) {
-          setServerTimeOffset(Number(data.serverTime || data.timestamp) + Math.round(latency / 2));
-        }
-        this.lastServerHeartbeatMs = Date.now();
-        const now = getSynchronizedNowMs();
 
-        Object.entries(data.prices).forEach(([sym, priceVal]) => {
-          const numPrice = Number(priceVal);
-          if (!Number.isNaN(numPrice) && numPrice > 0) {
-            this.latestPrices.set(sym, numPrice);
-          }
-        });
-
-        if (this.currentActiveSymbol) {
-          const activePrice = this.latestPrices.get(this.currentActiveSymbol);
-          if (activePrice) {
-            this.dispatchTick({
-              symbol: this.currentActiveSymbol,
-              price: activePrice,
-              prevPrice: this.prevPrices.get(this.currentActiveSymbol) || activePrice,
-              timestamp: now,
-              serverTime: data.serverTime || data.timestamp,
-              source: 'server_sync',
-            });
-          }
+      if (!res.ok || !res.data?.ok || !res.data.prices || typeof res.data.prices !== 'object') {
+        if (!res.aborted) {
+          this.restPollBackoff.recordFailure();
         }
-
-        this.updateStatus({
-          binanceStatus: 'connected',
-          forexStatus: 'synchronized',
-          latencyMs: latency,
-          lastTickTime: now,
-          lastHeartbeatTime: this.lastServerHeartbeatMs,
-          activePairsCount: OTC_ASSETS_CATALOG.length,
-        });
+        return;
       }
+
+      this.restPollBackoff.recordSuccess();
+      this.serverApiAvailable = true;
+      if (this.currentActiveSymbol && !this.eventSource && isPageVisible()) {
+        this.connectServerStream(this.currentActiveSymbol, this.currentTimeframeSeconds);
+      }
+
+      const latency = Math.max(
+        4,
+        Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startMs)
+      );
+      if (res.data.serverTime || res.data.timestamp) {
+        setServerTimeOffset(Number(res.data.serverTime || res.data.timestamp) + Math.round(latency / 2));
+      }
+      this.lastServerHeartbeatMs = Date.now();
+      const now = getSynchronizedNowMs();
+
+      for (const [sym, priceVal] of Object.entries(res.data.prices)) {
+        const numPrice = Number(priceVal);
+        if (!Number.isNaN(numPrice) && numPrice > 0) {
+          this.latestPrices.set(sym, numPrice);
+        }
+      }
+
+      // Only dispatch active symbol if SSE is not already pushing fresh ticks
+      if (this.currentActiveSymbol && !this.isSseHealthy()) {
+        const activePrice = this.latestPrices.get(this.currentActiveSymbol);
+        if (activePrice) {
+          this.dispatchTick({
+            symbol: this.currentActiveSymbol,
+            price: activePrice,
+            prevPrice: this.prevPrices.get(this.currentActiveSymbol) || activePrice,
+            timestamp: now,
+            serverTime: res.data.serverTime || res.data.timestamp,
+            source: 'server_sync',
+          });
+        }
+      }
+
+      this.updateStatus({
+        binanceStatus: 'connected',
+        forexStatus: 'synchronized',
+        latencyMs: latency,
+        lastTickTime: now,
+        lastHeartbeatTime: this.lastServerHeartbeatMs,
+        activePairsCount: OTC_ASSETS_CATALOG.length,
+      });
     } catch {
-      // Deterministic tick engine maintains continuity
+      this.restPollBackoff.recordFailure();
+    } finally {
+      this.isRestPollInFlight = false;
     }
   }
 
@@ -784,47 +879,32 @@ export class LiveMarketFeedEngine {
     if (this.microTickInterval) clearInterval(this.microTickInterval);
 
     this.microTickInterval = setInterval(() => {
-      if (!this.isDestroyed) {
+      if (!this.isDestroyed && isPageVisible()) {
         this.generateSynchronizedTicks();
       }
-    }, 250);
+    }, 350);
   }
 
   private generateSynchronizedTicks() {
+    if (!this.currentActiveSymbol) return;
     const now = getSynchronizedNowMs();
 
-    // Always step the currently active symbol smoothly every 250ms against synchronized server time
-    if (this.currentActiveSymbol) {
-      const activeAsset = findAssetBySymbol(this.currentActiveSymbol);
-      if (activeAsset) {
-        const snap = computeSynchronizedTickAtTime(activeAsset, now);
-        const prev = this.latestPrices.get(activeAsset.symbol) || snap.price;
-        this.dispatchTick({
-          symbol: activeAsset.symbol,
-          price: snap.price,
-          prevPrice: prev,
-          timestamp: now,
-          source: activeAsset.category.includes('Crypto')
-            ? 'binance_rest'
-            : activeAsset.category.includes('Commodit')
-            ? 'commodities'
-            : 'interbank_forex',
-        });
-      }
-    }
-
-    // Rotate through background batches so all 268+ assets stay updated every second
-    const secBucket = Math.floor(now / 250) % 4;
-    const batchSize = Math.ceil(OTC_ASSETS_CATALOG.length / 4);
-    const startIdx = secBucket * batchSize;
-    const endIdx = Math.min(OTC_ASSETS_CATALOG.length, startIdx + batchSize);
-
-    for (let i = startIdx; i < endIdx; i++) {
-      const asset = OTC_ASSETS_CATALOG[i];
-      if (asset.symbol === this.currentActiveSymbol) continue;
-      const snap = computeSynchronizedTickAtTime(asset, now);
-      this.prevPrices.set(asset.symbol, this.latestPrices.get(asset.symbol) || snap.price);
-      this.latestPrices.set(asset.symbol, snap.price);
+    // Step only the currently active symbol cleanly; background assets compute on-demand in O(1) via getLatestPrice()
+    const activeAsset = findAssetBySymbol(this.currentActiveSymbol);
+    if (activeAsset) {
+      const snap = computeSynchronizedTickAtTime(activeAsset, now);
+      const prev = this.latestPrices.get(activeAsset.symbol) || snap.price;
+      this.dispatchTick({
+        symbol: activeAsset.symbol,
+        price: snap.price,
+        prevPrice: prev,
+        timestamp: now,
+        source: activeAsset.category.includes('Crypto')
+          ? 'binance_rest'
+          : activeAsset.category.includes('Commodit')
+          ? 'commodities'
+          : 'interbank_forex',
+      });
     }
   }
 
@@ -855,7 +935,20 @@ export class LiveMarketFeedEngine {
   }
 
   private updateStatus(partial: Partial<LiveFeedStatus>) {
-    this.status = { ...this.status, ...partial };
+    const prev = this.status;
+    const nextBinance = partial.binanceStatus ?? prev.binanceStatus;
+    const nextForex = partial.forexStatus ?? prev.forexStatus;
+    const nextReconnects = partial.reconnectCount ?? prev.reconnectCount;
+    const nextPairs = partial.activePairsCount ?? prev.activePairsCount;
+    const statusChanged =
+      nextBinance !== prev.binanceStatus ||
+      nextForex !== prev.forexStatus ||
+      nextReconnects !== prev.reconnectCount ||
+      nextPairs !== prev.activePairsCount;
+
+    this.status = { ...prev, ...partial };
+    if (!statusChanged) return;
+
     for (const listener of this.statusListeners) {
       try {
         listener(this.status);
@@ -868,10 +961,22 @@ export class LiveMarketFeedEngine {
   public destroy() {
     this.isDestroyed = true;
     this.unsubscribeActiveSymbol();
-    if (this.restPollInterval) clearInterval(this.restPollInterval);
-    if (this.activeSymbolPollInterval) clearInterval(this.activeSymbolPollInterval);
-    if (this.microTickInterval) clearInterval(this.microTickInterval);
-    if (this.heartbeatWatchdogInterval) clearInterval(this.heartbeatWatchdogInterval);
+    if (this.restPollInterval) {
+      clearInterval(this.restPollInterval);
+      this.restPollInterval = null;
+    }
+    if (this.activeSymbolPollInterval) {
+      clearInterval(this.activeSymbolPollInterval);
+      this.activeSymbolPollInterval = null;
+    }
+    if (this.microTickInterval) {
+      clearInterval(this.microTickInterval);
+      this.microTickInterval = null;
+    }
+    if (this.heartbeatWatchdogInterval) {
+      clearInterval(this.heartbeatWatchdogInterval);
+      this.heartbeatWatchdogInterval = null;
+    }
     if (this.sseRetryTimer) {
       clearTimeout(this.sseRetryTimer);
       this.sseRetryTimer = null;
@@ -881,7 +986,6 @@ export class LiveMarketFeedEngine {
     }
     if (typeof window !== 'undefined' && this.boundOnlineHandler) {
       window.removeEventListener('online', this.boundOnlineHandler);
-      window.removeEventListener('focus', this.boundOnlineHandler);
     }
     this.tickListeners.clear();
     this.statusListeners.clear();

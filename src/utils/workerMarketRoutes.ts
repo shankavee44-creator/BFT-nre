@@ -106,20 +106,37 @@ export function parseMarketCandleCount(rawCount?: string | number | null, fallba
   return Math.max(10, Math.min(1500, Math.floor(parsed)));
 }
 
+const LIVE_PRICES_CACHE_BUCKET_MS = 250;
+let cachedLivePricesBucket = -1;
+let cachedLivePricesMap: Record<string, number> | null = null;
+let cachedLivePricesJson: string | null = null;
+
 /**
  * Builds the full live prices dictionary across all catalog assets (including clean + USDT aliases).
+ * Reuses computed asset ticks within the same 250ms bucket to protect Worker/server CPU budgets.
  */
 export function buildMarketLivePricesPayload(nowMs: number = Date.now()): MarketLivePricesResponse {
-  const prices: Record<string, number> = {};
-  for (const asset of OTC_ASSETS_CATALOG) {
-    const snap = computeSynchronizedTickAtTime(asset, nowMs);
-    prices[asset.symbol] = snap.price;
-    const clean = asset.symbol.replace(/\s*\(OTC\)/i, '').trim();
-    prices[clean] = snap.price;
-    if (clean.endsWith('/USD')) {
-      prices[`${clean}T`] = snap.price;
+  const bucket = Math.floor(nowMs / LIVE_PRICES_CACHE_BUCKET_MS);
+  let prices: Record<string, number>;
+
+  if (cachedLivePricesBucket === bucket && cachedLivePricesMap) {
+    prices = cachedLivePricesMap;
+  } else {
+    prices = {};
+    for (const asset of OTC_ASSETS_CATALOG) {
+      const snap = computeSynchronizedTickAtTime(asset, nowMs);
+      prices[asset.symbol] = snap.price;
+      const clean = asset.symbol.replace(/\s*\(OTC\)/i, '').trim();
+      prices[clean] = snap.price;
+      if (clean.endsWith('/USD')) {
+        prices[`${clean}T`] = snap.price;
+      }
     }
+    cachedLivePricesBucket = bucket;
+    cachedLivePricesMap = prices;
+    cachedLivePricesJson = null;
   }
+
   return {
     ok: true,
     timestamp: nowMs,
@@ -128,6 +145,19 @@ export function buildMarketLivePricesPayload(nowMs: number = Date.now()): Market
     prices,
     forexRates: { ...DEFAULT_MARKET_FOREX_RATES },
   };
+}
+
+/**
+ * Returns pre-serialized JSON for `/api/market/live-prices`, cached per 250ms bucket.
+ */
+export function getCachedLivePricesJson(nowMs: number = Date.now()): string {
+  const bucket = Math.floor(nowMs / LIVE_PRICES_CACHE_BUCKET_MS);
+  if (cachedLivePricesBucket === bucket && cachedLivePricesJson) {
+    return cachedLivePricesJson;
+  }
+  const payload = buildMarketLivePricesPayload(nowMs);
+  cachedLivePricesJson = JSON.stringify(payload);
+  return cachedLivePricesJson;
 }
 
 /**
@@ -336,8 +366,8 @@ export function tryHandleMarketApiRequest(
   const countParam = url.searchParams.get('count') || url.searchParams.get('limit');
 
   if (rawPath === '/api/market/live-prices' || rawPath === '/api/market/prices') {
-    const payload = buildMarketLivePricesPayload(Date.now());
-    return new Response(JSON.stringify(payload), {
+    const json = getCachedLivePricesJson(Date.now());
+    return new Response(json, {
       status: 200,
       headers: noCacheJsonHeaders,
     });
