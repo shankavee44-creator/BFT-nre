@@ -232,6 +232,7 @@ import { TerminalLiveChatDrawer } from './TerminalLiveChatDrawer';
 import { PriceAlertModal, PriceAlert } from './PriceAlertModal';
 import { LightweightTradingChart } from './LightweightTradingChart';
 import { AssetFlagIcon } from './CountryFlagIcon';
+import { AssetFavoriteTabBar } from './AssetFavoriteTabBar';
 import { QuotexCompactTradeHistory } from './QuotexCompactTradeHistory';
 import { soundEngine } from '../utils/soundEffects';
 import { supabaseMarketSync } from '../utils/supabaseMarketSync';
@@ -4336,132 +4337,20 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         {/* 3. CENTRAL SUPER-SMOOTH OTC ALGORITHMIC CHART ENGINE */}
         <div className="flex-1 flex flex-col relative overflow-hidden bg-[#090b0f] min-h-0">
 
-          {/* 1. TOP MULTI-ASSET SCROLLING TICKER BAR */}
-          <div
-            data-testid="top-multi-asset-ticker-bar"
-            className="flex items-center gap-1.5 overflow-x-auto px-2 py-1 md:px-2.5 md:py-1 bg-[#090b0f] border-b border-white/10 shrink-0 z-25 font-mono text-xs select-none no-scrollbar mobile-trading-controls"
-          >
-            {/* Compact "+" Add Asset Button (Pinned on the left so it stays visible on Desktop & Mobile) */}
-            <button
-              type="button"
-              data-testid="add-asset-ticker-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
-                setIsAssetModalOpen(true);
-              }}
-              className="sticky left-0 z-10 flex items-center justify-center gap-1 w-7 h-7 md:w-auto md:h-[30px] md:px-2.5 rounded-lg bg-[#11151d] hover:bg-[#1B202B] border border-white/10 hover:border-white/20 text-[#9BA3AF] hover:text-white font-semibold text-[11px] cursor-pointer shrink-0 will-change-transform transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.97]"
-              title="Open Asset Selector (+)"
-              aria-label="Add Asset"
-            >
-              <Plus className="w-3.5 h-3.5 stroke-[2.25] text-[#CBD5E1] md:text-[#22C55E]" />
-              <span className="hidden md:inline text-[11px] font-sans font-semibold tracking-wide text-white/95">
-                + Asset
-              </span>
-            </button>
-
-            {openTabs.map((tabAsset) => {
-              const isTabActive =
-                normalizeTradeAssetKey(tabAsset.symbol) ===
-                normalizeTradeAssetKey(selectedAsset.symbol);
-              const livePayout = getLivePayoutPercentage(tabAsset, payoutSeed);
-              const tabState = getAssetMarketState(tabAsset.symbol);
-              const feedPrice = liveMarketFeed.getLatestPrice(tabAsset.symbol);
-              const displayPrice = isTabActive
-                ? smoothPrice
-                : (feedPrice ?? tabState?.lastPrice ?? tabAsset.basePrice);
-              const tabTv = resolveTradingViewSymbol(tabAsset.symbol, tabAsset.category);
-              const cleanTestKey = tabTv.cleanTicker.replace(/[^A-Z0-9]/g, '');
-              const cleanLabel = tabAsset.symbol.replace(/\s*\(OTC\)/i, '');
-              const activeBadge = computeAssetActiveTradeBadge(
-                tabAsset.symbol,
-                activeTrades,
-                displayPrice
-              );
-              const isOtcAsset =
-                tabAsset.symbol.toUpperCase().includes('OTC') || tabAsset.category === 'forex';
-
-              return (
-                <div
-                  key={tabAsset.symbol}
-                  data-testid={`open-asset-tab-${cleanTestKey}`}
-                  data-has-active-trade={activeBadge.hasActiveTrades ? 'true' : 'false'}
-                  onClick={() => handleSelectTabAsset(tabAsset)}
-                  title={`${tabAsset.symbol} • ${isOtcAsset ? 'OTC Market' : tabAsset.category.toUpperCase()} • ${displayPrice.toFixed(tabAsset.pipDecimals)}`}
-                  className={`group relative flex items-center gap-1.5 h-7 md:h-[30px] px-2 md:px-2.5 rounded-lg border cursor-pointer shrink-0 will-change-transform transition-[transform,background-color,border-color,color,opacity] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.98] ${
-                    isTabActive
-                      ? 'bg-[#151a24] border-white/25 text-white'
-                      : activeBadge.hasActiveTrades
-                      ? activeBadge.isWinning
-                        ? 'bg-[#11151d] border-[#0ECB81]/45 text-white'
-                        : 'bg-[#11151d] border-[#F6465D]/45 text-white'
-                      : 'bg-[#0e1218] hover:bg-[#151a24] border-white/10 hover:border-white/20 text-[#9BA3AF] hover:text-white'
-                  }`}
-                >
-                  <div className="relative shrink-0 flex items-center">
-                    <AssetFlagIcon
-                      symbol={tabAsset.symbol}
-                      category={tabAsset.category}
-                      flagEmoji={tabAsset.flag}
-                      size="xs"
-                    />
-                    {activeBadge.hasActiveTrades && (
-                      <span
-                        className="absolute -top-0.5 -right-0.5 flex h-1.5 w-1.5"
-                        title={`${activeBadge.activeCount} Active Trade(s) on ${tabAsset.symbol}`}
-                      >
-                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#0ECB81] border border-[#090b0f]" />
-                      </span>
-                    )}
-                  </div>
-
-                  <span
-                    className={`font-semibold text-[11px] tracking-tight whitespace-nowrap transition-colors duration-150 ${
-                      isTabActive ? 'text-white' : 'text-[#CBD5E1] group-hover:text-white'
-                    }`}
-                  >
-                    <span className="md:hidden">{cleanLabel}</span>
-                    <span className="hidden md:inline">{tabAsset.symbol}</span>
-                  </span>
-
-                  {activeBadge.hasActiveTrades ? (
-                    <div
-                      data-testid={`asset-tab-active-trade-badge-${cleanTestKey}`}
-                      className={`flex items-center gap-1 px-1 py-[1px] rounded border text-[9.5px] font-mono font-bold shrink-0 tabular-nums ${
-                        activeBadge.isWinning
-                          ? 'bg-[#0ECB81]/15 border-[#0ECB81]/40 text-[#0ECB81]'
-                          : 'bg-[#F6465D]/15 border-[#F6465D]/40 text-[#F6465D]'
-                      }`}
-                      title={`${activeBadge.activeCount} running trade(s) • Live P/L: ${activeBadge.formattedPnL}`}
-                    >
-                      <span className="px-0.5 rounded bg-black/40 text-white text-[8.5px] font-bold">
-                        {activeBadge.activeCount}
-                      </span>
-                      <span>{activeBadge.formattedPnL}</span>
-                    </div>
-                  ) : (
-                    <span
-                      className={`text-[10.5px] font-mono font-semibold shrink-0 tabular-nums ${
-                        isTabActive ? 'text-[#0ECB81]' : 'text-[#0ECB81]/85'
-                      }`}
-                    >
-                      {livePayout}%
-                    </span>
-                  )}
-
-                  {openTabs.length > 1 && !activeBadge.hasActiveTrades && (
-                    <button
-                      type="button"
-                      aria-label={`Close tab ${tabAsset.symbol}`}
-                      onClick={(e) => handleCloseTab(e, tabAsset.symbol)}
-                      className="p-0.5 rounded hover:bg-white/10 text-[#9BA3AF] hover:text-white opacity-55 group-hover:opacity-100 transition-opacity duration-150 cursor-pointer shrink-0"
-                    >
-                      <X className="w-2.5 h-2.5" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          {/* 1. TOP MULTI-ASSET SCROLLING FAVORITE TAB BAR */}
+          <AssetFavoriteTabBar
+            openTabs={openTabs}
+            selectedAsset={selectedAsset}
+            smoothPrice={smoothPrice}
+            payoutSeed={payoutSeed}
+            activeTrades={activeTrades}
+            onOpenAssetModal={() => {
+              soundEngine.playUiClick();
+              setIsAssetModalOpen(true);
+            }}
+            onSelectTab={handleSelectTabAsset}
+            onCloseTab={handleCloseTab}
+          />
 
           {/* Active Price Alert Floating Toast Notification */}
           {activeAlertToast && (

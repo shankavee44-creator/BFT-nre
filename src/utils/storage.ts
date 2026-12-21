@@ -707,12 +707,13 @@ export function loadOpenAssetTabSymbols(): string[] {
   }
 
   return [
+    normalizeAssetSymbol('R_100'),
+    normalizeAssetSymbol('R_25'),
+    normalizeAssetSymbol('R_10'),
     normalizeAssetSymbol('EUR/USD'),
     normalizeAssetSymbol('GBP/JPY'),
-    normalizeAssetSymbol('BTC/USD'),
-    normalizeAssetSymbol('XAU/USD'),
-    normalizeAssetSymbol('GBP/USD'),
-    normalizeAssetSymbol('USD/JPY'),
+    normalizeAssetSymbol('USD/CHF'),
+    normalizeAssetSymbol('AUD/CAD'),
   ];
 }
 

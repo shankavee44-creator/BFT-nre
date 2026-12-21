@@ -368,12 +368,12 @@ export const AssetFlagIcon: React.FC<AssetFlagIconProps> = React.memo(({
 
   return (
     <span
-      className={`inline-flex items-center justify-center rounded px-1 py-0.5 text-[9px] font-mono font-black leading-none shrink-0 border ${
+      className={`inline-flex items-center justify-center rounded-[5px] px-1.5 py-[2px] text-[9.5px] font-mono font-bold tracking-tight leading-none shrink-0 border ${
         isCrypto
-          ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+          ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
           : isCommodity
-          ? 'bg-yellow-500/15 text-yellow-300 border-yellow-500/30'
-          : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+          ? 'bg-yellow-500/15 text-yellow-300 border-yellow-500/35'
+          : 'bg-[#0c222e] text-[#38bdf8] border-[#1a526e]/85'
       } ${className}`}
       title={symbol}
     >
