@@ -11,157 +11,84 @@ import {
   FileText,
 } from 'lucide-react';
 import { apiGetDepositHistory } from '../utils/apiClient';
-import { supabase } from '../utils/supabase';
-import {
-  fetchUserDepositsFromSupabase,
-  applyUserDepositRealtimeEvent,
-  normalizeUserDepositRecord,
-} from '../utils/depositBonus';
 
 interface DepositHistoryTableProps {
   userId?: string;
+  email?: string;
   accountId?: string;
   onRefreshRequested?: () => void;
 }
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
   userId,
+  email,
   accountId,
 }) => {
   const [historyItems, setHistoryItems] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [resolvedUserId, setResolvedUserId] = useState<string | null>(() =>
-    userId && UUID_REGEX.test(userId) ? userId : null
-  );
 
   const fetchHistory = useCallback(async () => {
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      // 1. Primary fetch from Supabase `public.deposits` filtered by current user_id ordered by created_at DESC
-      const supaRes = await fetchUserDepositsFromSupabase({
+      const res = await apiGetDepositHistory({
         userId,
-        includeLocalMirror: true,
-        supabaseClient: supabase,
+        email,
+        accountId,
       });
 
-      if (supaRes.userId) {
-        setResolvedUserId(supaRes.userId);
+      if (!res || !res.ok) {
+        setErrorMessage(res?.error || 'Failed to load deposit history.');
+        setHistoryItems([]);
+        return;
       }
 
-      if (!supaRes.ok && supaRes.error) {
-        setErrorMessage(supaRes.error);
-      }
-
-      const combinedMap = new Map<string, any>();
-      for (const d of supaRes.deposits) {
-        if (d?.id) {
-          combinedMap.set(String(d.id), d);
-        }
-      }
-
-      // 2. Also merge backend API deposit records if any exist for this user
-      try {
-        const res = await apiGetDepositHistory({
-          userId: supaRes.userId || userId,
-          accountId,
-        });
-        if (res && res.ok) {
-          const apiRecords = res.deposits || res.cryptoDeposits || res.transactions || [];
-          for (const r of apiRecords) {
-            if (r?.id) {
-              const norm = normalizeUserDepositRecord(r);
-              if (!combinedMap.has(String(norm.id))) {
-                combinedMap.set(String(norm.id), norm);
-              }
-            }
-          }
-        }
-      } catch {
-        // non-blocking backend fallback
-      }
-
-      const records = Array.from(combinedMap.values()).sort((a, b) => {
-        const timeA = new Date(a.created_at || a.createdAt || 0).getTime();
-        const timeB = new Date(b.created_at || b.createdAt || 0).getTime();
+      const apiRecords: any[] = Array.isArray(res.deposits) ? res.deposits : [];
+      const records = [...apiRecords].sort((a, b) => {
+        const timeA = new Date(a.created_at_iso || a.created_at || a.createdAt || 0).getTime();
+        const timeB = new Date(b.created_at_iso || b.created_at || b.createdAt || 0).getTime();
         return timeB - timeA;
       });
 
       setHistoryItems(records);
     } catch (err: any) {
       console.warn('Error loading deposit history:', err);
-      setErrorMessage(err?.message || 'Failed to load deposit history from public.deposits.');
+      setErrorMessage(err?.message || 'Failed to load deposit history.');
     } finally {
       setIsLoading(false);
     }
-  }, [userId, accountId]);
+  }, [userId, email, accountId]);
 
   useEffect(() => {
     fetchHistory();
   }, [fetchHistory]);
 
-  // Listen to immediate local deposit submissions and Supabase Realtime (`postgres_changes`) on `public.deposits`
+  // Listen to immediate local deposit submissions and re-fetch authoritative Neon state
   useEffect(() => {
-    const activeUid =
-      resolvedUserId || (userId && UUID_REGEX.test(userId) ? userId : null);
-
     const handleLocalDepositEvent = (evt: Event) => {
       const customEvt = evt as CustomEvent;
-      if (customEvt?.detail) {
-        setHistoryItems((prev) =>
-          applyUserDepositRealtimeEvent(
-            prev,
-            { eventType: 'INSERT', new: customEvt.detail },
-            activeUid
-          )
-        );
-      } else {
-        fetchHistory();
+      if (customEvt?.detail && customEvt.detail.id) {
+        setHistoryItems((prev) => {
+          const idStr = String(customEvt.detail.id);
+          const filtered = prev.filter((item) => String(item?.id) !== idStr);
+          return [customEvt.detail, ...filtered];
+        });
       }
+      fetchHistory();
     };
 
     if (typeof window !== 'undefined') {
       window.addEventListener('bft-deposits-updated', handleLocalDepositEvent);
     }
 
-    let channel: any = null;
-    if (supabase && activeUid) {
-      try {
-        channel = supabase
-          .channel(`public:deposits:user_${activeUid}`)
-          .on(
-            'postgres_changes',
-            {
-              event: '*',
-              schema: 'public',
-              table: 'deposits',
-              filter: `user_id=eq.${activeUid}`,
-            },
-            (payload: any) => {
-              setHistoryItems((prev) =>
-                applyUserDepositRealtimeEvent(prev, payload, activeUid)
-              );
-            }
-          )
-          .subscribe();
-      } catch (subErr) {
-        console.warn('[DepositHistoryTable] Realtime subscription error:', subErr);
-      }
-    }
-
     return () => {
       if (typeof window !== 'undefined') {
         window.removeEventListener('bft-deposits-updated', handleLocalDepositEvent);
       }
-      if (channel && supabase) {
-        supabase.removeChannel(channel).catch(() => {});
-      }
     };
-  }, [resolvedUserId, userId, fetchHistory]);
+  }, [fetchHistory]);
 
   const handleCopy = (text: string, id: string) => {
     navigator.clipboard.writeText(text).catch(() => {});
@@ -228,7 +155,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
             <span>Crypto Deposit History</span>
           </h3>
           <p className="text-xs text-slate-400">
-            Real-time record of your crypto deposits synced directly from Supabase (<code className="text-sky-300">public.deposits</code>).
+            Live record of your deposits synced directly from Neon PostgreSQL (<code className="text-sky-300">wallet_transactions</code>).
           </p>
         </div>
 

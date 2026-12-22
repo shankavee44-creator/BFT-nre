@@ -1,0 +1,349 @@
+/**
+ * Shared runtime-agnostic (Cloudflare Workers + Node.js) business logic,
+ * validation, deterministic UUID bridging, and row normalization for
+ * Neon PostgreSQL (`users`, `trading_accounts`, `wallet_transactions`,
+ * `affiliate_commissions`) and legacy mirror tables (`user_profiles`,
+ * `self_funded_accounts`, `funded_accounts`, `deposits`).
+ */
+
+export const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const LIVE_FUNDED_ACCOUNT_RULES = Object.freeze({
+  accountType: "live_funded" as const,
+  status: "active" as const,
+  minTradeSeconds: 30,
+  allowMartingale: false,
+  allowHedging: false,
+});
+
+export const AFFILIATE_COMMISSION_RATES = Object.freeze({
+  funded_purchase: 0.1,
+  self_capital_turnover: 0.05,
+  funded_withdrawal: 0.08,
+});
+
+export type AffiliateCommissionKind = keyof typeof AFFILIATE_COMMISSION_RATES;
+
+export function isValidUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_PATTERN.test(value.trim());
+}
+
+/**
+ * Deterministically maps a non-UUID legacy identifier (e.g. `usr_7b14546433e32b50`)
+ * or email address into a valid RFC-4122-shaped UUID string so `user_profiles.id`
+ * bridges cleanly to `users.id (UUID)` without external runtime dependencies.
+ */
+export function deterministicUuidFromSeed(seed: string): string {
+  const clean: string = String(seed || "").trim();
+  if (isValidUuid(clean)) return clean.toLowerCase();
+
+  const normalized: string = (clean as string) || "bft-default-user";
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  let h3 = 0x85ebca6b;
+  let h4 = 0xc2b2ae35;
+
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i * 31), 0x85ebca6b) >>> 0;
+    h3 = Math.imul(h3 ^ (ch * 17 + i), 0xc2b2ae35) >>> 0;
+    h4 = Math.imul(h4 ^ ((ch << 5) ^ i), 0x27d4eb2f) >>> 0;
+  }
+
+  const hex =
+    h1.toString(16).padStart(8, "0") +
+    h2.toString(16).padStart(8, "0") +
+    h3.toString(16).padStart(8, "0") +
+    h4.toString(16).padStart(8, "0");
+
+  // Set version 4 and RFC-4122 variant bits
+  const part1 = hex.slice(0, 8);
+  const part2 = hex.slice(8, 12);
+  const part3 = "4" + hex.slice(13, 16);
+  const variantNibble = ((parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
+  const part4 = variantNibble + hex.slice(17, 20);
+  const part5 = hex.slice(20, 32);
+
+  return `${part1}-${part2}-${part3}-${part4}-${part5}`;
+}
+
+export function roundMoney(value: number): number {
+  return Number((Number.isFinite(value) ? value : 0).toFixed(2));
+}
+
+export function computeAffiliateCommission(
+  kind: AffiliateCommissionKind,
+  baseAmount: number
+): { rate: number; ratePercent: number; commissionAmount: number; tierLevel: number } | null {
+  const cleanBase = Number(baseAmount);
+  if (!Number.isFinite(cleanBase) || cleanBase <= 0) return null;
+  const rate = AFFILIATE_COMMISSION_RATES[kind];
+  const commissionAmount = roundMoney(cleanBase * rate);
+  if (commissionAmount <= 0) return null;
+  return {
+    rate,
+    ratePercent: Math.round(rate * 100),
+    commissionAmount,
+    tierLevel: 1,
+  };
+}
+
+export interface ValidatedFundedPurchaseInput {
+  tier: string;
+  tierName: string;
+  size: number;
+  price: number;
+  dailyWithdrawalsUnlocked: boolean;
+}
+
+export function validateSelfCapitalPurchaseInput(
+  body: Record<string, any> | null | undefined
+):
+  | { ok: true; data: ValidatedFundedPurchaseInput }
+  | { ok: false; status: number; code: string; error: string } {
+  const raw = body && typeof body === "object" ? body : {};
+  const size = Number(raw.size ?? raw.accountSize ?? 10000);
+  const price = roundMoney(Number(raw.price ?? raw.paidAmount ?? 0));
+
+  if (!Number.isFinite(price) || price <= 0 || price > 500_000) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_PRICE",
+      error: "A valid funded account purchase price greater than $0.00 is required.",
+    };
+  }
+
+  if (!Number.isFinite(size) || size < 1000 || size > 5_000_000) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_ACCOUNT_SIZE",
+      error: "A valid funded account size (minimum $1,000) is required.",
+    };
+  }
+
+  const tier = String(raw.tier || "instant").trim().slice(0, 48) || "instant";
+  const tierName =
+    String(raw.tierName || raw.planName || `$${size.toLocaleString("en-US")} Direct Live Funded`)
+      .trim()
+      .slice(0, 120) || `$${size.toLocaleString("en-US")} Direct Live Funded`;
+
+  return {
+    ok: true,
+    data: {
+      tier,
+      tierName,
+      size: roundMoney(size),
+      price,
+      dailyWithdrawalsUnlocked: Boolean(raw.dailyWithdrawalsUnlocked),
+    },
+  };
+}
+
+export interface ValidatedDepositInput {
+  amount: number;
+  currency: string;
+  network: string;
+  txHash: string | null;
+  accountType: "self_capital" | "live_funded";
+  legacyAccountType: "self_funded" | "funded";
+  accountId: string | null;
+  packageName: string;
+  walletAddress: string | null;
+  receiptUrl: string | null;
+  status: "pending" | "completed";
+  notes: string;
+}
+
+export function validateDepositSubmissionInput(
+  body: Record<string, any> | null | undefined,
+  options?: { allowCompleted?: boolean; minAmount?: number }
+):
+  | { ok: true; data: ValidatedDepositInput }
+  | { ok: false; status: number; code: string; error: string } {
+  const raw = body && typeof body === "object" ? body : {};
+  const amount = roundMoney(Number(raw.amount ?? 0));
+  const minAmount = options?.minAmount ?? 1;
+
+  if (!Number.isFinite(amount) || amount < minAmount || amount > 1_000_000) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_AMOUNT",
+      error:
+        minAmount >= 10
+          ? `Minimum deposit is $${minAmount.toFixed(2)} USDT.`
+          : "A valid deposit amount greater than $0.00 is required.",
+    };
+  }
+
+  const rawType = String(raw.accountType || raw.account_type || "self_capital")
+    .trim()
+    .toLowerCase();
+  const isFundedOrder =
+    rawType === "challenge" || rawType === "funded" || rawType === "live_funded";
+
+  const network =
+    String(raw.network || raw.network_or_method || raw.paymentMethod || "USDT (TRC-20)")
+      .trim()
+      .slice(0, 80) || "USDT (TRC-20)";
+  const currency =
+    String(raw.currency || "USDT")
+      .trim()
+      .toUpperCase()
+      .slice(0, 16) || "USDT";
+  const txHashRaw = raw.txHash ?? raw.tx_hash ?? null;
+  const txHash = txHashRaw ? String(txHashRaw).trim().slice(0, 180) || null : null;
+  const walletAddressRaw = raw.walletAddress ?? raw.wallet_address ?? null;
+  const walletAddress = walletAddressRaw
+    ? String(walletAddressRaw).trim().slice(0, 180) || null
+    : null;
+  const rawReceipt = raw.receiptUrl ?? raw.receipt_url ?? raw.screenshotUrl ?? null;
+  // Cap receipt URL / data URL at 1.5MB to keep Neon rows fast & safe
+  const receiptUrl =
+    rawReceipt && String(rawReceipt).trim().length <= 1_500_000
+      ? String(rawReceipt).trim()
+      : null;
+
+  const packageName =
+    String(
+      raw.packageName ||
+        raw.package_name ||
+        (isFundedOrder
+          ? `Live Funded Order ($${amount.toFixed(2)} ${currency})`
+          : `Self-Capital Deposit via ${network} ($${amount.toFixed(2)} ${currency})`)
+    )
+      .trim()
+      .slice(0, 200);
+
+  const requestedStatus = String(raw.status || "pending").trim().toLowerCase();
+  const status: "pending" | "completed" =
+    options?.allowCompleted &&
+    (requestedStatus === "completed" ||
+      requestedStatus === "approved" ||
+      requestedStatus === "finished")
+      ? "completed"
+      : "pending";
+
+  const notes = String(
+    raw.notes ||
+      `${packageName}${txHash ? ` | Ref: ${txHash}` : ""}`
+  )
+    .trim()
+    .slice(0, 500);
+
+  return {
+    ok: true,
+    data: {
+      amount,
+      currency,
+      network,
+      txHash,
+      accountType: isFundedOrder ? "live_funded" : "self_capital",
+      legacyAccountType: isFundedOrder ? "funded" : "self_funded",
+      accountId: raw.accountId ? String(raw.accountId).trim().slice(0, 120) : null,
+      packageName,
+      walletAddress,
+      receiptUrl,
+      status,
+      notes,
+    },
+  };
+}
+
+/**
+ * Normalizes a `wallet_transactions` row (or legacy `deposits` row) into the unified
+ * shape consumed by both User Deposit History and Admin Panel Deposits Management.
+ */
+export function normalizeWalletDepositRow(
+  row: Record<string, any>,
+  options?: { forAdmin?: boolean }
+): Record<string, any> {
+  const rawStatus = String(row.status || "pending").trim().toLowerCase();
+  const adminStatus =
+    rawStatus === "completed" || rawStatus === "approved" || rawStatus === "finished"
+      ? "approved"
+      : rawStatus === "failed" || rawStatus === "cancelled" || rawStatus === "declined" || rawStatus === "rejected"
+      ? "declined"
+      : "pending";
+
+  const userStatus =
+    rawStatus === "approved" || rawStatus === "finished"
+      ? "completed"
+      : rawStatus === "declined" || rawStatus === "rejected"
+      ? "failed"
+      : rawStatus || "pending";
+
+  const createdAtDate = row.created_at ? new Date(row.created_at) : new Date();
+  const createdAtMs = Number.isNaN(createdAtDate.getTime()) ? Date.now() : createdAtDate.getTime();
+  const createdAtIso = new Date(createdAtMs).toISOString();
+
+  const amount = roundMoney(Number(row.amount ?? 0));
+  const network = String(row.network || row.network_or_method || "USDT (TRC-20)");
+  const accountTypeRaw = String(
+    row.account_type || row.trading_account_type || "self_capital"
+  ).toLowerCase();
+  const isFunded =
+    accountTypeRaw === "live_funded" ||
+    accountTypeRaw === "funded" ||
+    accountTypeRaw === "challenge";
+
+  const userEmail = row.user_email || row.profile_email || row.email || "";
+  const userName = row.user_name || row.full_name || row.profile_full_name || userEmail || "";
+  const accountLabel =
+    row.account_label ||
+    (isFunded ? "Live Funded Account" : "Live Account (Self-Capital)");
+
+  return {
+    id: String(row.id),
+    user_id: String(row.legacy_user_id || row.profile_id || row.user_id || ""),
+    canonical_user_id: String(row.user_id || ""),
+    user_email: userEmail,
+    user_name: userName,
+    account_id: row.account_id ? String(row.account_id) : null,
+    account_label: accountLabel,
+    account_type: isFunded ? "live_funded" : "self_capital",
+    tx_type: String(row.tx_type || "deposit"),
+    amount,
+    currency: String(row.currency || "USDT"),
+    network,
+    network_or_method: network,
+    payment_method: network,
+    tx_hash: row.tx_hash || "",
+    wallet_address: row.wallet_address || "",
+    receipt_url: row.receipt_url || null,
+    package_name:
+      row.package_name ||
+      row.notes ||
+      `${isFunded ? "Live Funded" : "Self-Capital"} Deposit (${network})`,
+    notes: row.notes || "",
+    status: options?.forAdmin ? adminStatus : userStatus,
+    db_status: rawStatus,
+    created_at: options?.forAdmin ? createdAtMs : createdAtIso,
+    created_at_iso: createdAtIso,
+    createdAt: createdAtMs,
+  };
+}
+
+/**
+ * Idempotent DDL statements to ensure `wallet_transactions` and `trading_accounts`
+ * support funded account purchases, self-capital initialization, and rich deposit metadata
+ * cleanly on Neon PostgreSQL without altering or breaking any existing columns.
+ */
+export const NEON_LEDGER_SCHEMA_STATEMENTS: readonly string[] = [
+  `ALTER TABLE wallet_transactions DROP CONSTRAINT IF EXISTS wallet_transactions_tx_type_check`,
+  `ALTER TABLE wallet_transactions ADD CONSTRAINT wallet_transactions_tx_type_check CHECK (tx_type IN ('deposit', 'withdrawal', 'trade_pnl', 'affiliate_commission', 'funded_purchase'))`,
+  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS account_type TEXT`,
+  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS package_name TEXT`,
+  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS wallet_address TEXT`,
+  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS receipt_url TEXT`,
+  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS legacy_user_id TEXT`,
+  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`,
+  `ALTER TABLE trading_accounts DROP CONSTRAINT IF EXISTS trading_accounts_initial_balance_check`,
+  `ALTER TABLE trading_accounts ADD CONSTRAINT trading_accounts_initial_balance_check CHECK (initial_balance >= 0)`,
+  `ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS legacy_account_id TEXT`,
+  `ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS trading_account_uuid UUID`,
+];

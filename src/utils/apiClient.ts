@@ -848,133 +848,53 @@ export async function apiPurchaseChallengeFromSelfCapital(params: {
   userId?: string;
   email?: string;
   fullName?: string;
-  accountId: string;
+  accountId?: string;
+  tier?: string;
   tierName: string;
   size: number;
   price: number;
-  selfCapitalBalance: number;
-  remainingSelfCapital: number;
+  selfCapitalBalance?: number;
+  remainingSelfCapital?: number;
   dailyWithdrawalsUnlocked?: boolean;
   referralCode?: string | null;
 }): Promise<Record<string, any>> {
-  let activeSessionUserId: string | null = null;
-  let activeSessionToken: string | null = null;
   try {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-    if (session?.user?.id && UUID_REGEX.test(session.user.id)) {
-      activeSessionUserId = session.user.id;
-    }
-    if (session?.access_token) {
-      activeSessionToken = session.access_token;
-    }
-  } catch {
-    // ignore
-  }
-
-  let backendRes: Record<string, any> | null = null;
-  if (!IS_SUPABASE_EDGE_BASE) {
-    try {
-      const headers: Record<string, string> = {
-        ...(getAuthHeaders() as Record<string, string>),
+    const res = await fetch(`${API_BASE}/api/accounts/purchase-from-balance`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({
+        userId: params.userId,
+        email: params.email,
+        fullName: params.fullName,
+        accountId: params.accountId,
+        tier: params.tier || 'instant',
+        tierName: params.tierName,
+        size: Number(params.size),
+        price: Number(params.price),
+        dailyWithdrawalsUnlocked: Boolean(params.dailyWithdrawalsUnlocked),
+        referralCode: params.referralCode || null,
+      }),
+    });
+    const parsed = await safeJsonResponse(res);
+    if (!res.ok || !parsed?.ok) {
+      return {
+        ...parsed,
+        ok: false,
+        error:
+          parsed?.error ||
+          `Failed to purchase Live Funded account (HTTP ${res.status}).`,
       };
-      if (activeSessionToken) {
-        headers['Authorization'] = `Bearer ${activeSessionToken}`;
-      }
-      const res = await fetch(`${API_BASE}/api/accounts/purchase-from-balance`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          ...params,
-          userId: activeSessionUserId || params.userId,
-        }),
-      });
-      backendRes = await safeJsonResponse(res);
-    } catch {
-      backendRes = null;
     }
-  }
-
-  try {
-    const effectiveUserId = activeSessionUserId || params.userId || 'usr_bft_001';
-    let targetUuid = activeSessionUserId || (UUID_REGEX.test(effectiveUserId) ? effectiveUserId : null);
-    if (!targetUuid && params.email) {
-      const { data: p } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('email', params.email)
-        .maybeSingle();
-      if (p?.id) targetUuid = p.id;
-    }
-    if (!targetUuid) {
-      targetUuid = toValidUuid(effectiveUserId);
-    }
-
-    const packageName = `${params.tierName || 'Funded Challenge'} ($${Number(params.size || 5000).toLocaleString('en-US')})`;
-    const packageSku = `challenge_funded_challenge_${Number(params.size || 5000)}`;
-
-    // 1. Update Supabase profile self_balance & self_capital_balance
-    if (targetUuid) {
-      await supabase
-        .from('profiles')
-        .update({
-          self_balance: params.remainingSelfCapital,
-          self_capital_balance: params.remainingSelfCapital,
-        })
-        .eq('id', targetUuid)
-        .then(undefined, () => {});
-    }
-
-    // 2. Build completed purchase payload
-    const nowIso = new Date().toISOString();
-    const txRef = `SELF_CAPITAL_${Date.now()}`;
-    const { fullPayload } = buildSupabaseUserPurchasePayload({
-      userId: targetUuid,
-      packageId: packageSku,
-      packageName,
-      packageSku,
-      amount: params.price,
-      packageAmount: params.price,
-      accountType: 'challenge',
-      txHash: txRef,
-      status: 'active',
-    });
-
-    // 3. Record affiliate purchase & 3-tier commissions
-    recordAffiliateUserPurchase({
-      userId: effectiveUserId,
-      userEmail: params.email,
-      packageName,
-      packageSku,
-      amount: params.price,
-    });
-    if (targetUuid && targetUuid !== effectiveUserId) {
-      recordAffiliateUserPurchase({
-        userId: targetUuid,
-        userEmail: params.email,
-        packageName,
-        packageSku,
-        amount: params.price,
-      });
-    }
-
-    return {
-      ok: true,
-      backend: backendRes,
-      purchase: {
-        ...fullPayload,
-        id: backendRes?.purchase?.id || `PUR-${Date.now().toString(36).toUpperCase()}`,
-        account_id: params.accountId,
-        status: 'active',
-        created_at: nowIso,
-      },
-    };
+    return parsed;
   } catch (err: any) {
     return {
-      ok: Boolean(backendRes?.ok),
-      backend: backendRes,
-      error: err?.message,
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error:
+        err?.message ||
+        'Network error while purchasing Live Funded account from Self-Capital balance.',
     };
   }
 }
@@ -1078,9 +998,10 @@ export async function apiSubmitCryptoDeposit(params: {
   userId?: string;
   email?: string;
   amount: number;
+  currency?: string;
   packageName: string;
   sku: string;
-  accountType: 'challenge' | 'self_funded';
+  accountType: 'challenge' | 'self_funded' | 'self_capital' | 'live_funded';
   accountId?: string;
   walletAddress?: string;
   network?: string;
@@ -1090,102 +1011,68 @@ export async function apiSubmitCryptoDeposit(params: {
   autoVerify?: boolean;
 }): Promise<Record<string, any>> {
   try {
-    const nowMs = Date.now();
     const cleanTxHash = params.txHash ? String(params.txHash).trim() : '';
-    const resolvedAccountType = resolveDepositAccountType(params.accountType);
+    const rawType = String(params.accountType || 'self_capital').toLowerCase();
+    const resolvedAccountType =
+      rawType === 'challenge' || rawType === 'funded' || rawType === 'live_funded'
+        ? 'live_funded'
+        : 'self_capital';
 
-    const initialStatus = (params.status || 'Processing') as CryptoDepositStatus;
-
-    const insertRes = await insertSupabaseCryptoDeposit({
-      userId: params.userId,
-      userEmail: params.email,
-      walletAddress: params.walletAddress || DIRECT_USDT_TRC20_CONFIG.walletAddress,
-      network: params.network || 'Aptos',
-      receiptUrl: params.receiptUrl,
-      amount: params.amount,
-      packageName: params.packageName,
-      sku: params.sku,
-      accountType: resolvedAccountType,
-      status: initialStatus,
-      txHash: cleanTxHash || null,
-      accountId: params.accountId || null,
+    const res = await fetch(`${API_BASE}/api/deposit/submit`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({
+        userId: params.userId,
+        email: params.email,
+        amount: Number(params.amount),
+        currency: params.currency || 'USDT',
+        packageName: params.packageName,
+        sku: params.sku,
+        accountType: resolvedAccountType,
+        accountId: params.accountId,
+        walletAddress: params.walletAddress || DIRECT_USDT_TRC20_CONFIG.walletAddress,
+        network: params.network || 'USDT (TRC-20)',
+        receiptUrl: params.receiptUrl,
+        txHash: cleanTxHash || undefined,
+        status: params.status || 'pending',
+      }),
     });
 
-    let backendDepositRes: Record<string, any> | null = null;
-    if (!IS_SUPABASE_EDGE_BASE) {
-      try {
-        const res = await fetch(`${API_BASE}/api/deposit/submit`, {
-          method: 'POST',
-          headers: getAuthHeaders(),
-          body: JSON.stringify({
-            userId: params.userId,
-            amount: params.amount,
-            packageName: params.packageName,
-            sku: params.sku,
-            accountType: resolvedAccountType,
-            accountId: params.accountId,
-            txHash: cleanTxHash || undefined,
-          }),
-        });
-        backendDepositRes = await safeJsonResponse(res);
-      } catch {
-        // continue with client-side TronGrid verification
-      }
+    const parsed = await safeJsonResponse(res);
+    if (!res.ok || !parsed?.ok) {
+      return {
+        ...parsed,
+        ok: false,
+        verified: false,
+        status: 'failed',
+        error: parsed?.error || `Failed to save deposit (HTTP ${res.status}).`,
+      };
     }
 
-    const depositRow = insertRes.row ||
-      backendDepositRes?.deposit || {
-        id: `DEP-${nowMs.toString(36).toUpperCase()}`,
-        user_id: params.userId || 'usr_bft_001',
-        wallet_address: params.walletAddress || DIRECT_USDT_TRC20_CONFIG.walletAddress,
-        amount: Number(params.amount.toFixed(2)),
-        package_name: params.packageName,
-        sku: params.sku,
-        package_sku: params.sku,
-        account_type: resolvedAccountType,
-        tx_hash: cleanTxHash || null,
-        status: initialStatus,
-        created_at: new Date(nowMs).toISOString(),
-        expires_at: nowMs + DEPOSIT_EXPIRY_MS,
-      };
-
-    // Run real TronGrid blockchain verification
-    const verifyRes = await apiVerifyCryptoDeposits({
-      userId: params.userId || depositRow.user_id,
-      email: params.email,
-    });
-
-    const matchedCompleted = verifyRes?.completedDeposits?.find(
-      (c: any) =>
-        (depositRow.id && String(c.deposit?.id) === String(depositRow.id)) ||
-        Math.abs(Number(c.amount || 0) - Number(params.amount)) <= 0.01
-    );
-
-    const isVerifiedOnChain = Boolean(
-      backendDepositRes?.verified === true || matchedCompleted
-    );
-
-    const effectiveStatus: CryptoDepositStatus = isVerifiedOnChain ? 'completed' : 'pending';
+    const depositRow = parsed.deposit || null;
+    const effectiveStatus = String(depositRow?.status || 'pending').toLowerCase();
+    const isVerified = effectiveStatus === 'completed' || effectiveStatus === 'approved';
 
     return {
       ok: true,
-      verified: isVerifiedOnChain,
+      verified: isVerified,
       status: effectiveStatus,
-      expiresAt: nowMs + DEPOSIT_EXPIRY_MS,
-      creditedAmountUsdt: isVerifiedOnChain
-        ? matchedCompleted?.creditedSelfCapitalAmount ??
-          backendDepositRes?.creditedAmountUsdt ??
-          (resolvedAccountType === 'self_funded' ? params.amount : 0)
-        : 0,
-      newSelfCapitalBalance: matchedCompleted?.newSelfCapitalBalance,
-      deposit: {
-        ...depositRow,
-        status: effectiveStatus,
-        expires_at: nowMs + DEPOSIT_EXPIRY_MS,
-      },
+      creditedAmountUsdt: isVerified ? Number(depositRow?.amount ?? params.amount) : 0,
+      newSelfCapitalBalance: parsed.updatedBalance,
+      updatedBalance: parsed.updatedBalance,
+      accounts: parsed.accounts,
+      deposit: depositRow,
+      walletTransaction: parsed.walletTransaction,
     };
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Crypto deposit submission failed' };
+    return {
+      ok: false,
+      verified: false,
+      status: 'failed',
+      error: e?.message || 'Crypto deposit submission failed.',
+    };
   }
 }
 
@@ -1518,18 +1405,37 @@ export async function apiGetNowPaymentsPaymentStatus(paymentId: string) {
   }
 }
 
-export async function apiGetDepositHistory(params?: { userId?: string; accountId?: string }) {
+export async function apiGetDepositHistory(params?: {
+  userId?: string;
+  email?: string;
+  accountId?: string;
+}) {
   try {
     const qs = new URLSearchParams();
     if (params?.userId) qs.set('userId', params.userId);
+    if (params?.email) qs.set('email', params.email);
     if (params?.accountId) qs.set('accountId', params.accountId);
-    const res = await fetch(`${API_BASE}/api/deposit/history?${qs.toString()}`, {
+    const queryStr = qs.toString();
+    const res = await fetch(`${API_BASE}/api/deposit/history${queryStr ? `?${queryStr}` : ''}`, {
       method: 'GET',
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
     });
-    return await safeJsonResponse(res);
+    const parsed = await safeJsonResponse(res);
+    if (!res.ok || !parsed?.ok) {
+      return {
+        ok: false,
+        error: parsed?.error || `Failed to fetch deposit history (HTTP ${res.status}).`,
+        deposits: [],
+      };
+    }
+    return {
+      ...parsed,
+      deposits: Array.isArray(parsed.deposits) ? parsed.deposits : [],
+    };
   } catch (err: any) {
-    return { ok: false, error: err?.message || 'Failed to fetch deposit history.', deposits: [], transactions: [] };
+    return { ok: false, error: err?.message || 'Failed to fetch deposit history.', deposits: [] };
   }
 }
 
@@ -1862,179 +1768,35 @@ export async function apiVerifyAdminKey(adminKey: string, currentUser?: any) {
 
 export async function apiGetAdminMetrics() {
   try {
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const res = await fetch(`${API_BASE}/api/admin/metrics`, {
-        headers: getAuthHeaders(),
-      });
-      const data = await safeJsonResponse(res);
-      if (data.ok && data.metrics) return data;
+    const res = await fetch(`${API_BASE}/api/admin/metrics`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to fetch admin metrics.' };
     }
-  } catch {
-    // fallback to Supabase query
-  }
-
-  try {
-    const [profilesRes, depositsRes, withdrawalsRes, accountsRes] = await Promise.all([
-      supabase.from('profiles').select('*'),
-      supabase.from('crypto_deposits').select('id, amount, status'),
-      supabase.from('withdrawals').select('id, amount, status'),
-      supabase.from('trading_accounts').select('id, status'),
-    ]);
-
-    const profiles = profilesRes.data || [];
-    const deposits = depositsRes.data || [];
-    const withdrawals = withdrawalsRes.data || [];
-    const accounts = accountsRes.data || [];
-
-    const approvedDeposits = deposits.filter((d: any) => d.status === 'completed' || d.status === 'approved');
-    const pendingDeposits = deposits.filter((d: any) => d.status === 'pending');
-    const completedWds = withdrawals.filter((w: any) => w.status === 'completed' || w.status === 'success' || w.status === 'approved');
-    const pendingWds = withdrawals.filter((w: any) => w.status === 'pending');
-
-    return {
-      ok: true,
-      metrics: {
-        totalUsers: profiles.length,
-        verifiedKycUsers: profiles.filter((p: any) => p.kyc_status === 'verified' || p.kyc_status === 'approved').length,
-        pendingKycCount: profiles.filter((p: any) => p.kyc_status === 'pending').length,
-        totalTradingAccounts: accounts.length,
-        activeAccounts: accounts.filter((a: any) => a.status === 'active' || a.status === 'funded').length,
-        totalDepositsApprovedUsd: approvedDeposits.reduce((sum: number, d: any) => sum + Number(d.amount || 0), 0),
-        pendingDepositsCount: pendingDeposits.length,
-        pendingDepositsUsd: pendingDeposits.reduce((sum: number, d: any) => sum + Number(d.amount || 0), 0),
-        totalWithdrawalsPaidUsd: completedWds.reduce((sum: number, w: any) => sum + Number(w.amount || 0), 0),
-        pendingWithdrawalsCount: pendingWds.length,
-        pendingWithdrawalsUsd: pendingWds.reduce((sum: number, w: any) => sum + Number(w.amount || 0), 0),
-      },
-    };
+    return data;
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Failed to fetch admin metrics' };
+    return { ok: false, error: e?.message || 'Failed to fetch admin metrics.' };
   }
 }
 
 export async function apiGetAdminUsers() {
-  let backendUsers: any[] = [];
   try {
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const res = await fetch(`${API_BASE}/api/admin/users`, {
-        headers: getAuthHeaders(),
-      });
-      const data = await safeJsonResponse(res);
-      if (data.ok && Array.isArray(data.users)) {
-        backendUsers = data.users;
-      }
-    }
-  } catch (err: any) {
-    console.warn('[Admin Users Fetch Warning - Backend Query]:', err?.message || err);
-  }
-
-  try {
-    const [profilesRes, accountsRes] = await Promise.all([
-      supabase.from('profiles').select('*').order('created_at', { ascending: false }),
-      supabase.from('trading_accounts').select('*').order('created_at', { ascending: false }),
-    ]);
-
-    if (profilesRes.error) {
-      console.warn('[Admin Supabase Profiles Query Notice]:', profilesRes.error.message);
-    }
-    if (accountsRes.error) {
-      console.warn('[Admin Supabase Accounts Query Notice]:', accountsRes.error.message);
-    }
-
-    const profiles = profilesRes.data || [];
-    const accounts = accountsRes.data || [];
-
-    // Map profiles by ID and Email to merge with backend DB records
-    const profileMap = new Map<string, any>();
-    for (const p of profiles) {
-      if (!p || !p.id) continue;
-      profileMap.set(String(p.id).toLowerCase(), p);
-      if (p.email) {
-        profileMap.set(String(p.email).toLowerCase(), p);
-      }
-    }
-
-    const combinedProfiles = [...profiles];
-    for (const bu of backendUsers) {
-      if (!bu) continue;
-      const buId = String(bu.id || '').toLowerCase();
-      const buEmail = String(bu.email || '').toLowerCase();
-      if (!profileMap.has(buId) && !profileMap.has(buEmail)) {
-        combinedProfiles.push({
-          id: bu.id,
-          email: bu.email,
-          full_name: bu.fullName || bu.full_name || bu.email?.split('@')[0],
-          numeric_id: bu.numericId || bu.numeric_id || null,
-          role: bu.role || 'trader',
-          kyc_status: bu.kycStatus || bu.kyc_status || 'unverified',
-          status: bu.status || 'active',
-          referral_code: bu.referralCode || bu.referral_code || '',
-          referred_by: bu.referredBy || bu.referred_by || null,
-          self_balance: bu.selfBalance ?? bu.self_balance ?? 0,
-          demo_balance: bu.demoBalance ?? bu.demo_balance ?? 10000,
-          funded_balance: bu.fundedBalance ?? bu.funded_balance ?? 0,
-          created_at: bu.createdAt || bu.created_at || new Date().toISOString(),
-        });
-      }
-    }
-
-    const users = combinedProfiles.map((p: any) => {
-      const userAccounts = accounts
-        .filter((a: any) => String(a.user_id).toLowerCase() === String(p.id).toLowerCase())
-        .map((a: any) => ({
-          id: a.id,
-          tier: a.account_type || 'two_step',
-          tierName: a.account_type || 'Challenge Account',
-          size: Number(a.starting_balance || 10000),
-          currentBalance: Number(a.current_balance ?? a.starting_balance ?? 10000),
-          equity: Number(a.equity ?? a.current_balance ?? 10000),
-          phase: a.challenge_phase || 'phase_1',
-          status: a.status || 'active',
-        }));
-
-      const selfBal = Number(p.self_capital_balance ?? p.self_balance ?? 0);
-      const cleanNumericId =
-        p.numeric_id ||
-        p.numericId ||
-        String(Math.abs(p.id ? String(p.id).split('-').reduce((acc: number, val: string) => acc + val.charCodeAt(0), 0) : 12345678)).slice(0, 8);
-
-      return {
-        id: p.id,
-        email: p.email,
-        full_name: p.full_name || p.email?.split('@')[0] || 'Trader',
-        numeric_id: cleanNumericId,
-        numericId: cleanNumericId,
-        role: p.role || 'trader',
-        kyc_status: p.kyc_status || 'unverified',
-        status: p.status || 'active',
-        referral_code: p.referral_code || '',
-        referred_by: p.referred_by || null,
-        self_balance: selfBal,
-        demo_balance: Number(p.demo_balance ?? 10000),
-        funded_balance: Number(p.funded_balance ?? 0),
-        created_at: p.created_at || new Date().toISOString(),
-        accounts: [
-          {
-            id: `BFT-PERS-${String(p.id).slice(0, 6).toUpperCase()}`,
-            tier: 'personal',
-            tierName: 'Personal Live Balance (Self-Funded)',
-            accountCategory: 'personal_live',
-            size: selfBal,
-            currentBalance: selfBal,
-            equity: selfBal,
-            phase: 'funded',
-            status: 'funded',
-          },
-          ...userAccounts,
-        ],
-      };
+    const res = await fetch(`${API_BASE}/api/admin/users`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
     });
-
-    console.log(`[Admin Users Fetch] Successfully loaded ${users.length} total users.`);
-    return { ok: true, users };
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, users: [], error: data?.error || 'Failed to fetch platform users.' };
+    }
+    return { ok: true, users: Array.isArray(data.users) ? data.users : [] };
   } catch (e: any) {
-    console.error('[Admin Users Fetch Exception]:', e?.message || e);
-    return { ok: false, error: e?.message || 'Failed to fetch platform users' };
+    return { ok: false, users: [], error: e?.message || 'Failed to fetch platform users.' };
   }
 }
 
@@ -2045,173 +1807,103 @@ export async function apiAdminUpdateBalance(params: {
   reason?: string;
 }) {
   try {
-    const isPersonal = String(params.accountId).includes('PERS');
-    const isDemo = String(params.accountId).includes('DEMO');
-    if (UUID_REGEX.test(params.userId) && (isPersonal || isDemo)) {
-      await commitProfileBalanceToSupabase({
-        userId: params.userId,
-        column: isPersonal ? 'self_balance' : 'demo_balance',
-        newBalance: Number(params.newBalance),
-      });
-    } else if (UUID_REGEX.test(params.accountId)) {
-      await supabase
-        .from('trading_accounts')
-        .update({
-          current_balance: Number(params.newBalance),
-          equity: Number(params.newBalance),
-        })
-        .eq('id', params.accountId);
-    }
-
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const res = await fetch(`${API_BASE}/api/admin/users/${encodeURIComponent(params.userId)}/accounts/${encodeURIComponent(params.accountId)}/balance`, {
+    const res = await fetch(
+      `${API_BASE}/api/admin/users/${encodeURIComponent(params.userId)}/accounts/${encodeURIComponent(params.accountId)}/balance`,
+      {
         method: 'POST',
         headers: getAuthHeaders(),
+        credentials: 'include',
+        cache: 'no-store',
         body: JSON.stringify({
           newBalance: params.newBalance,
           reason: params.reason || 'Admin balance adjustment',
         }),
-      });
-      const data = await safeJsonResponse(res);
-      if (data.ok) return data;
+      }
+    );
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to update account balance.' };
     }
-
-    return {
-      ok: true,
-      message: `Account ${params.accountId} balance updated to $${Number(params.newBalance).toFixed(2)}.`,
-    };
+    return data;
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Failed to update user balance' };
+    return { ok: false, error: e?.message || 'Failed to update user balance.' };
   }
 }
 
 export async function apiAdminSetRole(params: { userId: string; role: 'admin' | 'trader' }) {
   try {
-    if (UUID_REGEX.test(params.userId)) {
-      await supabase
-        .from('profiles')
-        .update({ role: params.role })
-        .eq('id', params.userId)
-        .then(undefined, () => {});
+    const res = await fetch(`${API_BASE}/api/admin/users/${encodeURIComponent(params.userId)}/role`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({ role: params.role }),
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to update user role.' };
     }
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const res = await fetch(`${API_BASE}/api/admin/users/${encodeURIComponent(params.userId)}/role`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ role: params.role }),
-      });
-      const data = await safeJsonResponse(res);
-      if (data.ok) return data;
-    }
-    return { ok: true, role: params.role };
+    return data;
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Failed to update user role' };
+    return { ok: false, error: e?.message || 'Failed to update user role.' };
   }
 }
 
 export async function apiGetAdminDeposits(status?: string) {
   try {
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const query = status ? `?status=${encodeURIComponent(status)}` : '';
-      const res = await fetch(`${API_BASE}/api/admin/deposits${query}`, {
-        headers: getAuthHeaders(),
-      });
-      const data = await safeJsonResponse(res);
-      if (data.ok && Array.isArray(data.deposits) && data.deposits.length > 0) {
-        return data;
-      }
+    const query = status ? `?status=${encodeURIComponent(status)}` : '';
+    const res = await fetch(`${API_BASE}/api/admin/deposits${query}`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, deposits: [], error: data?.error || 'Failed to fetch deposits.' };
     }
-  } catch {
-    // fallback to Supabase
-  }
-
-  try {
-    let q = supabase.from('crypto_deposits').select('*').order('created_at', { ascending: false });
-    if (status && status !== 'all') {
-      q = q.eq('status', status);
-    }
-    const { data: rows } = await q;
-    const deposits = (rows || []).map((r: any) => ({
-      id: r.id,
-      user_id: r.user_id,
-      account_id: r.account_id || (r.account_type === 'self_funded' ? 'BFT-PERS-LIVE' : 'BFT-CHALLENGE'),
-      account_type: r.account_type || 'self_funded',
-      package_name: r.package_name || 'USDT TRC-20 Deposit',
-      package_sku: r.package_sku || r.sku || 'BFT-SELF',
-      amount: Number(r.amount || 0),
-      payment_method: r.network || r.network_type || 'USDT (TRC-20)',
-      network: r.network || r.network_type || 'USDT',
-      receipt_url: r.receipt_url || r.proof_url || r.receipt_image || null,
-      tx_hash: r.tx_hash || '',
-      wallet_address: r.wallet_address || DIRECT_USDT_TRC20_CONFIG.walletAddress,
-      status: r.status === 'completed' ? 'approved' : (r.status || 'pending'),
-      created_at: r.created_at ? new Date(r.created_at).getTime() : Date.now(),
-    }));
-    return { ok: true, deposits };
+    return {
+      ok: true,
+      deposits: Array.isArray(data.deposits) ? data.deposits : [],
+    };
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Failed to fetch deposits' };
+    return { ok: false, deposits: [], error: e?.message || 'Failed to fetch deposits.' };
   }
 }
 
 export async function apiAdminApproveDeposit(depositId: string) {
   try {
-    // Check if deposit exists in Supabase crypto_deposits and credit self_capital_balance ONLY if self_funded
-    if (UUID_REGEX.test(depositId)) {
-      const { data: depRow } = await supabase
-        .from('crypto_deposits')
-        .select('*')
-        .eq('id', depositId)
-        .maybeSingle();
-
-      if (depRow) {
-        await verifyAndCreditCryptoDepositInSupabase({
-          depositId: String(depRow.id),
-          userId: String(depRow.user_id || ''),
-          amount: Number(depRow.amount || 0),
-          accountType: depRow.account_type || 'self_funded',
-          txHash: depRow.tx_hash || null,
-        });
-      }
+    const res = await fetch(`${API_BASE}/api/admin/deposits/${encodeURIComponent(depositId)}/approve`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || `Failed to approve deposit (HTTP ${res.status}).` };
     }
-
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const res = await fetch(`${API_BASE}/api/admin/deposits/${encodeURIComponent(depositId)}/approve`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-      });
-      const data = await safeJsonResponse(res);
-      if (data.ok) return data;
-    }
-
-    return {
-      ok: true,
-      message: 'Deposit approved! Self-capital balance credited in Supabase.',
-    };
+    return data;
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Failed to approve deposit' };
+    return { ok: false, error: e?.message || 'Failed to approve deposit.' };
   }
 }
 
 export async function apiAdminDeclineDeposit(depositId: string, reason?: string) {
   try {
-    if (UUID_REGEX.test(depositId)) {
-      await supabase
-        .from('crypto_deposits')
-        .update({ status: 'declined' })
-        .eq('id', depositId);
+    const res = await fetch(`${API_BASE}/api/admin/deposits/${encodeURIComponent(depositId)}/decline`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({ reason }),
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || `Failed to decline deposit (HTTP ${res.status}).` };
     }
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const res = await fetch(`${API_BASE}/api/admin/deposits/${encodeURIComponent(depositId)}/decline`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ reason }),
-      });
-      const data = await safeJsonResponse(res);
-      if (data.ok) return data;
-    }
-    return { ok: true, message: 'Deposit request declined.' };
+    return data;
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Failed to decline deposit' };
+    return { ok: false, error: e?.message || 'Failed to decline deposit.' };
   }
 }
 
@@ -2224,28 +1916,20 @@ export async function apiAdminCreateDeposit(params: {
   depositSlipUrl?: string;
 }) {
   try {
-    const insertRes = await insertSupabaseCryptoDeposit({
-      userId: params.userId,
-      amount: params.amount,
-      packageName: `Self-Funded Live Deposit ($${Number(params.amount).toFixed(2)} USDT)`,
-      sku: `BFT-SELF-${params.amount}`,
-      accountType: 'self_funded',
-      status: 'pending',
-      txHash: params.txHash,
-      accountId: params.accountId,
+    const res = await fetch(`${API_BASE}/api/admin/deposits/create`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify(params),
     });
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const res = await fetch(`${API_BASE}/api/admin/deposits/create`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(params),
-      });
-      const data = await safeJsonResponse(res);
-      if (data.ok) return data;
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to create deposit.' };
     }
-    return { ok: true, deposit: insertRes.row };
+    return data;
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Failed to create deposit' };
+    return { ok: false, error: e?.message || 'Failed to create deposit.' };
   }
 }
 

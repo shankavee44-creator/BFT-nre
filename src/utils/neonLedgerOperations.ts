@@ -1,0 +1,1474 @@
+import {
+  LIVE_FUNDED_ACCOUNT_RULES,
+  NEON_LEDGER_SCHEMA_STATEMENTS,
+  computeAffiliateCommission,
+  deterministicUuidFromSeed,
+  isValidUuid,
+  normalizeWalletDepositRow,
+  roundMoney,
+  validateDepositSubmissionInput,
+  validateSelfCapitalPurchaseInput,
+} from "./neonLedgerEngine";
+
+export type SqlQueryFn = <T = Record<string, any>>(
+  text: string,
+  params?: any[]
+) => Promise<T[]>;
+
+export type SqlTransactionRunner = <T>(
+  fn: (txQuery: SqlQueryFn) => Promise<T>
+) => Promise<T>;
+
+export class LedgerBusinessError extends Error {
+  status: number;
+  code: string;
+  details?: Record<string, any>;
+
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: Record<string, any>
+  ) {
+    super(message);
+    this.name = "LedgerBusinessError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export async function ensureNeonLedgerSchema(runQuery: SqlQueryFn): Promise<void> {
+  for (const stmt of NEON_LEDGER_SCHEMA_STATEMENTS) {
+    await runQuery(stmt).catch(() => {});
+  }
+}
+
+function randomShortHex(len: number = 6): string {
+  const bytes = new Uint8Array(Math.ceil(len / 2));
+  crypto.getRandomValues(bytes);
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, "0");
+  }
+  return out.slice(0, len).toUpperCase();
+}
+
+/**
+ * Bridges a `user_profiles` row (which may have a text ID like `usr_...` or a UUID)
+ * to a canonical `users` row (`id UUID PRIMARY KEY`) so `trading_accounts`,
+ * `wallet_transactions`, and `affiliate_commissions` foreign keys always succeed.
+ */
+export async function ensureCanonicalNeonUser(
+  runQuery: SqlQueryFn,
+  userProfile: Record<string, any>
+): Promise<Record<string, any>> {
+  const email = String(userProfile.email || "").trim().toLowerCase();
+  const profileId = String(userProfile.id || "").trim();
+
+  if (email) {
+    const byEmail = await runQuery(
+      "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+      [email]
+    );
+    if (byEmail[0]) return byEmail[0];
+  }
+
+  const candidateUuid = deterministicUuidFromSeed(profileId || email);
+  const byId = await runQuery("SELECT * FROM users WHERE id = $1::uuid LIMIT 1", [
+    candidateUuid,
+  ]);
+  if (byId[0]) return byId[0];
+
+  // Resolve sponsor canonical UUID if referred_by is present
+  let sponsorUuid: string | null = null;
+  const sponsorRef = userProfile.referred_by
+    ? String(userProfile.referred_by).trim()
+    : "";
+  if (sponsorRef) {
+    const sponsorProfiles = await runQuery(
+      "SELECT id, email, full_name, referral_code, password_hash FROM user_profiles WHERE id = $1 OR UPPER(referral_code) = UPPER($1) LIMIT 1",
+      [sponsorRef]
+    );
+    if (sponsorProfiles[0] && String(sponsorProfiles[0].id) !== profileId) {
+      const spEmail = String(sponsorProfiles[0].email || "").trim().toLowerCase();
+      const existingSponsor = spEmail
+        ? await runQuery("SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1", [
+            spEmail,
+          ])
+        : [];
+      if (existingSponsor[0]?.id) {
+        sponsorUuid = String(existingSponsor[0].id);
+      } else {
+        const spUuid = deterministicUuidFromSeed(
+          String(sponsorProfiles[0].id || spEmail)
+        );
+        const spCode =
+          String(sponsorProfiles[0].referral_code || "").trim().toUpperCase() ||
+          `BFT-${randomShortHex(6)}`;
+        const insertedSp = await runQuery(
+          `INSERT INTO users (
+            id, email, password_hash, full_name, referral_code,
+            two_fa_enabled, is_active, created_at, updated_at
+          ) VALUES ($1::uuid, $2, $3, $4, $5, FALSE, TRUE, NOW(), NOW())
+          ON CONFLICT (email) DO UPDATE SET updated_at = NOW()
+          RETURNING id`,
+          [
+            spUuid,
+            spEmail || `${spUuid.slice(0, 8)}@bft.io`,
+            String(sponsorProfiles[0].password_hash || "migrated_account"),
+            sponsorProfiles[0].full_name || null,
+            spCode,
+          ]
+        ).catch(async () =>
+          runQuery(
+            `INSERT INTO users (
+              id, email, password_hash, full_name, referral_code,
+              two_fa_enabled, is_active, created_at, updated_at
+            ) VALUES ($1::uuid, $2, $3, $4, $5, FALSE, TRUE, NOW(), NOW())
+            ON CONFLICT (email) DO UPDATE SET updated_at = NOW()
+            RETURNING id`,
+            [
+              spUuid,
+              spEmail || `${spUuid.slice(0, 8)}@bft.io`,
+              String(sponsorProfiles[0].password_hash || "migrated_account"),
+              sponsorProfiles[0].full_name || null,
+              `BFT-${randomShortHex(6)}`,
+            ]
+          )
+        );
+        if (insertedSp[0]?.id) {
+          sponsorUuid = String(insertedSp[0].id);
+        }
+      }
+    }
+  }
+
+  const cleanEmail = email || `${candidateUuid.slice(0, 12)}@bft.io`;
+  const baseRefCode =
+    String(userProfile.referral_code || "").trim().toUpperCase() ||
+    `BFT-${randomShortHex(6)}`;
+  const passwordHash = String(userProfile.password_hash || "migrated_account");
+
+  try {
+    const inserted = await runQuery(
+      `INSERT INTO users (
+        id, email, password_hash, full_name, referral_code,
+        referred_by_user_id, two_fa_enabled, is_active, created_at, updated_at
+      ) VALUES ($1::uuid, $2, $3, $4, $5, $6::uuid, $7, TRUE, NOW(), NOW())
+      ON CONFLICT (email) DO UPDATE SET
+        full_name = COALESCE(NULLIF(users.full_name, ''), EXCLUDED.full_name),
+        updated_at = NOW()
+      RETURNING *`,
+      [
+        candidateUuid,
+        cleanEmail,
+        passwordHash,
+        userProfile.full_name || null,
+        baseRefCode,
+        sponsorUuid,
+        Boolean(userProfile.is_2fa_enabled),
+      ]
+    );
+    if (inserted[0]) return inserted[0];
+  } catch {
+    // Handle referral_code uniqueness collision with a fresh unique suffix
+    const fallbackRef = `BFT-${randomShortHex(8)}`;
+    const inserted = await runQuery(
+      `INSERT INTO users (
+        id, email, password_hash, full_name, referral_code,
+        referred_by_user_id, two_fa_enabled, is_active, created_at, updated_at
+      ) VALUES ($1::uuid, $2, $3, $4, $5, $6::uuid, $7, TRUE, NOW(), NOW())
+      ON CONFLICT (email) DO UPDATE SET
+        full_name = COALESCE(NULLIF(users.full_name, ''), EXCLUDED.full_name),
+        updated_at = NOW()
+      RETURNING *`,
+      [
+        candidateUuid,
+        cleanEmail,
+        passwordHash,
+        userProfile.full_name || null,
+        fallbackRef,
+        sponsorUuid,
+        Boolean(userProfile.is_2fa_enabled),
+      ]
+    );
+    if (inserted[0]) return inserted[0];
+  }
+
+  const finalCheck = await runQuery(
+    "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+    [cleanEmail]
+  );
+  if (!finalCheck[0]) {
+    throw new Error("Failed to ensure canonical user record in Neon PostgreSQL.");
+  }
+  return finalCheck[0];
+}
+
+/**
+ * Ensures the user's `self_capital` account exists in `trading_accounts` and is
+ * initialized/synced with legacy `self_funded_accounts` / `user_profiles.self_balance`.
+ */
+export async function ensureCanonicalSelfCapitalAccount(
+  runQuery: SqlQueryFn,
+  params: {
+    canonicalUserId: string;
+    legacyUserId: string;
+    profileSelfBalance?: number;
+    forUpdate?: boolean;
+  }
+): Promise<Record<string, any>> {
+  const lockClause = params.forUpdate ? " FOR UPDATE" : "";
+
+  const legacySelfRows = await runQuery(
+    `SELECT id, balance, status FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1${lockClause}`,
+    [params.legacyUserId]
+  );
+  let legacySelfRow = legacySelfRows[0] || null;
+  if (!legacySelfRow) {
+    const selfId = `BFT-LIVE-${params.legacyUserId.slice(-6).toUpperCase()}`;
+    const initBal = roundMoney(Math.max(0, Number(params.profileSelfBalance ?? 0)));
+    const insertedLegacy = await runQuery(
+      `INSERT INTO self_funded_accounts (id, user_id, account_label, balance, equity, status, created_at, updated_at)
+       VALUES ($1, $2, 'Live Account (Self-Funded)', $3, $3, 'active', NOW(), NOW())
+       ON CONFLICT (id) DO NOTHING
+       RETURNING id, balance, status`,
+      [selfId, params.legacyUserId, initBal]
+    );
+    legacySelfRow =
+      insertedLegacy[0] ||
+      (
+        await runQuery(
+          "SELECT id, balance, status FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1",
+          [params.legacyUserId]
+        )
+      )[0] ||
+      null;
+  }
+
+  const legacyBal = roundMoney(
+    Math.max(
+      0,
+      Number(legacySelfRow?.balance ?? 0),
+      Number(params.profileSelfBalance ?? 0)
+    )
+  );
+
+  const existingRows = await runQuery(
+    `SELECT * FROM trading_accounts
+     WHERE user_id = $1::uuid AND account_type = 'self_capital'
+     ORDER BY created_at ASC LIMIT 1${lockClause}`,
+    [params.canonicalUserId]
+  );
+
+  if (existingRows[0]) {
+    const current = existingRows[0];
+    const taBal = roundMoney(Number(current.balance ?? 0));
+    // If legacy self_funded_accounts has a balance that was never mirrored to trading_accounts yet
+    // (or was updated via legacy trade settlement), synchronize trading_accounts to the latest legacy balance.
+    const legacyRowBal = legacySelfRow ? roundMoney(Number(legacySelfRow.balance ?? 0)) : taBal;
+    if (Math.abs(taBal - legacyRowBal) > 0.009) {
+      const synced = await runQuery(
+        `UPDATE trading_accounts
+         SET balance = $1,
+             legacy_account_id = COALESCE(legacy_account_id, $2),
+             updated_at = NOW()
+         WHERE id = $3::uuid
+         RETURNING *`,
+        [legacyRowBal, legacySelfRow?.id ? String(legacySelfRow.id) : null, current.id]
+      );
+      return synced[0] || { ...current, balance: legacyRowBal };
+    }
+    return current;
+  }
+
+  const initialBal = legacyBal > 0 ? legacyBal : 0.01;
+  const legacyStatus = String(legacySelfRow?.status || "active").toLowerCase();
+  const normalizedStatus = ["active", "breached", "suspended", "closed"].includes(legacyStatus)
+    ? legacyStatus
+    : "active";
+
+  const inserted = await runQuery(
+    `INSERT INTO trading_accounts (
+      user_id, account_type, account_label, initial_balance, balance,
+      currency, status, min_trade_seconds, allow_martingale, allow_hedging,
+      legacy_account_id, created_at, updated_at
+    ) VALUES (
+      $1::uuid, 'self_capital', 'Live Account (Self-Funded)', $2, $3,
+      'USD', $4, 30, FALSE, FALSE,
+      $5, NOW(), NOW()
+    )
+    RETURNING *`,
+    [
+      params.canonicalUserId,
+      initialBal,
+      legacyBal,
+      normalizedStatus,
+      legacySelfRow?.id ? String(legacySelfRow.id) : null,
+    ]
+  );
+
+  return inserted[0];
+}
+
+async function recordLegacyTransactionHistory(
+  runQuery: SqlQueryFn,
+  params: {
+    userId: string;
+    accountType?: string | null;
+    accountId?: string | null;
+    entryType: string;
+    amount: number;
+    balanceAfter?: number | null;
+    referenceId?: string | null;
+    note?: string | null;
+  }
+) {
+  const id = `TXN-${Date.now().toString(36).toUpperCase()}-${randomShortHex(6)}`;
+  await runQuery(
+    `INSERT INTO transaction_history (
+      id, user_id, account_type, account_id, entry_type, amount, balance_after, reference_id, note, created_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())`,
+    [
+      id,
+      params.userId,
+      params.accountType || null,
+      params.accountId || null,
+      params.entryType,
+      params.amount,
+      params.balanceAfter ?? null,
+      params.referenceId || null,
+      params.note || null,
+    ]
+  ).catch(() => {});
+}
+
+/**
+ * Atomic PostgreSQL transaction for purchasing a Live Funded (`live_funded`) account
+ * directly from the user's active Live (`self_capital`) account balance.
+ */
+export async function purchaseLiveFundedFromSelfCapitalAtomic(
+  runTx: SqlTransactionRunner,
+  params: {
+    userProfile: Record<string, any>;
+    body: Record<string, any>;
+  }
+) {
+  const validation = validateSelfCapitalPurchaseInput(params.body);
+  if (!validation.ok) {
+    throw new LedgerBusinessError(validation.status, validation.code, validation.error);
+  }
+  const { tier, tierName, size, price, dailyWithdrawalsUnlocked } = validation.data;
+
+  return runTx(async (q) => {
+    // 1. Fetch fresh user profile inside transaction
+    const profileRows = await q(
+      "SELECT * FROM user_profiles WHERE id = $1 LIMIT 1 FOR UPDATE",
+      [params.userProfile.id]
+    );
+    const userProfile = profileRows[0] || params.userProfile;
+
+    // 2. Ensure canonical `users` (UUID) and `trading_accounts` (`self_capital`) exist
+    const canonicalUser = await ensureCanonicalNeonUser(q, userProfile);
+    const canonicalUserId = String(canonicalUser.id);
+
+    const selfAccount = await ensureCanonicalSelfCapitalAccount(q, {
+      canonicalUserId,
+      legacyUserId: String(userProfile.id),
+      profileSelfBalance: Number(userProfile.self_balance ?? 0),
+      forUpdate: true,
+    });
+
+    const selfStatus = String(selfAccount.status || "active").toLowerCase();
+    const availableBalance = roundMoney(Number(selfAccount.balance ?? 0));
+
+    if (selfStatus !== "active") {
+      throw new LedgerBusinessError(
+        400,
+        "SELF_CAPITAL_INACTIVE",
+        `Your Self-Capital account status is "${selfStatus}". An active Self-Capital account is required to purchase a Live Funded account.`,
+        { availableBalance, requiredAmount: price, accountStatus: selfStatus }
+      );
+    }
+
+    if (availableBalance + 1e-6 < price) {
+      const shortfallAmount = roundMoney(Math.max(0, price - availableBalance));
+      throw new LedgerBusinessError(
+        400,
+        "INSUFFICIENT_ACCOUNT_BALANCE",
+        `Insufficient Self-Capital balance ($${availableBalance.toFixed(2)}). Required: $${price.toFixed(2)}.`,
+        {
+          availableBalance,
+          requiredAmount: price,
+          shortfallAmount,
+        }
+      );
+    }
+
+    // 3. Atomic guarded balance deduction on `trading_accounts`
+    const deductedRows = await q(
+      `UPDATE trading_accounts
+       SET balance = balance - $3, updated_at = NOW()
+       WHERE id = $1::uuid
+         AND user_id = $2::uuid
+         AND account_type = 'self_capital'
+         AND status = 'active'
+         AND balance >= $3
+       RETURNING *`,
+      [selfAccount.id, canonicalUserId, price]
+    );
+
+    if (!deductedRows[0]) {
+      const shortfallAmount = roundMoney(Math.max(0, price - availableBalance));
+      throw new LedgerBusinessError(
+        400,
+        "INSUFFICIENT_ACCOUNT_BALANCE",
+        `Insufficient Self-Capital balance ($${availableBalance.toFixed(2)}). Required: $${price.toFixed(2)}.`,
+        {
+          availableBalance,
+          requiredAmount: price,
+          shortfallAmount,
+        }
+      );
+    }
+
+    const updatedSelfTradingAccount = deductedRows[0];
+    const remainingSelfBalance = roundMoney(Number(updatedSelfTradingAccount.balance));
+
+    // 4. Keep legacy `self_funded_accounts` and `user_profiles` in exact lockstep
+    await q(
+      `UPDATE self_funded_accounts
+       SET balance = $1, equity = $1, updated_at = NOW()
+       WHERE user_id = $2`,
+      [remainingSelfBalance, userProfile.id]
+    );
+    await q(
+      `UPDATE user_profiles
+       SET self_balance = $1,
+           balance = $1,
+           funded_balance = COALESCE(funded_balance, 0) + $2,
+           updated_at = NOW()
+       WHERE id = $3`,
+      [remainingSelfBalance, size, userProfile.id]
+    );
+
+    // 5. Create the new `live_funded` trading account with strict prop rules
+    const fundedLegacyId = `BFT-${Math.floor(10000 + (parseInt(randomShortHex(4), 16) % 89999))}`;
+    const liveFundedRows = await q(
+      `INSERT INTO trading_accounts (
+        user_id, account_type, account_label, initial_balance, balance,
+        currency, status, min_trade_seconds, allow_martingale, allow_hedging,
+        legacy_account_id, created_at, updated_at
+      ) VALUES (
+        $1::uuid, $2, $3, $4, $4,
+        'USD', $5, $6, $7, $8,
+        $9, NOW(), NOW()
+      )
+      RETURNING *`,
+      [
+        canonicalUserId,
+        LIVE_FUNDED_ACCOUNT_RULES.accountType,
+        tierName,
+        size,
+        LIVE_FUNDED_ACCOUNT_RULES.status,
+        LIVE_FUNDED_ACCOUNT_RULES.minTradeSeconds,
+        LIVE_FUNDED_ACCOUNT_RULES.allowMartingale,
+        LIVE_FUNDED_ACCOUNT_RULES.allowHedging,
+        fundedLegacyId,
+      ]
+    );
+    const createdTradingAccount = liveFundedRows[0];
+
+    // 6. Mirror in `funded_accounts` so trading terminal, withdrawals, and account switcher stay synchronized
+    const fundedMirrorRows = await q(
+      `INSERT INTO funded_accounts (
+        id, user_id, plan_name, account_size, balance, equity,
+        profit_target, max_drawdown, status,
+        tier, phase, daily_loss_limit_percent, starting_day_equity,
+        daily_withdrawals_unlocked, trading_account_uuid, created_at, updated_at
+      ) VALUES (
+        $1, $2, $3, $4, $4, $4,
+        0, 12, 'active',
+        $5, 'funded', 5, $4,
+        $6, $7::uuid, NOW(), NOW()
+      )
+      RETURNING *`,
+      [
+        fundedLegacyId,
+        userProfile.id,
+        tierName,
+        size,
+        tier,
+        dailyWithdrawalsUnlocked,
+        createdTradingAccount.id,
+      ]
+    );
+
+    // 7. Record purchase ledger entry in `wallet_transactions` (and `transaction_history`)
+    const txHash = `SELF_CAPITAL_${Date.now()}_${randomShortHex(4)}`;
+    const purchaseNote = `Purchased ${tierName} ($${size.toLocaleString("en-US")}) from Self-Capital balance`;
+    const walletTxRows = await q(
+      `INSERT INTO wallet_transactions (
+        user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
+        account_type, package_name, legacy_user_id, created_at, updated_at
+      ) VALUES (
+        $1::uuid, $2::uuid, 'funded_purchase', 'SELF_CAPITAL', $3, $4, 'completed', $5,
+        'live_funded', $6, $7, NOW(), NOW()
+      )
+      RETURNING *`,
+      [
+        canonicalUserId,
+        createdTradingAccount.id,
+        txHash,
+        price,
+        purchaseNote,
+        tierName,
+        String(userProfile.id),
+      ]
+    );
+    const purchaseWalletTx = walletTxRows[0];
+
+    await recordLegacyTransactionHistory(q, {
+      userId: String(userProfile.id),
+      accountType: "self_capital",
+      accountId: fundedLegacyId,
+      entryType: "funded_purchase",
+      amount: -Math.abs(price),
+      balanceAfter: remainingSelfBalance,
+      referenceId: String(purchaseWalletTx?.id || fundedLegacyId),
+      note: purchaseNote,
+    });
+
+    // 8. Process 10% funded purchase affiliate commission inside the same atomic transaction
+    let affiliateCommission: Record<string, any> | null = null;
+    const commCalc = computeAffiliateCommission("funded_purchase", price);
+    const sponsorRef = userProfile.referred_by
+      ? String(userProfile.referred_by).trim()
+      : "";
+
+    if (commCalc && sponsorRef) {
+      const sponsorProfileRows = await q(
+        "SELECT * FROM user_profiles WHERE id = $1 OR UPPER(referral_code) = UPPER($1) LIMIT 1 FOR UPDATE",
+        [sponsorRef]
+      );
+      const sponsorProfile = sponsorProfileRows[0];
+      if (sponsorProfile && String(sponsorProfile.id) !== String(userProfile.id)) {
+        const canonicalSponsor = await ensureCanonicalNeonUser(q, sponsorProfile);
+        const updatedSponsor = await q(
+          `UPDATE user_profiles
+           SET affiliate_balance = COALESCE(affiliate_balance, 0) + $1,
+               total_referral_earnings = COALESCE(total_referral_earnings, 0) + $1,
+               active_funded_referrals_count = COALESCE(active_funded_referrals_count, 0) + 1,
+               updated_at = NOW()
+           WHERE id = $2
+           RETURNING id, affiliate_balance`,
+          [commCalc.commissionAmount, sponsorProfile.id]
+        );
+        const newSponsorAffiliateBalance = updatedSponsor[0]
+          ? roundMoney(Number(updatedSponsor[0].affiliate_balance))
+          : roundMoney(Number(sponsorProfile.affiliate_balance ?? 0) + commCalc.commissionAmount);
+
+        await q(
+          `INSERT INTO affiliate_commissions (
+            earner_user_id, source_user_id, source_tx_id,
+            tier_level, commission_rate, base_amount, commission_amount, status, created_at
+          ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, 'credited', NOW())`,
+          [
+            canonicalSponsor.id,
+            canonicalUserId,
+            purchaseWalletTx?.id || null,
+            commCalc.tierLevel,
+            commCalc.rate,
+            price,
+            commCalc.commissionAmount,
+          ]
+        );
+
+        await q(
+          `INSERT INTO wallet_transactions (
+            user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
+            account_type, package_name, legacy_user_id, created_at, updated_at
+          ) VALUES (
+            $1::uuid, NULL, 'affiliate_commission', 'AFFILIATE', $2, $3, 'completed', $4,
+            'affiliate', '10% Funded Purchase Commission', $5, NOW(), NOW()
+          )`,
+          [
+            canonicalSponsor.id,
+            `COMM_${fundedLegacyId}`,
+            commCalc.commissionAmount,
+            `10% funded_purchase commission from ${userProfile.email}`,
+            String(sponsorProfile.id),
+          ]
+        );
+
+        await recordLegacyTransactionHistory(q, {
+          userId: String(sponsorProfile.id),
+          accountType: "affiliate",
+          accountId: String(sponsorProfile.id),
+          entryType: "affiliate_commission",
+          amount: commCalc.commissionAmount,
+          balanceAfter: newSponsorAffiliateBalance,
+          referenceId: fundedLegacyId,
+          note: `10% funded_purchase commission from ${userProfile.id}`,
+        });
+
+        affiliateCommission = {
+          sponsorId: String(sponsorProfile.id),
+          sponsorCanonicalId: String(canonicalSponsor.id),
+          commissionType: "funded_purchase",
+          ratePercent: commCalc.ratePercent,
+          commissionAmount: commCalc.commissionAmount,
+          newAffiliateBalance: newSponsorAffiliateBalance,
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      fundedAccountId: fundedLegacyId,
+      tradingAccount: createdTradingAccount,
+      fundedMirror: fundedMirrorRows[0] || null,
+      walletTransaction: purchaseWalletTx,
+      deductedAmount: price,
+      previousSelfBalance: availableBalance,
+      remainingSelfBalance,
+      affiliateCommission,
+    };
+  });
+}
+
+/**
+ * Atomic PostgreSQL transaction for persisting any deposit into `wallet_transactions`
+ * (+ `deposits` mirror + crediting `self_capital` balance when `status === 'completed'`).
+ */
+export async function recordDepositAtomic(
+  runTx: SqlTransactionRunner,
+  params: {
+    userProfile: Record<string, any>;
+    body: Record<string, any>;
+    allowCompleted?: boolean;
+    minAmount?: number;
+  }
+) {
+  const validation = validateDepositSubmissionInput(params.body, {
+    allowCompleted: params.allowCompleted,
+    minAmount: params.minAmount,
+  });
+  if (!validation.ok) {
+    throw new LedgerBusinessError(validation.status, validation.code, validation.error);
+  }
+  const clean = validation.data;
+
+  return runTx(async (q) => {
+    const profileRows = await q(
+      "SELECT * FROM user_profiles WHERE id = $1 LIMIT 1",
+      [params.userProfile.id]
+    );
+    const userProfile = profileRows[0] || params.userProfile;
+
+    const canonicalUser = await ensureCanonicalNeonUser(q, userProfile);
+    const canonicalUserId = String(canonicalUser.id);
+
+    const selfAccount = await ensureCanonicalSelfCapitalAccount(q, {
+      canonicalUserId,
+      legacyUserId: String(userProfile.id),
+      profileSelfBalance: Number(userProfile.self_balance ?? 0),
+      forUpdate: clean.status === "completed",
+    });
+
+    const targetTradingAccountId =
+      clean.accountId && isValidUuid(clean.accountId)
+        ? clean.accountId
+        : String(selfAccount.id);
+
+    // Insert authoritative deposit row into `wallet_transactions`
+    const walletRows = await q(
+      `INSERT INTO wallet_transactions (
+        user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
+        account_type, package_name, wallet_address, receipt_url, legacy_user_id,
+        created_at, updated_at
+      ) VALUES (
+        $1::uuid, $2::uuid, 'deposit', $3, $4, $5, $6, $7,
+        $8, $9, $10, $11, $12,
+        NOW(), NOW()
+      )
+      RETURNING *`,
+      [
+        canonicalUserId,
+        targetTradingAccountId,
+        clean.network,
+        clean.txHash,
+        clean.amount,
+        clean.status,
+        clean.notes,
+        clean.accountType,
+        clean.packageName,
+        clean.walletAddress,
+        clean.receiptUrl,
+        String(userProfile.id),
+      ]
+    );
+    const walletTx = walletRows[0];
+    const depositId = String(walletTx.id);
+
+    // Mirror into legacy `deposits` table with identical ID so existing queries stay consistent
+    await q(
+      `INSERT INTO deposits (
+        id, user_id, account_type, account_id, amount, currency,
+        network_or_method, tx_hash, status, created_at, completed_at
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6,
+        $7, $8, $9, NOW(), CASE WHEN $9 = 'completed' THEN NOW() ELSE NULL END
+      )
+      ON CONFLICT (id) DO NOTHING`,
+      [
+        depositId,
+        String(userProfile.id),
+        clean.legacyAccountType,
+        clean.accountId || String(selfAccount.legacy_account_id || selfAccount.id),
+        clean.amount,
+        clean.currency,
+        clean.network,
+        clean.txHash,
+        clean.status,
+      ]
+    ).catch(() => {});
+
+    let updatedBalance: number | null = roundMoney(Number(selfAccount.balance ?? 0));
+    if (clean.status === "completed" && clean.accountType === "self_capital") {
+      const creditedTa = await q(
+        `UPDATE trading_accounts
+         SET balance = balance + $1, updated_at = NOW()
+         WHERE id = $2::uuid
+         RETURNING balance`,
+        [clean.amount, selfAccount.id]
+      );
+      updatedBalance = creditedTa[0]
+        ? roundMoney(Number(creditedTa[0].balance))
+        : roundMoney(Number(selfAccount.balance ?? 0) + clean.amount);
+
+      await q(
+        `UPDATE self_funded_accounts
+         SET balance = $1, equity = $1, updated_at = NOW()
+         WHERE user_id = $2`,
+        [updatedBalance, userProfile.id]
+      );
+      await q(
+        `UPDATE user_profiles
+         SET self_balance = $1, balance = $1, updated_at = NOW()
+         WHERE id = $2`,
+        [updatedBalance, userProfile.id]
+      );
+    }
+
+    await recordLegacyTransactionHistory(q, {
+      userId: String(userProfile.id),
+      accountType: clean.accountType,
+      accountId: String(selfAccount.legacy_account_id || selfAccount.id),
+      entryType: "deposit",
+      amount: clean.amount,
+      balanceAfter: updatedBalance,
+      referenceId: depositId,
+      note: clean.notes,
+    });
+
+    const normalized = normalizeWalletDepositRow(
+      {
+        ...walletTx,
+        user_email: userProfile.email,
+        user_name: userProfile.full_name || userProfile.email,
+        account_label: selfAccount.account_label,
+        currency: clean.currency,
+      },
+      { forAdmin: false }
+    );
+
+    return {
+      deposit: normalized,
+      walletTransaction: walletTx,
+      updatedBalance,
+    };
+  });
+}
+
+/**
+ * Fetches a user's deposit history directly from Neon `wallet_transactions`
+ * (joined with `users`, `user_profiles`, and `trading_accounts`), plus any legacy
+ * `deposits` rows not yet in `wallet_transactions`.
+ */
+export async function listUserDepositsFromNeon(
+  runQuery: SqlQueryFn,
+  userProfile: Record<string, any>
+): Promise<Record<string, any>[]> {
+  const legacyId = String(userProfile.id || "").trim();
+  const email = String(userProfile.email || "").trim().toLowerCase();
+  const deterministicUuid = deterministicUuidFromSeed(legacyId || email);
+
+  const [walletRows, legacyRows] = await Promise.all([
+    runQuery(
+      `SELECT wt.*,
+              COALESCE(up.email, u.email) AS user_email,
+              COALESCE(up.full_name, u.full_name) AS user_name,
+              up.id AS profile_id,
+              ta.account_label,
+              ta.account_type AS trading_account_type
+       FROM wallet_transactions wt
+       LEFT JOIN users u ON u.id = wt.user_id
+       LEFT JOIN user_profiles up
+         ON (up.id = wt.legacy_user_id OR LOWER(up.email) = LOWER(u.email))
+       LEFT JOIN trading_accounts ta ON ta.id = wt.account_id
+       WHERE wt.tx_type = 'deposit'
+         AND (
+           wt.legacy_user_id = $1
+           OR LOWER(COALESCE(u.email, '')) = LOWER($2)
+           OR LOWER(COALESCE(up.email, '')) = LOWER($2)
+           OR wt.user_id = $3::uuid
+         )
+       ORDER BY wt.created_at DESC
+       LIMIT 150`,
+      [legacyId, email, deterministicUuid]
+    ).catch(() => []),
+    runQuery(
+      `SELECT d.*, up.email AS user_email, up.full_name AS user_name
+       FROM deposits d
+       LEFT JOIN user_profiles up ON up.id = d.user_id
+       WHERE d.user_id = $1
+       ORDER BY d.created_at DESC
+       LIMIT 100`,
+      [legacyId]
+    ).catch(() => []),
+  ]);
+
+  const byId = new Map<string, Record<string, any>>();
+  for (const row of walletRows) {
+    const norm = normalizeWalletDepositRow(row, { forAdmin: false });
+    byId.set(String(norm.id), norm);
+  }
+  for (const row of legacyRows) {
+    if (!byId.has(String(row.id))) {
+      const norm = normalizeWalletDepositRow(row, { forAdmin: false });
+      byId.set(String(norm.id), norm);
+    }
+  }
+
+  return Array.from(byId.values()).sort(
+    (a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0)
+  );
+}
+
+/**
+ * Fetches all platform deposits for the Admin Panel directly from Neon
+ * `wallet_transactions` (joined with `users`, `user_profiles`, and `trading_accounts`).
+ */
+export async function listAdminDepositsFromNeon(
+  runQuery: SqlQueryFn,
+  statusFilter?: string
+): Promise<Record<string, any>[]> {
+  const [walletRows, legacyRows] = await Promise.all([
+    runQuery(
+      `SELECT wt.*,
+              COALESCE(up.email, u.email) AS user_email,
+              COALESCE(up.full_name, u.full_name) AS user_name,
+              up.id AS profile_id,
+              ta.account_label,
+              ta.account_type AS trading_account_type
+       FROM wallet_transactions wt
+       LEFT JOIN users u ON u.id = wt.user_id
+       LEFT JOIN user_profiles up
+         ON (up.id = wt.legacy_user_id OR LOWER(up.email) = LOWER(u.email))
+       LEFT JOIN trading_accounts ta ON ta.id = wt.account_id
+       WHERE wt.tx_type = 'deposit'
+       ORDER BY wt.created_at DESC
+       LIMIT 300`
+    ).catch(() => []),
+    runQuery(
+      `SELECT d.*, up.email AS user_email, up.full_name AS user_name
+       FROM deposits d
+       LEFT JOIN user_profiles up ON up.id = d.user_id
+       ORDER BY d.created_at DESC
+       LIMIT 200`
+    ).catch(() => []),
+  ]);
+
+  const byId = new Map<string, Record<string, any>>();
+  for (const row of walletRows) {
+    const norm = normalizeWalletDepositRow(row, { forAdmin: true });
+    byId.set(String(norm.id), norm);
+  }
+  for (const row of legacyRows) {
+    if (!byId.has(String(row.id))) {
+      const norm = normalizeWalletDepositRow(row, { forAdmin: true });
+      byId.set(String(norm.id), norm);
+    }
+  }
+
+  let list = Array.from(byId.values()).sort(
+    (a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0)
+  );
+
+  const cleanFilter = String(statusFilter || "").trim().toLowerCase();
+  if (cleanFilter && cleanFilter !== "all") {
+    list = list.filter((d) => {
+      const s = String(d.status || "").toLowerCase();
+      if (cleanFilter === "completed" || cleanFilter === "approved") {
+        return s === "approved" || s === "completed";
+      }
+      if (cleanFilter === "declined" || cleanFilter === "rejected" || cleanFilter === "failed") {
+        return s === "declined" || s === "rejected" || s === "failed";
+      }
+      return s === cleanFilter;
+    });
+  }
+
+  return list;
+}
+
+/**
+ * Atomically approves a pending deposit in Neon PostgreSQL (`wallet_transactions` +
+ * `deposits` + credits user's `self_capital` balance in `trading_accounts`,
+ * `self_funded_accounts`, and `user_profiles`).
+ */
+export async function adminApproveDepositAtomic(
+  runTx: SqlTransactionRunner,
+  params: { depositId: string; adminUserId?: string }
+) {
+  const cleanId = String(params.depositId || "").trim();
+  if (!cleanId) {
+    throw new LedgerBusinessError(400, "INVALID_DEPOSIT_ID", "Deposit ID is required.");
+  }
+
+  return runTx(async (q) => {
+    let txRow: Record<string, any> | null = null;
+    if (isValidUuid(cleanId)) {
+      const rows = await q(
+        `SELECT * FROM wallet_transactions
+         WHERE id = $1::uuid AND tx_type = 'deposit'
+         LIMIT 1 FOR UPDATE`,
+        [cleanId]
+      );
+      txRow = rows[0] || null;
+    }
+
+    // Fallback: look up legacy `deposits` row if not yet in `wallet_transactions`
+    let legacyDep: Record<string, any> | null = null;
+    if (!txRow) {
+      const depRows = await q(
+        "SELECT * FROM deposits WHERE id = $1 LIMIT 1 FOR UPDATE",
+        [cleanId]
+      );
+      legacyDep = depRows[0] || null;
+      if (!legacyDep) {
+        throw new LedgerBusinessError(404, "DEPOSIT_NOT_FOUND", `Deposit ${cleanId} not found.`);
+      }
+    }
+
+    const currentStatus = String((txRow || legacyDep)?.status || "pending").toLowerCase();
+    if (currentStatus === "completed" || currentStatus === "approved") {
+      return {
+        ok: true,
+        alreadyApproved: true,
+        depositId: cleanId,
+        message: "Deposit was already approved and credited.",
+      };
+    }
+
+    // Resolve the trader's user_profile
+    let userProfile: Record<string, any> | null = null;
+    if (txRow?.legacy_user_id) {
+      const pRows = await q("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1", [
+        txRow.legacy_user_id,
+      ]);
+      userProfile = pRows[0] || null;
+    }
+    if (!userProfile && txRow?.user_id) {
+      const uRows = await q("SELECT * FROM users WHERE id = $1::uuid LIMIT 1", [txRow.user_id]);
+      if (uRows[0]?.email) {
+        const pRows = await q(
+          "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1",
+          [uRows[0].email]
+        );
+        userProfile = pRows[0] || null;
+      }
+    }
+    if (!userProfile && legacyDep?.user_id) {
+      const pRows = await q("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1", [
+        legacyDep.user_id,
+      ]);
+      userProfile = pRows[0] || null;
+    }
+    if (!userProfile) {
+      throw new LedgerBusinessError(
+        404,
+        "USER_NOT_FOUND",
+        "Associated user profile for this deposit could not be found."
+      );
+    }
+
+    const canonicalUser = await ensureCanonicalNeonUser(q, userProfile);
+    const selfAccount = await ensureCanonicalSelfCapitalAccount(q, {
+      canonicalUserId: String(canonicalUser.id),
+      legacyUserId: String(userProfile.id),
+      profileSelfBalance: Number(userProfile.self_balance ?? 0),
+      forUpdate: true,
+    });
+
+    const amount = roundMoney(Number((txRow || legacyDep)?.amount ?? 0));
+    const accountTypeRaw = String(
+      (txRow || legacyDep)?.account_type || "self_capital"
+    ).toLowerCase();
+    const isFundedOrder =
+      accountTypeRaw === "live_funded" ||
+      accountTypeRaw === "funded" ||
+      accountTypeRaw === "challenge";
+
+    if (txRow) {
+      const transitioned = await q(
+        `UPDATE wallet_transactions
+         SET status = 'completed', updated_at = NOW()
+         WHERE id = $1::uuid AND status = 'pending'
+         RETURNING *`,
+        [txRow.id]
+      );
+      if (!transitioned[0]) {
+        return {
+          ok: true,
+          alreadyApproved: true,
+          depositId: cleanId,
+          message: "Deposit was already processed.",
+        };
+      }
+      txRow = transitioned[0];
+      await q(
+        "UPDATE deposits SET status = 'completed', completed_at = NOW() WHERE id = $1",
+        [String(txRow.id)]
+      ).catch(() => {});
+    } else if (legacyDep) {
+      await q(
+        "UPDATE deposits SET status = 'completed', completed_at = NOW() WHERE id = $1",
+        [cleanId]
+      );
+      const insertedWallet = await q(
+        `INSERT INTO wallet_transactions (
+          user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
+          account_type, legacy_user_id, created_at, updated_at
+        ) VALUES (
+          $1::uuid, $2::uuid, 'deposit', $3, $4, $5, 'completed', $6,
+          $7, $8, NOW(), NOW()
+        )
+        RETURNING *`,
+        [
+          canonicalUser.id,
+          selfAccount.id,
+          String(legacyDep.network_or_method || "USDT (TRC-20)"),
+          legacyDep.tx_hash || null,
+          amount,
+          `Approved deposit ${cleanId}`,
+          isFundedOrder ? "live_funded" : "self_capital",
+          String(userProfile.id),
+        ]
+      );
+      txRow = insertedWallet[0] || null;
+    }
+
+    let updatedBalance = roundMoney(Number(selfAccount.balance ?? 0));
+    if (!isFundedOrder && amount > 0) {
+      const credited = await q(
+        `UPDATE trading_accounts
+         SET balance = balance + $1, updated_at = NOW()
+         WHERE id = $2::uuid
+         RETURNING balance`,
+        [amount, selfAccount.id]
+      );
+      updatedBalance = credited[0]
+        ? roundMoney(Number(credited[0].balance))
+        : roundMoney(updatedBalance + amount);
+
+      await q(
+        "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2",
+        [updatedBalance, userProfile.id]
+      );
+      await q(
+        "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+        [updatedBalance, userProfile.id]
+      );
+
+      await recordLegacyTransactionHistory(q, {
+        userId: String(userProfile.id),
+        accountType: "self_capital",
+        accountId: String(selfAccount.legacy_account_id || selfAccount.id),
+        entryType: "deposit",
+        amount,
+        balanceAfter: updatedBalance,
+        referenceId: cleanId,
+        note: `Admin approved deposit ($${amount.toFixed(2)})`,
+      });
+    }
+
+    return {
+      ok: true,
+      deposit: txRow
+        ? normalizeWalletDepositRow(
+            {
+              ...txRow,
+              user_email: userProfile.email,
+              user_name: userProfile.full_name || userProfile.email,
+            },
+            { forAdmin: true }
+          )
+        : null,
+      creditedAmount: !isFundedOrder ? amount : 0,
+      updatedBalance,
+      message: isFundedOrder
+        ? `Deposit approved ($${amount.toFixed(2)}).`
+        : `Deposit approved! $${amount.toFixed(2)} credited to ${userProfile.email}'s Self-Capital balance.`,
+    };
+  });
+}
+
+/**
+ * Atomically declines a pending deposit in Neon PostgreSQL (`wallet_transactions` + `deposits`).
+ */
+export async function adminDeclineDepositAtomic(
+  runTx: SqlTransactionRunner,
+  params: { depositId: string; reason?: string; adminUserId?: string }
+) {
+  const cleanId = String(params.depositId || "").trim();
+  if (!cleanId) {
+    throw new LedgerBusinessError(400, "INVALID_DEPOSIT_ID", "Deposit ID is required.");
+  }
+  const cleanReason = String(params.reason || "Declined by administrator").trim().slice(0, 300);
+
+  return runTx(async (q) => {
+    let updated: Record<string, any> | null = null;
+    if (isValidUuid(cleanId)) {
+      const rows = await q(
+        `UPDATE wallet_transactions
+         SET status = 'failed',
+             notes = $2,
+             updated_at = NOW()
+         WHERE id = $1::uuid AND tx_type = 'deposit' AND status = 'pending'
+         RETURNING *`,
+        [cleanId, cleanReason]
+      );
+      updated = rows[0] || null;
+    }
+
+    const legacyUpdated = await q(
+      "UPDATE deposits SET status = 'declined' WHERE id = $1 AND status = 'pending' RETURNING *",
+      [cleanId]
+    ).catch(() => []);
+
+    if (!updated && !legacyUpdated[0]) {
+      throw new LedgerBusinessError(
+        400,
+        "DEPOSIT_NOT_PENDING",
+        "Pending deposit not found or already processed."
+      );
+    }
+
+    return {
+      ok: true,
+      depositId: cleanId,
+      status: "declined",
+      reason: cleanReason,
+      message: "Deposit request declined.",
+    };
+  });
+}
+
+/**
+ * Admin users list + accounts directly from Neon PostgreSQL.
+ */
+export async function listAdminUsersFromNeon(runQuery: SqlQueryFn) {
+  const [profiles, fundedRows, selfRows, demoRows] = await Promise.all([
+    runQuery("SELECT * FROM user_profiles ORDER BY created_at DESC LIMIT 300"),
+    runQuery("SELECT * FROM funded_accounts ORDER BY created_at DESC"),
+    runQuery("SELECT * FROM self_funded_accounts ORDER BY created_at ASC"),
+    runQuery("SELECT * FROM demo_accounts ORDER BY created_at ASC"),
+  ]);
+
+  const accountsByUser = new Map<string, any[]>();
+  const pushAcc = (uid: string, acc: any) => {
+    const list = accountsByUser.get(uid) || [];
+    list.push(acc);
+    accountsByUser.set(uid, list);
+  };
+
+  for (const f of fundedRows) {
+    pushAcc(String(f.user_id), {
+      id: String(f.id),
+      tier: String(f.tier || "instant"),
+      tier_name: String(f.plan_name || `$${Number(f.account_size || 0).toLocaleString()} Funded`),
+      accountCategory: "funded",
+      phase: String(f.phase || "funded"),
+      size: Number(f.account_size ?? 0),
+      current_balance: Number(f.balance ?? 0),
+      equity: Number(f.equity ?? f.balance ?? 0),
+      status: String(f.status || "active"),
+    });
+  }
+  for (const s of selfRows) {
+    pushAcc(String(s.user_id), {
+      id: String(s.id),
+      tier: "personal",
+      tier_name: String(s.account_label || "Live Account (Self-Capital)"),
+      accountCategory: "personal_live",
+      phase: "personal_live",
+      size: Number(s.balance ?? 0),
+      current_balance: Number(s.balance ?? 0),
+      equity: Number(s.equity ?? s.balance ?? 0),
+      status: String(s.status || "active"),
+    });
+  }
+  for (const d of demoRows) {
+    pushAcc(String(d.user_id), {
+      id: String(d.id),
+      tier: "demo",
+      tier_name: "Demo Account",
+      accountCategory: "demo",
+      phase: "demo",
+      size: Number(d.balance ?? 10000),
+      current_balance: Number(d.balance ?? 10000),
+      equity: Number(d.balance ?? 10000),
+      status: String(d.status || "active"),
+    });
+  }
+
+  return profiles.map((p) => {
+    const uid = String(p.id);
+    const accs = accountsByUser.get(uid) || [];
+    const totalBalance = accs
+      .filter((a) => a.tier !== "demo")
+      .reduce((sum, a) => sum + Number(a.current_balance || 0), 0);
+    return {
+      id: uid,
+      email: String(p.email || ""),
+      full_name: String(p.full_name || p.email || ""),
+      role: p.is_admin || String(p.role || "").toLowerCase() === "admin" ? "admin" : "trader",
+      kyc_status: String(p.kyc_status || "unverified").toLowerCase(),
+      country: p.country || "United States",
+      referral_code: p.referral_code || "",
+      referred_by: p.referred_by || null,
+      self_balance: Number(p.self_balance ?? 0),
+      funded_balance: Number(p.funded_balance ?? 0),
+      demo_balance: Number(p.demo_balance ?? 10000),
+      affiliate_balance: Number(p.affiliate_balance ?? 0),
+      total_balance: roundMoney(totalBalance),
+      created_at: p.created_at ? new Date(p.created_at).getTime() : Date.now(),
+      accounts: accs,
+    };
+  });
+}
+
+/**
+ * Admin overview metrics directly from Neon PostgreSQL (`wallet_transactions`, `user_profiles`, etc.).
+ */
+export async function getAdminMetricsFromNeon(runQuery: SqlQueryFn) {
+  const [userCounts, depositAgg, withdrawalAgg, kycAgg, fundedAgg] = await Promise.all([
+    runQuery("SELECT COUNT(*)::int AS total_users FROM user_profiles"),
+    runQuery(
+      `SELECT
+         COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_deposits_count,
+         COALESCE(SUM(amount) FILTER (WHERE status = 'completed'), 0)::numeric AS total_deposits_usd
+       FROM wallet_transactions
+       WHERE tx_type = 'deposit'`
+    ),
+    runQuery(
+      `SELECT
+         COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_withdrawals_count,
+         COALESCE(SUM(amount) FILTER (WHERE status = 'completed'), 0)::numeric AS total_withdrawals_usd
+       FROM withdrawals`
+    ).catch(() => [{ pending_withdrawals_count: 0, total_withdrawals_usd: 0 }]),
+    runQuery(
+      `SELECT COUNT(*) FILTER (WHERE LOWER(kyc_status) = 'pending')::int AS pending_kyc_count
+       FROM user_profiles`
+    ),
+    runQuery(
+      `SELECT COUNT(*) FILTER (WHERE status = 'active')::int AS active_funded_accounts,
+              COALESCE(SUM(balance) FILTER (WHERE status = 'active'), 0)::numeric AS total_funded_capital
+       FROM funded_accounts`
+    ).catch(() => [{ active_funded_accounts: 0, total_funded_capital: 0 }]),
+  ]);
+
+  const totalDeposits = roundMoney(Number(depositAgg[0]?.total_deposits_usd ?? 0));
+  const totalWithdrawals = roundMoney(Number(withdrawalAgg[0]?.total_withdrawals_usd ?? 0));
+
+  return {
+    totalUsers: Number(userCounts[0]?.total_users ?? 0),
+    pendingDepositsCount: Number(depositAgg[0]?.pending_deposits_count ?? 0),
+    totalDepositsVolume: totalDeposits,
+    pendingWithdrawalsCount: Number(withdrawalAgg[0]?.pending_withdrawals_count ?? 0),
+    totalWithdrawalsVolume: totalWithdrawals,
+    pendingKycCount: Number(kycAgg[0]?.pending_kyc_count ?? 0),
+    activeFundedAccounts: Number(fundedAgg[0]?.active_funded_accounts ?? 0),
+    totalFundedCapital: roundMoney(Number(fundedAgg[0]?.total_funded_capital ?? 0)),
+    netPlatformFlow: roundMoney(totalDeposits - totalWithdrawals),
+  };
+}
+
+/**
+ * Admin balance update synced across `trading_accounts`, legacy account tables, and `user_profiles`.
+ */
+export async function adminUpdateAccountBalanceAtomic(
+  runTx: SqlTransactionRunner,
+  params: {
+    userId: string;
+    accountId: string;
+    newBalance: number;
+    reason?: string;
+  }
+) {
+  const balance = roundMoney(Number(params.newBalance));
+  if (!Number.isFinite(balance) || balance < 0) {
+    throw new LedgerBusinessError(400, "INVALID_BALANCE", "New balance must be a valid non-negative number.");
+  }
+
+  return runTx(async (q) => {
+    const profileRows = await q(
+      "SELECT * FROM user_profiles WHERE id = $1 LIMIT 1",
+      [params.userId]
+    );
+    const userProfile = profileRows[0];
+    if (!userProfile) {
+      throw new LedgerBusinessError(404, "USER_NOT_FOUND", "User not found.");
+    }
+
+    const canonicalUser = await ensureCanonicalNeonUser(q, userProfile);
+    const accIdUpper = String(params.accountId || "").toUpperCase();
+
+    if (accIdUpper.includes("DEMO")) {
+      await q(
+        "UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE user_id = $2",
+        [balance, userProfile.id]
+      );
+      await q(
+        "UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2",
+        [balance, userProfile.id]
+      );
+    } else if (accIdUpper.includes("LIVE") || accIdUpper.includes("PERS") || accIdUpper.includes("SELF")) {
+      const selfTa = await ensureCanonicalSelfCapitalAccount(q, {
+        canonicalUserId: String(canonicalUser.id),
+        legacyUserId: String(userProfile.id),
+        profileSelfBalance: Number(userProfile.self_balance ?? 0),
+        forUpdate: true,
+      });
+      await q(
+        "UPDATE trading_accounts SET balance = $1, updated_at = NOW() WHERE id = $2::uuid",
+        [balance, selfTa.id]
+      );
+      await q(
+        "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2",
+        [balance, userProfile.id]
+      );
+      await q(
+        "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+        [balance, userProfile.id]
+      );
+    } else {
+      await q(
+        "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
+        [balance, params.accountId, userProfile.id]
+      );
+      await q(
+        "UPDATE trading_accounts SET balance = $1, updated_at = NOW() WHERE (legacy_account_id = $2 OR id::text = $2) AND user_id = $3::uuid",
+        [balance, params.accountId, canonicalUser.id]
+      ).catch(() => {});
+      await q(
+        "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+        [balance, userProfile.id]
+      );
+    }
+
+    await recordLegacyTransactionHistory(q, {
+      userId: String(userProfile.id),
+      accountType: "admin_adjustment",
+      accountId: params.accountId,
+      entryType: "admin_balance_adjustment",
+      amount: balance,
+      balanceAfter: balance,
+      referenceId: params.accountId,
+      note: params.reason || "Administrative balance adjustment",
+    });
+
+    return {
+      ok: true,
+      userId: userProfile.id,
+      accountId: params.accountId,
+      newBalance: balance,
+      message: `Account balance updated to $${balance.toFixed(2)}.`,
+    };
+  });
+}
+
+export async function listAdminWithdrawalsFromNeon(runQuery: SqlQueryFn, statusFilter?: string) {
+  const rows = await runQuery(
+    `SELECT w.*, up.email AS user_email, up.full_name AS user_name
+     FROM withdrawals w
+     LEFT JOIN user_profiles up ON up.id = w.user_id
+     ORDER BY w.created_at DESC
+     LIMIT 200`
+  ).catch(() => []);
+
+  let list = rows.map((r) => {
+    const gross = roundMoney(Number(r.amount ?? 0));
+    const feeRate = r.account_type === "funded" ? 0.1 : 0.03;
+    const fee = roundMoney(gross * feeRate);
+    return {
+      id: String(r.id),
+      user_id: String(r.user_id),
+      user_email: r.user_email || "",
+      user_name: r.user_name || r.user_email || "",
+      account_id: String(r.account_id || ""),
+      account_type: r.account_type === "self_funded" ? "self" : "funded",
+      amount: gross,
+      gross_amount: gross,
+      fee,
+      fee_amount: fee,
+      net_amount: roundMoney(gross - fee),
+      net_payout: roundMoney(gross - fee),
+      wallet_address: r.wallet_or_method || "",
+      tx_hash: r.tx_hash || "",
+      status: String(r.status || "pending").toLowerCase(),
+      requested_at: r.created_at ? new Date(r.created_at).getTime() : Date.now(),
+      processed_at: r.processed_at ? new Date(r.processed_at).getTime() : null,
+    };
+  });
+
+  const clean = String(statusFilter || "").trim().toLowerCase();
+  if (clean && clean !== "all") {
+    list = list.filter((w) => w.status === clean);
+  }
+  return list;
+}
+
+export async function listAdminKycFromNeon(runQuery: SqlQueryFn, statusFilter?: string) {
+  const rows = await runQuery(
+    `SELECT k.*, up.email AS user_email, up.full_name AS profile_name, up.kyc_status AS profile_kyc_status, up.country
+     FROM kyc_verifications k
+     LEFT JOIN user_profiles up ON up.id = k.user_id
+     ORDER BY k.submitted_at DESC
+     LIMIT 200`
+  ).catch(() => []);
+
+  let list = rows.map((r) => ({
+    id: String(r.id),
+    user_id: String(r.user_id),
+    user_email: r.user_email || "",
+    full_name: r.full_name || r.profile_name || r.user_email || "",
+    country: r.country || "United States",
+    doc_type: r.document_type || "ID Card",
+    document_number: r.document_number || "",
+    front_document_url: r.document_front_url || "",
+    back_document_url: r.document_back_url || "",
+    selfie_url: r.selfie_url || "",
+    status: String(r.profile_kyc_status || r.status || "pending").toLowerCase(),
+    submitted_at: r.submitted_at ? new Date(r.submitted_at).getTime() : Date.now(),
+  }));
+
+  const clean = String(statusFilter || "").trim().toLowerCase();
+  if (clean && clean !== "all") {
+    list = list.filter((k) => k.status === clean);
+  }
+  return list;
+}

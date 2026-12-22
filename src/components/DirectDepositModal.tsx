@@ -355,30 +355,31 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
             ? `DEPOSIT_${paymentMethodCode.toUpperCase()}_BFT100`
             : `DEPOSIT_${paymentMethodCode.toUpperCase()}`;
 
-          // Immediately persist the pending crypto deposit row to public.deposits
-          const supaDepositRes = await submitCryptoDepositToSupabaseTable({
+          // Immediately persist the pending crypto deposit row to Neon PostgreSQL `wallet_transactions`
+          const neonDepositRes = await apiSubmitCryptoDeposit({
             userId: userProfile?.id,
-            userEmail: userProfile?.email,
-            userName: userProfile?.fullName,
+            email: userProfile?.email,
             amount: numericAmount,
+            currency: 'USDT',
             packageName: resolvedPackageName,
             sku: resolvedSku,
             accountType,
             accountId: activeAccount?.id || 'BFT-PERS-LIVE',
             walletAddress: res.payment.pay_address || activeMethod.walletAddress || '',
             network: networkDisplay,
-            paymentMethod: paymentMethodCode,
             txHash: `NOWPAYMENTS:${res.payment.payment_id}`,
-            bonusCode: bonusApplied ? BFT100_BONUS_CODE : null,
             status: 'pending',
           });
 
-          if (!supaDepositRes.ok && supaDepositRes.error) {
-            setSubmissionError(supaDepositRes.error);
-          } else if (supaDepositRes.row?.supabase_id || supaDepositRes.row?.id) {
-            setActiveDepositRowId(
-              String(supaDepositRes.row.supabase_id || supaDepositRes.row.id)
-            );
+          if (!neonDepositRes.ok && neonDepositRes.error) {
+            setSubmissionError(neonDepositRes.error);
+          } else if (neonDepositRes.deposit?.id) {
+            setActiveDepositRowId(String(neonDepositRes.deposit.id));
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('bft-deposits-updated', { detail: neonDepositRes.deposit })
+              );
+            }
           }
 
           setNowPaymentsPayment(res.payment);
@@ -456,75 +457,38 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
         (receiptFile ? `SLIP:${receiptFile.name}` : undefined) ||
         (nowPaymentsPayment?.payment_id ? `NOWPAYMENTS:${nowPaymentsPayment.payment_id}` : undefined);
 
-      // 1. Insert or update row in Supabase `public.deposits` (and `crypto_deposits`)
-      const supaDepositRes = await submitCryptoDepositToSupabaseTable({
-        existingDepositId: activeDepositRowId,
+      // Authoritative persistence to Neon PostgreSQL `wallet_transactions` (+ `deposits` mirror)
+      const depositRes = await apiSubmitCryptoDeposit({
         userId: userProfile?.id,
-        userEmail: userProfile?.email,
-        userName: userProfile?.fullName,
+        email: userProfile?.email,
         amount: numericAmount,
+        currency: 'USDT',
         packageName: resolvedPackageName,
         sku: resolvedSku,
         accountType,
         accountId: activeAccount?.id || 'BFT-PERS-LIVE',
         walletAddress: targetAddress,
         network: networkDisplay,
-        paymentMethod: paymentMethodCode,
-        receiptFile,
-        receiptPreviewUrl: receiptPreviewUrl || undefined,
+        receiptUrl: receiptPreviewUrl || undefined,
         txHash: resolvedTxHash,
-        bonusCode: bonusApplied ? BFT100_BONUS_CODE : null,
         status: 'pending',
       });
 
-      if (!supaDepositRes.ok) {
+      if (!depositRes.ok) {
         setSubmissionError(
-          supaDepositRes.error || 'Failed to save deposit to public.deposits. Please check your session and RLS policies.'
+          depositRes.error || 'Failed to save deposit to Neon PostgreSQL. Please try again.'
         );
         return;
       }
 
-      if (supaDepositRes.row?.supabase_id || supaDepositRes.row?.id) {
-        setActiveDepositRowId(String(supaDepositRes.row.supabase_id || supaDepositRes.row.id));
+      if (depositRes.deposit?.id) {
+        setActiveDepositRowId(String(depositRes.deposit.id));
       }
 
-      const finalScreenshotUrl =
-        supaDepositRes.receiptUrl ||
-        supaDepositRes.screenshotUrl ||
-        receiptPreviewUrl ||
-        undefined;
-
-      // 2. Also record in backend API for full dual-store parity
-      await apiSubmitCryptoDeposit({
-        userId: userProfile?.id,
-        email: userProfile?.email,
-        amount: numericAmount,
-        packageName: resolvedPackageName,
-        sku: resolvedSku,
-        accountType,
-        accountId: activeAccount?.id,
-        walletAddress: targetAddress,
-        network: networkDisplay,
-        receiptUrl: finalScreenshotUrl,
-        txHash: resolvedTxHash,
-        status: 'pending',
-      }).catch(() => {});
-
-      if (bonusApplied) {
-        const activationResult = await activateBft100BonusInSupabase({
-          userProfile,
-          userId: userProfile?.id,
-          userEmail: userProfile?.email,
-          depositAmount: numericAmount,
-          creditSelfBalance: false,
-        });
-
-        if (activationResult.ok) {
-          setHasUsedBft100State(true);
-          if (activationResult.updatedProfile && onUpdateProfile) {
-            onUpdateProfile(activationResult.updatedProfile);
-          }
-        }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('bft-deposits-updated', { detail: depositRes.deposit || null })
+        );
       }
 
       setSubmissionSuccess(
@@ -636,7 +600,11 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
         {/* PAYMENT HISTORY TAB CONTENT */}
         {activeModalTab === 'history' && (
           <div className="flex-1 p-5 sm:p-7 overflow-y-auto">
-            <DepositHistoryTable userId={userProfile?.id} accountId={activeAccount?.id} />
+            <DepositHistoryTable
+              userId={userProfile?.id}
+              email={userProfile?.email}
+              accountId={activeAccount?.id}
+            />
           </div>
         )}
 

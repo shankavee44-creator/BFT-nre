@@ -3,8 +3,23 @@ import { verify as verifyTotp } from "otplib";
 import {
   testAndInitNeonConnection,
   queryNeon,
+  runNeonTransaction,
   isNeonDatabaseConfigured,
 } from "./neonDb.ts";
+import {
+  LedgerBusinessError,
+  adminApproveDepositAtomic,
+  adminDeclineDepositAtomic,
+  adminUpdateAccountBalanceAtomic,
+  getAdminMetricsFromNeon,
+  listAdminDepositsFromNeon,
+  listAdminKycFromNeon,
+  listAdminUsersFromNeon,
+  listAdminWithdrawalsFromNeon,
+  listUserDepositsFromNeon,
+  purchaseLiveFundedFromSelfCapitalAtomic,
+  recordDepositAtomic,
+} from "../utils/neonLedgerOperations.ts";
 import {
   classifyServerDatabaseError,
   redactDatabaseSecrets,
@@ -141,6 +156,51 @@ async function resolveAuthenticatedNeonUser(
   }
 
   return null;
+}
+
+const ADMIN_EMAILS_SET = new Set([
+  "shankavee44@gmail.com",
+  "admin@bft.io",
+  "viktor.v@quant-prop.io",
+  "superadmin@bft.io",
+]);
+
+function getConfiguredAdminMasterKey(): string {
+  return String(process.env.ADMIN_MASTER_KEY || "bft_admin_master_key_2026").trim();
+}
+
+function isNeonAdminUser(user: Record<string, any> | null, req?: Request): boolean {
+  if (req) {
+    const headerKey = String(req.headers["x-admin-key"] || "").trim();
+    const authHeader = req.headers.authorization;
+    const bearer =
+      authHeader && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const masterKey = getConfiguredAdminMasterKey();
+    if (masterKey && (headerKey === masterKey || bearer === masterKey)) {
+      return true;
+    }
+  }
+  if (!user) return false;
+  if (Boolean(user.is_admin) || String(user.role || "").toLowerCase() === "admin") {
+    return true;
+  }
+  return ADMIN_EMAILS_SET.has(String(user.email || "").trim().toLowerCase());
+}
+
+async function resolveAdminRequest(req: Request): Promise<Record<string, any> | null> {
+  const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+  if (!isNeonAdminUser(user, req)) {
+    return null;
+  }
+  return (
+    user || {
+      id: "usr_admin_master",
+      email: "admin@bft.io",
+      full_name: "BFT Super Administrator",
+      role: "admin",
+      is_admin: true,
+    }
+  );
 }
 
 export function registerNeonRoutes(
@@ -746,32 +806,39 @@ export function registerNeonRoutes(
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
-      const amount = Number(req.body?.amount);
-      if (!Number.isFinite(amount) || amount < 10) {
-        return res.status(400).json({ ok: false, error: "Minimum deposit is $10.00 USDT." });
-      }
-      const { deposit, updatedBalance } = await createNeonDeposit({
-        userId: String(user.id),
-        accountType: "self_funded",
-        accountId: req.body?.accountId ? String(req.body.accountId) : null,
-        amount,
-        currency: "USDT",
-        networkOrMethod: String(req.body?.network || "TRC-20"),
-        txHash: req.body?.txHash ? String(req.body.txHash) : null,
-        status: "completed",
+      const result = await recordDepositAtomic(runNeonTransaction, {
+        userProfile: user,
+        body: {
+          ...(req.body || {}),
+          accountType: "self_capital",
+          currency: req.body?.currency || "USDT",
+          network: req.body?.network || "TRC-20",
+          status: "completed",
+        },
+        allowCompleted: true,
+        minAmount: 10,
       });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       const selfAccount = accounts.find((a) => a.tier === "personal") || null;
       return res.json({
         ok: true,
-        deposit,
+        deposit: result.deposit,
+        walletTransaction: result.walletTransaction,
         account: selfAccount,
         accounts,
-        creditedAmountUsdt: amount,
-        updatedBalance: updatedBalance ?? selfAccount?.currentBalance ?? null,
+        creditedAmountUsdt: Number(result.deposit.amount),
+        updatedBalance: result.updatedBalance ?? selfAccount?.currentBalance ?? null,
         serverTime: Date.now(),
       });
     } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message,
+          ...(err.details || {}),
+        });
+      }
       return res.status(500).json({
         ok: false,
         error: err?.message || "Failed to credit personal deposit in Neon PostgreSQL.",
@@ -784,60 +851,50 @@ export function registerNeonRoutes(
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
 
-      const tier = String(req.body?.tier || "instant");
-      const tierName = String(req.body?.tierName || "$10,000 Direct Funded");
-      const size = Number(req.body?.size || 10000);
-      const price = Number(req.body?.price || 0);
-
-      if (!Number.isFinite(price) || price <= 0) {
-        return res.status(400).json({ ok: false, error: "Invalid package price." });
-      }
-
-      const selfRows = await queryNeon(
-        "SELECT id, balance FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1",
-        [user.id]
-      );
-      const currentSelf = selfRows[0]
-        ? Number(selfRows[0].balance ?? 0)
-        : Number(user.self_balance ?? 0);
-      if (currentSelf < price) {
-        return res.status(400).json({
-          ok: false,
-          error: `Insufficient Self-Funded balance ($${currentSelf.toFixed(2)}). Required: $${price.toFixed(2)}.`,
-        });
-      }
-
-      const nextSelf = Number((currentSelf - price).toFixed(2));
-      await queryNeon(
-        "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
-        [nextSelf, user.id]
-      );
-      await queryNeon(
-        "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2",
-        [nextSelf, user.id]
-      );
-
-      const funded = await createNeonFundedAccount({
-        userId: String(user.id),
-        tier,
-        tierName,
-        size,
-        purchasePrice: price,
+      const result = await purchaseLiveFundedFromSelfCapitalAtomic(runNeonTransaction, {
+        userProfile: user,
+        body: req.body || {},
       });
 
-      const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      const [freshUser, accounts] = await Promise.all([
+        findNeonUser({ userId: String(user.id), email: String(user.email) }),
+        getNeonAccountsForUser(String(user.id), String(user.email)),
+      ]);
+      const latestKyc = freshUser
+        ? await getLatestNeonKycVerification(String(freshUser.id))
+        : null;
+      const createdAccount =
+        accounts.find((a) => String(a.id) === String(result.fundedAccountId)) ||
+        result.fundedMirror ||
+        null;
+
       return res.json({
         ok: true,
-        account: accounts.find((a) => a.id === funded.id) || funded,
+        account: createdAccount,
         accounts,
-        remainingSelfBalance: nextSelf,
-        updatedBalance: nextSelf,
+        tradingAccount: result.tradingAccount,
+        walletTransaction: result.walletTransaction,
+        deductedAmount: result.deductedAmount,
+        previousSelfBalance: result.previousSelfBalance,
+        remainingSelfBalance: result.remainingSelfBalance,
+        updatedBalance: result.remainingSelfBalance,
+        affiliateCommission: result.affiliateCommission,
+        user: freshUser ? formatNeonUserProfile(freshUser, latestKyc) : undefined,
         serverTime: Date.now(),
       });
     } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message,
+          ...(err.details || {}),
+        });
+      }
+      console.error("[POST /api/accounts/purchase-from-balance] Neon error:", err?.message || err);
       return res.status(500).json({
         ok: false,
-        error: err?.message || "Failed to purchase funded account from balance.",
+        error: err?.message || "Failed to purchase funded account from Self-Capital balance.",
       });
     }
   });
@@ -1079,32 +1136,32 @@ export function registerNeonRoutes(
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
-      const amount = Number(req.body?.amount);
-      if (!Number.isFinite(amount) || amount <= 0) {
-        return res.status(400).json({ ok: false, error: "Valid deposit amount is required." });
-      }
-      const rawType = String(req.body?.accountType || "self_funded").toLowerCase();
-      const accountType = rawType === "challenge" || rawType === "funded" ? "funded" : "self_funded";
-      const status = String(req.body?.status || "pending").toLowerCase() === "completed" ? "completed" : "pending";
-      const { deposit, updatedBalance } = await createNeonDeposit({
-        userId: String(user.id),
-        accountType,
-        accountId: req.body?.accountId ? String(req.body.accountId) : null,
-        amount,
-        currency: String(req.body?.currency || "USDT"),
-        networkOrMethod: String(req.body?.network || "TRC-20"),
-        txHash: req.body?.txHash ? String(req.body.txHash) : null,
-        status,
+      const isAdminCaller = isNeonAdminUser(user, req);
+      const result = await recordDepositAtomic(runNeonTransaction, {
+        userProfile: user,
+        body: req.body || {},
+        allowCompleted: isAdminCaller,
+        minAmount: 1,
       });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       return res.status(201).json({
         ok: true,
-        deposit,
+        deposit: result.deposit,
+        walletTransaction: result.walletTransaction,
         accounts,
-        updatedBalance,
+        updatedBalance: result.updatedBalance,
         serverTime: Date.now(),
       });
     } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message,
+          ...(err.details || {}),
+        });
+      }
+      console.error("[POST /api/deposit/submit] Neon error:", err?.message || err);
       return res.status(500).json({
         ok: false,
         error: err?.message || "Failed to record deposit in Neon PostgreSQL.",
@@ -1115,10 +1172,11 @@ export function registerNeonRoutes(
   app.get("/api/deposit/history", async (req, res) => {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
-      if (!user) return res.json({ ok: true, deposits: [] });
-      const deposits = await getNeonUserDeposits(String(user.id));
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated", deposits: [] });
+      const deposits = await listUserDepositsFromNeon(queryNeon, user);
       return res.json({ ok: true, deposits, serverTime: Date.now() });
     } catch (err: any) {
+      console.error("[GET /api/deposit/history] Neon error:", err?.message || err);
       return res.status(500).json({
         ok: false,
         error: err?.message || "Failed to load deposit history from Neon PostgreSQL.",
@@ -1129,9 +1187,47 @@ export function registerNeonRoutes(
   app.get("/api/transactions", async (req, res) => {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
-      if (!user) return res.json({ ok: true, transactions: [] });
-      const transactions = await getNeonUserTransactions(String(user.id));
-      return res.json({ ok: true, transactions, serverTime: Date.now() });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated", transactions: [] });
+      const [legacyTx, walletTx] = await Promise.all([
+        getNeonUserTransactions(String(user.id)),
+        queryNeon(
+          `SELECT wt.*
+           FROM wallet_transactions wt
+           LEFT JOIN users u ON u.id = wt.user_id
+           WHERE wt.legacy_user_id = $1 OR LOWER(COALESCE(u.email, '')) = LOWER($2)
+           ORDER BY wt.created_at DESC
+           LIMIT 150`,
+          [String(user.id), String(user.email || "")]
+        ).catch(() => []),
+      ]);
+      const seen = new Set<string>();
+      const combined: any[] = [];
+      for (const w of walletTx) {
+        const key = String(w.id);
+        seen.add(key);
+        combined.push({
+          id: key,
+          entry_type: w.tx_type,
+          amount: Number(w.amount ?? 0),
+          status: w.status,
+          network: w.network,
+          tx_hash: w.tx_hash,
+          note: w.notes,
+          account_type: w.account_type,
+          created_at: w.created_at,
+        });
+      }
+      for (const t of legacyTx) {
+        const ref = String(t.reference_id || t.id);
+        if (!seen.has(ref)) {
+          combined.push(t);
+        }
+      }
+      combined.sort(
+        (a, b) =>
+          new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+      );
+      return res.json({ ok: true, transactions: combined, serverTime: Date.now() });
     } catch (err: any) {
       return res.status(500).json({
         ok: false,
@@ -1166,6 +1262,384 @@ export function registerNeonRoutes(
         ok: false,
         error: err?.message || "Failed to load affiliate dashboard from Neon PostgreSQL.",
       });
+    }
+  });
+
+  // 14. Admin Panel Routes (Authoritative Neon PostgreSQL queries & atomic mutations)
+  app.get("/api/admin/check-access", async (req, res) => {
+    const adminUser = await resolveAdminRequest(req);
+    if (!adminUser) {
+      return res.status(403).json({
+        ok: false,
+        isAdmin: false,
+        error: "Admin authorization required.",
+      });
+    }
+    return res.json({
+      ok: true,
+      isAdmin: true,
+      adminUser: {
+        id: String(adminUser.id),
+        email: String(adminUser.email),
+        role: "admin",
+      },
+    });
+  });
+
+  app.post("/api/admin/auth/verify-key", async (req, res) => {
+    const suppliedKey = String(req.body?.adminKey || "").trim();
+    const masterKey = getConfiguredAdminMasterKey();
+    if (suppliedKey && masterKey && suppliedKey === masterKey) {
+      return res.json({
+        ok: true,
+        adminKey: masterKey,
+        role: "admin",
+        message: "Admin authorization granted.",
+      });
+    }
+    return res.status(403).json({ ok: false, error: "Invalid Admin Security Key." });
+  });
+
+  app.get("/api/admin/metrics", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const metrics = await getAdminMetricsFromNeon(queryNeon);
+      return res.json({ ok: true, metrics, serverTime: Date.now() });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to load admin metrics." });
+    }
+  });
+
+  app.get("/api/admin/users", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const users = await listAdminUsersFromNeon(queryNeon);
+      return res.json({ ok: true, users, serverTime: Date.now() });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to load admin users." });
+    }
+  });
+
+  app.post("/api/admin/users/:userId/accounts/:accountId/balance", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const result = await adminUpdateAccountBalanceAtomic(runNeonTransaction, {
+        userId: String(req.params.userId),
+        accountId: String(req.params.accountId),
+        newBalance: Number(req.body?.newBalance),
+        reason: req.body?.reason ? String(req.body.reason) : undefined,
+      });
+      return res.json({ ...result, serverTime: Date.now() });
+    } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+      }
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to update balance." });
+    }
+  });
+
+  app.post("/api/admin/users/:userId/role", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const role = String(req.body?.role || "trader").toLowerCase() === "admin" ? "admin" : "trader";
+      await queryNeon(
+        "UPDATE user_profiles SET role = $1, updated_at = NOW() WHERE id = $2",
+        [role, String(req.params.userId)]
+      );
+      return res.json({ ok: true, role, serverTime: Date.now() });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to update user role." });
+    }
+  });
+
+  app.get("/api/admin/deposits", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const statusFilter = req.query.status ? String(req.query.status) : undefined;
+      const deposits = await listAdminDepositsFromNeon(queryNeon, statusFilter);
+      return res.json({ ok: true, deposits, serverTime: Date.now() });
+    } catch (err: any) {
+      console.error("[GET /api/admin/deposits] Neon error:", err?.message || err);
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch admin deposits." });
+    }
+  });
+
+  app.post("/api/admin/deposits/create", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const targetUserId = String(req.body?.userId || "").trim();
+      const targetUser = await findNeonUser({ userId: targetUserId });
+      if (!targetUser) {
+        return res.status(404).json({ ok: false, error: "Target user not found." });
+      }
+      const result = await recordDepositAtomic(runNeonTransaction, {
+        userProfile: targetUser,
+        body: req.body || {},
+        allowCompleted: true,
+        minAmount: 1,
+      });
+      return res.status(201).json({
+        ok: true,
+        deposit: result.deposit,
+        updatedBalance: result.updatedBalance,
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+      }
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to create deposit." });
+    }
+  });
+
+  app.post("/api/admin/deposits/:depositId/approve", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const result = await adminApproveDepositAtomic(runNeonTransaction, {
+        depositId: String(req.params.depositId),
+        adminUserId: String(adminUser.id),
+      });
+      return res.json({ ...result, serverTime: Date.now() });
+    } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+      }
+      console.error("[POST /api/admin/deposits/:id/approve] Neon error:", err?.message || err);
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to approve deposit." });
+    }
+  });
+
+  app.post("/api/admin/deposits/:depositId/decline", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const result = await adminDeclineDepositAtomic(runNeonTransaction, {
+        depositId: String(req.params.depositId),
+        reason: req.body?.reason ? String(req.body.reason) : undefined,
+        adminUserId: String(adminUser.id),
+      });
+      return res.json({ ...result, serverTime: Date.now() });
+    } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+      }
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to decline deposit." });
+    }
+  });
+
+  app.get("/api/admin/withdrawals", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const statusFilter = req.query.status ? String(req.query.status) : undefined;
+      const withdrawals = await listAdminWithdrawalsFromNeon(queryNeon, statusFilter);
+      return res.json({ ok: true, withdrawals, serverTime: Date.now() });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch withdrawals." });
+    }
+  });
+
+  app.post("/api/admin/withdrawals/:withdrawalId/approve", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const wdId = String(req.params.withdrawalId);
+      const updated = await queryNeon(
+        "UPDATE withdrawals SET status = 'completed', processed_at = NOW() WHERE id = $1 AND status = 'pending' RETURNING *",
+        [wdId]
+      );
+      if (!updated[0]) {
+        return res.status(400).json({ ok: false, error: "Pending withdrawal not found." });
+      }
+      return res.json({ ok: true, withdrawal: updated[0], message: "Withdrawal marked as completed." });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to approve withdrawal." });
+    }
+  });
+
+  app.post("/api/admin/withdrawals/:withdrawalId/decline", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const wdId = String(req.params.withdrawalId);
+      const updated = await runNeonTransaction(async (q) => {
+        const rows = await q(
+          "UPDATE withdrawals SET status = 'declined', processed_at = NOW() WHERE id = $1 AND status = 'pending' RETURNING *",
+          [wdId]
+        );
+        if (!rows[0]) {
+          throw new LedgerBusinessError(400, "WD_NOT_PENDING", "Pending withdrawal not found.");
+        }
+        const wd = rows[0];
+        const amt = Number(wd.amount ?? 0);
+        if (amt > 0) {
+          if (wd.account_type === "self_funded" || wd.account_type === "self") {
+            const s = await q(
+              "UPDATE self_funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE user_id = $2 RETURNING balance",
+              [amt, wd.user_id]
+            );
+            if (s[0]) {
+              await q(
+                "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+                [Number(s[0].balance), wd.user_id]
+              );
+            }
+          } else {
+            const f = await q(
+              "UPDATE funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING balance",
+              [amt, wd.account_id, wd.user_id]
+            );
+            if (f[0]) {
+              await q(
+                "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+                [Number(f[0].balance), wd.user_id]
+              );
+            }
+          }
+        }
+        return wd;
+      });
+      return res.json({ ok: true, withdrawal: updated, message: "Withdrawal declined and refunded." });
+    } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({ ok: false, error: err.message });
+      }
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to decline withdrawal." });
+    }
+  });
+
+  app.get("/api/admin/kyc", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const statusFilter = req.query.status ? String(req.query.status) : undefined;
+      const kycSubmissions = await listAdminKycFromNeon(queryNeon, statusFilter);
+      return res.json({ ok: true, kycSubmissions, serverTime: Date.now() });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to load KYC queue." });
+    }
+  });
+
+  app.post("/api/admin/kyc/:userId/approve", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const uid = String(req.params.userId);
+      await queryNeon(
+        "UPDATE user_profiles SET kyc_status = 'verified', updated_at = NOW() WHERE id = $1",
+        [uid]
+      );
+      await queryNeon(
+        "UPDATE kyc_verifications SET status = 'verified', reviewed_at = NOW() WHERE user_id = $1",
+        [uid]
+      ).catch(() => {});
+      return res.json({ ok: true, message: "KYC verified successfully." });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to approve KYC." });
+    }
+  });
+
+  app.post("/api/admin/kyc/:userId/reject", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const uid = String(req.params.userId);
+      await queryNeon(
+        "UPDATE user_profiles SET kyc_status = 'rejected', updated_at = NOW() WHERE id = $1",
+        [uid]
+      );
+      await queryNeon(
+        "UPDATE kyc_verifications SET status = 'rejected', reviewed_at = NOW() WHERE user_id = $1",
+        [uid]
+      ).catch(() => {});
+      return res.json({ ok: true, message: "KYC rejected." });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to reject KYC." });
+    }
+  });
+
+  app.get("/api/admin/referrals/tree", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const rows = await queryNeon(
+        "SELECT id, email, full_name, referral_code, referred_by, affiliate_balance, total_referral_earnings, created_at FROM user_profiles ORDER BY created_at DESC LIMIT 200"
+      );
+      return res.json({ ok: true, tree: rows, serverTime: Date.now() });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch referral tree." });
+    }
+  });
+
+  app.get("/api/admin/referrals/commissions", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const rows = await queryNeon(
+        `SELECT ac.*, eu.email AS earner_email, su.email AS source_email
+         FROM affiliate_commissions ac
+         LEFT JOIN users eu ON eu.id = ac.earner_user_id
+         LEFT JOIN users su ON su.id = ac.source_user_id
+         ORDER BY ac.created_at DESC
+         LIMIT 150`
+      ).catch(() => []);
+      return res.json({ ok: true, commissions: rows, serverTime: Date.now() });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch commissions." });
+    }
+  });
+
+  app.get("/api/admin/audit-logs", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const rows = await queryNeon(
+        "SELECT * FROM transaction_history ORDER BY created_at DESC LIMIT 100"
+      ).catch(() => []);
+      return res.json({ ok: true, logs: rows, serverTime: Date.now() });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch audit logs." });
     }
   });
 }

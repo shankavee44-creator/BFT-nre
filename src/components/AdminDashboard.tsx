@@ -311,12 +311,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (metricsRes.ok) setMetrics(metricsRes.metrics);
       if (usersRes.ok) setUsersList(usersRes.users || []);
 
-      // Fetch and merge deposits from Supabase `crypto_deposits` table + backend API
-      const mergedDeposits = await fetchAdminCryptoDepositsFromSupabase({
-        existingBackendDeposits: depositsRes.ok ? depositsRes.deposits || [] : [],
-        usersList: usersRes.ok ? usersRes.users || [] : [],
-      });
-      setDepositsList(mergedDeposits);
+      if (depositsRes.ok) {
+        setDepositsList(Array.isArray(depositsRes.deposits) ? depositsRes.deposits : []);
+      }
 
       let mergedWds = withdrawalsRes.ok ? withdrawalsRes.withdrawals || [] : [];
 
@@ -620,32 +617,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  // Deposit Actions
+  // Deposit Actions (Authoritative Neon PostgreSQL `wallet_transactions`)
   const handleApproveDeposit = async (depositId: string) => {
     setIsActionLoading(true);
-    const targetDep = depositsList.find((d) => String(d.id) === String(depositId));
-
-    // 1. Update status in Supabase (`crypto_deposits` & `deposits`) and credit `profiles` or activate Challenge account
-    const supaRes = await approveAdminCryptoDepositInSupabase({
-      deposit: targetDep || { id: depositId },
-    }).catch(() => ({ ok: false, provisionedAccount: null }));
-
-    // 2. Also approve in backend SQLite if present
-    const res = await apiAdminApproveDeposit(depositId).catch(() => ({ ok: false, error: '' }));
+    const res = await apiAdminApproveDeposit(depositId);
     setIsActionLoading(false);
 
-    const isChallengeDep =
-      String(targetDep?.account_type || '').toLowerCase() === 'challenge' ||
-      Boolean((supaRes as any)?.provisionedAccount);
+    if (!res?.ok) {
+      showFeedback('error', res?.error || 'Failed to approve deposit.');
+      return;
+    }
 
     showFeedback(
       'success',
-      (res as any)?.message ||
-        (isChallengeDep
-          ? 'Deposit approved! Direct Live Funded account activated for trader.'
-          : 'Deposit approved! User balance credited in Supabase profiles.')
+      res.message || 'Deposit approved and Self-Capital balance credited in Neon PostgreSQL.'
     );
-    fetchAllAdminData();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('bft-deposits-updated'));
+    }
+    await fetchAllAdminData();
     if (onRefreshUserData) onRefreshUserData();
   };
 
@@ -654,21 +644,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setIsActionLoading(true);
 
     if (declineTarget.type === 'deposit') {
-      const targetDep = depositsList.find((d) => String(d.id) === String(declineTarget.id));
-      await rejectAdminCryptoDepositInSupabase({
-        deposit: targetDep || { id: declineTarget.id },
-        reason: declineReason,
-      }).catch(() => {});
-
-      const res = await apiAdminDeclineDeposit(declineTarget.id, declineReason).catch(() => ({
-        ok: false,
-      }));
+      const res = await apiAdminDeclineDeposit(declineTarget.id, declineReason);
       setIsActionLoading(false);
-      showFeedback('success', 'Deposit request rejected.');
+      if (!res?.ok) {
+        showFeedback('error', res?.error || 'Failed to decline deposit.');
+        return;
+      }
+      showFeedback('success', res.message || 'Deposit request declined.');
       setDeclineTarget(null);
       setDeclineReason('');
-      fetchAllAdminData();
-      if (!res?.ok) return;
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('bft-deposits-updated'));
+      }
+      await fetchAllAdminData();
+      if (onRefreshUserData) onRefreshUserData();
     } else if (declineTarget.type === 'withdrawal') {
       const targetWd = withdrawalsList.find((w) => String(w.id) === String(declineTarget.id));
       let targetSupaId: string | null =

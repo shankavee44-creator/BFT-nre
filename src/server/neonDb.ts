@@ -4,6 +4,7 @@ import {
   resolveServerDatabaseUrlSync,
   ServerDatabaseConfigError,
 } from "../utils/serverDatabaseEnv.ts";
+import { NEON_LEDGER_SCHEMA_STATEMENTS } from "../utils/neonLedgerEngine.ts";
 
 dotenv.config();
 
@@ -60,6 +61,33 @@ export async function queryNeonResult<T = Record<string, any>>(
   return { rows: res.rows as T[], rowCount: res.rowCount ?? res.rows.length };
 }
 
+export async function runNeonTransaction<T>(
+  fn: (
+    txQuery: <R = Record<string, any>>(text: string, params?: any[]) => Promise<R[]>
+  ) => Promise<T>
+): Promise<T> {
+  const pool = getNeonPool();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const txQuery = async <R = Record<string, any>>(
+      text: string,
+      params: any[] = []
+    ): Promise<R[]> => {
+      const res = await client.query(text, params);
+      return res.rows as R[];
+    };
+    const result = await fn(txQuery);
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 /**
  * Verifies live connectivity to Neon PostgreSQL using DATABASE_URL and ensures
  * required supplementary columns exist on the 9 production tables without
@@ -109,8 +137,14 @@ export async function testAndInitNeonConnection(): Promise<{
         ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS payout_percentage NUMERIC DEFAULT 92;
       `);
 
+      for (const stmt of NEON_LEDGER_SCHEMA_STATEMENTS) {
+        await queryNeon(stmt).catch((err) => {
+          console.warn("[Neon Ledger Schema Notice]:", err?.message || err);
+        });
+      }
+
       console.log(
-        `[Neon PostgreSQL] Connected to database "${dbName}" at ${serverTime} (9 production tables verified).`
+        `[Neon PostgreSQL] Connected to database "${dbName}" at ${serverTime} (production ledger tables verified).`
       );
     })().catch((err) => {
       schemaVerifiedPromise = null;

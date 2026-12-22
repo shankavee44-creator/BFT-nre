@@ -2215,82 +2215,91 @@ export default function App() {
     setPurchaseErrorToast(null);
 
     try {
-      let effectiveOwnerId = ownerId;
-      let effectiveOwnerEmail = ownerEmail;
-      try {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-        if (session?.user?.id) {
-          effectiveOwnerId = session.user.id;
-          if (session.user.email) effectiveOwnerEmail = session.user.email;
-        } else {
-          const {
-            data: { user },
-          } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
-          if (user?.id) {
-            effectiveOwnerId = user.id;
-            if (user.email) effectiveOwnerEmail = user.email;
-          }
-        }
-      } catch {
-        // Keep fallback ownerId/ownerEmail
-      }
+      const effectiveOwnerId = ownerId;
+      const effectiveOwnerEmail = ownerEmail;
 
-      // Atomic Supabase transaction sequence:
-      // 1. Deduct final package price (after any applied 40% promo code) from Self Capital in `profiles`.
-      // 2. Insert new Challenge account into `public.funded_accounts`.
-      // 3. Roll back Self Capital balance if insert fails so balances never go out of sync.
-      const dbPurchase = await purchaseFundedAccountInSupabase({
+      // Authoritative atomic Neon PostgreSQL transaction:
+      // 1. Deduct purchase price from active `self_capital` account in `trading_accounts`.
+      // 2. Create new `live_funded` account (min 30s, no martingale, no hedging).
+      // 3. Record `funded_purchase` ledger entry in `wallet_transactions` & 10% affiliate commission.
+      const dbPurchase = await apiPurchaseChallengeFromSelfCapital({
         userId: effectiveOwnerId,
-        userEmail: effectiveOwnerEmail,
-        accountSize: pkg.size,
-        paidAmount: deductedAmount,
-        previousSelfCapital: availableSelfCapital,
+        email: effectiveOwnerEmail,
+        fullName: currentProf.fullName,
+        tier: pkg.tier,
+        tierName: pkg.name || packageName,
+        size: pkg.size,
+        price: deductedAmount,
+        selfCapitalBalance: availableSelfCapital,
         remainingSelfCapital,
-        updateProfileBalance: (uid, email, newBal) =>
-          commitProfileBalanceToSupabaseWithResult({
-            userId: uid,
-            userEmail: email,
-            column: 'self_balance',
-            newBalance: newBal,
-          }),
+        dailyWithdrawalsUnlocked: unlockDailyFlag,
+        referralCode: currentProf.referredBy || getStoredReferralCode(),
       });
 
       if (!dbPurchase.ok) {
-        console.error('[BFT Start Now] Supabase purchase failed:', {
-          stage: dbPurchase.stage,
+        console.error('[BFT Start Now] Neon purchase failed:', {
+          code: dbPurchase.code,
           error: dbPurchase.error,
-          rolledBack: dbPurchase.rolledBack,
           userId: effectiveOwnerId,
           accountSize: pkg.size,
           paidAmount: deductedAmount,
         });
-        setPurchaseErrorToast(dbPurchase.error);
+        if (dbPurchase.code === 'INSUFFICIENT_ACCOUNT_BALANCE') {
+          const srvAvailable = Number(dbPurchase.availableBalance ?? availableSelfCapital);
+          const srvRequired = Number(dbPurchase.requiredAmount ?? deductedAmount);
+          const srvShortfall = Number(
+            dbPurchase.shortfallAmount ?? Math.max(0, srvRequired - srvAvailable)
+          );
+          const errMsg =
+            dbPurchase.error ||
+            `Insufficient Self-Capital balance ($${srvAvailable.toFixed(2)}). Required: $${srvRequired.toFixed(2)}.`;
+          setSelectedPackageToBuy(pkg);
+          setSelfCapitalPurchaseResult({
+            ok: false,
+            code: 'INSUFFICIENT_ACCOUNT_BALANCE',
+            error: errMsg,
+            message: errMsg,
+            packageName: pkg.name,
+            packageSize: pkg.size,
+            availableBalance: srvAvailable,
+            requiredAmount: srvRequired,
+            shortfallAmount: srvShortfall,
+          });
+        } else {
+          setPurchaseErrorToast(
+            dbPurchase.error ||
+              'Could not complete Live Funded account purchase. Your Self-Capital balance was not changed.'
+          );
+        }
         return;
       }
 
+      const srvSelfBalance =
+        typeof dbPurchase.remainingSelfBalance === 'number'
+          ? dbPurchase.remainingSelfBalance
+          : remainingSelfCapital;
+      const srvAccount = dbPurchase.account || {};
       const activatedAccount: TradingAccount = {
         ...templateChallengeAccount,
-        ...dbPurchase.account,
-        id: dbPurchase.row.id,
-        supabaseAccountId: dbPurchase.row.id,
-        fundedAccountId: dbPurchase.row.id,
-        ownerId: dbPurchase.row.user_id || effectiveOwnerId,
+        ...srvAccount,
+        id: String(srvAccount.id || templateChallengeAccount.id),
+        fundedAccountId: String(srvAccount.id || templateChallengeAccount.id),
+        ownerId: String(dbPurchase.user?.id || effectiveOwnerId),
         ownerEmail: effectiveOwnerEmail,
         dailyWithdrawalsUnlocked: unlockDailyFlag,
         withdrawalFrequency: unlockDailyFlag ? 'DAILY' : 'WEEKLY',
         sourceTable: 'funded_accounts',
       };
 
-      recordDirectBalanceCommit('self_balance', remainingSelfCapital);
+      recordDirectBalanceCommit('self_balance', srvSelfBalance);
 
       const nextProfile: UserProfile = {
         ...currentProf,
-        id: dbPurchase.row.user_id || effectiveOwnerId,
+        ...(dbPurchase.user && typeof dbPurchase.user === 'object' ? dbPurchase.user : {}),
+        id: String(dbPurchase.user?.id || effectiveOwnerId),
         email: effectiveOwnerEmail,
-        selfBalance: remainingSelfCapital,
-        self_capital_balance: remainingSelfCapital,
+        selfBalance: srvSelfBalance,
+        self_capital_balance: srvSelfBalance,
         activeAccountId: activatedAccount.id,
         isLoggedIn: true,
       };
@@ -2299,36 +2308,44 @@ export default function App() {
       saveProfile(nextProfile);
       broadcastSyncEvent('PROFILE_UPDATED', nextProfile);
 
-      setAccounts((prev) => {
-        let hasPersonal = false;
-        const updatedExisting = prev.map((acc) => {
-          if (isPersonalLiveAccount(acc)) {
-            hasPersonal = true;
-            return {
-              ...acc,
-              currentBalance: remainingSelfCapital,
-              equity: remainingSelfCapital,
-              startingDayEquity: remainingSelfCapital,
-            };
-          }
-          return acc;
-        });
-        if (!hasPersonal) {
-          const defaultPersonal = createDefaultPersonalLiveAccount(
-            nextProfile.id,
-            effectiveOwnerEmail,
-            remainingSelfCapital
-          );
-          updatedExisting.push(defaultPersonal);
-        }
-        const nextList = applyFundedAccountRealtimeEvent(
-          updatedExisting,
-          'INSERT',
-          activatedAccount
+      if (Array.isArray(dbPurchase.accounts) && dbPurchase.accounts.length > 0) {
+        const nextList = dbPurchase.accounts.map((acc: TradingAccount) =>
+          acc.id === activatedAccount.id ? { ...acc, ...activatedAccount } : acc
         );
+        if (!nextList.some((acc: TradingAccount) => acc.id === activatedAccount.id)) {
+          nextList.push(activatedAccount);
+        }
         saveAccounts(nextList);
-        return nextList;
-      });
+        setAccounts(nextList);
+      } else {
+        setAccounts((prev) => {
+          let hasPersonal = false;
+          const updatedExisting = prev.map((acc) => {
+            if (isPersonalLiveAccount(acc)) {
+              hasPersonal = true;
+              return {
+                ...acc,
+                currentBalance: srvSelfBalance,
+                equity: srvSelfBalance,
+                startingDayEquity: srvSelfBalance,
+              };
+            }
+            return acc;
+          });
+          if (!hasPersonal) {
+            updatedExisting.push(
+              createDefaultPersonalLiveAccount(nextProfile.id, effectiveOwnerEmail, srvSelfBalance)
+            );
+          }
+          const nextList = applyFundedAccountRealtimeEvent(
+            updatedExisting,
+            'INSERT',
+            activatedAccount
+          );
+          saveAccounts(nextList);
+          return nextList;
+        });
+      }
 
       setActiveAccountId(activatedAccount.id);
       saveActiveAccountId(activatedAccount.id);
@@ -2336,7 +2353,7 @@ export default function App() {
 
       const nowIso = new Date().toISOString();
       const purchaseRecord: NormalizedPurchaseRecord = {
-        id: `PUR-${Date.now().toString(36).toUpperCase()}`,
+        id: String(dbPurchase.walletTransaction?.id || `PUR-${Date.now().toString(36).toUpperCase()}`),
         user_id: nextProfile.id,
         account_id: activatedAccount.id,
         package_id: `challenge_funded_challenge_${pkg.size}`,
@@ -2346,41 +2363,17 @@ export default function App() {
         package_amount: deductedAmount,
         account_type: 'challenge',
         status: 'active',
-        tx_hash: `SELF_CAPITAL_${Date.now()}`,
+        tx_hash: String(dbPurchase.walletTransaction?.tx_hash || `SELF_CAPITAL_${Date.now()}`),
         created_at: nowIso,
       };
       handlePurchaseRecorded(purchaseRecord);
 
-      handleProcessCommissions({
-        buyerUserId: nextProfile.id,
-        buyerName: nextProfile.fullName || 'Funded Trader',
-        buyerEmail: effectiveOwnerEmail,
-        packageTier: pkg.tier,
-        packageName,
-        packagePrice: deductedAmount,
-        referralCodeUsed: nextProfile.referredBy || getStoredReferralCode(),
-      });
-
       setSelectedPackageToBuy(pkg);
       setSelfCapitalPurchaseResult({
         ...purchaseOutcome,
+        remainingSelfCapital: srvSelfBalance,
         account: activatedAccount,
       });
-
-      // Best-effort secondary backend & analytics mirror (non-blocking)
-      apiPurchaseChallengeFromSelfCapital({
-        userId: nextProfile.id,
-        email: effectiveOwnerEmail,
-        fullName: nextProfile.fullName,
-        accountId: activatedAccount.id,
-        tierName: pkg.name,
-        size: pkg.size,
-        price: deductedAmount,
-        selfCapitalBalance: availableSelfCapital,
-        remainingSelfCapital,
-        dailyWithdrawalsUnlocked: unlockDailyFlag,
-        referralCode: nextProfile.referredBy || getStoredReferralCode(),
-      }).catch(() => {});
     } catch (err: any) {
       const msg = `Failed to complete Direct Live Funded purchase: ${
         err?.message || 'Unexpected error'
