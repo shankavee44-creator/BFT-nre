@@ -901,18 +901,18 @@ button:active:not(:disabled),
 @keyframes authModalPopIn {
   0% {
     opacity: 0;
-    transform: scale(0.92) translateY(14px);
+    transform: translate3d(0, 14px, 0) scale(0.97);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes authGlowFadeIn {
   0% {
     opacity: 0;
-    transform: scale(0.86);
+    transform: scale(0.9);
   }
   100% {
     opacity: 1;
@@ -920,8 +920,30 @@ button:active:not(:disabled),
   }
 }
 
+@keyframes authIceBlueBreath {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(0.985);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.035);
+  }
+}
+
+@keyframes authIceBlueRimBreath {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.995);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.015);
+  }
+}
+
 .animate-auth-modal-pop {
-  animation: authModalPopIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: authModalPopIn 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-auth-glow {
@@ -930,28 +952,68 @@ button:active:not(:disabled),
 
 .auth-ice-blue-aura {
   position: absolute;
-  inset: -72px;
+  inset: -88px;
   border-radius: 9999px;
   pointer-events: none;
   background: radial-gradient(
-    ellipse at center,
-    rgba(165, 226, 255, 0.28) 0%,
-    rgba(96, 185, 245, 0.14) 34%,
-    rgba(56, 152, 226, 0.05) 56%,
-    rgba(0, 0, 0, 0) 74%
+    ellipse 62% 58% at center,
+    rgba(186, 230, 253, 0.24) 0%,
+    rgba(125, 211, 252, 0.16) 28%,
+    rgba(56, 189, 248, 0.08) 52%,
+    rgba(56, 189, 248, 0.02) 68%,
+    rgba(0, 0, 0, 0) 80%
   );
+  will-change: transform, opacity;
+  animation: authIceBlueBreath 5.4s ease-in-out infinite;
+}
+
+.auth-ice-blue-aura-rim {
+  position: absolute;
+  inset: -26px;
+  border-radius: 36px;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 78% 72% at center,
+    rgba(186, 230, 253, 0.18) 0%,
+    rgba(125, 211, 252, 0.11) 44%,
+    rgba(56, 189, 248, 0.03) 68%,
+    rgba(0, 0, 0, 0) 82%
+  );
+  will-change: transform, opacity;
+  animation: authIceBlueRimBreath 5.4s ease-in-out 0.35s infinite;
 }
 
 .auth-ice-blue-card {
   box-shadow:
-    0 0 42px -6px rgba(147, 215, 255, 0.26),
-    0 0 92px -16px rgba(56, 189, 248, 0.16),
-    0 24px 54px rgba(0, 0, 0, 0.88);
+    0 0 0 1px rgba(125, 211, 252, 0.14),
+    0 0 28px -6px rgba(186, 230, 253, 0.28),
+    0 0 64px -10px rgba(125, 211, 252, 0.24),
+    0 0 110px -18px rgba(56, 189, 248, 0.18),
+    0 28px 72px rgba(0, 0, 0, 0.9);
+}
+
+@media (max-width: 640px) {
+  .auth-ice-blue-aura {
+    inset: -52px;
+  }
+
+  .auth-ice-blue-aura-rim {
+    inset: -16px;
+  }
+}
+
+html.perf-mode-low .auth-ice-blue-aura,
+html.perf-mode-low .auth-ice-blue-aura-rim {
+  animation: none !important;
+  opacity: 0.72 !important;
+  transform: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-auth-modal-pop,
   .animate-auth-glow,
+  .auth-ice-blue-aura,
+  .auth-ice-blue-aura-rim,
   .animate-bft-popup-reveal {
     animation: none !important;
     opacity: 1 !important;

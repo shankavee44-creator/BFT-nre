@@ -83,7 +83,7 @@ export function createSessionJwtToken(payload: {
   return `${header}.${body}.${signature}`;
 }
 
-const MODAL_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const MODAL_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
@@ -553,14 +553,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       role={isPageView ? undefined : 'dialog'}
       aria-modal={isPageView ? undefined : true}
       aria-labelledby="auth-modal-heading"
-      initial={isPageView ? false : { opacity: 0, y: 12, scale: 0.985 }}
+      initial={isPageView ? false : { opacity: 0, y: 14, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={isPageView ? undefined : { opacity: 0, y: 8, scale: 0.985 }}
-      transition={{ duration: 0.18, ease: MODAL_EASE }}
+      exit={isPageView ? undefined : { opacity: 0, y: 10, scale: 0.97 }}
+      transition={{ duration: 0.26, ease: MODAL_EASE }}
       onClick={(e) => e.stopPropagation()}
-      className={`relative w-full ${
+      className={`relative z-10 w-full ${
         isPageView ? 'max-w-[500px] mx-auto' : 'max-w-[440px] sm:max-w-[500px]'
-      } rounded-2xl bg-[#0c0f15] border border-white/[0.10] shadow-[0_28px_72px_rgba(0,0,0,0.88)] px-5 py-5 sm:px-7 sm:py-6 my-auto max-h-[92dvh] overflow-y-auto custom-scrollbar font-sans`}
+      } rounded-2xl bg-[#0c0f15] border border-[#7dd3fc]/[0.18] auth-ice-blue-card px-5 py-5 sm:px-7 sm:py-6 my-auto max-h-[92dvh] overflow-y-auto custom-scrollbar font-sans will-change-[transform,opacity]`}
     >
       {/* Top Brand Bar + Close */}
       <div className="flex items-center justify-between mb-4">
@@ -1339,7 +1339,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   if (isPageView) {
     return (
       <section className="py-10 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="relative w-full max-w-[500px] mx-auto">{cardContent}</div>
+        <div className="relative w-full max-w-[500px] mx-auto">
+          <div aria-hidden="true" className="auth-ice-blue-aura" />
+          <div aria-hidden="true" className="auth-ice-blue-aura-rim" />
+          {cardContent}
+        </div>
         {termsModalContent}
       </section>
     );
@@ -1354,11 +1358,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.16, ease: MODAL_EASE }}
+            transition={{ duration: 0.26, ease: MODAL_EASE }}
             onClick={onClose}
-            className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-black/75 overflow-y-auto"
+            className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-black/78 overflow-y-auto will-change-[opacity]"
           >
             <div className="relative w-full max-w-[440px] sm:max-w-[500px] my-auto flex items-center justify-center">
+              <motion.div
+                aria-hidden="true"
+                data-testid="auth-ice-blue-aura"
+                initial={{ opacity: 0, scale: 0.88 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.92 }}
+                transition={{ duration: 0.36, ease: MODAL_EASE }}
+                className="pointer-events-none absolute inset-0"
+              >
+                <div className="auth-ice-blue-aura" />
+                <div className="auth-ice-blue-aura-rim" />
+              </motion.div>
               {cardContent}
             </div>
           </motion.div>
