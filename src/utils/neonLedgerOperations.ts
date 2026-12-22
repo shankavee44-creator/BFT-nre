@@ -9,6 +9,7 @@ import {
   validateDepositSubmissionInput,
   validateSelfCapitalPurchaseInput,
 } from "./neonLedgerEngine";
+import { calculateThreeTierCommissions } from "./neonUnifiedEngine";
 
 export type SqlQueryFn = <T = Record<string, any>>(
   text: string,
@@ -540,88 +541,146 @@ export async function purchaseLiveFundedFromSelfCapitalAtomic(
       note: purchaseNote,
     });
 
-    // 8. Process 10% funded purchase affiliate commission inside the same atomic transaction
+    // 8. Process 3-tier affiliate commissions (10% / 5% / 8%) inside the same atomic transaction
     let affiliateCommission: Record<string, any> | null = null;
-    const commCalc = computeAffiliateCommission("funded_purchase", price);
-    const sponsorRef = userProfile.referred_by
-      ? String(userProfile.referred_by).trim()
-      : "";
+    const affiliateCommissions: Array<Record<string, any>> = [];
+    const tierSchedule = calculateThreeTierCommissions(price, 3);
+    const visitedUsers = new Set<string>([canonicalUserId]);
+    let cursorCanonicalId = canonicalUserId;
+    let cursorLegacyId = String(userProfile.id);
+    let cursorEmail = String(userProfile.email || "");
 
-    if (commCalc && sponsorRef) {
-      const sponsorProfileRows = await q(
-        "SELECT * FROM user_profiles WHERE id = $1 OR UPPER(referral_code) = UPPER($1) LIMIT 1 FOR UPDATE",
-        [sponsorRef]
+    for (const tier of tierSchedule) {
+      let sponsorCanonical: Record<string, any> | null = null;
+      let sponsorProfile: Record<string, any> | null = null;
+
+      const uRows = await q(
+        "SELECT id, email, referred_by_user_id FROM users WHERE id = $1::uuid LIMIT 1",
+        [cursorCanonicalId]
       );
-      const sponsorProfile = sponsorProfileRows[0];
-      if (sponsorProfile && String(sponsorProfile.id) !== String(userProfile.id)) {
-        const canonicalSponsor = await ensureCanonicalNeonUser(q, sponsorProfile);
+      const refUuid = uRows[0]?.referred_by_user_id ? String(uRows[0].referred_by_user_id) : null;
+      if (refUuid && isValidUuid(refUuid) && !visitedUsers.has(refUuid)) {
+        const spUsers = await q("SELECT * FROM users WHERE id = $1::uuid LIMIT 1", [refUuid]);
+        if (spUsers[0]) {
+          sponsorCanonical = spUsers[0];
+          const spProfs = await q(
+            "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE",
+            [spUsers[0].email]
+          );
+          sponsorProfile = spProfs[0] || null;
+        }
+      }
+
+      if (!sponsorCanonical) {
+        const pLookup = await q(
+          `SELECT referred_by FROM user_profiles
+           WHERE ($1 <> '' AND id = $1) OR ($2 <> '' AND LOWER(email) = LOWER($2))
+           LIMIT 1`,
+          [cursorLegacyId, cursorEmail || uRows[0]?.email || ""]
+        );
+        const refCode = pLookup[0]?.referred_by ? String(pLookup[0].referred_by).trim() : "";
+        if (!refCode) break;
+        const spProfs = await q(
+          "SELECT * FROM user_profiles WHERE id = $1 OR UPPER(referral_code) = UPPER($1) LIMIT 1 FOR UPDATE",
+          [refCode]
+        );
+        if (!spProfs[0]) break;
+        sponsorProfile = spProfs[0];
+        sponsorCanonical = await ensureCanonicalNeonUser(q, sponsorProfile);
+      }
+
+      if (!sponsorCanonical || visitedUsers.has(String(sponsorCanonical.id))) break;
+      const earnerCanonicalId = String(sponsorCanonical.id);
+      visitedUsers.add(earnerCanonicalId);
+
+      if (!sponsorProfile) {
+        const spProfs = await q(
+          "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE",
+          [sponsorCanonical.email]
+        );
+        sponsorProfile = spProfs[0] || null;
+      }
+
+      const earnerLegacyId = sponsorProfile ? String(sponsorProfile.id) : earnerCanonicalId;
+      let newSponsorAffiliateBalance = tier.commissionAmount;
+      if (sponsorProfile) {
         const updatedSponsor = await q(
           `UPDATE user_profiles
            SET affiliate_balance = COALESCE(affiliate_balance, 0) + $1,
                total_referral_earnings = COALESCE(total_referral_earnings, 0) + $1,
-               active_funded_referrals_count = COALESCE(active_funded_referrals_count, 0) + 1,
+               active_funded_referrals_count = COALESCE(active_funded_referrals_count, 0) + CASE WHEN $3 = 1 THEN 1 ELSE 0 END,
                updated_at = NOW()
            WHERE id = $2
            RETURNING id, affiliate_balance`,
-          [commCalc.commissionAmount, sponsorProfile.id]
+          [tier.commissionAmount, sponsorProfile.id, tier.tierLevel]
         );
-        const newSponsorAffiliateBalance = updatedSponsor[0]
+        newSponsorAffiliateBalance = updatedSponsor[0]
           ? roundMoney(Number(updatedSponsor[0].affiliate_balance))
-          : roundMoney(Number(sponsorProfile.affiliate_balance ?? 0) + commCalc.commissionAmount);
-
-        await q(
-          `INSERT INTO affiliate_commissions (
-            earner_user_id, source_user_id, source_tx_id,
-            tier_level, commission_rate, base_amount, commission_amount, status, created_at
-          ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, 'credited', NOW())`,
-          [
-            canonicalSponsor.id,
-            canonicalUserId,
-            purchaseWalletTx?.id || null,
-            commCalc.tierLevel,
-            commCalc.rate,
-            price,
-            commCalc.commissionAmount,
-          ]
-        );
-
-        await q(
-          `INSERT INTO wallet_transactions (
-            user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
-            account_type, package_name, legacy_user_id, created_at, updated_at
-          ) VALUES (
-            $1::uuid, NULL, 'affiliate_commission', 'AFFILIATE', $2, $3, 'completed', $4,
-            'affiliate', '10% Funded Purchase Commission', $5, NOW(), NOW()
-          )`,
-          [
-            canonicalSponsor.id,
-            `COMM_${fundedLegacyId}`,
-            commCalc.commissionAmount,
-            `10% funded_purchase commission from ${userProfile.email}`,
-            String(sponsorProfile.id),
-          ]
-        );
-
-        await recordLegacyTransactionHistory(q, {
-          userId: String(sponsorProfile.id),
-          accountType: "affiliate",
-          accountId: String(sponsorProfile.id),
-          entryType: "affiliate_commission",
-          amount: commCalc.commissionAmount,
-          balanceAfter: newSponsorAffiliateBalance,
-          referenceId: fundedLegacyId,
-          note: `10% funded_purchase commission from ${userProfile.id}`,
-        });
-
-        affiliateCommission = {
-          sponsorId: String(sponsorProfile.id),
-          sponsorCanonicalId: String(canonicalSponsor.id),
-          commissionType: "funded_purchase",
-          ratePercent: commCalc.ratePercent,
-          commissionAmount: commCalc.commissionAmount,
-          newAffiliateBalance: newSponsorAffiliateBalance,
-        };
+          : roundMoney(Number(sponsorProfile.affiliate_balance ?? 0) + tier.commissionAmount);
       }
+
+      await q(
+        `INSERT INTO affiliate_commissions (
+          earner_user_id, source_user_id, source_tx_id,
+          tier_level, commission_rate, base_amount, commission_amount, status, created_at
+        ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, 'credited', NOW())`,
+        [
+          earnerCanonicalId,
+          canonicalUserId,
+          purchaseWalletTx?.id || null,
+          tier.tierLevel,
+          tier.rate,
+          price,
+          tier.commissionAmount,
+        ]
+      );
+
+      await q(
+        `INSERT INTO wallet_transactions (
+          user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
+          account_type, package_name, legacy_user_id, created_at, updated_at
+        ) VALUES (
+          $1::uuid, NULL, 'affiliate_commission', 'AFFILIATE', $2, $3, 'completed', $4,
+          'affiliate', $5, $6, NOW(), NOW()
+        )`,
+        [
+          earnerCanonicalId,
+          `COMM_T${tier.tierLevel}_${fundedLegacyId}`,
+          tier.commissionAmount,
+          `Tier ${tier.tierLevel} (${tier.ratePercent}%) funded_purchase commission from ${userProfile.email}`,
+          `Tier ${tier.tierLevel} Commission (${tier.ratePercent}%)`,
+          earnerLegacyId,
+        ]
+      );
+
+      await recordLegacyTransactionHistory(q, {
+        userId: earnerLegacyId,
+        accountType: "affiliate",
+        accountId: earnerLegacyId,
+        entryType: "affiliate_commission",
+        amount: tier.commissionAmount,
+        balanceAfter: newSponsorAffiliateBalance,
+        referenceId: fundedLegacyId,
+        note: `Tier ${tier.tierLevel} (${tier.ratePercent}%) funded_purchase commission from ${userProfile.id}`,
+      });
+
+      const entry = {
+        tierLevel: tier.tierLevel,
+        sponsorId: earnerLegacyId,
+        sponsorCanonicalId: earnerCanonicalId,
+        commissionType: "funded_purchase",
+        ratePercent: tier.ratePercent,
+        commissionAmount: tier.commissionAmount,
+        newAffiliateBalance: newSponsorAffiliateBalance,
+      };
+      affiliateCommissions.push(entry);
+      if (tier.tierLevel === 1) {
+        affiliateCommission = entry;
+      }
+
+      cursorCanonicalId = earnerCanonicalId;
+      cursorLegacyId = earnerLegacyId;
+      cursorEmail = String(sponsorCanonical.email || "");
     }
 
     return {
@@ -634,6 +693,7 @@ export async function purchaseLiveFundedFromSelfCapitalAtomic(
       previousSelfBalance: availableBalance,
       remainingSelfBalance,
       affiliateCommission,
+      affiliateCommissions,
     };
   });
 }

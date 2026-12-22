@@ -221,6 +221,7 @@ export async function apiLoginWithPassword(params: {
   email: string;
   password: string;
   rememberMe?: boolean;
+  twoFactorCode?: string;
 }): Promise<Record<string, any>> {
   try {
     const res = await fetch(`${API_BASE}/api/auth/login`, {
@@ -1367,29 +1368,73 @@ export async function apiCreateNowPaymentsPayment(params: {
       }),
     });
 
-    if (res.ok) {
-      const data = await safeJsonResponse(res);
-      if (data && data.ok && data.payment) {
-        return data;
-      }
+    const data = await safeJsonResponse(res);
+    if (res.ok && data && data.ok && data.payment) {
+      return data;
     }
-
-    console.warn(`[apiCreateNowPaymentsPayment] Backend endpoint returned status ${res.status}, initiating fallback generator...`);
+    return {
+      ok: false,
+      code: data?.code,
+      error: data?.error || `Failed to create payment invoice (HTTP ${res.status}).`,
+    };
   } catch (err: any) {
-    console.warn('[apiCreateNowPaymentsPayment] Network notice, invoking fallback invoice generator:', err?.message);
+    return {
+      ok: false,
+      error: err?.message || 'Unable to reach payment gateway server. Please try again.',
+    };
   }
+}
 
-  // Graceful Fallback: Generate live payment directly via NOWPayments SDK helper if backend endpoint unavailable
+export async function apiGetUnifiedTransactions(params?: {
+  type?: string;
+}): Promise<Record<string, any>> {
   try {
-    const directPayment = await createNowPaymentsPayment({
-      amountUsd: numericAmount,
-      payCurrency,
-      orderDescription: params.packageName ? `BFT Order - ${params.packageName}` : `BFT Live Deposit - $${numericAmount.toFixed(2)} USD`,
-      customerEmail: params.userEmail,
+    const qs = new URLSearchParams();
+    if (params?.type && params.type !== 'all') {
+      qs.set('type', params.type);
+    }
+    const queryStr = qs.toString();
+    const res = await fetch(`${API_BASE}/api/transactions${queryStr ? `?${queryStr}` : ''}`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
     });
-    return { ok: true, payment: directPayment };
-  } catch (fallbackErr: any) {
-    return { ok: false, error: fallbackErr?.message || 'Failed to generate NOWPayments invoice.' };
+    return await safeJsonResponse(res);
+  } catch (err: any) {
+    return { ok: false, transactions: [], error: err?.message || 'Failed to load payment history.' };
+  }
+}
+
+export async function apiClaimBonus(params: {
+  bonusCode: string;
+  depositAmount: number;
+}): Promise<Record<string, any>> {
+  try {
+    const res = await fetch(`${API_BASE}/api/bonus/claim`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify(params),
+    });
+    return await safeJsonResponse(res);
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Failed to claim bonus.' };
+  }
+}
+
+export async function apiGetBonusHistory(): Promise<Record<string, any>> {
+  try {
+    const res = await fetch(`${API_BASE}/api/bonus/history`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    return await safeJsonResponse(res);
+  } catch (err: any) {
+    return { ok: false, bonuses: [], error: err?.message || 'Failed to load bonus history.' };
   }
 }
 
@@ -2428,40 +2473,15 @@ export async function verifyTotpTokenClientSide(token: string, secret: string): 
 }
 
 export async function apiGenerate2fa(params: { userId?: string; email?: string }): Promise<Record<string, any>> {
-  // Direct Supabase client write (prevents 405 Method Not Allowed on static/worker deployment)
   try {
-    const secret = generateFallbackBase32Secret(32);
-    const cleanEmail = (params.email || 'trader@bft.io').trim().toLowerCase();
-    const emailLabel = encodeURIComponent(cleanEmail);
-    const otpauthUrl = `otpauth://totp/BFT-Trading:${emailLabel}?secret=${secret}&issuer=BFT-Trading`;
-
-    let targetUuid = params.userId && UUID_REGEX.test(params.userId) ? params.userId : null;
-    if (!targetUuid && cleanEmail) {
-      const { data: p } = await supabase.from('profiles').select('id').ilike('email', cleanEmail).maybeSingle();
-      if (p?.id) targetUuid = p.id;
-    }
-
-    if (targetUuid) {
-      await supabase.from('profiles').update({ totp_secret: secret }).eq('id', targetUuid);
-    } else if (cleanEmail) {
-      await supabase.from('profiles').update({ totp_secret: secret }).ilike('email', cleanEmail);
-    }
-
-    try {
-      localStorage.setItem('bft_pending_2fa_secret', secret);
-      if (cleanEmail) localStorage.setItem(`bft_totp_secret_${cleanEmail}`, secret);
-      if (targetUuid) localStorage.setItem(`bft_totp_secret_${targetUuid}`, secret);
-    } catch {}
-
-    supabase.auth.updateUser({ data: { pending_totp_secret: secret } }).catch(() => {});
-
-    return {
-      ok: true,
-      secret,
-      otpauthUrl,
-      otpauth_url: otpauthUrl,
-      message: '2FA credentials initialized successfully.',
-    };
+    const res = await fetch(`${API_BASE}/api/2fa/generate`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify(params || {}),
+    });
+    return await safeJsonResponse(res);
   } catch (err: any) {
     return {
       ok: false,
@@ -2481,166 +2501,34 @@ export async function apiVerify2fa(params: {
     return { ok: false, error: 'Please enter a valid 6-digit verification code.' };
   }
 
-  // Direct client-side TOTP verification + Supabase profile update (prevents 405 on static/worker deployment)
   try {
-    const cleanEmail = params.email ? params.email.trim().toLowerCase() : '';
-    let secret = params.secret || '';
-    if (!secret) {
-      try {
-        secret =
-          localStorage.getItem('bft_pending_2fa_secret') ||
-          (cleanEmail ? localStorage.getItem(`bft_totp_secret_${cleanEmail}`) || '' : '') ||
-          (params.userId ? localStorage.getItem(`bft_totp_secret_${params.userId}`) || '' : '');
-      } catch {}
-    }
-    if (!secret && (params.userId || cleanEmail)) {
-      let targetUuid = params.userId && UUID_REGEX.test(params.userId) ? params.userId : null;
-      let query = supabase.from('profiles').select('*');
-      if (targetUuid) {
-        query = query.eq('id', targetUuid);
-      } else if (cleanEmail) {
-        query = query.ilike('email', cleanEmail);
-      }
-      const { data: pData } = await query.maybeSingle();
-      if (pData?.totp_secret) secret = pData.totp_secret;
-    }
-
-    if (!secret) {
-      return { ok: false, error: '2FA secret not found. Please click Enable 2FA again to initialize.' };
-    }
-
-    const isValid = await verifyTotpTokenClientSide(cleanCode, secret);
-    if (!isValid) {
-      return { ok: false, error: 'Invalid 6-digit verification code. Please check your authenticator app.' };
-    }
-
-    let targetUuid = params.userId && UUID_REGEX.test(params.userId) ? params.userId : null;
-    if (targetUuid) {
-      const { error: bothErr } = await supabase
-        .from('profiles')
-        .update({
-          two_factor_enabled: true,
-          is_2fa_enabled: true,
-          totp_secret: secret,
-        })
-        .eq('id', targetUuid);
-      if (bothErr) {
-        await supabase
-          .from('profiles')
-          .update({
-            is_2fa_enabled: true,
-            totp_secret: secret,
-          })
-          .eq('id', targetUuid);
-      }
-    } else if (cleanEmail) {
-      const { error: bothErr } = await supabase
-        .from('profiles')
-        .update({
-          two_factor_enabled: true,
-          is_2fa_enabled: true,
-          totp_secret: secret,
-        })
-        .ilike('email', cleanEmail);
-      if (bothErr) {
-        await supabase
-          .from('profiles')
-          .update({
-            is_2fa_enabled: true,
-            totp_secret: secret,
-          })
-          .ilike('email', cleanEmail);
-      }
-    }
-
-    try {
-      if (cleanEmail) localStorage.setItem(`bft_totp_secret_${cleanEmail}`, secret);
-      if (targetUuid) localStorage.setItem(`bft_totp_secret_${targetUuid}`, secret);
-    } catch {}
-
-    supabase.auth
-      .updateUser({
-        data: {
-          two_factor_enabled: true,
-          is_2fa_enabled: true,
-          totp_secret: secret,
-        },
-      })
-      .catch(() => {});
-
-    return {
-      ok: true,
-      is2faEnabled: true,
-      twoFactorEnabled: true,
-      message: '2FA enabled successfully.',
-    };
+    const res = await fetch(`${API_BASE}/api/2fa/verify`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({ code: cleanCode }),
+    });
+    return await safeJsonResponse(res);
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Verification failed. Please try again.' };
   }
 }
 
-export async function apiDisable2fa(params: { userId?: string; email?: string }): Promise<Record<string, any>> {
-  // Direct Supabase client write (prevents 405 on static/worker deployment)
+export async function apiDisable2fa(params: {
+  userId?: string;
+  email?: string;
+  code?: string;
+}): Promise<Record<string, any>> {
   try {
-    const cleanEmail = params.email ? params.email.trim().toLowerCase() : '';
-    let targetUuid = params.userId && UUID_REGEX.test(params.userId) ? params.userId : null;
-    if (targetUuid) {
-      const { error: bothErr } = await supabase
-        .from('profiles')
-        .update({
-          two_factor_enabled: false,
-          is_2fa_enabled: false,
-          totp_secret: null,
-        })
-        .eq('id', targetUuid);
-      if (bothErr) {
-        await supabase
-          .from('profiles')
-          .update({
-            is_2fa_enabled: false,
-            totp_secret: null,
-          })
-          .eq('id', targetUuid);
-      }
-    } else if (cleanEmail) {
-      const { error: bothErr } = await supabase
-        .from('profiles')
-        .update({
-          two_factor_enabled: false,
-          is_2fa_enabled: false,
-          totp_secret: null,
-        })
-        .ilike('email', cleanEmail);
-      if (bothErr) {
-        await supabase
-          .from('profiles')
-          .update({
-            is_2fa_enabled: false,
-            totp_secret: null,
-          })
-          .ilike('email', cleanEmail);
-      }
-    }
-    try {
-      localStorage.removeItem('bft_pending_2fa_secret');
-      if (cleanEmail) localStorage.removeItem(`bft_totp_secret_${cleanEmail}`);
-      if (targetUuid) localStorage.removeItem(`bft_totp_secret_${targetUuid}`);
-    } catch {}
-    supabase.auth
-      .updateUser({
-        data: {
-          two_factor_enabled: false,
-          is_2fa_enabled: false,
-          totp_secret: null,
-        },
-      })
-      .catch(() => {});
-    return {
-      ok: true,
-      is2faEnabled: false,
-      twoFactorEnabled: false,
-      message: '2FA disabled successfully.',
-    };
+    const res = await fetch(`${API_BASE}/api/2fa/disable`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({ code: params?.code }),
+    });
+    return await safeJsonResponse(res);
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Failed to disable 2FA.' };
   }
@@ -2686,87 +2574,21 @@ export async function apiValidate2fa(params: {
   }
 
   try {
-    const cleanEmail = params.email ? params.email.trim().toLowerCase() : '';
-
-    // 1. Check issued 2FA Email OTP first (supports both Login 2FA and P2P Transfer 2FA)
-    const isEmailOtpValid = verifyTwoFactorEmailOtpCode({
-      code: cleanCode,
-      email: cleanEmail,
-      userId: params.userId,
+    const res = await fetch(`${API_BASE}/api/2fa/validate`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({ code: cleanCode }),
     });
-    if (isEmailOtpValid) {
-      return {
-        ok: true,
-        isValid: true,
-        method: 'email_otp',
-      };
+    const json = await safeJsonResponse(res);
+    if (typeof json.isValid === 'boolean') {
+      return json;
     }
-
-    // 2. Check TOTP (Google Authenticator) secret
-    let secret = params.secret || '';
-
-    if (!secret && (params.userId || cleanEmail)) {
-      const targetUuid = params.userId && UUID_REGEX.test(params.userId) ? params.userId : null;
-      let query = supabase.from('profiles').select('*');
-      if (targetUuid) {
-        query = query.eq('id', targetUuid);
-      } else if (cleanEmail) {
-        query = query.ilike('email', cleanEmail);
-      }
-      const { data: pData } = await query.maybeSingle();
-      if (pData?.totp_secret) secret = pData.totp_secret;
-    }
-
-    if (!secret) {
-      const { data: authData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
-      const metaSecret =
-        authData?.user?.user_metadata?.totp_secret ||
-        authData?.user?.user_metadata?.pending_totp_secret;
-      if (metaSecret) secret = String(metaSecret);
-    }
-
-    if (!secret) {
-      try {
-        secret =
-          (cleanEmail ? localStorage.getItem(`bft_totp_secret_${cleanEmail}`) || '' : '') ||
-          (params.userId ? localStorage.getItem(`bft_totp_secret_${params.userId}`) || '' : '') ||
-          localStorage.getItem('bft_pending_2fa_secret') ||
-          '';
-      } catch {}
-    }
-
-    if (secret) {
-      const isValid = await verifyTotpTokenClientSide(cleanCode, secret);
-      return {
-        ok: isValid,
-        isValid,
-        method: 'totp',
-        ...(isValid
-          ? {}
-          : {
-              error:
-                'Invalid 6-digit 2FA code. Please enter your Email OTP or Google Authenticator code.',
-            }),
-      };
-    }
-
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const res = await fetch(`${API_BASE}/api/2fa/validate`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(params),
-      });
-      const json = await safeJsonResponse(res);
-      if (typeof json.isValid === 'boolean') {
-        return json;
-      }
-    }
-
     return {
       ok: false,
       isValid: false,
-      error:
-        'Invalid 6-digit 2FA verification code. Please check your Email OTP or Authenticator code.',
+      error: json?.error || 'Invalid 6-digit 2FA verification code.',
     };
   } catch (err: any) {
     return { ok: false, isValid: false, error: err?.message || '2FA validation failed.' };

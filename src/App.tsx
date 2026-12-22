@@ -1775,6 +1775,27 @@ export default function App() {
               accountId: trade.accountId,
               accountBalance: res.accountBalance ?? res.updatedBalance,
             });
+          } else if (res && res.ok === false) {
+            // Roll back rejected optimistic trade (e.g., live_funded rule violation)
+            setTrades((prev) => {
+              const filtered = prev.filter((t) => t.id !== trade.id);
+              saveTrades(filtered);
+              try {
+                localStorage.setItem('bft_trades', JSON.stringify(filtered));
+              } catch {}
+              return filtered;
+            });
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('bft-trade-rejected', {
+                  detail: {
+                    tradeId: trade.id,
+                    code: res.code,
+                    error: res.error || 'Trade rejected by server rules.',
+                  },
+                })
+              );
+            }
           }
           return res;
         })

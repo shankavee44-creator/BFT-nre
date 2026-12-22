@@ -10,7 +10,7 @@ import {
   Loader2,
   FileText,
 } from 'lucide-react';
-import { apiGetDepositHistory } from '../utils/apiClient';
+import { apiGetDepositHistory, apiGetUnifiedTransactions } from '../utils/apiClient';
 
 interface DepositHistoryTableProps {
   userId?: string;
@@ -19,11 +19,29 @@ interface DepositHistoryTableProps {
   onRefreshRequested?: () => void;
 }
 
+type PaymentFilterKey =
+  | 'all'
+  | 'deposit'
+  | 'withdrawal'
+  | 'funded_purchase'
+  | 'bonus'
+  | 'affiliate_commission';
+
+const PAYMENT_FILTERS: Array<{ key: PaymentFilterKey; label: string }> = [
+  { key: 'all', label: 'All' },
+  { key: 'deposit', label: 'Deposits' },
+  { key: 'withdrawal', label: 'Withdrawals' },
+  { key: 'funded_purchase', label: 'Plans' },
+  { key: 'bonus', label: 'Bonus' },
+  { key: 'affiliate_commission', label: 'Commissions' },
+];
+
 export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
   userId,
   email,
   accountId,
 }) => {
+  const [activeFilter, setActiveFilter] = useState<PaymentFilterKey>('all');
   const [historyItems, setHistoryItems] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -33,20 +51,41 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      const res = await apiGetDepositHistory({
-        userId,
-        email,
-        accountId,
-      });
+      const [unifiedRes, depRes] = await Promise.all([
+        apiGetUnifiedTransactions({ type: activeFilter === 'all' ? undefined : activeFilter }),
+        activeFilter === 'all' || activeFilter === 'deposit'
+          ? apiGetDepositHistory({ userId, email, accountId })
+          : Promise.resolve(null),
+      ]);
 
-      if (!res || !res.ok) {
-        setErrorMessage(res?.error || 'Failed to load deposit history.');
+      const mergedMap = new Map<string, any>();
+
+      const txList: any[] = Array.isArray(unifiedRes?.transactions) ? unifiedRes.transactions : [];
+      for (const item of txList) {
+        const key = String(item.id || item.tx_hash || `${item.tx_type}-${item.created_at}`);
+        mergedMap.set(key, item);
+      }
+
+      if (depRes && Array.isArray(depRes.deposits)) {
+        for (const dep of depRes.deposits) {
+          const key = String(dep.id || dep.order_id);
+          if (!mergedMap.has(key)) {
+            mergedMap.set(key, {
+              ...dep,
+              tx_type: 'deposit',
+              entry_type: 'deposit',
+            });
+          }
+        }
+      }
+
+      if (!unifiedRes?.ok && (!depRes || !depRes.ok)) {
+        setErrorMessage(unifiedRes?.error || depRes?.error || 'Failed to load payment history.');
         setHistoryItems([]);
         return;
       }
 
-      const apiRecords: any[] = Array.isArray(res.deposits) ? res.deposits : [];
-      const records = [...apiRecords].sort((a, b) => {
+      const records = Array.from(mergedMap.values()).sort((a, b) => {
         const timeA = new Date(a.created_at_iso || a.created_at || a.createdAt || 0).getTime();
         const timeB = new Date(b.created_at_iso || b.created_at || b.createdAt || 0).getTime();
         return timeB - timeA;
@@ -54,38 +93,30 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
 
       setHistoryItems(records);
     } catch (err: any) {
-      console.warn('Error loading deposit history:', err);
-      setErrorMessage(err?.message || 'Failed to load deposit history.');
+      setErrorMessage(err?.message || 'Failed to load payment history.');
     } finally {
       setIsLoading(false);
     }
-  }, [userId, email, accountId]);
+  }, [userId, email, accountId, activeFilter]);
 
   useEffect(() => {
     fetchHistory();
   }, [fetchHistory]);
 
-  // Listen to immediate local deposit submissions and re-fetch authoritative Neon state
   useEffect(() => {
-    const handleLocalDepositEvent = (evt: Event) => {
-      const customEvt = evt as CustomEvent;
-      if (customEvt?.detail && customEvt.detail.id) {
-        setHistoryItems((prev) => {
-          const idStr = String(customEvt.detail.id);
-          const filtered = prev.filter((item) => String(item?.id) !== idStr);
-          return [customEvt.detail, ...filtered];
-        });
-      }
+    const handlePaymentEvent = () => {
       fetchHistory();
     };
 
     if (typeof window !== 'undefined') {
-      window.addEventListener('bft-deposits-updated', handleLocalDepositEvent);
+      window.addEventListener('bft-deposits-updated', handlePaymentEvent);
+      window.addEventListener('bft-payments-updated', handlePaymentEvent);
     }
 
     return () => {
       if (typeof window !== 'undefined') {
-        window.removeEventListener('bft-deposits-updated', handleLocalDepositEvent);
+        window.removeEventListener('bft-deposits-updated', handlePaymentEvent);
+        window.removeEventListener('bft-payments-updated', handlePaymentEvent);
       }
     };
   }, [fetchHistory]);
@@ -112,13 +143,30 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
     }
   };
 
+  const formatTypeLabel = (rawType: string) => {
+    const t = String(rawType || 'deposit').toLowerCase();
+    if (t === 'funded_purchase') return 'Funded Plan';
+    if (t === 'affiliate_commission') return 'Commission';
+    if (t === 'trade_pnl') return 'Trade PnL';
+    if (t === 'bonus') return 'Bonus';
+    if (t === 'withdrawal') return 'Withdrawal';
+    return 'Deposit';
+  };
+
   const renderStatusBadge = (rawStatus: string) => {
     const s = String(rawStatus || 'pending').toLowerCase();
-    if (s === 'completed' || s === 'finished' || s === 'active' || s === 'paid' || s === 'approved') {
+    if (
+      s === 'completed' ||
+      s === 'finished' ||
+      s === 'active' ||
+      s === 'paid' ||
+      s === 'approved' ||
+      s === 'credited'
+    ) {
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
           <CheckCircle2 className="w-3 h-3" />
-          <span>Approved</span>
+          <span>{s === 'credited' ? 'Credited' : 'Completed'}</span>
         </span>
       );
     }
@@ -147,15 +195,15 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
   };
 
   return (
-    <div className="space-y-4" data-testid="deposit-history-view">
-      <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+    <div className="space-y-3" data-testid="deposit-history-view">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
         <div>
           <h3 className="text-sm font-bold text-white flex items-center gap-2">
-            <FileText className="w-4 h-4 text-sky-300" />
-            <span>Crypto Deposit History</span>
+            <FileText className="w-4 h-4 text-emerald-400" />
+            <span>Payment & Ledger History</span>
           </h3>
           <p className="text-xs text-slate-400">
-            Live record of your deposits synced directly from Neon PostgreSQL (<code className="text-sky-300">wallet_transactions</code>).
+            Real-time deposits, withdrawals, funded plans, bonuses, and commissions.
           </p>
         </div>
 
@@ -171,6 +219,28 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
         </button>
       </div>
 
+      {/* Compact filter strip */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar" data-testid="payment-history-filters">
+        {PAYMENT_FILTERS.map((f) => {
+          const isActive = activeFilter === f.key;
+          return (
+            <button
+              key={f.key}
+              type="button"
+              data-testid={`payment-filter-${f.key}`}
+              onClick={() => setActiveFilter(f.key)}
+              className={`px-2.5 py-1 rounded text-[11px] font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
+                isActive
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                  : 'bg-[#11141A] text-slate-400 border-white/[0.08] hover:text-white hover:bg-[#171B23]'
+              }`}
+            >
+              {f.label}
+            </button>
+          );
+        })}
+      </div>
+
       {errorMessage && (
         <div
           data-testid="deposit-history-error"
@@ -183,15 +253,15 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
 
       {isLoading ? (
         <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-2">
-          <Loader2 className="w-6 h-6 animate-spin text-sky-300" />
-          <span className="text-xs">Loading crypto deposit history...</span>
+          <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
+          <span className="text-xs">Loading payment history...</span>
         </div>
       ) : historyItems.length === 0 ? (
         <div className="py-12 text-center text-slate-400 bg-[#11141A] rounded-lg border border-white/[0.08]">
           <Clock className="w-8 h-8 mx-auto text-slate-500 mb-2" />
-          <p className="text-sm font-semibold text-slate-300">No crypto deposit transactions yet</p>
+          <p className="text-sm font-semibold text-slate-300">No matching transactions yet</p>
           <p className="text-xs text-slate-500 mt-1">
-            Submitted crypto deposits will appear here in real time.
+            Completed and pending ledger entries will appear here in real time.
           </p>
         </div>
       ) : (
@@ -199,24 +269,27 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
           <table className="w-full text-left text-xs text-slate-300">
             <thead className="bg-[#0B0D10] text-slate-400 font-semibold border-b border-white/[0.08]">
               <tr>
-                <th className="py-3 px-3.5">Date / Time</th>
-                <th className="py-3 px-3.5">Reference ID</th>
-                <th className="py-3 px-3.5">Method / Network</th>
-                <th className="py-3 px-3.5">Amount</th>
-                <th className="py-3 px-3.5">Wallet Address / TX</th>
-                <th className="py-3 px-3.5">Status</th>
+                <th className="py-3 px-3">Date / Time</th>
+                <th className="py-3 px-3">Type</th>
+                <th className="py-3 px-3">Reference</th>
+                <th className="py-3 px-3">Details / Network</th>
+                <th className="py-3 px-3">Amount</th>
+                <th className="py-3 px-3">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
               {historyItems.map((item, idx) => {
-                const orderRef = item.id || item.order_id || `DEP-${idx}`;
+                const orderRef = String(item.id || item.order_id || item.tx_hash || `TX-${idx}`);
+                const txType = String(item.tx_type || item.entry_type || 'deposit').toLowerCase();
                 const amountVal = Number(item.amount || item.package_amount || 0);
-                const networkLabel =
-                  item.network ||
+                const isOutflow = txType === 'withdrawal' || txType === 'funded_purchase';
+                const detailsLabel =
+                  item.note ||
+                  item.notes ||
                   item.package_name ||
+                  item.network ||
                   item.payment_method ||
                   'USDT (TRC-20)';
-                const walletAddr = item.wallet_address || item.address || item.tx_hash || '—';
 
                 return (
                   <tr
@@ -224,18 +297,21 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                     data-testid={`deposit-history-row-${orderRef}`}
                     className="hover:bg-[#171B23] transition-colors"
                   >
-                    <td className="py-3 px-3.5 whitespace-nowrap text-slate-400">
+                    <td className="py-2.5 px-3 whitespace-nowrap text-slate-400">
                       {formatDate(item.created_at || item.createdAt)}
                     </td>
-                    <td className="py-3 px-3.5 font-mono text-slate-200">
+                    <td className="py-2.5 px-3 whitespace-nowrap font-semibold text-slate-200">
+                      {formatTypeLabel(txType)}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-slate-300">
                       <div className="flex items-center gap-1.5">
-                        <span className="truncate max-w-[120px]" title={orderRef}>
+                        <span className="truncate max-w-[110px]" title={orderRef}>
                           {orderRef}
                         </span>
                         <button
                           type="button"
                           onClick={() => handleCopy(orderRef, `ref-${orderRef}`)}
-                          className="text-slate-400 hover:text-white p-0.5"
+                          className="text-slate-400 hover:text-white p-0.5 cursor-pointer"
                           title="Copy reference"
                         >
                           {copiedId === `ref-${orderRef}` ? (
@@ -246,36 +322,17 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                         </button>
                       </div>
                     </td>
-                    <td className="py-3 px-3.5 font-medium text-white max-w-[180px] truncate" title={networkLabel}>
-                      {networkLabel}
+                    <td className="py-2.5 px-3 text-slate-300 max-w-[210px] truncate" title={detailsLabel}>
+                      {detailsLabel}
                     </td>
-                    <td className="py-3 px-3.5 font-bold font-mono text-emerald-400 whitespace-nowrap">
-                      ${amountVal.toFixed(2)} USD
+                    <td
+                      className={`py-2.5 px-3 font-bold font-mono tabular-nums whitespace-nowrap ${
+                        isOutflow ? 'text-rose-300' : 'text-emerald-400'
+                      }`}
+                    >
+                      {isOutflow ? '-' : '+'}${Math.abs(amountVal).toFixed(2)}
                     </td>
-                    <td className="py-3 px-3.5 font-mono text-[11px] text-slate-400 max-w-[160px] truncate">
-                      {walletAddr !== '—' ? (
-                        <div className="flex items-center gap-1">
-                          <span className="truncate" title={walletAddr}>
-                            {walletAddr}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(walletAddr, `addr-${idx}`)}
-                            className="text-slate-400 hover:text-white p-0.5 shrink-0"
-                            title="Copy address"
-                          >
-                            {copiedId === `addr-${idx}` ? (
-                              <Check className="w-3 h-3 text-emerald-400" />
-                            ) : (
-                              <Copy className="w-3 h-3" />
-                            )}
-                          </button>
-                        </div>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                    <td className="py-3 px-3.5 whitespace-nowrap">
+                    <td className="py-2.5 px-3 whitespace-nowrap">
                       {renderStatusBadge(item.status)}
                     </td>
                   </tr>
@@ -288,4 +345,3 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
     </div>
   );
 };
-

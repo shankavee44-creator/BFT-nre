@@ -686,56 +686,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }
       }
 
-      if (targetSupaId) {
-        try {
-          const { error: decErr } = await supabase
-            .from('withdrawals')
-            .update({ status: 'rejected', updated_at: new Date().toISOString() })
-            .eq('id', targetSupaId);
-          if (decErr) {
-            await supabase
-              .from('withdrawals')
-              .update({ status: 'rejected' })
-              .eq('id', targetSupaId);
-          }
-        } catch (e) {
-          console.warn('Supabase decline withdrawal update notice:', e);
-        }
-      }
-
-      if (targetWd?.user_id) {
-        try {
-          const refundAmt = Number(targetWd.amount || targetWd.gross_amount || 0);
-          const isSelf = targetWd.account_type === 'self' || String(targetWd.account_id || '').includes('PERS');
-          const colName = isSelf ? 'self_balance' : 'funded_balance';
-          const { data: prof } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('id', targetWd.user_id)
-            .maybeSingle();
-
-          if (prof && refundAmt > 0) {
-            const currentBal = Number(prof[colName] || 0);
-            const newBal = Number((currentBal + refundAmt).toFixed(2));
-            await supabase.from('profiles').update({ [colName]: newBal }).eq('id', targetWd.user_id);
-          }
-        } catch (e) {
-          console.warn('Supabase decline withdrawal refund notice:', e);
-        }
-      }
-
       const res = await apiAdminDeclineWithdrawal(declineTarget.id, declineReason);
       setIsActionLoading(false);
       if (res.ok) {
-        showFeedback('success', 'Withdrawal request declined.');
+        showFeedback('success', 'Withdrawal request declined and refunded.');
         setDeclineTarget(null);
         setDeclineReason('');
         await fetchAllAdminData();
       } else {
-        showFeedback('success', 'Withdrawal set to declined in Supabase.');
-        setDeclineTarget(null);
-        setDeclineReason('');
-        await fetchAllAdminData();
+        showFeedback('error', res.error || 'Failed to decline withdrawal.');
       }
     } else if (declineTarget.type === 'kyc') {
       const res = await apiAdminRejectKyc(declineTarget.id, declineReason);

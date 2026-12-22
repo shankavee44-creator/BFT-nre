@@ -12,6 +12,9 @@ import {
   Cookie,
   Lock,
   ArrowLeft,
+  Eye,
+  EyeOff,
+  Check,
 } from 'lucide-react';
 import { UserAccount, TradingAccount } from '../types';
 import {
@@ -109,6 +112,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [referralCodeInput, setReferralCodeInput] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [cookieValue, setCookieValue] = useState<string | null>(null);
+  const [showSignInPassword, setShowSignInPassword] = useState(false);
+  const [showSignUpPassword, setShowSignUpPassword] = useState(false);
+  const [isEditingSignInRef, setIsEditingSignInRef] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [missingDbUrlNotice, setMissingDbUrlNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -207,8 +213,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       if (rememberMe) {
         localStorage.setItem('bft_jwt_session', jwtToken);
+        sessionStorage.removeItem('bft_jwt_session');
       } else {
         sessionStorage.setItem('bft_jwt_session', jwtToken);
+        localStorage.removeItem('bft_jwt_session');
       }
     } catch {
       // ignore storage quota errors
@@ -254,6 +262,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
 
       if (!loginRes.ok || !loginRes.user) {
+        if (loginRes.requires2FA || loginRes.is2faRequired) {
+          setTempUserId('');
+          setPendingAuthUser({
+            requiresServerLoginCode: true,
+            email: cleanEmail,
+            password,
+            rememberMe,
+          });
+          setIs2faRequired(true);
+          setTotpCode('');
+          setAuthError(null);
+          setIsSubmitting(false);
+          return;
+        }
         const errText = loginRes.error || 'Invalid email or password.';
         if (isMissingDatabaseUrlError(errText, loginRes)) {
           setMissingDbUrlNotice(errText);
@@ -327,6 +349,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     try {
       const cleanEmail = email.trim().toLowerCase();
+      if (pendingAuthUser?.requiresServerLoginCode) {
+        const loginWith2fa = await apiLoginWithPassword({
+          email: pendingAuthUser.email || cleanEmail,
+          password: pendingAuthUser.password || password,
+          rememberMe: pendingAuthUser.rememberMe !== false,
+          twoFactorCode: cleanCode,
+        });
+        if (!loginWith2fa.ok || !loginWith2fa.user) {
+          setAuthError(loginWith2fa.error || 'Invalid 6-digit verification code.');
+          setIsSubmitting(false);
+          return;
+        }
+        completeNeonAuthSession({
+          serverUser: loginWith2fa.user,
+          serverAccounts: loginWith2fa.accounts || [],
+          token: loginWith2fa.token || '',
+          isNewRegistration: false,
+        });
+        return;
+      }
+
       const validation = await apiValidate2fa({
         userId: tempUserId,
         email: cleanEmail,
@@ -458,9 +501,51 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     authError && !isMissingDatabaseUrlError(authError) ? authError : null;
 
   const inputClassName =
-    'w-full h-9 px-3 bg-[#0E1117] border border-white/10 rounded-lg text-[#F5F7FA] text-[13px] placeholder:text-[#5F6775] focus:outline-none focus:border-[#22C55E]/70 focus:ring-1 focus:ring-[#22C55E]/25 transition-colors';
+    'w-full h-10 bg-[#12161f] border border-white/[0.11] rounded-lg text-[#F5F7FA] text-[13px] placeholder:text-[#667080] focus:outline-none focus:border-[#18C17B]/75 focus:ring-1 focus:ring-[#18C17B]/25 transition-colors';
 
-  const labelClassName = 'block text-[11px] font-medium text-[#B8C0CC] mb-1';
+  const labelClassName = 'block text-[11.5px] font-medium text-[#A8B1BE] mb-1.5';
+
+  const renderCustomCheckbox = (params: {
+    checked: boolean;
+    onChange: (next: boolean) => void;
+    testId?: string;
+    label: React.ReactNode;
+  }) => (
+    <label className="flex items-start gap-2.5 cursor-pointer select-none leading-snug group">
+      <span className="relative mt-[1px] inline-flex items-center justify-center shrink-0">
+        <input
+          type="checkbox"
+          data-testid={params.testId}
+          checked={params.checked}
+          onChange={(e) => params.onChange(e.target.checked)}
+          className="peer sr-only"
+        />
+        <span
+          className={`w-[16px] h-[16px] rounded-[4px] border flex items-center justify-center transition-colors ${
+            params.checked
+              ? 'bg-[#18C17B] border-[#18C17B] text-[#05140C]'
+              : 'bg-[#12161f] border-white/[0.18] group-hover:border-white/35 text-transparent'
+          }`}
+        >
+          <Check className="w-3 h-3 stroke-[3]" />
+        </span>
+      </span>
+      <span className="text-[11.5px] text-[#98A1AF] group-hover:text-[#C5CDD9] transition-colors">
+        {params.label}
+      </span>
+    </label>
+  );
+
+  const handleReferralInputChange = (raw: string) => {
+    const nextVal = raw.toUpperCase();
+    setReferralCodeInput(nextVal);
+    if (nextVal.trim().length >= 3) {
+      storeReferralCode(nextVal);
+      setCookieValue(nextVal);
+    }
+  };
+
+  const displayRefCode = (referralCodeInput || cookieValue || '').trim().toUpperCase();
 
   const cardContent = (
     <motion.div
@@ -468,24 +553,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       role={isPageView ? undefined : 'dialog'}
       aria-modal={isPageView ? undefined : true}
       aria-labelledby="auth-modal-heading"
-      initial={isPageView ? false : { opacity: 0, y: 10, scale: 0.985 }}
+      initial={isPageView ? false : { opacity: 0, y: 12, scale: 0.985 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={isPageView ? undefined : { opacity: 0, y: 8, scale: 0.985 }}
       transition={{ duration: 0.18, ease: MODAL_EASE }}
       onClick={(e) => e.stopPropagation()}
       className={`relative w-full ${
-        isPageView ? 'max-w-[420px] mx-auto' : 'max-w-[384px] sm:max-w-[400px]'
-      } rounded-2xl bg-[#090b0f] border border-white/10 shadow-[0_24px_64px_rgba(0,0,0,0.85)] p-4 sm:p-[18px] my-auto max-h-[92dvh] overflow-y-auto custom-scrollbar font-sans`}
+        isPageView ? 'max-w-[500px] mx-auto' : 'max-w-[440px] sm:max-w-[500px]'
+      } rounded-2xl bg-[#0c0f15] border border-white/[0.10] shadow-[0_28px_72px_rgba(0,0,0,0.88)] px-5 py-5 sm:px-7 sm:py-6 my-auto max-h-[92dvh] overflow-y-auto custom-scrollbar font-sans`}
     >
-      {/* Compact Brand Bar + Close */}
-      <div className="flex items-center justify-between mb-2.5">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Top Brand Bar + Close */}
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-2.5 min-w-0">
           <BftLogo
-            imgClassName="h-6 w-auto shrink-0"
+            imgClassName="h-7 w-auto shrink-0"
             testId="auth-bft-logo"
             alt="Binaryfundedtrader Logo"
           />
-          <span className="font-display text-[13.5px] font-semibold tracking-tight text-[#F5F7FA] truncate">
+          <span className="font-display text-[17px] font-bold tracking-tight text-white truncate">
             Binaryfundedtrader
           </span>
         </div>
@@ -493,17 +578,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#8E96A4] hover:text-white hover:bg-white/[0.06] border border-transparent hover:border-white/10 cursor-pointer transition-colors shrink-0"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#8E96A4] hover:text-white hover:bg-white/[0.06] cursor-pointer transition-colors shrink-0"
             aria-label="Close modal"
           >
-            <X className="w-4 h-4" />
+            <X className="w-[18px] h-[18px]" />
           </button>
         )}
       </div>
 
-      {/* Compact Segmented Tabs: Sign In | Register */}
+      {/* Minimalist Underline Tabs: Sign In | Register */}
       {!is2faRequired && (
-        <div className="grid grid-cols-2 bg-[#0E1117] border border-white/10 p-0.5 rounded-lg mb-2.5 text-xs font-medium">
+        <div className="grid grid-cols-2 border-b border-white/[0.09] mb-5 text-[13.5px] font-medium">
           <button
             type="button"
             data-testid="auth-tab-email-signin"
@@ -511,14 +596,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               setAuthTab('email_signin');
               setAuthError(null);
             }}
-            className={`h-8 rounded-[6px] transition-colors cursor-pointer flex items-center justify-center gap-1.5 border ${
+            className={`relative pb-3 pt-1 transition-colors cursor-pointer flex items-center justify-center gap-2 ${
               authTab === 'email_signin'
-                ? 'bg-[#161B24] text-white border-white/10'
-                : 'text-[#8E96A4] hover:text-white border-transparent'
+                ? 'text-white'
+                : 'text-[#848D9C] hover:text-[#CBD2DC]'
             }`}
           >
-            <Mail className="w-3.5 h-3.5" />
+            <Mail className="w-4 h-4" />
             <span>Sign In</span>
+            {authTab === 'email_signin' && (
+              <motion.span
+                layoutId="bft-auth-tab-indicator"
+                transition={{ duration: 0.2, ease: MODAL_EASE }}
+                className="absolute inset-x-0 -bottom-[1px] h-[2px] bg-[#18C17B] rounded-full"
+              />
+            )}
           </button>
 
           <button
@@ -528,24 +620,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               setAuthTab('email_signup');
               setAuthError(null);
             }}
-            className={`h-8 rounded-[6px] transition-colors cursor-pointer flex items-center justify-center gap-1.5 border ${
+            className={`relative pb-3 pt-1 transition-colors cursor-pointer flex items-center justify-center gap-2 ${
               authTab === 'email_signup'
-                ? 'bg-[#161B24] text-white border-white/10'
-                : 'text-[#8E96A4] hover:text-white border-transparent'
+                ? 'text-white'
+                : 'text-[#848D9C] hover:text-[#CBD2DC]'
             }`}
           >
-            <User className="w-3.5 h-3.5" />
+            <User className="w-4 h-4" />
             <span>Register</span>
+            {authTab === 'email_signup' && (
+              <motion.span
+                layoutId="bft-auth-tab-indicator"
+                transition={{ duration: 0.2, ease: MODAL_EASE }}
+                className="absolute inset-x-0 -bottom-[1px] h-[2px] bg-[#18C17B] rounded-full"
+              />
+            )}
           </button>
         </div>
       )}
 
-      {/* Compact Title & Quiet Status Metadata */}
-      <div className="mb-2.5">
-        <div className="flex items-center justify-between gap-2">
+      {/* Heading + Encrypted Badge */}
+      <div className="mb-4">
+        <div className="flex items-center justify-between gap-3">
           <h3
             id="auth-modal-heading"
-            className="font-display text-[17px] font-bold text-white tracking-tight leading-snug"
+            className="font-display text-[19px] sm:text-[21px] font-bold text-white tracking-tight leading-snug"
           >
             {is2faRequired
               ? 'Verify Your Identity'
@@ -555,13 +654,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </h3>
           <span
             data-testid="bft-auth-badge"
-            className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#8E96A4] shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#18C17B]/[0.07] border border-[#18C17B]/25 text-[11px] font-medium text-[#2AD18D] shrink-0"
           >
-            <ShieldCheck className="w-3 h-3 text-[#22C55E]" />
+            <ShieldCheck className="w-3.5 h-3.5 text-[#18C17B]" />
             <span>{is2faRequired ? '2FA Check' : 'Encrypted'}</span>
           </span>
         </div>
-        <p className="text-[11.5px] text-[#8E96A4] mt-0.5 leading-snug">
+        <p className="text-[12.5px] text-[#8A93A2] mt-1 leading-snug">
           {is2faRequired
             ? 'Enter the 6-digit security code to continue to the trading chart.'
             : authTab === 'email_signin'
@@ -574,7 +673,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       {dbNoticeToDisplay && (
         <div
           data-testid="auth-db-config-notice"
-          className="mb-2.5 p-2.5 rounded-lg bg-amber-500/[0.08] border border-amber-500/30 flex items-start gap-2 text-[11px] text-amber-200/95"
+          className="mb-3.5 p-2.5 rounded-lg bg-amber-500/[0.08] border border-amber-500/30 flex items-start gap-2 text-[11px] text-amber-200/95"
         >
           <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
           <div className="leading-snug space-y-0.5">
@@ -592,15 +691,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       {regularAuthError && (
         <div
           data-testid="auth-error-banner"
-          className="mb-2.5 p-2.5 rounded-lg bg-rose-500/[0.08] border border-rose-500/30 flex items-start gap-2 text-[11.5px] text-rose-300"
+          className="mb-3.5 p-2.5 rounded-lg bg-rose-500/[0.08] border border-rose-500/30 flex items-start gap-2 text-[12px] text-rose-300"
         >
-          <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+          <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
           <span className="leading-snug">{regularAuthError}</span>
         </div>
       )}
 
       <AnimatePresence mode="wait" initial={false}>
-        {/* FORM MODE 1: EMAIL & PASSWORD SIGN IN */}
+        {/* FORM MODE 1: EMAIL & PASSWORD SIGN IN (Matches Reference Image 2) */}
         {authTab === 'email_signin' && !is2faRequired && (
           <motion.form
             key="signin-form"
@@ -609,48 +708,117 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.14, ease: MODAL_EASE }}
             onSubmit={handleEmailSignIn}
-            className="space-y-2"
+            className="space-y-3.5"
           >
             <div>
               <label htmlFor="signin-email" className={labelClassName}>
                 Email Address
               </label>
-              <input
-                id="signin-email"
-                data-testid="signin-email-input"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="trader@domain.com"
-                className={inputClassName}
-              />
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#6E7787] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="signin-email"
+                  data-testid="signin-email-input"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="trader@domain.com"
+                  className={`${inputClassName} pl-9 pr-3`}
+                />
+              </div>
             </div>
 
             <div>
               <label htmlFor="signin-password" className={labelClassName}>
                 Password
               </label>
-              <input
-                id="signin-password"
-                data-testid="signin-password-input"
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••••••"
-                className={inputClassName}
-              />
+              <div className="relative">
+                <Lock className="w-4 h-4 text-[#6E7787] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="signin-password"
+                  data-testid="signin-password-input"
+                  type={showSignInPassword ? 'text' : 'password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  className={`${inputClassName} pl-9 pr-10`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSignInPassword((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#7D8696] hover:text-white transition-colors cursor-pointer"
+                  aria-label={showSignInPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showSignInPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
+
+            {/* Keep me signed in + Compact Referral Code Badge/Input */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-0.5">
+              {renderCustomCheckbox({
+                checked: rememberMe,
+                onChange: setRememberMe,
+                label: 'Keep me signed in',
+              })}
+
+              {isEditingSignInRef ? (
+                <div className="relative w-full sm:w-[196px]">
+                  <Gift className="w-3.5 h-3.5 text-[#18C17B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="auth-referral-code"
+                    data-testid="auth-referral-input"
+                    type="text"
+                    autoFocus
+                    value={referralCodeInput}
+                    onChange={(e) => handleReferralInputChange(e.target.value)}
+                    onBlur={() => setIsEditingSignInRef(false)}
+                    placeholder="BFT-XXXXXX"
+                    className="w-full h-9 pl-8 pr-2.5 bg-[#12161f] border border-[#18C17B]/45 rounded-lg text-white font-mono text-[11.5px] placeholder:text-[#667080] focus:outline-none"
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="signin-referral-toggle-btn"
+                  onClick={() => setIsEditingSignInRef(true)}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#12161f] hover:bg-[#171c27] border border-white/[0.10] hover:border-white/[0.18] transition-colors text-left cursor-pointer shrink-0 max-w-full"
+                >
+                  <Gift className="w-4 h-4 text-[#7D8696] shrink-0" />
+                  <div className="min-w-0 leading-tight">
+                    <div className="text-[11px] font-semibold text-[#E5E9F0] font-mono truncate">
+                      {displayRefCode ? `Referral: ${displayRefCode}` : 'Add Referral Code'}
+                    </div>
+                    <div className="text-[9.5px] text-[#788292]">
+                      Referral Code (Optional)
+                    </div>
+                  </div>
+                </button>
+              )}
+            </div>
+
+            {sponsorValidation.valid && sponsorValidation.sponsor && (
+              <div className="flex items-center justify-between text-[11px] text-[#2AD18D] px-0.5">
+                <span className="truncate">Sponsor: {sponsorValidation.sponsor.name}</span>
+                {cookieValue && (
+                  <span className="inline-flex items-center gap-1 text-[10px] text-[#7D8696] font-mono">
+                    <Cookie className="w-3 h-3" />
+                    <span>30d Cookie</span>
+                  </span>
+                )}
+              </div>
+            )}
 
             <button
               type="submit"
               disabled={isSubmitting}
               data-testid="signin-submit-btn"
-              className="w-full h-9 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 text-[#05120A] font-semibold text-[13px] cursor-pointer transition-colors flex items-center justify-center gap-1.5 mt-1"
+              className="w-full h-11 rounded-lg bg-[#18C17B] hover:bg-[#14A86B] active:scale-[0.995] disabled:opacity-50 text-[#04140B] font-semibold text-[14px] cursor-pointer transition-[background-color,transform,opacity] flex items-center justify-center gap-2 mt-1"
             >
               <span>{isSubmitting ? 'Verifying...' : 'Sign In'}</span>
-              <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
+              <ArrowRight className="w-4 h-4 stroke-[2.25]" />
             </button>
           </motion.form>
         )}
@@ -664,25 +832,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.14, ease: MODAL_EASE }}
             onSubmit={handleVerify2fa}
-            className="space-y-2.5"
+            className="space-y-3.5"
           >
             <div
               data-testid="signin-2fa-card"
-              className="p-2.5 rounded-lg bg-[#0E1117] border border-white/10 text-center space-y-1.5"
+              className="p-3 rounded-lg bg-[#12161f] border border-white/[0.10] text-center space-y-1.5"
             >
-              <div className="w-8 h-8 mx-auto rounded-lg bg-[#22C55E]/10 border border-[#22C55E]/25 flex items-center justify-center text-[#22C55E]">
+              <div className="w-9 h-9 mx-auto rounded-lg bg-[#18C17B]/10 border border-[#18C17B]/25 flex items-center justify-center text-[#18C17B]">
                 <ShieldCheck className="w-4 h-4" />
               </div>
-              <h4 className="text-xs font-semibold text-white">
+              <h4 className="text-[13px] font-semibold text-white">
                 Two-Factor Authentication Required
               </h4>
-              <p className="text-[11px] text-[#8E96A4] leading-snug">
+              <p className="text-[11.5px] text-[#8A93A2] leading-snug">
                 Enter the 6-digit code sent to <strong className="text-white">{email}</strong> or from Google Authenticator:
               </p>
               {dispatchedEmailOtp && (
                 <div
                   data-testid="signin-2fa-email-otp-banner"
-                  className="mt-1 p-2 rounded-lg bg-[#22C55E]/10 border border-[#22C55E]/25 text-left flex items-center justify-between gap-2"
+                  className="mt-1 p-2 rounded-lg bg-[#18C17B]/10 border border-[#18C17B]/25 text-left flex items-center justify-between gap-2"
                 >
                   <div className="text-[11px] text-emerald-300">
                     <span className="font-semibold block text-emerald-200">
@@ -702,7 +870,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="button"
                     data-testid="signin-2fa-autofill-otp-btn"
                     onClick={() => setTotpCode(dispatchedEmailOtp)}
-                    className="px-2 py-1 rounded-md bg-[#22C55E]/20 hover:bg-[#22C55E]/30 border border-[#22C55E]/40 text-emerald-200 text-[10px] font-semibold uppercase shrink-0 cursor-pointer"
+                    className="px-2 py-1 rounded-md bg-[#18C17B]/20 hover:bg-[#18C17B]/30 border border-[#18C17B]/40 text-emerald-200 text-[10px] font-semibold uppercase shrink-0 cursor-pointer"
                   >
                     Use Code
                   </button>
@@ -713,13 +881,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <div>
               <label
                 htmlFor="signin-2fa"
-                className="text-[11px] font-medium text-[#B8C0CC] mb-1 flex items-center justify-between"
+                className="text-[11.5px] font-medium text-[#A8B1BE] mb-1.5 flex items-center justify-between"
               >
                 <span className="flex items-center gap-1.5">
-                  <Lock className="w-3 h-3 text-[#22C55E]" />
+                  <Lock className="w-3.5 h-3.5 text-[#18C17B]" />
                   <span>6-Digit Verification Code</span>
                 </span>
-                <span className="text-[10px] text-[#8E96A4] font-mono tabular-nums">
+                <span className="text-[10.5px] text-[#8A93A2] font-mono tabular-nums">
                   {totpCode.length}/6
                 </span>
               </label>
@@ -735,37 +903,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 value={totpCode}
                 onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="000000"
-                className="w-full h-10 px-3 bg-[#0E1117] border border-white/10 rounded-lg text-white text-center font-mono text-base font-bold tracking-[0.45em] focus:outline-none focus:border-[#22C55E]/70 focus:ring-1 focus:ring-[#22C55E]/25 transition-colors"
+                className="w-full h-11 px-3 bg-[#12161f] border border-white/[0.11] rounded-lg text-white text-center font-mono text-base font-bold tracking-[0.45em] focus:outline-none focus:border-[#18C17B]/75 focus:ring-1 focus:ring-[#18C17B]/25 transition-colors"
               />
-              <div className="flex items-center justify-between mt-1 text-[11px]">
-                <span className="text-[#8E96A4]">Valid for 10 minutes</span>
-                <button
-                  type="button"
-                  data-testid="signin-2fa-resend-otp-btn"
-                  onClick={async () => {
-                    const cleanEmail = email.trim().toLowerCase();
-                    const res = await apiSend2faEmailOtp({
-                      userId: tempUserId,
-                      email: cleanEmail,
-                      purpose: 'login',
-                      forceNew: true,
-                    });
-                    setDispatchedEmailOtp(res.code);
-                    setOtpResendMessage(`New 6-digit OTP sent to ${cleanEmail}`);
-                  }}
-                  className="text-[#22C55E] hover:text-emerald-400 font-medium cursor-pointer"
-                >
-                  Resend OTP
-                </button>
-              </div>
+              {pendingAuthUser?.hasTotpConfigured && (
+                <div className="flex items-center justify-between mt-1.5 text-[11px]">
+                  <span className="text-[#8A93A2]">Valid for 10 minutes</span>
+                  <button
+                    type="button"
+                    data-testid="signin-2fa-resend-otp-btn"
+                    onClick={async () => {
+                      const cleanEmail = email.trim().toLowerCase();
+                      const res = await apiSend2faEmailOtp({
+                        userId: tempUserId,
+                        email: cleanEmail,
+                        purpose: 'login',
+                        forceNew: true,
+                      });
+                      setDispatchedEmailOtp(res.code);
+                      setOtpResendMessage(`New 6-digit OTP sent to ${cleanEmail}`);
+                    }}
+                    className="text-[#18C17B] hover:text-emerald-400 font-medium cursor-pointer"
+                  >
+                    Resend OTP
+                  </button>
+                </div>
+              )}
             </div>
 
-            <div className="flex flex-col gap-1.5 pt-0.5">
+            <div className="flex flex-col gap-2 pt-0.5">
               <button
                 type="submit"
                 disabled={isSubmitting || totpCode.length !== 6}
                 data-testid="signin-2fa-submit-btn"
-                className="w-full h-9 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-45 text-[#05120A] font-semibold text-[13px] cursor-pointer transition-colors flex items-center justify-center gap-1.5"
+                className="w-full h-11 rounded-lg bg-[#18C17B] hover:bg-[#14A86B] disabled:opacity-45 text-[#04140B] font-semibold text-[14px] cursor-pointer transition-colors flex items-center justify-center gap-2"
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>{isSubmitting ? 'Verifying...' : 'Verify & Open Chart'}</span>
@@ -779,7 +949,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   setTotpCode('');
                   setAuthError(null);
                 }}
-                className="w-full h-8 rounded-lg bg-transparent hover:bg-white/[0.04] text-[#8E96A4] hover:text-white text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full h-9 rounded-lg bg-transparent hover:bg-white/[0.04] text-[#8A93A2] hover:text-white text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back to Sign In</span>
@@ -788,7 +958,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </motion.form>
         )}
 
-        {/* FORM MODE 2: EMAIL & PASSWORD REGISTER / SIGN UP */}
+        {/* FORM MODE 2: EMAIL & PASSWORD REGISTER (Matches Reference Image 1) */}
         {authTab === 'email_signup' && (
           <motion.form
             key="signup-form"
@@ -797,183 +967,168 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.14, ease: MODAL_EASE }}
             onSubmit={handleEmailSignUp}
-            className="space-y-2"
+            className="space-y-3.5"
           >
-            <div>
-              <label htmlFor="signup-fullname" className={labelClassName}>
-                Full Name
-              </label>
-              <input
-                id="signup-fullname"
-                data-testid="signup-fullname-input"
-                type="text"
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Jordan Vance"
-                className={inputClassName}
-              />
-            </div>
+            {/* Clean 2-Column Desktop Grid (Stacks cleanly on mobile) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="signup-fullname" className={labelClassName}>
+                  Full Name
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-[#6E7787] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="signup-fullname"
+                    data-testid="signup-fullname-input"
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Jordan Vance"
+                    className={`${inputClassName} pl-9 pr-3`}
+                  />
+                </div>
+              </div>
 
-            <div>
-              <label htmlFor="signup-email" className={labelClassName}>
-                Email Address
-              </label>
-              <input
-                id="signup-email"
-                data-testid="signup-email-input"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="trader@domain.com"
-                className={inputClassName}
-              />
-            </div>
+              <div>
+                <label htmlFor="signup-email" className={labelClassName}>
+                  Email Address
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-[#6E7787] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="signup-email"
+                    data-testid="signup-email-input"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="trader@domain.com"
+                    className={`${inputClassName} pl-9 pr-3`}
+                  />
+                </div>
+              </div>
 
-            <div>
-              <label htmlFor="signup-password" className={labelClassName}>
-                Password
-              </label>
-              <input
-                id="signup-password"
-                data-testid="signup-password-input"
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Min. 6 characters"
-                className={inputClassName}
-              />
-            </div>
-
-            {/* Mandatory Compliance Checkboxes */}
-            <div className="space-y-1.5 pt-0.5 text-[11px] text-[#8E96A4]">
-              <label className="flex items-start gap-2 cursor-pointer select-none leading-snug">
-                <input
-                  type="checkbox"
-                  data-testid="age-terms-checkbox"
-                  checked={ageAgreementChecked}
-                  onChange={(e) => setAgeAgreementChecked(e.target.checked)}
-                  className="mt-0.5 rounded accent-[#22C55E] w-3.5 h-3.5 cursor-pointer shrink-0"
-                />
-                <span>
-                  I am 18+ and accept the{' '}
+              <div>
+                <label htmlFor="signup-password" className={labelClassName}>
+                  Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[#6E7787] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="signup-password"
+                    data-testid="signup-password-input"
+                    type={showSignUpPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Min. 6 characters"
+                    className={`${inputClassName} pl-9 pr-10`}
+                  />
                   <button
                     type="button"
-                    data-testid="open-service-agreement-link"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      setShowTermsModal(true);
-                    }}
-                    className="text-[#22C55E] hover:text-emerald-400 underline underline-offset-2 font-medium cursor-pointer inline"
+                    onClick={() => setShowSignUpPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#7D8696] hover:text-white transition-colors cursor-pointer"
+                    aria-label={showSignUpPassword ? 'Hide password' : 'Show password'}
                   >
-                    Service Agreement
+                    {showSignUpPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
-                  .
-                </span>
-              </label>
+                </div>
+              </div>
 
-              <label className="flex items-start gap-2 cursor-pointer select-none leading-snug">
-                <input
-                  type="checkbox"
-                  data-testid="us-tax-resident-checkbox"
-                  checked={usTaxResidentChecked}
-                  onChange={(e) => setUsTaxResidentChecked(e.target.checked)}
-                  className="mt-0.5 rounded accent-[#22C55E] w-3.5 h-3.5 cursor-pointer shrink-0"
-                />
-                <span>
-                  I confirm I am not a US citizen or resident for tax purposes.
-                </span>
-              </label>
+              <div>
+                <label htmlFor="auth-referral-code" className={labelClassName}>
+                  Referral Code (Optional)
+                </label>
+                <div className="relative">
+                  <Gift className="w-4 h-4 text-[#6E7787] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="auth-referral-code"
+                    data-testid="auth-referral-input"
+                    type="text"
+                    value={referralCodeInput}
+                    onChange={(e) => handleReferralInputChange(e.target.value)}
+                    placeholder="BFT-XXXXXX"
+                    className={`${inputClassName} pl-9 pr-3 font-mono text-[12.5px]`}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {effectiveCodeForLookup && uplineChain.level1 && (
+              <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+                <div className="px-2 py-1 rounded-md bg-[#12161f] border border-white/[0.08]">
+                  <div className="text-[#18C17B] font-semibold">L1 · 10%</div>
+                  <div className="text-white truncate">{uplineChain.level1.name}</div>
+                </div>
+                <div className="px-2 py-1 rounded-md bg-[#12161f] border border-white/[0.08]">
+                  <div className="text-[#A8B1BE] font-semibold">L2 · 5%</div>
+                  <div className="text-[#A8B1BE] truncate">
+                    {uplineChain.level2 ? uplineChain.level2.name : 'Direct'}
+                  </div>
+                </div>
+                <div className="px-2 py-1 rounded-md bg-[#12161f] border border-white/[0.08]">
+                  <div className="text-[#A8B1BE] font-semibold">L3 · 8%</div>
+                  <div className="text-[#A8B1BE] truncate">
+                    {uplineChain.level3 ? uplineChain.level3.name : 'Direct'}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Compact Compliance Checkboxes + Keep me signed in */}
+            <div className="space-y-2 pt-0.5">
+              {renderCustomCheckbox({
+                checked: ageAgreementChecked,
+                onChange: setAgeAgreementChecked,
+                testId: 'age-terms-checkbox',
+                label: (
+                  <>
+                    I am 18+ and accept the{' '}
+                    <button
+                      type="button"
+                      data-testid="open-service-agreement-link"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setShowTermsModal(true);
+                      }}
+                      className="text-[#2AD18D] hover:text-emerald-300 underline underline-offset-2 font-medium cursor-pointer inline"
+                    >
+                      Service Agreement
+                    </button>
+                    .
+                  </>
+                ),
+              })}
+
+              {renderCustomCheckbox({
+                checked: usTaxResidentChecked,
+                onChange: setUsTaxResidentChecked,
+                testId: 'us-tax-resident-checkbox',
+                label: 'I confirm I am not a US citizen or resident for tax purposes.',
+              })}
+
+              {renderCustomCheckbox({
+                checked: rememberMe,
+                onChange: setRememberMe,
+                label: 'Keep me signed in',
+              })}
             </div>
 
             <button
               type="submit"
               disabled={isSubmitting || !ageAgreementChecked || !usTaxResidentChecked}
               data-testid="signup-submit-btn"
-              className="w-full h-9 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-45 text-[#05120A] font-semibold text-[13px] cursor-pointer transition-colors flex items-center justify-center gap-1.5 mt-1"
+              className="w-full h-11 rounded-lg bg-[#18C17B] hover:bg-[#14A86B] active:scale-[0.995] disabled:opacity-65 disabled:hover:bg-[#18C17B] text-[#04140B] font-semibold text-[14px] cursor-pointer disabled:cursor-not-allowed transition-[background-color,transform,opacity] flex items-center justify-center gap-2 mt-1"
             >
               <span>{isSubmitting ? 'Creating Account...' : 'Create Account'}</span>
-              <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
+              <ArrowRight className="w-4 h-4 stroke-[2.25]" />
             </button>
           </motion.form>
         )}
       </AnimatePresence>
-
-      {/* Hairline-Separated Sponsor Referral Code Row */}
-      <div className="pt-2.5 mt-2.5 border-t border-white/[0.08] space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <label
-            htmlFor="auth-referral-code"
-            className="text-[11px] font-medium text-[#B8C0CC] flex items-center gap-1.5"
-          >
-            <Gift className="w-3 h-3 text-[#22C55E]" />
-            <span>Referral Code (Optional)</span>
-          </label>
-          <span className="text-[10.5px] text-[#8E96A4] font-mono flex items-center gap-1">
-            <Cookie className="w-3 h-3 text-[#8E96A4]" />
-            <span>{cookieValue ? cookieValue : '30d Cookie'}</span>
-          </span>
-        </div>
-
-        <input
-          id="auth-referral-code"
-          data-testid="auth-referral-input"
-          type="text"
-          value={referralCodeInput}
-          onChange={(e) => {
-            const nextVal = e.target.value.toUpperCase();
-            setReferralCodeInput(nextVal);
-            if (nextVal.trim().length >= 3) {
-              storeReferralCode(nextVal);
-              setCookieValue(nextVal);
-            }
-          }}
-          className="w-full h-8 px-2.5 bg-[#0E1117] border border-white/10 rounded-lg text-[#F5F7FA] font-mono text-xs placeholder:text-[#5F6775] focus:outline-none focus:border-[#22C55E]/70 focus:ring-1 focus:ring-[#22C55E]/25 transition-colors"
-          placeholder="Optional sponsor code"
-        />
-
-        {effectiveCodeForLookup && uplineChain.level1 && (
-          <div className="pt-1.5 grid grid-cols-3 gap-1.5 text-[10px] font-mono">
-            <div className="px-2 py-1 rounded-md bg-[#0E1117] border border-white/10">
-              <div className="text-[#22C55E] font-semibold">L1</div>
-              <div className="text-white truncate">{uplineChain.level1.name}</div>
-            </div>
-            <div className="px-2 py-1 rounded-md bg-[#0E1117] border border-white/10">
-              <div className="text-[#B8C0CC] font-semibold">L2</div>
-              <div className="text-[#B8C0CC] truncate">
-                {uplineChain.level2 ? uplineChain.level2.name : 'Direct'}
-              </div>
-            </div>
-            <div className="px-2 py-1 rounded-md bg-[#0E1117] border border-white/10">
-              <div className="text-[#B8C0CC] font-semibold">L3</div>
-              <div className="text-[#B8C0CC] truncate">
-                {uplineChain.level3 ? uplineChain.level3.name : 'Direct'}
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Compact Session Toggle */}
-      <div className="mt-2.5 flex items-center justify-between text-[11px]">
-        <label className="flex items-center gap-2 text-[#8E96A4] hover:text-[#B8C0CC] cursor-pointer select-none transition-colors">
-          <input
-            type="checkbox"
-            checked={rememberMe}
-            onChange={(e) => setRememberMe(e.target.checked)}
-            className="rounded accent-[#22C55E] w-3.5 h-3.5 cursor-pointer"
-          />
-          <span>Keep me signed in</span>
-        </label>
-        {sponsorValidation.valid && sponsorValidation.sponsor && (
-          <span className="text-[10.5px] font-medium text-[#22C55E] truncate max-w-[160px]">
-            Sponsor: {sponsorValidation.sponsor.name}
-          </span>
-        )}
-      </div>
     </motion.div>
   );
 
@@ -1184,7 +1339,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   if (isPageView) {
     return (
       <section className="py-10 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="relative w-full max-w-[420px] mx-auto">{cardContent}</div>
+        <div className="relative w-full max-w-[500px] mx-auto">{cardContent}</div>
         {termsModalContent}
       </section>
     );
@@ -1201,9 +1356,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16, ease: MODAL_EASE }}
             onClick={onClose}
-            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 overflow-y-auto"
+            className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-black/75 overflow-y-auto"
           >
-            <div className="relative w-full max-w-[384px] sm:max-w-[400px] my-auto flex items-center justify-center">
+            <div className="relative w-full max-w-[440px] sm:max-w-[500px] my-auto flex items-center justify-center">
               {cardContent}
             </div>
           </motion.div>

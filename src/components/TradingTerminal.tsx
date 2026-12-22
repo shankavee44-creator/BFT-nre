@@ -818,6 +818,22 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const handleTradeRejected = (evt: Event) => {
+      const customEvt = evt as CustomEvent<{ error?: string }>;
+      const msg = customEvt?.detail?.error || 'Order rejected by funded account rules.';
+      setActiveAlertToast(msg);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setActiveAlertToast(null), 5000);
+    };
+    window.addEventListener('bft-trade-rejected', handleTradeRejected);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('bft-trade-rejected', handleTradeRejected);
+    };
+  }, []);
+
   // Real-time Price Alerts state
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
   const [activeAlertToast, setActiveAlertToast] = useState<string | null>(null);

@@ -28,6 +28,23 @@ import {
   recordDepositAtomic,
   type SqlTransactionRunner,
 } from "./utils/neonLedgerOperations";
+import { NEON_UNIFIED_SCHEMA_STATEMENTS, verifyTotpCode } from "./utils/neonUnifiedEngine";
+import {
+  claimBonusAtomic,
+  createNowPaymentsInvoiceAtomic,
+  createWithdrawalAtomic,
+  disableUser2faAtomic,
+  isNeonUserSessionRevoked,
+  listUnifiedPaymentHistoryFromNeon,
+  listUserTradesFromNeon,
+  openTradeAtomic,
+  processNowPaymentsWebhookOrStatusAtomic,
+  recordNeonUserSession,
+  revokeNeonUserSession,
+  settleTradeAtomic,
+  setupUser2faAtomic,
+  verifyAndEnable2faAtomic,
+} from "./utils/neonUnifiedOperations";
 
 export interface WorkerEnv extends RuntimeDatabaseEnv {
   ASSETS?: {
@@ -604,6 +621,7 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
     "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS selfie_file_name TEXT",
     "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ",
     ...NEON_LEDGER_SCHEMA_STATEMENTS,
+    ...NEON_UNIFIED_SCHEMA_STATEMENTS,
   ];
   for (const stmt of statements) {
     await query(stmt).catch(() => {});
@@ -985,6 +1003,8 @@ async function resolveAuthUser(
     if (!token) continue;
     const decoded = await verifySessionToken(env, token);
     if (decoded) {
+      const revoked = await isNeonUserSessionRevoked(query, token);
+      if (revoked) continue;
       const found = await findUser(query, { userId: decoded.sub, email: decoded.email });
       if (found) return found;
     }
@@ -1118,6 +1138,14 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         String(userRow.email),
         rememberMe
       );
+      await recordNeonUserSession(query, {
+        userId: String(userRow.id),
+        email: String(userRow.email),
+        token,
+        rememberMe,
+        expiresAtMs: expiresAt,
+        userAgent: request.headers.get("User-Agent") || "",
+      });
       const [latestKyc, accounts] = await Promise.all([
         getLatestKyc(query, String(userRow.id)),
         getAccountsForUser(query, String(userRow.id), String(userRow.email)),
@@ -1185,12 +1213,60 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         );
       }
 
+      // Server-side 2FA enforcement: never issue a session token before TOTP verification when 2FA is enabled
+      const canonicalCheck = await query(
+        "SELECT two_fa_enabled, two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        [String(existing.email)]
+      ).catch(() => []);
+      const twoFaEnabled = Boolean(existing.is_2fa_enabled || canonicalCheck[0]?.two_fa_enabled);
+      const twoFaSecret = String(canonicalCheck[0]?.two_fa_secret || existing.totp_secret || "").trim();
+      if (twoFaEnabled && twoFaSecret) {
+        const suppliedCode = String(body.twoFactorCode || body.totpCode || body.code || "")
+          .replace(/\D/g, "")
+          .trim();
+        if (!suppliedCode) {
+          return jsonResponse(
+            request,
+            {
+              ok: false,
+              requires2FA: true,
+              is2faRequired: true,
+              code: "2FA_REQUIRED",
+              error: "2FA verification code required.",
+            },
+            401
+          );
+        }
+        const valid2fa = await verifyTotpCode(suppliedCode, twoFaSecret, 1);
+        if (!valid2fa) {
+          return jsonResponse(
+            request,
+            {
+              ok: false,
+              requires2FA: true,
+              is2faRequired: true,
+              code: "INVALID_2FA_CODE",
+              error: "Invalid 6-digit 2FA verification code.",
+            },
+            401
+          );
+        }
+      }
+
       const { token, expiresAt } = await createSessionToken(
         env,
         String(existing.id),
         String(existing.email),
         rememberMe
       );
+      await recordNeonUserSession(query, {
+        userId: String(existing.id),
+        email: String(existing.email),
+        token,
+        rememberMe,
+        expiresAtMs: expiresAt,
+        userAgent: request.headers.get("User-Agent") || "",
+      });
       const [latestKyc, accounts] = await Promise.all([
         getLatestKyc(query, String(existing.id)),
         getAccountsForUser(query, String(existing.id), String(existing.email)),
@@ -1201,7 +1277,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         {
           ok: true,
           token,
-          is2faRequired: Boolean(existing.is_2fa_enabled),
+          is2faRequired: false,
           user: formatUserProfile(existing, latestKyc),
           accounts,
         },
@@ -1237,6 +1313,14 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         String(userRow.email),
         rememberMe
       );
+      await recordNeonUserSession(query, {
+        userId: String(userRow.id),
+        email: String(userRow.email),
+        token,
+        rememberMe,
+        expiresAtMs: expiresAt,
+        userAgent: request.headers.get("User-Agent") || "",
+      });
       const [latestKyc, accounts] = await Promise.all([
         getLatestKyc(query, String(userRow.id)),
         getAccountsForUser(query, String(userRow.id), String(userRow.email)),
@@ -1283,6 +1367,12 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
 
     // 6. Logout
     if (rawPath === "/api/auth/logout" && method === "POST") {
+      const authHeader = request.headers.get("Authorization") || "";
+      const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() || null : null;
+      const cookies = parseCookies(request.headers.get("Cookie"));
+      const cookieToken = cookies["bft_session"] ? String(cookies["bft_session"]).trim() || null : null;
+      if (bearerToken) await revokeNeonUserSession(query, bearerToken);
+      if (cookieToken) await revokeNeonUserSession(query, cookieToken);
       return jsonResponse(
         request,
         { ok: true, authenticated: false, message: "Logged out successfully." },
@@ -1685,6 +1775,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         remainingSelfBalance: result.remainingSelfBalance,
         updatedBalance: result.remainingSelfBalance,
         affiliateCommission: result.affiliateCommission,
+        affiliateCommissions: result.affiliateCommissions,
         user: formatUserProfile(freshUser, latestKyc),
         serverTime: Date.now(),
       });
@@ -1796,42 +1887,13 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       });
     }
 
-    // 12. Trades (`trade_history` + authoritative account balances + `transaction_history`)
+    // 12. Trades (Canonical `trades` + `trade_history` + strict `live_funded` rules + drawdown)
     if (rawPath === "/api/trades" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
-      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated.", trades: [] }, 401);
       const urlObj = new URL(request.url);
-      const accountId = urlObj.searchParams.get("accountId")?.trim();
-      const rows = accountId
-        ? await query(
-            "SELECT * FROM trade_history WHERE user_id = $1 AND account_id = $2 ORDER BY opened_at DESC LIMIT 200",
-            [user.id, accountId]
-          )
-        : await query(
-            "SELECT * FROM trade_history WHERE user_id = $1 ORDER BY opened_at DESC LIMIT 200",
-            [user.id]
-          );
-      const trades = rows.map((r) => ({
-        id: r.id,
-        accountId: r.account_id,
-        accountType: r.account_type,
-        asset: r.symbol,
-        direction: r.direction,
-        strikePrice: Number(r.strike_price ?? 0),
-        closePrice: r.close_price !== null && r.close_price !== undefined ? Number(r.close_price) : undefined,
-        investment: Number(r.stake_amount),
-        payoutPercentage: Number(r.payout_percentage ?? 92),
-        payoutAmount: Number(r.payout_amount ?? 0),
-        netPnl: Number(r.profit_loss ?? 0),
-        durationSeconds: Number(r.duration_seconds),
-        status: r.outcome,
-        breachFlag: Boolean(r.breach_flag),
-        breachReason: r.breach_reason || undefined,
-        startTime: r.opened_at ? new Date(r.opened_at).getTime() : Date.now(),
-        endTime: r.closed_at
-          ? new Date(r.closed_at).getTime()
-          : (r.opened_at ? new Date(r.opened_at).getTime() : Date.now()) + Number(r.duration_seconds || 30) * 1000,
-      }));
+      const accountId = urlObj.searchParams.get("accountId")?.trim() || undefined;
+      const trades = await listUserTradesFromNeon(query, user, accountId);
       return jsonResponse(request, { ok: true, trades, serverTime: Date.now() });
     }
 
@@ -1839,158 +1901,42 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       const body = await readJsonBody(request);
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
-      await ensureDefaultAccounts(query, String(user.id));
 
-      const tradeId = String(body.id || `TRD-${Date.now().toString(36).toUpperCase()}-${randomHex(3).toUpperCase()}`);
-      const accountId = String(body.accountId || body.account_id || "");
-      const accountType = resolveWorkerAccountType(accountId, body.accountTier || body.accountType || body.account_type);
-      const symbol = String(body.asset || body.symbol || "EUR/USD");
+      const accountId = String(body.accountId || body.account_id || "").trim();
+      const asset = String(body.asset || body.symbol || "EUR/USD");
       const direction = String(body.direction || "CALL").toUpperCase() === "CALL" ? "CALL" : "PUT";
-      const stake = Number(body.investment ?? body.amount ?? 10);
-      const durationSec = Number(body.durationSeconds ?? body.duration_seconds ?? 30);
-      const entryPrice = Number(body.strikePrice ?? body.entryPrice ?? body.strike_price ?? 1);
-      const payoutPct = Number(body.payoutPercentage ?? body.payout_percentage ?? 92);
-
-      // Idempotency guard so duplicate requests never double-deduct balance
-      const existingTrade = await query(
-        "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1",
-        [tradeId, user.id]
-      );
-      if (existingTrade[0]) {
-        const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
-        const matched = accounts.find((a) => a.id === existingTrade[0].account_id) || null;
-        return jsonResponse(request, {
-          ok: true,
-          trade: existingTrade[0],
-          account: matched,
-          accounts,
-          accountBalance: matched?.currentBalance ?? null,
-          updatedBalance: matched?.currentBalance ?? null,
-          alreadyRecorded: true,
-          serverTime: Date.now(),
-        });
+      const investment = Number(body.investment ?? body.amount ?? 0);
+      if (!accountId || !investment) {
+        return jsonResponse(request, { ok: false, error: "Missing required trade parameters." }, 400);
       }
 
-      // Enforce <30s hard-breach flag check on funded accounts
-      const isUnder30sBreach = accountType === "funded" && durationSec < 30;
-      const breachFlag = Boolean(body.breachFlag || isUnder30sBreach);
-      const breachReason = body.breachReason
-        ? String(body.breachReason)
-        : isUnder30sBreach
-        ? "under_30s_trade"
-        : null;
-
-      let updatedBalance: number | null = null;
-      let resolvedAccountId = accountId;
-
-      if (accountType === "demo") {
-        const accRows = await query(
-          "SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1",
-          [user.id, accountId]
-        );
-        if (accRows[0]) {
-          resolvedAccountId = String(accRows[0].id);
-          updatedBalance = Math.max(0, Number((Number(accRows[0].balance) - stake).toFixed(2)));
-          await query("UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE id = $2", [
-            updatedBalance,
-            resolvedAccountId,
-          ]);
-          await query("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [
-            updatedBalance,
-            user.id,
-          ]);
-        }
-      } else if (accountType === "self_funded") {
-        const accRows = await query(
-          "SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1",
-          [user.id, accountId]
-        );
-        if (accRows[0]) {
-          resolvedAccountId = String(accRows[0].id);
-          updatedBalance = Math.max(0, Number((Number(accRows[0].balance) - stake).toFixed(2)));
-          await query(
-            "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2",
-            [updatedBalance, resolvedAccountId]
-          );
-          await query(
-            "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
-            [updatedBalance, user.id]
-          );
-        }
-      } else {
-        const accRows = await query(
-          "SELECT * FROM funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
-          [accountId, user.id]
-        );
-        if (accRows[0]) {
-          resolvedAccountId = String(accRows[0].id);
-          updatedBalance = Math.max(0, Number((Number(accRows[0].balance) - stake).toFixed(2)));
-          await query(
-            `UPDATE funded_accounts SET
-              balance = $1,
-              equity = $1,
-              status = CASE WHEN $2 THEN 'breached' ELSE status END,
-              breach_reason = COALESCE($3, breach_reason),
-              breached_at = CASE WHEN $2 THEN COALESCE(breached_at, NOW()) ELSE breached_at END,
-              trades_count = COALESCE(trades_count, 0) + 1,
-              updated_at = NOW()
-             WHERE id = $4`,
-            [updatedBalance, breachFlag, breachReason, resolvedAccountId]
-          );
-          await query(
-            "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
-            [updatedBalance, user.id]
-          );
-        }
-      }
-
-      const rows = await query(
-        `INSERT INTO trade_history (
-          id, user_id, account_type, account_id, symbol, direction,
-          stake_amount, payout_amount, profit_loss, duration_seconds,
-          outcome, breach_flag, breach_reason, opened_at,
-          strike_price, payout_percentage
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, 0, 0, $8, 'active', $9, $10, NOW(), $11, $12)
-        ON CONFLICT (id) DO UPDATE SET strike_price = EXCLUDED.strike_price
-        RETURNING *`,
-        [
-          tradeId,
-          user.id,
-          accountType,
-          resolvedAccountId,
-          symbol,
-          direction,
-          stake,
-          durationSec,
-          breachFlag,
-          breachReason,
-          entryPrice,
-          payoutPct,
-        ]
-      );
-
-      await recordWorkerTransaction(query, {
-        userId: String(user.id),
-        accountType,
-        accountId: resolvedAccountId,
-        entryType: "trade_open",
-        amount: -Math.abs(stake),
-        balanceAfter: updatedBalance,
-        referenceId: tradeId,
-        note: `${direction} ${symbol} (${durationSec}s)`,
+      const result = await openTradeAtomic(runTx, {
+        userProfile: user,
+        tradeId: body.id ? String(body.id) : null,
+        accountId,
+        accountTier: body.accountTier || body.accountType || body.account_type || null,
+        asset,
+        direction,
+        strikePrice: Number(body.strikePrice ?? body.entryPrice ?? body.strike_price ?? 1),
+        investment,
+        payoutPercentage: Number(body.payoutPercentage ?? body.payout_percentage ?? 92),
+        durationSeconds: Number(body.durationSeconds ?? body.duration_seconds ?? 30),
+        isPending: Boolean(body.isPending),
       });
 
       const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
-      const matchedAccount = accounts.find((a) => a.id === resolvedAccountId) || null;
+      const matchedAccount = accounts.find((a) => a.id === result.resolvedAccountId) || null;
       return jsonResponse(
         request,
         {
           ok: true,
-          trade: rows[0] || { id: tradeId },
+          trade: result.trade,
+          alreadyRecorded: result.alreadyRecorded,
+          drawdown: result.drawdown,
           account: matchedAccount,
           accounts,
-          accountBalance: updatedBalance ?? matchedAccount?.currentBalance ?? null,
-          updatedBalance: updatedBalance ?? matchedAccount?.currentBalance ?? null,
+          accountBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
+          updatedBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
           serverTime: Date.now(),
         },
         201
@@ -2001,148 +1947,31 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       const body = await readJsonBody(request);
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+
       const tradeId = String(body.tradeId || body.id || "").trim();
-      const closePrice = Number(body.closePrice ?? body.close_price ?? 1);
-      const statusOverride = body.status ? String(body.status).toLowerCase() : undefined;
       if (!tradeId) {
         return jsonResponse(request, { ok: false, error: "Trade ID is required." }, 400);
       }
 
-      const tradeRows = await query(
-        "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1",
-        [tradeId, user.id]
-      );
-      const trade = tradeRows[0];
-      if (!trade) {
-        return jsonResponse(request, { ok: false, error: `Trade ${tradeId} not found.` }, 404);
-      }
-      if (trade.outcome !== "active" && trade.outcome !== "open") {
-        const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
-        const matched = accounts.find((a) => a.id === trade.account_id) || null;
-        return jsonResponse(request, {
-          ok: true,
-          trade,
-          alreadySettled: true,
-          account: matched,
-          accounts,
-          accountBalance: matched?.currentBalance ?? null,
-          updatedBalance: matched?.currentBalance ?? null,
-          serverTime: Date.now(),
-        });
-      }
-
-      const stake = Number(trade.stake_amount);
-      const payoutPct = Number(trade.payout_percentage || 92);
-      const strike = Number(trade.strike_price || 0);
-      let outcome: "won" | "lost" | "draw";
-      if (statusOverride === "won" || statusOverride === "lost" || statusOverride === "draw") {
-        outcome = statusOverride;
-      } else if (statusOverride === "tie") {
-        outcome = "draw";
-      } else if (Math.abs(closePrice - strike) < 1e-9) {
-        outcome = "draw";
-      } else if (trade.direction === "CALL") {
-        outcome = closePrice > strike ? "won" : "lost";
-      } else {
-        outcome = closePrice < strike ? "won" : "lost";
-      }
-
-      const credit =
-        outcome === "won"
-          ? Number((stake + stake * (payoutPct / 100)).toFixed(2))
-          : outcome === "draw"
-          ? stake
-          : 0;
-      const profitLoss =
-        outcome === "won"
-          ? Number((stake * (payoutPct / 100)).toFixed(2))
-          : outcome === "draw"
-          ? 0
-          : -stake;
-
-      const updatedTradeRows = await query(
-        `UPDATE trade_history
-         SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
-         WHERE id = $5 AND user_id = $6
-         RETURNING *`,
-        [outcome, closePrice, credit, profitLoss, tradeId, user.id]
-      );
-
-      let updatedBalance: number | null = null;
-      if (credit > 0) {
-        if (trade.account_type === "demo") {
-          const r = await query(
-            "UPDATE demo_accounts SET balance = balance + $1, updated_at = NOW() WHERE id = $2 RETURNING balance",
-            [credit, trade.account_id]
-          );
-          if (r[0]) {
-            updatedBalance = Number(r[0].balance);
-            await query("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [
-              updatedBalance,
-              user.id,
-            ]);
-          }
-        } else if (trade.account_type === "self_funded") {
-          const r = await query(
-            "UPDATE self_funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 RETURNING balance",
-            [credit, trade.account_id]
-          );
-          if (r[0]) {
-            updatedBalance = Number(r[0].balance);
-            await query(
-              "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
-              [updatedBalance, user.id]
-            );
-          }
-        } else {
-          const r = await query(
-            "UPDATE funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 RETURNING balance",
-            [credit, trade.account_id]
-          );
-          if (r[0]) {
-            updatedBalance = Number(r[0].balance);
-            await query(
-              "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
-              [updatedBalance, user.id]
-            );
-          }
-        }
-      }
-
-      // 5% self-capital turnover affiliate commission on settled self-funded trades
-      let affiliateCommission: Record<string, any> | null = null;
-      if (trade.account_type === "self_funded" && stake > 0) {
-        affiliateCommission = await creditWorkerAffiliateCommission(query, {
-          sourceUserId: String(user.id),
-          commissionType: "self_capital_turnover",
-          baseAmount: stake,
-          referenceId: tradeId,
-        }).catch(() => null);
-      }
-
-      const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
-      const matchedAccount = accounts.find((a) => a.id === trade.account_id) || null;
-      const finalBal = updatedBalance ?? matchedAccount?.currentBalance ?? null;
-
-      await recordWorkerTransaction(query, {
-        userId: String(user.id),
-        accountType: trade.account_type,
-        accountId: trade.account_id,
-        entryType: outcome === "won" ? "trade_win" : outcome === "draw" ? "trade_draw" : "trade_loss",
-        amount: credit,
-        balanceAfter: finalBal,
-        referenceId: tradeId,
-        note: `Settled ${trade.symbol} (${outcome.toUpperCase()})`,
+      const result = await settleTradeAtomic(runTx, {
+        userProfile: user,
+        tradeId,
+        closePrice: Number(body.closePrice ?? body.close_price ?? 1),
+        statusOverride: body.status ? String(body.status) : undefined,
       });
 
+      const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
+      const settledTradeObj = result.trade as Record<string, any> | undefined;
+      const resolvedId = result.resolvedAccountId || settledTradeObj?.accountId || settledTradeObj?.account_id;
+      const matchedAccount = accounts.find((a) => a.id === resolvedId) || null;
       return jsonResponse(request, {
+        ...result,
         ok: true,
-        trade: updatedTradeRows[0] || { id: tradeId, outcome, profit_loss: profitLoss },
+        affiliateCommission: result.affiliateCommissions?.[0] || null,
         account: matchedAccount,
         accounts,
-        accountBalance: finalBal,
-        updatedBalance: finalBal,
-        affiliateCommission,
+        accountBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
+        updatedBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
         serverTime: Date.now(),
       });
     }
@@ -2216,124 +2045,29 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       const body = await readJsonBody(request);
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
-      await ensureDefaultAccounts(query, String(user.id));
 
-      const accountId = String(body.accountId || "").trim();
-      const amount = Number(Number(body.amount ?? 0).toFixed(2));
-      const walletAddress = String(body.walletAddress || body.purseAddress || "").trim();
-      if (!accountId || !Number.isFinite(amount) || amount <= 0 || !walletAddress) {
-        return jsonResponse(request, { ok: false, error: "Missing required withdrawal parameters." }, 400);
-      }
-      if (String(user.kyc_status || "").toLowerCase() !== "verified") {
-        return jsonResponse(
-          request,
-          { ok: false, error: "Please complete KYC verification before withdrawing." },
-          403
-        );
-      }
-
-      const accType = resolveWorkerAccountType(accountId, body.accountTier || body.accountType);
-      const normalizedType = accType === "self_funded" ? "self_funded" : "funded";
-      let updatedBalance: number | null = null;
-      let resolvedAccountId = accountId;
-
-      if (normalizedType === "self_funded") {
-        const accRows = await query(
-          "SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at ASC LIMIT 1",
-          [user.id, accountId]
-        );
-        if (!accRows[0]) {
-          return jsonResponse(request, { ok: false, error: "Self-funded account not found." }, 400);
-        }
-        const curBal = Number(accRows[0].balance ?? 0);
-        if (curBal < amount) {
-          return jsonResponse(
-            request,
-            { ok: false, error: `Insufficient balance ($${curBal.toFixed(2)}) for $${amount.toFixed(2)} withdrawal.` },
-            400
-          );
-        }
-        resolvedAccountId = String(accRows[0].id);
-        updatedBalance = Number((curBal - amount).toFixed(2));
-        await query(
-          "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2",
-          [updatedBalance, resolvedAccountId]
-        );
-        await query(
-          "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
-          [updatedBalance, user.id]
-        );
-      } else {
-        const accRows = await query(
-          "SELECT * FROM funded_accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
-          [accountId, user.id]
-        );
-        if (!accRows[0]) {
-          return jsonResponse(request, { ok: false, error: "Funded account not found." }, 400);
-        }
-        const curBal = Number(accRows[0].balance ?? 0);
-        if (curBal < amount) {
-          return jsonResponse(
-            request,
-            { ok: false, error: `Insufficient funded balance ($${curBal.toFixed(2)}) for $${amount.toFixed(2)} withdrawal.` },
-            400
-          );
-        }
-        resolvedAccountId = String(accRows[0].id);
-        updatedBalance = Number((curBal - amount).toFixed(2));
-        await query(
-          "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2",
-          [updatedBalance, resolvedAccountId]
-        );
-        await query(
-          "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
-          [updatedBalance, user.id]
-        );
-      }
-
-      const wdId = `WD-${Date.now().toString(36).toUpperCase()}-${randomHex(3).toUpperCase()}`;
-      const rows = await query(
-        `INSERT INTO withdrawals (
-          id, user_id, account_type, account_id, amount, currency,
-          wallet_or_method, tx_hash, status, created_at
-        ) VALUES ($1, $2, $3, $4, $5, 'USDT', $6, NULL, 'pending', NOW())
-        RETURNING *`,
-        [wdId, user.id, normalizedType, resolvedAccountId, amount, walletAddress]
-      );
-
-      // 8% affiliate commission on funded account withdrawals
-      let affiliateCommission: Record<string, any> | null = null;
-      if (normalizedType === "funded") {
-        affiliateCommission = await creditWorkerAffiliateCommission(query, {
-          sourceUserId: String(user.id),
-          commissionType: "funded_withdrawal",
-          baseAmount: amount,
-          referenceId: wdId,
-        }).catch(() => null);
-      }
-
-      await recordWorkerTransaction(query, {
-        userId: String(user.id),
-        accountType: normalizedType,
-        accountId: resolvedAccountId,
-        entryType: "withdrawal",
-        amount: -Math.abs(amount),
-        balanceAfter: updatedBalance,
-        referenceId: wdId,
-        note: `Withdrawal request to ${walletAddress}`,
+      const wdResult = await createWithdrawalAtomic(runTx, {
+        userProfile: user,
+        accountId: String(body.accountId || "").trim(),
+        accountTypeHint: body.accountTier || body.accountType,
+        amount: Number(body.amount ?? 0),
+        walletAddress: String(body.walletAddress || body.purseAddress || "").trim(),
+        twoFactorCode: body.twoFactorCode ? String(body.twoFactorCode).trim() : null,
       });
 
       const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
-      const matchedAccount = accounts.find((a) => a.id === resolvedAccountId) || null;
+      const matchedAccount = accounts.find((a) => a.id === wdResult.resolvedAccountId) || null;
       return jsonResponse(
         request,
         {
           ok: true,
-          withdrawal: rows[0] || { id: wdId, status: "pending" },
+          withdrawal: wdResult.withdrawal,
+          walletTransaction: wdResult.walletTransaction,
           account: matchedAccount,
           accounts,
-          updatedBalance,
-          affiliateCommission,
+          updatedBalance: wdResult.updatedBalance ?? matchedAccount?.currentBalance ?? null,
+          affiliateCommission: wdResult.affiliateCommissions?.[0] || null,
+          affiliateCommissions: wdResult.affiliateCommissions,
           serverTime: Date.now(),
         },
         201
@@ -2390,6 +2124,20 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
             );
           }
         }
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wdId)) {
+          await runTx(async (q) => {
+            const wt = await q(
+              "UPDATE wallet_transactions SET status = 'cancelled', updated_at = NOW() WHERE id = $1::uuid AND status = 'pending' RETURNING account_id",
+              [wdId]
+            );
+            if (wt[0]?.account_id) {
+              await q(
+                "UPDATE trading_accounts SET balance = balance + $1, updated_at = NOW() WHERE id = $2::uuid",
+                [refundedAmount, wt[0].account_id]
+              );
+            }
+          }).catch(() => {});
+        }
         await recordWorkerTransaction(query, {
           userId: String(user.id),
           accountType: wd.account_type || "funded",
@@ -2417,69 +2165,222 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
     if (rawPath === "/api/transactions" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated.", transactions: [] }, 401);
-      const [legacyTx, walletTx] = await Promise.all([
-        query(
-          "SELECT * FROM transaction_history WHERE user_id = $1 ORDER BY created_at DESC LIMIT 200",
-          [user.id]
-        ),
-        query(
-          `SELECT wt.*
-           FROM wallet_transactions wt
-           LEFT JOIN users u ON u.id = wt.user_id
-           WHERE wt.legacy_user_id = $1 OR LOWER(COALESCE(u.email, '')) = LOWER($2)
-           ORDER BY wt.created_at DESC
-           LIMIT 150`,
-          [String(user.id), String(user.email || "")]
-        ).catch(() => []),
-      ]);
-      const seen = new Set<string>();
-      const combined: any[] = [];
-      for (const w of walletTx) {
-        const key = String(w.id);
-        seen.add(key);
-        combined.push({
-          id: key,
-          entry_type: w.tx_type,
-          amount: Number(w.amount ?? 0),
-          status: w.status,
-          network: w.network,
-          tx_hash: w.tx_hash,
-          note: w.notes,
-          account_type: w.account_type,
-          created_at: w.created_at,
-        });
+      const filterType = url.searchParams.get("type") || undefined;
+      const transactions = await listUnifiedPaymentHistoryFromNeon(query, user, filterType);
+      return jsonResponse(request, { ok: true, transactions, serverTime: Date.now() });
+    }
+
+    // 13b. NOWPayments Invoice Creation, Status Reconciliation & HMAC-SHA512 IPN Webhook
+    if (
+      (rawPath === "/api/nowpayments/create-payment" ||
+        rawPath === "/api/nowpayments/payment" ||
+        rawPath === "/api/nowpayments/create" ||
+        rawPath === "/api/payment") &&
+      method === "POST"
+    ) {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const amountUsd = Number(body.amount ?? body.price_amount ?? body.amountUsd);
+      const payCurrency = String(body.pay_currency ?? body.payCurrency ?? body.currency ?? "usdttrc20");
+      const npApiKey = await resolveServerSecret(env, "NOWPAYMENTS_API_KEY");
+      const appUrl = (await resolveServerSecret(env, "APP_URL")) || `${url.protocol}//${url.host}`;
+      const result = await createNowPaymentsInvoiceAtomic(runTx, {
+        userProfile: user,
+        amountUsd,
+        payCurrency,
+        accountType: body.accountType || body.account_type || "self_capital",
+        accountId: body.accountId || body.account_id || null,
+        packageName: body.order_description || body.packageName || null,
+        bonusCode: body.bonusCode || body.bonus_code || null,
+        ipnCallbackUrl: `${String(appUrl).replace(/\/+$/, "")}/api/nowpayments/ipn`,
+        apiKey: npApiKey || null,
+      });
+      return jsonResponse(request, { ...result, serverTime: Date.now() }, 201);
+    }
+
+    const npStatusMatch = rawPath.match(/^\/api\/nowpayments\/payment-status\/([^/]+)$/);
+    if (npStatusMatch && method === "GET") {
+      const user = await resolveAuthUser(request, env, query);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const paymentId = decodeURIComponent(npStatusMatch[1]).trim();
+      const invRows = await query(
+        `SELECT * FROM nowpayments_invoices
+         WHERE (payment_id = $1 OR order_id = $1)
+           AND (legacy_user_id = $2 OR user_id IN (SELECT id FROM users WHERE LOWER(email) = LOWER($3)))
+         LIMIT 1`,
+        [paymentId, String(user.id), String(user.email || "")]
+      ).catch(() => []);
+      if (!invRows[0]) {
+        return jsonResponse(request, { ok: false, error: "Invoice not found." }, 404);
       }
-      for (const t of legacyTx) {
-        const ref = String(t.reference_id || t.id);
-        if (!seen.has(ref)) {
-          combined.push(t);
+      let inv = invRows[0];
+      const npApiKey = await resolveServerSecret(env, "NOWPAYMENTS_API_KEY");
+      if (npApiKey && inv.is_live_invoice && inv.payment_status !== "finished" && inv.payment_status !== "failed") {
+        try {
+          const controller = new AbortController();
+          const t = setTimeout(() => controller.abort(), 8000);
+          const npRes = await fetch(
+            `https://api.nowpayments.io/v1/payment/${encodeURIComponent(String(inv.payment_id))}`,
+            { headers: { "x-api-key": npApiKey }, signal: controller.signal }
+          );
+          clearTimeout(t);
+          if (npRes.ok) {
+            const npData = await npRes.json();
+            await processNowPaymentsWebhookOrStatusAtomic(runTx, {
+              payload: npData,
+              requireValidSignature: false,
+            });
+            const refreshed = await query(
+              "SELECT * FROM nowpayments_invoices WHERE id = $1::uuid LIMIT 1",
+              [inv.id]
+            );
+            if (refreshed[0]) inv = refreshed[0];
+          }
+        } catch {
+          // Return persisted DB invoice state
         }
       }
-      combined.sort(
-        (a, b) =>
-          new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
-      );
-      return jsonResponse(request, { ok: true, transactions: combined, serverTime: Date.now() });
+      return jsonResponse(request, {
+        ok: true,
+        payment: {
+          payment_id: inv.payment_id,
+          order_id: inv.order_id,
+          payment_status: inv.payment_status,
+          price_amount: Number(inv.price_amount ?? 0),
+          pay_currency: inv.pay_currency,
+          pay_amount: Number(inv.pay_amount ?? 0),
+          pay_address: inv.pay_address || "",
+          wallet_tx_id: inv.wallet_tx_id,
+        },
+        serverTime: Date.now(),
+      });
+    }
+
+    if ((rawPath === "/api/nowpayments/ipn" || rawPath === "/api/ipn") && method === "POST") {
+      const sigHeader = String(request.headers.get("x-nowpayments-sig") || "").trim();
+      const payload = await readJsonBody(request);
+      const ipnSecret = await resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET_KEY");
+      const result = await processNowPaymentsWebhookOrStatusAtomic(runTx, {
+        payload,
+        signatureHeader: sigHeader,
+        ipnSecret: ipnSecret || null,
+        requireValidSignature: true,
+      });
+      return jsonResponse(request, { ...result, serverTime: Date.now() });
+    }
+
+    // 13c. Bonus Credits (`BFT100`)
+    if (rawPath === "/api/bonus/claim" && method === "POST") {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const result = await claimBonusAtomic(runTx, {
+        userProfile: user,
+        bonusCode: String(body.bonusCode || body.code || "BFT100"),
+        depositAmount: Number(body.depositAmount ?? body.amount ?? 0),
+      });
+      return jsonResponse(request, { ...result, serverTime: Date.now() });
+    }
+
+    if (rawPath === "/api/bonus/history" && method === "GET") {
+      const user = await resolveAuthUser(request, env, query);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated.", bonuses: [] }, 401);
+      const bonuses = await query(
+        `SELECT bh.* FROM bonus_history bh
+         LEFT JOIN users u ON u.id = bh.user_id
+         WHERE bh.legacy_user_id = $1 OR LOWER(COALESCE(u.email, '')) = LOWER($2)
+         ORDER BY bh.created_at DESC LIMIT 50`,
+        [String(user.id), String(user.email || "")]
+      ).catch(() => []);
+      return jsonResponse(request, { ok: true, bonuses, serverTime: Date.now() });
+    }
+
+    // 13d. Server-Side RFC-6238 TOTP 2FA Routes
+    if (rawPath === "/api/2fa/generate" && method === "POST") {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const result = await setupUser2faAtomic(runTx, user);
+      return jsonResponse(request, { ...result, serverTime: Date.now() });
+    }
+
+    if (rawPath === "/api/2fa/verify" && method === "POST") {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const result = await verifyAndEnable2faAtomic(runTx, {
+        userProfile: user,
+        code: String(body.code || body.token || ""),
+      });
+      return jsonResponse(request, { ...result, serverTime: Date.now() });
+    }
+
+    if (rawPath === "/api/2fa/disable" && method === "POST") {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const result = await disableUser2faAtomic(runTx, {
+        userProfile: user,
+        code: body.code ? String(body.code) : null,
+      });
+      return jsonResponse(request, { ...result, serverTime: Date.now() });
+    }
+
+    if (rawPath === "/api/2fa/validate" && method === "POST") {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body);
+      if (!user) return jsonResponse(request, { ok: false, isValid: false, error: "Unauthenticated." }, 401);
+      const canonicalCheck = await query(
+        "SELECT two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        [String(user.email || "")]
+      ).catch(() => []);
+      const secret = String(canonicalCheck[0]?.two_fa_secret || user.totp_secret || "").trim();
+      if (!secret) {
+        return jsonResponse(request, { ok: false, isValid: false, error: "2FA is not configured." });
+      }
+      const valid = await verifyTotpCode(String(body.code || body.token || ""), secret, 1);
+      return jsonResponse(request, {
+        ok: valid,
+        isValid: valid,
+        ...(valid ? {} : { error: "Invalid 6-digit verification code." }),
+      });
     }
 
     if (rawPath === "/api/affiliate/dashboard" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
-      const referrals = await query(
-        "SELECT id, email, full_name, created_at, funded_balance, self_balance FROM user_profiles WHERE referred_by = $1 OR UPPER(referred_by) = UPPER($2) ORDER BY created_at DESC",
-        [user.id, user.referral_code || ""]
-      );
+      const [referrals, commissions] = await Promise.all([
+        query(
+          "SELECT id, email, full_name, created_at, funded_balance, self_balance FROM user_profiles WHERE referred_by = $1 OR UPPER(referred_by) = UPPER($2) ORDER BY created_at DESC",
+          [user.id, user.referral_code || ""]
+        ),
+        query(
+          `SELECT ac.*, su.email AS source_email
+           FROM affiliate_commissions ac
+           JOIN users eu ON eu.id = ac.earner_user_id
+           LEFT JOIN users su ON su.id = ac.source_user_id
+           WHERE LOWER(eu.email) = LOWER($1)
+           ORDER BY ac.created_at DESC
+           LIMIT 100`,
+          [String(user.email || "")]
+        ).catch(() => []),
+      ]);
       return jsonResponse(request, {
         ok: true,
         referralCode: user.referral_code || "",
         affiliateBalance: Number(user.affiliate_balance ?? 0),
         totalReferralEarnings: Number(user.total_referral_earnings ?? 0),
         commissionRates: {
+          tier1Pct: 10,
+          tier2Pct: 5,
+          tier3Pct: 8,
           fundedPurchasePct: 10,
           selfCapitalTurnoverPct: 5,
           fundedWithdrawalPct: 8,
         },
         referrals,
+        commissions,
         serverTime: Date.now(),
       });
     }
@@ -2658,6 +2559,12 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       if (!updated[0]) {
         return jsonResponse(request, { ok: false, error: "Pending withdrawal not found." }, 400);
       }
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wdId)) {
+        await query(
+          "UPDATE wallet_transactions SET status = 'completed', updated_at = NOW() WHERE id = $1::uuid",
+          [wdId]
+        ).catch(() => {});
+      }
       return jsonResponse(request, { ok: true, withdrawal: updated[0], message: "Withdrawal marked as completed." });
     }
 
@@ -2678,6 +2585,18 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         }
         const wd = rows[0];
         const amt = Number(wd.amount ?? 0);
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wdId)) {
+          const wt = await q(
+            "UPDATE wallet_transactions SET status = 'cancelled', updated_at = NOW() WHERE id = $1::uuid RETURNING account_id",
+            [wdId]
+          ).catch(() => []);
+          if (wt[0]?.account_id && amt > 0) {
+            await q(
+              "UPDATE trading_accounts SET balance = balance + $1, updated_at = NOW() WHERE id = $2::uuid",
+              [amt, wt[0].account_id]
+            ).catch(() => {});
+          }
+        }
         if (amt > 0) {
           if (wd.account_type === "self_funded" || wd.account_type === "self") {
             const s = await q(

@@ -5,6 +5,7 @@ import {
   ServerDatabaseConfigError,
 } from "../utils/serverDatabaseEnv.ts";
 import { NEON_LEDGER_SCHEMA_STATEMENTS } from "../utils/neonLedgerEngine.ts";
+import { NEON_UNIFIED_SCHEMA_STATEMENTS } from "../utils/neonUnifiedEngine.ts";
 
 dotenv.config();
 
@@ -137,7 +138,7 @@ export async function testAndInitNeonConnection(): Promise<{
         ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS payout_percentage NUMERIC DEFAULT 92;
       `);
 
-      for (const stmt of NEON_LEDGER_SCHEMA_STATEMENTS) {
+      for (const stmt of [...NEON_LEDGER_SCHEMA_STATEMENTS, ...NEON_UNIFIED_SCHEMA_STATEMENTS]) {
         await queryNeon(stmt).catch((err) => {
           console.warn("[Neon Ledger Schema Notice]:", err?.message || err);
         });

@@ -21,6 +21,23 @@ import {
   recordDepositAtomic,
 } from "../utils/neonLedgerOperations.ts";
 import {
+  claimBonusAtomic,
+  createNowPaymentsInvoiceAtomic,
+  createWithdrawalAtomic,
+  disableUser2faAtomic,
+  isNeonUserSessionRevoked,
+  listUnifiedPaymentHistoryFromNeon,
+  listUserTradesFromNeon,
+  openTradeAtomic,
+  processNowPaymentsWebhookOrStatusAtomic,
+  recordNeonUserSession,
+  revokeNeonUserSession,
+  settleTradeAtomic,
+  setupUser2faAtomic,
+  verifyAndEnable2faAtomic,
+} from "../utils/neonUnifiedOperations.ts";
+import { verifyTotpCode } from "../utils/neonUnifiedEngine.ts";
+import {
   classifyServerDatabaseError,
   redactDatabaseSecrets,
 } from "../utils/serverDatabaseEnv.ts";
@@ -127,6 +144,8 @@ async function resolveAuthenticatedNeonUser(
   for (const token of candidateTokens) {
     const decoded = verifyNeonSessionToken(token);
     if (decoded) {
+      const revoked = await isNeonUserSessionRevoked(queryNeon, token);
+      if (revoked) continue;
       tokenSub = decoded.sub || "";
       tokenEmail = decoded.email || "";
       const found = await findNeonUser({ userId: tokenSub, email: tokenEmail });
@@ -294,6 +313,14 @@ export function registerNeonRoutes(
         rememberMe
       );
       setSessionCookie(req, res, token, expiresAt);
+      await recordNeonUserSession(queryNeon, {
+        userId: String(userRow.id),
+        email: String(userRow.email),
+        token,
+        rememberMe,
+        expiresAtMs: expiresAt,
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
 
       const [latestKyc, accounts] = await Promise.all([
         getLatestNeonKycVerification(String(userRow.id)),
@@ -372,12 +399,54 @@ export function registerNeonRoutes(
         );
       }
 
+      // Server-side 2FA enforcement: never issue a session token before TOTP verification when 2FA is enabled
+      const canonicalCheck = await queryNeon(
+        "SELECT two_fa_enabled, two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        [String(existing.email)]
+      ).catch(() => []);
+      const twoFaEnabled = Boolean(existing.is_2fa_enabled || canonicalCheck[0]?.two_fa_enabled);
+      const twoFaSecret = String(canonicalCheck[0]?.two_fa_secret || existing.totp_secret || "").trim();
+      if (twoFaEnabled && twoFaSecret) {
+        const suppliedCode = String(
+          body.twoFactorCode || body.totpCode || body.code || ""
+        )
+          .replace(/\D/g, "")
+          .trim();
+        if (!suppliedCode) {
+          return res.status(401).json({
+            ok: false,
+            requires2FA: true,
+            is2faRequired: true,
+            code: "2FA_REQUIRED",
+            error: "2FA verification code required.",
+          });
+        }
+        const valid2fa = await verifyTotpCode(suppliedCode, twoFaSecret, 1);
+        if (!valid2fa) {
+          return res.status(401).json({
+            ok: false,
+            requires2FA: true,
+            is2faRequired: true,
+            code: "INVALID_2FA_CODE",
+            error: "Invalid 6-digit 2FA verification code.",
+          });
+        }
+      }
+
       const { token, expiresAt } = createNeonSessionToken(
         String(existing.id),
         String(existing.email),
         rememberMe
       );
       setSessionCookie(req, res, token, expiresAt);
+      await recordNeonUserSession(queryNeon, {
+        userId: String(existing.id),
+        email: String(existing.email),
+        token,
+        rememberMe,
+        expiresAtMs: expiresAt,
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
 
       const [latestKyc, accounts] = await Promise.all([
         getLatestNeonKycVerification(String(existing.id)),
@@ -387,7 +456,7 @@ export function registerNeonRoutes(
       return res.json({
         ok: true,
         token,
-        is2faRequired: Boolean(existing.is_2fa_enabled),
+        is2faRequired: false,
         user: formatNeonUserProfile(existing, latestKyc),
         accounts,
       });
@@ -434,6 +503,14 @@ export function registerNeonRoutes(
         rememberMe
       );
       setSessionCookie(req, res, token, expiresAt);
+      await recordNeonUserSession(queryNeon, {
+        userId: String(userRow.id),
+        email: String(userRow.email),
+        token,
+        rememberMe,
+        expiresAtMs: expiresAt,
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
 
       const [latestKyc, accounts] = await Promise.all([
         getLatestNeonKycVerification(String(userRow.id)),
@@ -497,10 +574,16 @@ export function registerNeonRoutes(
   });
 
   // 6. Logout (Revokes active bearer & cookie session tokens and expires HttpOnly cookie)
-  app.post("/api/auth/logout", (req, res) => {
+  app.post("/api/auth/logout", async (req, res) => {
     const { bearerToken, cookieToken } = extractRequestSessionTokens(req);
-    if (bearerToken) revokeNeonSessionToken(bearerToken);
-    if (cookieToken) revokeNeonSessionToken(cookieToken);
+    if (bearerToken) {
+      revokeNeonSessionToken(bearerToken);
+      await revokeNeonUserSession(queryNeon, bearerToken);
+    }
+    if (cookieToken) {
+      revokeNeonSessionToken(cookieToken);
+      await revokeNeonUserSession(queryNeon, cookieToken);
+    }
     clearSessionCookie(req, res);
     return res.json({ ok: true, authenticated: false, message: "Logged out successfully." });
   });
@@ -879,6 +962,7 @@ export function registerNeonRoutes(
         remainingSelfBalance: result.remainingSelfBalance,
         updatedBalance: result.remainingSelfBalance,
         affiliateCommission: result.affiliateCommission,
+        affiliateCommissions: result.affiliateCommissions,
         user: freshUser ? formatNeonUserProfile(freshUser, latestKyc) : undefined,
         serverTime: Date.now(),
       });
@@ -899,7 +983,7 @@ export function registerNeonRoutes(
     }
   });
 
-  // 12. Trades (`trade_history` + account balances + `transaction_history`)
+  // 12. Trades (Canonical `trades` + `trade_history` + strict `live_funded` rules + drawdown)
   app.post("/api/trades", async (req, res) => {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
@@ -915,8 +999,7 @@ export function registerNeonRoutes(
         payoutPercentage,
         durationSeconds,
         accountTier,
-        breachFlag,
-        breachReason,
+        isPending,
       } = req.body || {};
 
       if (!accountId || !asset || !direction || !investment) {
@@ -926,19 +1009,18 @@ export function registerNeonRoutes(
       const serverPrice = deps.marketEngine.getPrice(String(asset));
       const executionPrice = Number(strikePrice) || serverPrice || 1;
 
-      const result = await recordNeonTrade({
-        id: id ? String(id) : undefined,
-        userId: String(user.id),
+      const result = await openTradeAtomic(runNeonTransaction, {
+        userProfile: user,
+        tradeId: id ? String(id) : null,
         accountId: String(accountId),
-        accountTier: accountTier ? String(accountTier) : undefined,
+        accountTier: accountTier ? String(accountTier) : null,
         asset: String(asset),
-        direction: direction === "CALL" ? "CALL" : "PUT",
+        direction: String(direction).toUpperCase() === "CALL" ? "CALL" : "PUT",
         strikePrice: executionPrice,
         investment: Number(investment),
         payoutPercentage: Number(payoutPercentage) || 92,
         durationSeconds: Number(durationSeconds) || 30,
-        breachFlag: Boolean(breachFlag),
-        breachReason: breachReason ? String(breachReason) : null,
+        isPending: Boolean(isPending),
       });
 
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
@@ -947,6 +1029,8 @@ export function registerNeonRoutes(
       return res.json({
         ok: true,
         trade: result.trade,
+        alreadyRecorded: result.alreadyRecorded,
+        drawdown: result.drawdown,
         account: matchedAccount,
         accounts,
         accountBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
@@ -955,6 +1039,14 @@ export function registerNeonRoutes(
         message: "Trade saved to Neon PostgreSQL.",
       });
     } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message,
+          ...(err.details || {}),
+        });
+      }
       console.error("[POST /api/trades] Neon error:", err?.message || err);
       return res.status(500).json({
         ok: false,
@@ -975,27 +1067,36 @@ export function registerNeonRoutes(
         return res.status(400).json({ ok: false, error: "Trade ID is required." });
       }
 
-      const result = await settleNeonTrade({
-        userId: String(user.id),
+      const result = await settleTradeAtomic(runNeonTransaction, {
+        userProfile: user,
         tradeId,
         closePrice,
         statusOverride,
       });
 
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
-      const resolvedId = (result as any).resolvedAccountId || result.trade?.account_id;
+      const settledTradeObj = result.trade as Record<string, any> | undefined;
+      const resolvedId = result.resolvedAccountId || settledTradeObj?.accountId || settledTradeObj?.account_id;
       const matchedAccount = accounts.find((a) => a.id === resolvedId) || null;
 
       return res.json({
-        ok: true,
         ...result,
+        ok: true,
+        affiliateCommission: result.affiliateCommissions?.[0] || null,
         account: matchedAccount,
         accounts,
-        accountBalance: (result as any).accountBalance ?? matchedAccount?.currentBalance ?? null,
-        updatedBalance: (result as any).accountBalance ?? matchedAccount?.currentBalance ?? null,
+        accountBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
+        updatedBalance: result.accountBalance ?? matchedAccount?.currentBalance ?? null,
         serverTime: Date.now(),
       });
     } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message,
+        });
+      }
       console.error("[POST /api/trades/settle] Neon error:", err?.message || err);
       return res.status(500).json({
         ok: false,
@@ -1009,8 +1110,8 @@ export function registerNeonRoutes(
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.json({ ok: true, trades: [] });
       const accountId = req.query.accountId ? String(req.query.accountId).trim() : undefined;
-      const trades = await getNeonUserTrades(String(user.id), accountId);
-      return res.json({ ok: true, trades });
+      const trades = await listUserTradesFromNeon(queryNeon, user, accountId);
+      return res.json({ ok: true, trades, serverTime: Date.now() });
     } catch (err: any) {
       return res.status(500).json({
         ok: false,
@@ -1039,44 +1140,13 @@ export function registerNeonRoutes(
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
 
-      const accountId = String(req.body?.accountId || "").trim();
-      const amount = Number(req.body?.amount);
-      const walletAddress = String(
-        req.body?.walletAddress || req.body?.purseAddress || ""
-      ).trim();
-      const twoFactorCode = String(req.body?.twoFactorCode || "").trim();
-
-      if (!accountId || !Number.isFinite(amount) || amount <= 0 || !walletAddress) {
-        return res
-          .status(400)
-          .json({ ok: false, error: "Missing required withdrawal parameters." });
-      }
-      if (String(user.kyc_status || "").toLowerCase() !== "verified") {
-        return res
-          .status(403)
-          .json({ ok: false, error: "Please complete KYC verification before withdrawing." });
-      }
-      if (user.is_2fa_enabled && user.totp_secret) {
-        if (!twoFactorCode) {
-          return res.status(400).json({ ok: false, error: "2FA verification code required." });
-        }
-        const check = await verifyTotp({ token: twoFactorCode, secret: user.totp_secret });
-        if (!check.valid) {
-          return res.status(400).json({ ok: false, error: "Invalid 2FA verification code." });
-        }
-      }
-
-      const accountType = resolveNeonAccountType(
-        accountId,
-        req.body?.accountTier || req.body?.accountType
-      );
-      const wdResult = await createNeonWithdrawal({
-        userId: String(user.id),
-        accountType,
-        accountId,
-        amount,
-        currency: "USDT",
-        walletOrMethod: walletAddress,
+      const wdResult = await createWithdrawalAtomic(runNeonTransaction, {
+        userProfile: user,
+        accountId: String(req.body?.accountId || "").trim(),
+        accountTypeHint: req.body?.accountTier || req.body?.accountType,
+        amount: Number(req.body?.amount),
+        walletAddress: String(req.body?.walletAddress || req.body?.purseAddress || "").trim(),
+        twoFactorCode: req.body?.twoFactorCode ? String(req.body.twoFactorCode).trim() : null,
       });
 
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
@@ -1085,13 +1155,22 @@ export function registerNeonRoutes(
       return res.json({
         ok: true,
         withdrawal: wdResult.withdrawal,
+        walletTransaction: wdResult.walletTransaction,
         account: matchedAccount,
         accounts,
         updatedBalance: wdResult.updatedBalance ?? matchedAccount?.currentBalance ?? null,
-        affiliateCommission: wdResult.affiliateCommission,
+        affiliateCommission: wdResult.affiliateCommissions?.[0] || null,
+        affiliateCommissions: wdResult.affiliateCommissions,
         serverTime: Date.now(),
       });
     } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message,
+        });
+      }
       console.error("[POST /api/withdrawals] Neon error:", err?.message || err);
       const statusCode = /insufficient|not found|must be greater/i.test(String(err?.message || ""))
         ? 400
@@ -1112,6 +1191,21 @@ export function registerNeonRoutes(
         return res.status(400).json({ ok: false, error: "Missing withdrawal ID." });
       }
       const cancelResult = await cancelNeonWithdrawal(String(user.id), withdrawalId);
+      // Sync canonical wallet_transactions & trading_accounts refund if UUID match
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(withdrawalId)) {
+        await runNeonTransaction(async (q) => {
+          const wt = await q(
+            "UPDATE wallet_transactions SET status = 'cancelled', updated_at = NOW() WHERE id = $1::uuid AND status = 'pending' RETURNING account_id, amount",
+            [withdrawalId]
+          );
+          if (wt[0]?.account_id && Number(wt[0].amount) > 0) {
+            await q(
+              "UPDATE trading_accounts SET balance = balance + $1, updated_at = NOW() WHERE id = $2::uuid",
+              [Number(wt[0].amount), wt[0].account_id]
+            );
+          }
+        }).catch(() => {});
+      }
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       const matchedAccount =
         accounts.find((a) => a.id === cancelResult.withdrawal?.account_id) || null;
@@ -1188,46 +1282,9 @@ export function registerNeonRoutes(
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated", transactions: [] });
-      const [legacyTx, walletTx] = await Promise.all([
-        getNeonUserTransactions(String(user.id)),
-        queryNeon(
-          `SELECT wt.*
-           FROM wallet_transactions wt
-           LEFT JOIN users u ON u.id = wt.user_id
-           WHERE wt.legacy_user_id = $1 OR LOWER(COALESCE(u.email, '')) = LOWER($2)
-           ORDER BY wt.created_at DESC
-           LIMIT 150`,
-          [String(user.id), String(user.email || "")]
-        ).catch(() => []),
-      ]);
-      const seen = new Set<string>();
-      const combined: any[] = [];
-      for (const w of walletTx) {
-        const key = String(w.id);
-        seen.add(key);
-        combined.push({
-          id: key,
-          entry_type: w.tx_type,
-          amount: Number(w.amount ?? 0),
-          status: w.status,
-          network: w.network,
-          tx_hash: w.tx_hash,
-          note: w.notes,
-          account_type: w.account_type,
-          created_at: w.created_at,
-        });
-      }
-      for (const t of legacyTx) {
-        const ref = String(t.reference_id || t.id);
-        if (!seen.has(ref)) {
-          combined.push(t);
-        }
-      }
-      combined.sort(
-        (a, b) =>
-          new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
-      );
-      return res.json({ ok: true, transactions: combined, serverTime: Date.now() });
+      const filterType = req.query.type ? String(req.query.type) : undefined;
+      const transactions = await listUnifiedPaymentHistoryFromNeon(queryNeon, user, filterType);
+      return res.json({ ok: true, transactions, serverTime: Date.now() });
     } catch (err: any) {
       return res.status(500).json({
         ok: false,
@@ -1236,25 +1293,265 @@ export function registerNeonRoutes(
     }
   });
 
+  // 13b. NOWPayments Invoice Creation, Status Reconciliation & HMAC-SHA512 IPN Webhook
+  app.post(
+    [
+      "/api/nowpayments/create-payment",
+      "/api/nowpayments/payment",
+      "/api/nowpayments/create",
+      "/api/payment",
+    ],
+    async (req, res) => {
+      try {
+        const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+        if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+        const body = req.body || {};
+        const amountUsd = Number(body.amount ?? body.price_amount ?? body.amountUsd);
+        const payCurrency = String(body.pay_currency ?? body.payCurrency ?? body.currency ?? "usdttrc20");
+        const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https");
+        const host = String(req.headers["x-forwarded-host"] || req.headers.host || "");
+        const baseAppUrl = String(process.env.APP_URL || (host ? `${proto}://${host}` : "")).replace(/\/+$/, "");
+        const result = await createNowPaymentsInvoiceAtomic(runNeonTransaction, {
+          userProfile: user,
+          amountUsd,
+          payCurrency,
+          accountType: body.accountType || body.account_type || "self_capital",
+          accountId: body.accountId || body.account_id || null,
+          packageName: body.order_description || body.packageName || null,
+          bonusCode: body.bonusCode || body.bonus_code || null,
+          ipnCallbackUrl: baseAppUrl ? `${baseAppUrl}/api/nowpayments/ipn` : null,
+          apiKey: process.env.NOWPAYMENTS_API_KEY || null,
+        });
+        return res.status(201).json({ ...result, serverTime: Date.now() });
+      } catch (err: any) {
+        if (err instanceof LedgerBusinessError) {
+          return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+        }
+        return res.status(500).json({ ok: false, error: err?.message || "Failed to create NOWPayments invoice." });
+      }
+    }
+  );
+
+  app.get("/api/nowpayments/payment-status/:paymentId", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const paymentId = String(req.params.paymentId || "").trim();
+      const invRows = await queryNeon(
+        `SELECT * FROM nowpayments_invoices
+         WHERE (payment_id = $1 OR order_id = $1)
+           AND (legacy_user_id = $2 OR user_id IN (SELECT id FROM users WHERE LOWER(email) = LOWER($3)))
+         LIMIT 1`,
+        [paymentId, String(user.id), String(user.email || "")]
+      ).catch(() => []);
+      if (!invRows[0]) {
+        return res.status(404).json({ ok: false, error: "Invoice not found." });
+      }
+      let inv = invRows[0];
+      const apiKey = String(process.env.NOWPAYMENTS_API_KEY || "").trim();
+      if (apiKey && inv.is_live_invoice && inv.payment_status !== "finished" && inv.payment_status !== "failed") {
+        try {
+          const controller = new AbortController();
+          const t = setTimeout(() => controller.abort(), 8000);
+          const npRes = await fetch(`https://api.nowpayments.io/v1/payment/${encodeURIComponent(String(inv.payment_id))}`, {
+            headers: { "x-api-key": apiKey },
+            signal: controller.signal,
+          });
+          clearTimeout(t);
+          if (npRes.ok) {
+            const npData = await npRes.json();
+            await processNowPaymentsWebhookOrStatusAtomic(runNeonTransaction, {
+              payload: npData,
+              requireValidSignature: false,
+            });
+            const refreshed = await queryNeon("SELECT * FROM nowpayments_invoices WHERE id = $1::uuid LIMIT 1", [inv.id]);
+            if (refreshed[0]) inv = refreshed[0];
+          }
+        } catch {
+          // Return persisted DB invoice state on transient gateway errors
+        }
+      }
+      return res.json({
+        ok: true,
+        payment: {
+          payment_id: inv.payment_id,
+          order_id: inv.order_id,
+          payment_status: inv.payment_status,
+          price_amount: Number(inv.price_amount ?? 0),
+          pay_currency: inv.pay_currency,
+          pay_amount: Number(inv.pay_amount ?? 0),
+          pay_address: inv.pay_address || "",
+          wallet_tx_id: inv.wallet_tx_id,
+        },
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch payment status." });
+    }
+  });
+
+  app.post(["/api/nowpayments/ipn", "/api/ipn"], async (req, res) => {
+    try {
+      const sigHeader = String(req.headers["x-nowpayments-sig"] || "").trim();
+      const payload = req.body && typeof req.body === "object" ? req.body : {};
+      const result = await processNowPaymentsWebhookOrStatusAtomic(runNeonTransaction, {
+        payload,
+        signatureHeader: sigHeader,
+        ipnSecret: process.env.NOWPAYMENTS_IPN_SECRET_KEY || null,
+        requireValidSignature: true,
+      });
+      return res.json({ ...result, serverTime: Date.now() });
+    } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+      }
+      return res.status(500).json({ ok: false, error: err?.message || "IPN processing error." });
+    }
+  });
+
+  // 13c. Bonus Credits (`BFT100`)
+  app.post("/api/bonus/claim", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const result = await claimBonusAtomic(runNeonTransaction, {
+        userProfile: user,
+        bonusCode: String(req.body?.bonusCode || req.body?.code || "BFT100"),
+        depositAmount: Number(req.body?.depositAmount ?? req.body?.amount ?? 0),
+      });
+      return res.json({ ...result, serverTime: Date.now() });
+    } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+      }
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to claim bonus." });
+    }
+  });
+
+  app.get("/api/bonus/history", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated", bonuses: [] });
+      const bonuses = await queryNeon(
+        `SELECT bh.* FROM bonus_history bh
+         LEFT JOIN users u ON u.id = bh.user_id
+         WHERE bh.legacy_user_id = $1 OR LOWER(COALESCE(u.email, '')) = LOWER($2)
+         ORDER BY bh.created_at DESC LIMIT 50`,
+        [String(user.id), String(user.email || "")]
+      ).catch(() => []);
+      return res.json({ ok: true, bonuses, serverTime: Date.now() });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to load bonus history." });
+    }
+  });
+
+  // 13d. Server-Side RFC-6238 TOTP 2FA Routes
+  app.post("/api/2fa/generate", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const result = await setupUser2faAtomic(runNeonTransaction, user);
+      return res.json({ ...result, serverTime: Date.now() });
+    } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+      }
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to generate 2FA secret." });
+    }
+  });
+
+  app.post("/api/2fa/verify", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const result = await verifyAndEnable2faAtomic(runNeonTransaction, {
+        userProfile: user,
+        code: String(req.body?.code || req.body?.token || ""),
+      });
+      return res.json({ ...result, serverTime: Date.now() });
+    } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+      }
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to verify 2FA code." });
+    }
+  });
+
+  app.post("/api/2fa/disable", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const result = await disableUser2faAtomic(runNeonTransaction, {
+        userProfile: user,
+        code: req.body?.code ? String(req.body.code) : null,
+      });
+      return res.json({ ...result, serverTime: Date.now() });
+    } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+      }
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to disable 2FA." });
+    }
+  });
+
+  app.post("/api/2fa/validate", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, isValid: false, error: "Unauthenticated" });
+      const canonicalCheck = await queryNeon(
+        "SELECT two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        [String(user.email || "")]
+      ).catch(() => []);
+      const secret = String(canonicalCheck[0]?.two_fa_secret || user.totp_secret || "").trim();
+      if (!secret) {
+        return res.json({ ok: false, isValid: false, error: "2FA is not configured for this account." });
+      }
+      const valid = await verifyTotpCode(String(req.body?.code || req.body?.token || ""), secret, 1);
+      return res.json({
+        ok: valid,
+        isValid: valid,
+        ...(valid ? {} : { error: "Invalid 6-digit verification code." }),
+      });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, isValid: false, error: err?.message || "Failed to validate 2FA code." });
+    }
+  });
+
   app.get("/api/affiliate/dashboard", async (req, res) => {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
-      const referrals = await queryNeon(
-        "SELECT id, email, full_name, created_at, funded_balance, self_balance FROM user_profiles WHERE referred_by = $1 OR UPPER(referred_by) = UPPER($2) ORDER BY created_at DESC",
-        [user.id, user.referral_code || ""]
-      );
+      const [referrals, commissions] = await Promise.all([
+        queryNeon(
+          "SELECT id, email, full_name, created_at, funded_balance, self_balance FROM user_profiles WHERE referred_by = $1 OR UPPER(referred_by) = UPPER($2) ORDER BY created_at DESC",
+          [user.id, user.referral_code || ""]
+        ),
+        queryNeon(
+          `SELECT ac.*, su.email AS source_email
+           FROM affiliate_commissions ac
+           JOIN users eu ON eu.id = ac.earner_user_id
+           LEFT JOIN users su ON su.id = ac.source_user_id
+           WHERE LOWER(eu.email) = LOWER($1)
+           ORDER BY ac.created_at DESC
+           LIMIT 100`,
+          [String(user.email || "")]
+        ).catch(() => []),
+      ]);
       return res.json({
         ok: true,
         referralCode: user.referral_code || "",
         affiliateBalance: Number(user.affiliate_balance ?? 0),
         totalReferralEarnings: Number(user.total_referral_earnings ?? 0),
         commissionRates: {
+          tier1Pct: 10,
+          tier2Pct: 5,
+          tier3Pct: 8,
           fundedPurchasePct: 10,
           selfCapitalTurnoverPct: 5,
           fundedWithdrawalPct: 8,
         },
         referrals,
+        commissions,
         serverTime: Date.now(),
       });
     } catch (err: any) {
@@ -1478,6 +1775,12 @@ export function registerNeonRoutes(
       if (!updated[0]) {
         return res.status(400).json({ ok: false, error: "Pending withdrawal not found." });
       }
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wdId)) {
+        await queryNeon(
+          "UPDATE wallet_transactions SET status = 'completed', updated_at = NOW() WHERE id = $1::uuid",
+          [wdId]
+        ).catch(() => {});
+      }
       return res.json({ ok: true, withdrawal: updated[0], message: "Withdrawal marked as completed." });
     } catch (err: any) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to approve withdrawal." });
@@ -1501,6 +1804,18 @@ export function registerNeonRoutes(
         }
         const wd = rows[0];
         const amt = Number(wd.amount ?? 0);
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wdId)) {
+          const wt = await q(
+            "UPDATE wallet_transactions SET status = 'cancelled', updated_at = NOW() WHERE id = $1::uuid RETURNING account_id",
+            [wdId]
+          ).catch(() => []);
+          if (wt[0]?.account_id && amt > 0) {
+            await q(
+              "UPDATE trading_accounts SET balance = balance + $1, updated_at = NOW() WHERE id = $2::uuid",
+              [amt, wt[0].account_id]
+            ).catch(() => {});
+          }
+        }
         if (amt > 0) {
           if (wd.account_type === "self_funded" || wd.account_type === "self") {
             const s = await q(
