@@ -508,6 +508,44 @@ export default function App() {
             kycBackDocumentFileName: res.user.kycBackDocumentFileName || (isSameUser ? prev.kycBackDocumentFileName : undefined),
             kycSelfieFileName: res.user.kycSelfieFileName || (isSameUser ? prev.kycSelfieFileName : undefined),
             kycSubmittedAt: res.user.kycSubmittedAt || (isSameUser ? prev.kycSubmittedAt : undefined),
+            kycVerifiedAt:
+              res.user.kycVerifiedAt !== undefined
+                ? res.user.kycVerifiedAt || undefined
+                : isSameUser
+                ? prev.kycVerifiedAt
+                : undefined,
+            kycAutoVerified:
+              res.user.kycAutoVerified !== undefined || res.user.kyc_auto_verified !== undefined
+                ? Boolean(res.user.kycAutoVerified ?? res.user.kyc_auto_verified)
+                : isSameUser
+                ? Boolean(prev.kycAutoVerified ?? prev.kyc_auto_verified)
+                : false,
+            kyc_auto_verified:
+              res.user.kycAutoVerified !== undefined || res.user.kyc_auto_verified !== undefined
+                ? Boolean(res.user.kycAutoVerified ?? res.user.kyc_auto_verified)
+                : isSameUser
+                ? Boolean(prev.kycAutoVerified ?? prev.kyc_auto_verified)
+                : false,
+            kycReviewedAt:
+              res.user.kycReviewedAt !== undefined
+                ? res.user.kycReviewedAt || undefined
+                : isSameUser
+                ? prev.kycReviewedAt
+                : undefined,
+            kycReviewedBy:
+              res.user.kycReviewedBy !== undefined
+                ? res.user.kycReviewedBy || undefined
+                : isSameUser
+                ? prev.kycReviewedBy
+                : undefined,
+            kycRejectionReason:
+              res.user.kycRejectionReason !== undefined
+                ? res.user.kycRejectionReason || undefined
+                : isSameUser
+                ? prev.kycRejectionReason
+                : undefined,
+            kycStorageProvider:
+              res.user.kycStorageProvider || (isSameUser ? prev.kycStorageProvider : undefined),
             profileLocked: effectiveProfileLocked,
             address:
               res.user.address !== undefined && res.user.address !== null
@@ -1584,6 +1622,16 @@ export default function App() {
             typeof u.currentTurnover === 'number' ? u.currentTurnover : prev.currentTurnover;
           const nextHasUsedBft100 =
             u.hasUsedBft100 !== undefined ? Boolean(u.hasUsedBft100) : prev.hasUsedBft100;
+          const nextKycAutoVerified =
+            u.kycAutoVerified !== undefined || u.kyc_auto_verified !== undefined
+              ? Boolean(u.kycAutoVerified ?? u.kyc_auto_verified)
+              : Boolean(prev.kycAutoVerified ?? prev.kyc_auto_verified);
+          const nextKycVerifiedAt =
+            u.kycVerifiedAt !== undefined ? u.kycVerifiedAt || undefined : prev.kycVerifiedAt;
+          const nextKycRejectionReason =
+            u.kycRejectionReason !== undefined
+              ? u.kycRejectionReason || undefined
+              : prev.kycRejectionReason;
 
           const isUnchanged =
             prev.id === (u.id || prev.id) &&
@@ -1596,6 +1644,9 @@ export default function App() {
             prev.avatarUrl === nextAvatar &&
             prev.profileLocked === nextLocked &&
             prev.kycStatus === nextKyc &&
+            Boolean(prev.kycAutoVerified ?? prev.kyc_auto_verified) === nextKycAutoVerified &&
+            prev.kycVerifiedAt === nextKycVerifiedAt &&
+            prev.kycRejectionReason === nextKycRejectionReason &&
             prev.selfBalance === nextSelf &&
             prev.demoBalance === nextDemo &&
             prev.fundedBalance === nextFunded &&
@@ -1620,6 +1671,10 @@ export default function App() {
             avatarUrl: nextAvatar,
             profileLocked: nextLocked,
             kycStatus: nextKyc,
+            kycAutoVerified: nextKycAutoVerified,
+            kyc_auto_verified: nextKycAutoVerified,
+            kycVerifiedAt: nextKycVerifiedAt,
+            kycRejectionReason: nextKycRejectionReason,
             selfBalance: nextSelf,
             demoBalance: nextDemo,
             fundedBalance: nextFunded,
@@ -3132,6 +3187,12 @@ export default function App() {
             kycBackDocumentFileName: serverUser?.kycBackDocumentFileName,
             kycSelfieFileName: serverUser?.kycSelfieFileName,
             kycSubmittedAt: serverUser?.kycSubmittedAt,
+            kycVerifiedAt: serverUser?.kycVerifiedAt,
+            kycAutoVerified: Boolean(serverUser?.kycAutoVerified ?? serverUser?.kyc_auto_verified),
+            kycReviewedAt: serverUser?.kycReviewedAt,
+            kycReviewedBy: serverUser?.kycReviewedBy,
+            kycRejectionReason: serverUser?.kycRejectionReason,
+            kycStorageProvider: serverUser?.kycStorageProvider,
             profileLocked: serverUser?.detailsConfirmed ?? serverUser?.profileLocked,
             address: serverUser?.address,
             dateOfBirth: serverUser?.dateOfBirth,

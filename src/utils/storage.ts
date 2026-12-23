@@ -377,6 +377,12 @@ export function loadOrCreateUserProfileByEmail(params: {
   kycBackDocumentFileName?: string;
   kycSelfieFileName?: string;
   kycSubmittedAt?: string;
+  kycVerifiedAt?: string;
+  kycAutoVerified?: boolean;
+  kycReviewedAt?: string;
+  kycReviewedBy?: string;
+  kycRejectionReason?: string;
+  kycStorageProvider?: string;
   address?: string;
   dateOfBirth?: string;
   country?: string;
@@ -431,6 +437,19 @@ export function loadOrCreateUserProfileByEmail(params: {
             kycBackDocumentFileName: params.kycBackDocumentFileName || existing.kycBackDocumentFileName,
             kycSelfieFileName: params.kycSelfieFileName || existing.kycSelfieFileName,
             kycSubmittedAt: params.kycSubmittedAt || existing.kycSubmittedAt,
+            kycVerifiedAt: params.kycVerifiedAt ?? existing.kycVerifiedAt,
+            kycAutoVerified:
+              params.kycAutoVerified !== undefined
+                ? Boolean(params.kycAutoVerified)
+                : existing.kycAutoVerified,
+            kyc_auto_verified:
+              params.kycAutoVerified !== undefined
+                ? Boolean(params.kycAutoVerified)
+                : existing.kyc_auto_verified,
+            kycReviewedAt: params.kycReviewedAt ?? existing.kycReviewedAt,
+            kycReviewedBy: params.kycReviewedBy ?? existing.kycReviewedBy,
+            kycRejectionReason: params.kycRejectionReason ?? existing.kycRejectionReason,
+            kycStorageProvider: params.kycStorageProvider ?? existing.kycStorageProvider,
             selfBalance: params.selfBalance !== undefined ? params.selfBalance : existing.selfBalance,
             demoBalance: params.demoBalance !== undefined ? params.demoBalance : existing.demoBalance,
             fundedBalance: params.fundedBalance !== undefined ? params.fundedBalance : existing.fundedBalance,
@@ -522,6 +541,13 @@ export function loadOrCreateUserProfileByEmail(params: {
     kycBackDocumentFileName: params.kycBackDocumentFileName,
     kycSelfieFileName: params.kycSelfieFileName,
     kycSubmittedAt: params.kycSubmittedAt,
+    kycVerifiedAt: params.kycVerifiedAt,
+    kycAutoVerified: Boolean(params.kycAutoVerified),
+    kyc_auto_verified: Boolean(params.kycAutoVerified),
+    kycReviewedAt: params.kycReviewedAt,
+    kycReviewedBy: params.kycReviewedBy,
+    kycRejectionReason: params.kycRejectionReason,
+    kycStorageProvider: params.kycStorageProvider,
     twoFactorEnabled: false,
     onboarding_completed: initialOnboarding,
     onboardingCompleted: initialOnboarding,

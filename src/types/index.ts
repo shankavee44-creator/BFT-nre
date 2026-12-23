@@ -115,9 +115,16 @@ export interface UserProfile {
   telegramHandle?: string;
   avatarUrl?: string;
   kycStatus: 'unverified' | 'pending' | 'verified' | 'rejected' | string;
+  kycAutoVerified?: boolean;
+  kyc_auto_verified?: boolean;
   kycDocumentType?: KYCDocumentType;
   kycDocumentNumber?: string;
   kycSubmittedAt?: string;
+  kycVerifiedAt?: string;
+  kycReviewedAt?: string;
+  kycReviewedBy?: string;
+  kycRejectionReason?: string;
+  kycStorageProvider?: string;
   kycTimerEndsAt?: number;
   kycFrontFileName?: string;
   kycBackFileName?: string;

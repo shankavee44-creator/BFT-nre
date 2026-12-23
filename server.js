@@ -3916,7 +3916,7 @@ function requiresDualSidedUpload(docType) {
 var MAX_KYC_INLINE_DATA_URL_CHARS = 35e4;
 var MAX_KYC_ACCEPTED_DATA_URL_CHARS = 2e6;
 var SAFE_KYC_DATA_URL_REGEX = /^data:(?:image\/(?:jpeg|jpg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/=\s]+$/i;
-var SAFE_KYC_PATH_REGEX = /^(?:https:\/\/[^\s"'<>]+|\/uploads\/kyc\/[A-Za-z0-9._/-]+|kyc-selfie:\/\/[A-Za-z0-9._/-]+)$/;
+var SAFE_KYC_PATH_REGEX = /^(?:https:\/\/[^\s"'<>]+|\/api\/kyc\/document\/[A-Za-z0-9._/-]+|\/uploads\/kyc\/[A-Za-z0-9._/-]+|kyc-selfie:\/\/[A-Za-z0-9._/-]+)$/;
 function normalizeKycDocumentType(raw) {
   const clean = String(raw || "").trim().toLowerCase();
   if (!clean) return "ID Card";
@@ -5785,7 +5785,27 @@ var NEON_UNIFIED_SCHEMA_STATEMENTS = [
     last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_user_sessions_expires_at ON user_sessions(expires_at)`
+  `CREATE INDEX IF NOT EXISTS idx_user_sessions_expires_at ON user_sessions(expires_at)`,
+  // KYC auto-verify, document URLs, storage provider, and admin audit columns (idempotent)
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_type TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_number TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_submitted_at TIMESTAMPTZ`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_verified_at TIMESTAMPTZ`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_front_url TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_back_url TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_selfie_url TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_storage_provider TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_auto_verified BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_reviewed_by TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_reviewed_at TIMESTAMPTZ`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_rejection_reason TEXT`,
+  `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS front_file_name TEXT`,
+  `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS back_file_name TEXT`,
+  `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS selfie_file_name TEXT`,
+  `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS reviewed_by TEXT`,
+  `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS auto_verified BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS storage_provider TEXT`,
+  `CREATE INDEX IF NOT EXISTS idx_kyc_verifications_user_submitted ON kyc_verifications(user_id, submitted_at DESC)`
 ];
 async function hashSessionTokenSha256(token) {
   const bytes = new TextEncoder().encode(String(token || ""));
@@ -7136,26 +7156,133 @@ async function listAdminWithdrawalsFromNeon(runQuery, statusFilter) {
 }
 async function listAdminKycFromNeon(runQuery, statusFilter) {
   const rows = await runQuery(
-    `SELECT k.*, up.email AS user_email, up.full_name AS profile_name, up.kyc_status AS profile_kyc_status, up.country
-     FROM kyc_verifications k
-     LEFT JOIN user_profiles up ON up.id = k.user_id
-     ORDER BY k.submitted_at DESC
-     LIMIT 200`
+    `SELECT
+       up.id AS profile_id,
+       up.email AS user_email,
+       up.full_name AS profile_name,
+       up.phone AS profile_phone,
+       up.address AS profile_address,
+       up.date_of_birth AS profile_dob,
+       up.country AS profile_country,
+       up.kyc_status AS profile_kyc_status,
+       up.kyc_auto_verified AS profile_auto_verified,
+       up.kyc_document_type AS profile_doc_type,
+       up.kyc_document_number AS profile_doc_number,
+       up.kyc_front_url AS profile_front_url,
+       up.kyc_back_url AS profile_back_url,
+       up.kyc_selfie_url AS profile_selfie_url,
+       up.kyc_storage_provider AS profile_storage_provider,
+       up.kyc_submitted_at AS profile_submitted_at,
+       up.kyc_verified_at AS profile_verified_at,
+       up.kyc_reviewed_at AS profile_reviewed_at,
+       up.kyc_reviewed_by AS profile_reviewed_by,
+       up.kyc_rejection_reason AS profile_rejection_reason,
+       u.id AS canonical_user_id,
+       k.id AS kyc_id,
+       k.full_name AS kyc_full_name,
+       k.date_of_birth AS kyc_dob,
+       k.document_type AS kyc_doc_type,
+       k.document_number AS kyc_doc_number,
+       k.document_front_url AS kyc_front_url,
+       k.document_back_url AS kyc_back_url,
+       k.selfie_url AS kyc_selfie_url,
+       k.front_file_name AS kyc_front_file_name,
+       k.back_file_name AS kyc_back_file_name,
+       k.selfie_file_name AS kyc_selfie_file_name,
+       k.status AS kyc_row_status,
+       k.auto_verified AS kyc_row_auto_verified,
+       k.storage_provider AS kyc_row_storage_provider,
+       k.rejection_reason AS kyc_row_rejection_reason,
+       k.submitted_at AS kyc_row_submitted_at,
+       k.reviewed_at AS kyc_row_reviewed_at,
+       k.reviewed_by AS kyc_row_reviewed_by
+     FROM user_profiles up
+     LEFT JOIN users u ON LOWER(u.email) = LOWER(up.email)
+     LEFT JOIN LATERAL (
+       SELECT *
+       FROM kyc_verifications kv
+       WHERE kv.user_id = up.id
+       ORDER BY kv.submitted_at DESC NULLS LAST
+       LIMIT 1
+     ) k ON TRUE
+     WHERE up.kyc_submitted_at IS NOT NULL
+        OR COALESCE(LOWER(up.kyc_status), 'unverified') <> 'unverified'
+        OR up.kyc_front_url IS NOT NULL
+        OR up.kyc_selfie_url IS NOT NULL
+        OR up.kyc_reviewed_at IS NOT NULL
+        OR k.id IS NOT NULL
+     ORDER BY COALESCE(up.kyc_submitted_at, k.submitted_at, up.updated_at, up.created_at) DESC NULLS LAST
+     LIMIT 250`
   ).catch(() => []);
-  let list = rows.map((r) => ({
-    id: String(r.id),
-    user_id: String(r.user_id),
-    user_email: r.user_email || "",
-    full_name: r.full_name || r.profile_name || r.user_email || "",
-    country: r.country || "United States",
-    doc_type: r.document_type || "ID Card",
-    document_number: r.document_number || "",
-    front_document_url: r.document_front_url || "",
-    back_document_url: r.document_back_url || "",
-    selfie_url: r.selfie_url || "",
-    status: String(r.profile_kyc_status || r.status || "pending").toLowerCase(),
-    submitted_at: r.submitted_at ? new Date(r.submitted_at).getTime() : Date.now()
-  }));
+  const toIsoOrNull = (val) => {
+    if (!val) return null;
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  };
+  let list = rows.map((r) => {
+    const profileId = String(r.profile_id || "");
+    const status = String(r.profile_kyc_status || r.kyc_row_status || "unverified").toLowerCase();
+    const frontUrl = String(r.profile_front_url || r.kyc_front_url || "");
+    const backUrl = String(r.profile_back_url || r.kyc_back_url || "");
+    const selfieUrl = String(r.profile_selfie_url || r.kyc_selfie_url || "");
+    const docType = String(r.profile_doc_type || r.kyc_doc_type || "ID Card");
+    const docNumber = String(r.profile_doc_number || r.kyc_doc_number || "");
+    const autoVerified = Boolean(r.profile_auto_verified ?? r.kyc_row_auto_verified ?? false);
+    const storageProvider = String(r.profile_storage_provider || r.kyc_row_storage_provider || "");
+    const rejectionReason = String(r.profile_rejection_reason || r.kyc_row_rejection_reason || "");
+    const submittedAtIso = toIsoOrNull(r.profile_submitted_at || r.kyc_row_submitted_at);
+    const verifiedAtIso = toIsoOrNull(
+      r.profile_verified_at || (status === "verified" ? r.kyc_row_reviewed_at : null)
+    );
+    const reviewedAtIso = toIsoOrNull(r.profile_reviewed_at || r.kyc_row_reviewed_at);
+    const reviewedBy = String(r.profile_reviewed_by || r.kyc_row_reviewed_by || "");
+    const dob = r.profile_dob ? String(r.profile_dob) : r.kyc_dob ? (() => {
+      const d = new Date(r.kyc_dob);
+      return Number.isNaN(d.getTime()) ? "" : d.toISOString().split("T")[0];
+    })() : "";
+    return {
+      id: profileId,
+      kyc_record_id: r.kyc_id ? String(r.kyc_id) : null,
+      user_id: profileId,
+      canonical_user_id: r.canonical_user_id ? String(r.canonical_user_id) : null,
+      email: r.user_email || "",
+      user_email: r.user_email || "",
+      full_name: r.profile_name || r.kyc_full_name || r.user_email || "",
+      phone: r.profile_phone || "",
+      address: r.profile_address || "",
+      date_of_birth: dob,
+      country: r.profile_country || "United States",
+      doc_type: docType,
+      kyc_document_type: docType,
+      document_number: docNumber,
+      kyc_document_number: docNumber,
+      front_document_url: frontUrl,
+      kyc_front_document_url: frontUrl,
+      back_document_url: backUrl,
+      kyc_back_document_url: backUrl,
+      selfie_url: selfieUrl,
+      kyc_selfie_url: selfieUrl,
+      front_file_name: r.kyc_front_file_name || "",
+      back_file_name: r.kyc_back_file_name || "",
+      selfie_file_name: r.kyc_selfie_file_name || "",
+      storage_provider: storageProvider,
+      kyc_storage_provider: storageProvider,
+      status,
+      kyc_status: status,
+      auto_verified: autoVerified,
+      kyc_auto_verified: autoVerified,
+      rejection_reason: rejectionReason,
+      kyc_rejection_reason: rejectionReason,
+      submitted_at: submittedAtIso,
+      kyc_submitted_at: submittedAtIso,
+      verified_at: verifiedAtIso,
+      kyc_verified_at: verifiedAtIso,
+      reviewed_at: reviewedAtIso,
+      kyc_reviewed_at: reviewedAtIso,
+      reviewed_by: reviewedBy,
+      kyc_reviewed_by: reviewedBy
+    };
+  });
   const clean = String(statusFilter || "").trim().toLowerCase();
   if (clean && clean !== "all") {
     list = list.filter((k) => k.status === clean);
@@ -8769,6 +8896,22 @@ function formatNeonUserProfile(row, latestKyc) {
     const d = new Date(rawSubmittedAt);
     return Number.isNaN(d.getTime()) ? "" : d.toISOString();
   })() : "";
+  const rawVerifiedAt = row.kyc_verified_at || (kycStatus === "verified" ? latestKyc?.reviewed_at : null) || null;
+  const resolvedVerifiedAt = rawVerifiedAt ? (() => {
+    const d = new Date(rawVerifiedAt);
+    return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+  })() : "";
+  const rawReviewedAt = row.kyc_reviewed_at || latestKyc?.reviewed_at || null;
+  const resolvedReviewedAt = rawReviewedAt ? (() => {
+    const d = new Date(rawReviewedAt);
+    return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+  })() : "";
+  const kycAutoVerified = Boolean(row.kyc_auto_verified ?? latestKyc?.auto_verified ?? false);
+  const kycRejectionReason = row.kyc_rejection_reason || latestKyc?.rejection_reason || "";
+  const kycStorageProvider = row.kyc_storage_provider || latestKyc?.storage_provider || "";
+  const frontUrl = row.kyc_front_url || latestKyc?.document_front_url || "";
+  const backUrl = row.kyc_back_url || latestKyc?.document_back_url || "";
+  const selfieUrl = row.kyc_selfie_url || latestKyc?.selfie_url || "";
   return {
     id: String(row.id),
     email,
@@ -8793,16 +8936,25 @@ function formatNeonUserProfile(row, latestKyc) {
     profileLocked: detailsConfirmed,
     kycStatus,
     kyc_status: kycStatus,
+    kycAutoVerified,
+    kyc_auto_verified: kycAutoVerified,
     kycDocType: resolvedDocType,
     kycDocumentType: resolvedDocType,
     kycDocumentNumber: resolvedDocNumber,
-    kycFrontDocumentUrl: latestKyc?.document_front_url || "",
-    kycBackDocumentUrl: latestKyc?.document_back_url || "",
-    kycSelfieUrl: latestKyc?.selfie_url || "",
+    kycFrontDocumentUrl: frontUrl,
+    kycBackDocumentUrl: backUrl,
+    kycSelfieUrl: selfieUrl,
     kycDocumentFileName: latestKyc?.front_file_name || "",
     kycBackDocumentFileName: latestKyc?.back_file_name || "",
     kycSelfieFileName: latestKyc?.selfie_file_name || "",
     kycSubmittedAt: resolvedSubmittedAt,
+    kycVerifiedAt: resolvedVerifiedAt,
+    kyc_verified_at: resolvedVerifiedAt,
+    kycReviewedAt: resolvedReviewedAt,
+    kycReviewedBy: row.kyc_reviewed_by || latestKyc?.reviewed_by || "",
+    kycRejectionReason,
+    kyc_rejection_reason: kycRejectionReason,
+    kycStorageProvider,
     is2faEnabled: Boolean(row.is_2fa_enabled),
     twoFactorEnabled: Boolean(row.is_2fa_enabled),
     balance: Number(row.balance ?? 0),
@@ -9152,25 +9304,27 @@ async function submitNeonKycVerification(params) {
   const cleanDocNum = params.documentNumber ? String(params.documentNumber).trim() : null;
   const cleanFrontUrl = params.frontDocumentUrl ? String(params.frontDocumentUrl).trim() : null;
   const cleanBackUrl = params.backDocumentUrl ? String(params.backDocumentUrl).trim() : null;
-  const cleanSelfieUrl = params.selfieUrl && String(params.selfieUrl).trim() || `kyc-selfie://${ensuredUser.id}/${Date.now()}`;
+  const cleanSelfieUrl = params.selfieUrl ? String(params.selfieUrl).trim() : null;
+  const storageProvider = params.storageProvider || ([cleanFrontUrl, cleanBackUrl, cleanSelfieUrl].some((u) => u?.startsWith("/api/kyc/document/")) ? "r2" : [cleanFrontUrl, cleanBackUrl, cleanSelfieUrl].some((u) => u?.startsWith("data:")) ? "neon_inline" : "metadata_ref");
+  const isAutoVerified = params.status === "verified" ? Boolean(params.autoVerified ?? true) : false;
   const rawDob = String(params.dateOfBirth || ensuredUser.date_of_birth || "").trim();
   const validSqlDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : null;
   const kycId = `KYC-${Date.now().toString(36).toUpperCase()}-${crypto2.randomBytes(3).toString("hex").toUpperCase()}`;
-  const reviewedAt = params.status === "verified" ? (/* @__PURE__ */ new Date()).toISOString() : null;
-  let kycRow = null;
-  try {
-    const kycRows = await queryNeon(
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const reviewedAt = params.status === "verified" ? nowIso : null;
+  const { userRow, kycRow } = await runNeonTransaction(async (txQuery) => {
+    const kycRows = await txQuery(
       `
       INSERT INTO kyc_verifications (
         id, user_id, full_name, date_of_birth, document_type, document_number,
         document_front_url, document_back_url, selfie_url,
         front_file_name, back_file_name, selfie_file_name,
-        status, submitted_at, reviewed_at
+        status, rejection_reason, submitted_at, reviewed_at, auto_verified, storage_provider
       ) VALUES (
         $1, $2, $3, $4, $5, $6,
         $7, $8, $9,
         $10, $11, $12,
-        $13, NOW(), $14
+        $13, NULL, NOW(), $14, $15, $16
       )
       RETURNING *
       `,
@@ -9188,89 +9342,89 @@ async function submitNeonKycVerification(params) {
         params.backFileName || null,
         params.selfieFileName || null,
         params.status,
-        reviewedAt
+        reviewedAt,
+        isAutoVerified,
+        storageProvider
       ]
     );
-    kycRow = kycRows[0] || null;
-  } catch (err) {
-    console.warn("[submitNeonKycVerification] Primary insert fallback:", err?.message);
-    const fallbackRows = await queryNeon(
+    const updatedRows = await txQuery(
       `
-      INSERT INTO kyc_verifications (
-        id, user_id, full_name, document_type, document_number,
-        document_front_url, document_back_url, selfie_url,
-        status, submitted_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+      UPDATE user_profiles
+      SET kyc_status = $1,
+          kyc_auto_verified = $2,
+          kyc_document_type = $3,
+          kyc_document_number = $4,
+          kyc_front_url = $5,
+          kyc_back_url = $6,
+          kyc_selfie_url = $7,
+          kyc_storage_provider = $8,
+          kyc_submitted_at = NOW(),
+          kyc_verified_at = CASE WHEN $1 = 'verified' THEN NOW() ELSE NULL END,
+          kyc_reviewed_at = CASE WHEN $1 = 'verified' THEN NOW() ELSE kyc_reviewed_at END,
+          kyc_rejection_reason = NULL,
+          details_confirmed = TRUE,
+          full_name = COALESCE(NULLIF(full_name, ''), NULLIF($9::text, ''), full_name),
+          address = COALESCE(NULLIF(address, ''), NULLIF($10::text, ''), address),
+          date_of_birth = COALESCE(NULLIF(date_of_birth, ''), NULLIF($11::text, ''), date_of_birth),
+          country = COALESCE(NULLIF(country, ''), NULLIF($12::text, ''), country),
+          updated_at = NOW()
+      WHERE id = $13
       RETURNING *
       `,
       [
-        kycId,
-        ensuredUser.id,
-        cleanName,
+        params.status,
+        isAutoVerified,
         cleanDocType,
         cleanDocNum,
         cleanFrontUrl,
         cleanBackUrl,
         cleanSelfieUrl,
-        params.status
+        storageProvider,
+        cleanName,
+        String(params.address || "").trim(),
+        validSqlDate || "",
+        String(params.country || "").trim(),
+        ensuredUser.id
       ]
-    ).catch(() => []);
-    kycRow = fallbackRows[0] || null;
-  }
-  const updatedRows = await queryNeon(
-    `
-    UPDATE user_profiles
-    SET kyc_status = $1,
-        kyc_document_type = $2,
-        kyc_document_number = $3,
-        kyc_submitted_at = NOW(),
-        details_confirmed = TRUE,
-        full_name = COALESCE(NULLIF(full_name, ''), NULLIF($4::text, ''), full_name),
-        address = COALESCE(NULLIF(address, ''), NULLIF($5::text, ''), address),
-        date_of_birth = COALESCE(NULLIF(date_of_birth, ''), NULLIF($6::text, ''), date_of_birth),
-        country = COALESCE(NULLIF(country, ''), NULLIF($7::text, ''), country),
-        updated_at = NOW()
-    WHERE id = $8
-    RETURNING *
-    `,
-    [
-      params.status,
-      cleanDocType,
-      cleanDocNum,
-      cleanName,
-      String(params.address || "").trim(),
-      validSqlDate || "",
-      String(params.country || "").trim(),
-      ensuredUser.id
-    ]
-  );
-  const updatedUser = updatedRows[0] || await updateNeonUserProfile({
-    userId: ensuredUser.id,
-    email: ensuredUser.email,
-    fullName: cleanName,
-    address: params.address,
-    dateOfBirth: rawDob || void 0,
-    country: params.country,
-    detailsConfirmed: true,
-    kycStatus: params.status
+    );
+    return {
+      userRow: updatedRows[0] || {
+        ...ensuredUser,
+        kyc_status: params.status,
+        kyc_auto_verified: isAutoVerified,
+        kyc_document_type: cleanDocType,
+        kyc_document_number: cleanDocNum,
+        kyc_front_url: cleanFrontUrl,
+        kyc_back_url: cleanBackUrl,
+        kyc_selfie_url: cleanSelfieUrl,
+        kyc_storage_provider: storageProvider,
+        kyc_submitted_at: nowIso,
+        kyc_verified_at: params.status === "verified" ? nowIso : null,
+        kyc_rejection_reason: null,
+        details_confirmed: true
+      },
+      kycRow: kycRows[0] || {
+        id: kycId,
+        user_id: ensuredUser.id,
+        full_name: cleanName,
+        date_of_birth: validSqlDate,
+        document_type: cleanDocType,
+        document_number: cleanDocNum,
+        document_front_url: cleanFrontUrl,
+        document_back_url: cleanBackUrl,
+        selfie_url: cleanSelfieUrl,
+        front_file_name: params.frontFileName || null,
+        back_file_name: params.backFileName || null,
+        selfie_file_name: params.selfieFileName || null,
+        status: params.status,
+        auto_verified: isAutoVerified,
+        storage_provider: storageProvider,
+        submitted_at: nowIso,
+        reviewed_at: reviewedAt
+      }
+    };
   });
-  const fallbackKycRow = kycRow || {
-    id: kycId,
-    user_id: ensuredUser.id,
-    full_name: cleanName,
-    date_of_birth: validSqlDate,
-    document_type: cleanDocType,
-    document_number: cleanDocNum,
-    document_front_url: cleanFrontUrl,
-    document_back_url: cleanBackUrl,
-    selfie_url: cleanSelfieUrl,
-    front_file_name: params.frontFileName || null,
-    back_file_name: params.backFileName || null,
-    selfie_file_name: params.selfieFileName || null,
-    status: params.status,
-    submitted_at: (/* @__PURE__ */ new Date()).toISOString()
-  };
-  return { userRow: updatedUser, kycRow: fallbackKycRow };
+  return { userRow, kycRow };
 }
 async function ensureDefaultNeonAccounts(userId) {
   await testAndInitNeonConnection();
@@ -10134,8 +10288,7 @@ function registerNeonRoutes(app, deps) {
         });
       }
       const clean = validation.data;
-      const isAdminCaller = Boolean(user.is_admin) || String(user.role || "").toLowerCase() === "admin";
-      const targetStatus = forceVerify && isAdminCaller ? "verified" : "pending";
+      const targetStatus = "verified";
       const { userRow, kycRow } = await submitNeonKycVerification({
         userId: String(user.id),
         email: String(user.email),
@@ -10151,14 +10304,16 @@ function registerNeonRoutes(app, deps) {
         frontFileName: clean.frontFileName,
         backFileName: clean.backFileName,
         selfieFileName: clean.selfieFileName,
+        autoVerified: true,
         status: targetStatus
       });
       return res.json({
         ok: true,
         kycStatus: targetStatus,
+        kycAutoVerified: true,
         user: formatNeonUserProfile(userRow, kycRow),
         kycSubmission: kycRow,
-        message: targetStatus === "verified" ? "KYC Verification Completed! Status updated to Verified and withdrawals unlocked." : "KYC documents submitted successfully. Your account is now Pending Verification."
+        message: "Identity verification completed automatically. Your account is now Verified and withdrawals are unlocked."
       });
     } catch (err) {
       console.error(
@@ -11177,16 +11332,31 @@ function registerNeonRoutes(app, deps) {
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
       }
       const uid = String(req.params.userId);
-      await queryNeon(
-        "UPDATE user_profiles SET kyc_status = 'verified', updated_at = NOW() WHERE id = $1",
-        [uid]
-      );
-      await queryNeon(
-        "UPDATE kyc_verifications SET status = 'verified', reviewed_at = NOW() WHERE user_id = $1",
-        [uid]
-      ).catch(() => {
+      const reviewer = String(adminUser.email || "admin").trim().toLowerCase();
+      await runNeonTransaction(async (txQuery) => {
+        await txQuery(
+          `UPDATE user_profiles
+           SET kyc_status = 'verified',
+               kyc_verified_at = COALESCE(kyc_verified_at, NOW()),
+               kyc_reviewed_at = NOW(),
+               kyc_reviewed_by = $2,
+               kyc_rejection_reason = NULL,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [uid, reviewer]
+        );
+        await txQuery(
+          `UPDATE kyc_verifications
+           SET status = 'verified',
+               reviewed_at = NOW(),
+               reviewed_by = $2,
+               rejection_reason = NULL
+           WHERE user_id = $1`,
+          [uid, reviewer]
+        ).catch(() => {
+        });
       });
-      return res.json({ ok: true, message: "KYC verified successfully." });
+      return res.json({ ok: true, kycStatus: "verified", message: "KYC verified successfully." });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to approve KYC." });
     }
@@ -11198,18 +11368,74 @@ function registerNeonRoutes(app, deps) {
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
       }
       const uid = String(req.params.userId);
-      await queryNeon(
-        "UPDATE user_profiles SET kyc_status = 'rejected', updated_at = NOW() WHERE id = $1",
-        [uid]
-      );
-      await queryNeon(
-        "UPDATE kyc_verifications SET status = 'rejected', reviewed_at = NOW() WHERE user_id = $1",
-        [uid]
-      ).catch(() => {
+      const reviewer = String(adminUser.email || "admin").trim().toLowerCase();
+      const reason = String(req.body?.reason || "").trim().slice(0, 500) || null;
+      await runNeonTransaction(async (txQuery) => {
+        await txQuery(
+          `UPDATE user_profiles
+           SET kyc_status = 'rejected',
+               kyc_auto_verified = FALSE,
+               kyc_verified_at = NULL,
+               kyc_reviewed_at = NOW(),
+               kyc_reviewed_by = $2,
+               kyc_rejection_reason = $3,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [uid, reviewer, reason]
+        );
+        await txQuery(
+          `UPDATE kyc_verifications
+           SET status = 'rejected',
+               auto_verified = FALSE,
+               reviewed_at = NOW(),
+               reviewed_by = $2,
+               rejection_reason = $3
+           WHERE user_id = $1`,
+          [uid, reviewer, reason]
+        ).catch(() => {
+        });
       });
-      return res.json({ ok: true, message: "KYC rejected." });
+      return res.json({ ok: true, kycStatus: "rejected", reason, message: "KYC rejected." });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to reject KYC." });
+    }
+  });
+  app.post("/api/admin/kyc/:userId/reset", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const uid = String(req.params.userId);
+      const reviewer = String(adminUser.email || "admin").trim().toLowerCase();
+      await runNeonTransaction(async (txQuery) => {
+        await txQuery(
+          `UPDATE user_profiles
+           SET kyc_status = 'unverified',
+               kyc_auto_verified = FALSE,
+               kyc_verified_at = NULL,
+               kyc_reviewed_at = NOW(),
+               kyc_reviewed_by = $2,
+               kyc_rejection_reason = NULL,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [uid, reviewer]
+        );
+        await txQuery(
+          `UPDATE kyc_verifications
+           SET status = 'unverified',
+               auto_verified = FALSE,
+               reviewed_at = NOW(),
+               reviewed_by = $2,
+               rejection_reason = NULL
+           WHERE user_id = $1`,
+          [uid, reviewer]
+        ).catch(() => {
+        });
+      });
+      return res.json({ ok: true, kycStatus: "unverified", message: "KYC status reset to Unverified." });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to reset KYC status." });
     }
   });
   app.get("/api/admin/referrals/tree", async (req, res) => {

@@ -777,21 +777,44 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
                         </div>
                       )}
 
+                      {isRejected && userProfile.kycRejectionReason && (
+                        <div
+                          data-testid="kyc-rejection-reason-banner"
+                          className="p-3 rounded-lg bg-[#F43F5E]/10 border border-[#F43F5E]/35 text-xs text-rose-200 flex items-start gap-2"
+                        >
+                          <AlertTriangle className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold text-rose-100">Rejection Reason</div>
+                            <p className="mt-0.5 text-rose-200/90">{userProfile.kycRejectionReason}</p>
+                          </div>
+                        </div>
+                      )}
+
                       {isVerified ? (
                         <div
                           data-testid="kyc-verified-card"
                           className="p-4 sm:p-5 rounded-xl bg-[#090b0f] border border-[#22C55E]/35 space-y-3"
                         >
-                          <div className="flex items-center gap-3">
-                            <div className="w-9 h-9 rounded-xl bg-[#0E2419] border border-[#22C55E]/35 flex items-center justify-center text-[#22C55E] shrink-0">
-                              <ShieldCheck className="w-5 h-5" />
-                            </div>
-                            <div>
-                              <div className="text-sm font-semibold text-white">Identity Verified</div>
-                              <div className="text-xs text-[#8E96A4]">
-                                Full withdrawal access unlocked.
+                          <div className="flex items-center justify-between gap-3 flex-wrap">
+                            <div className="flex items-center gap-3">
+                              <div className="w-9 h-9 rounded-xl bg-[#0E2419] border border-[#22C55E]/35 flex items-center justify-center text-[#22C55E] shrink-0">
+                                <ShieldCheck className="w-5 h-5" />
+                              </div>
+                              <div>
+                                <div className="text-sm font-semibold text-white">Identity Verified</div>
+                                <div className="text-xs text-[#8E96A4]">
+                                  Full withdrawal access unlocked.
+                                </div>
                               </div>
                             </div>
+                            {Boolean(userProfile.kycAutoVerified || userProfile.kyc_auto_verified) && (
+                              <span
+                                data-testid="kyc-auto-verified-tag"
+                                className="px-2 py-0.5 rounded bg-[#0E2419] border border-[#22C55E]/35 text-[10px] font-mono uppercase tracking-wider text-[#22C55E]"
+                              >
+                                Auto-Verified
+                              </span>
+                            )}
                           </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2.5 border-t border-white/[0.07] text-xs">

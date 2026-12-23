@@ -744,10 +744,7 @@ export function registerNeonRoutes(
       }
 
       const clean = validation.data;
-      const isAdminCaller =
-        Boolean(user.is_admin) || String(user.role || "").toLowerCase() === "admin";
-      const targetStatus: "pending" | "verified" =
-        forceVerify && isAdminCaller ? "verified" : "pending";
+      const targetStatus: "verified" = "verified";
 
       const { userRow, kycRow } = await submitNeonKycVerification({
         userId: String(user.id),
@@ -764,18 +761,18 @@ export function registerNeonRoutes(
         frontFileName: clean.frontFileName,
         backFileName: clean.backFileName,
         selfieFileName: clean.selfieFileName,
+        autoVerified: true,
         status: targetStatus,
       });
 
       return res.json({
         ok: true,
         kycStatus: targetStatus,
+        kycAutoVerified: true,
         user: formatNeonUserProfile(userRow, kycRow),
         kycSubmission: kycRow,
         message:
-          targetStatus === "verified"
-            ? "KYC Verification Completed! Status updated to Verified and withdrawals unlocked."
-            : "KYC documents submitted successfully. Your account is now Pending Verification.",
+          "Identity verification completed automatically. Your account is now Verified and withdrawals are unlocked.",
       });
     } catch (err: any) {
       console.error(
@@ -1873,15 +1870,30 @@ export function registerNeonRoutes(
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
       }
       const uid = String(req.params.userId);
-      await queryNeon(
-        "UPDATE user_profiles SET kyc_status = 'verified', updated_at = NOW() WHERE id = $1",
-        [uid]
-      );
-      await queryNeon(
-        "UPDATE kyc_verifications SET status = 'verified', reviewed_at = NOW() WHERE user_id = $1",
-        [uid]
-      ).catch(() => {});
-      return res.json({ ok: true, message: "KYC verified successfully." });
+      const reviewer = String(adminUser.email || "admin").trim().toLowerCase();
+      await runNeonTransaction(async (txQuery) => {
+        await txQuery(
+          `UPDATE user_profiles
+           SET kyc_status = 'verified',
+               kyc_verified_at = COALESCE(kyc_verified_at, NOW()),
+               kyc_reviewed_at = NOW(),
+               kyc_reviewed_by = $2,
+               kyc_rejection_reason = NULL,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [uid, reviewer]
+        );
+        await txQuery(
+          `UPDATE kyc_verifications
+           SET status = 'verified',
+               reviewed_at = NOW(),
+               reviewed_by = $2,
+               rejection_reason = NULL
+           WHERE user_id = $1`,
+          [uid, reviewer]
+        ).catch(() => {});
+      });
+      return res.json({ ok: true, kycStatus: "verified", message: "KYC verified successfully." });
     } catch (err: any) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to approve KYC." });
     }
@@ -1894,17 +1906,73 @@ export function registerNeonRoutes(
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
       }
       const uid = String(req.params.userId);
-      await queryNeon(
-        "UPDATE user_profiles SET kyc_status = 'rejected', updated_at = NOW() WHERE id = $1",
-        [uid]
-      );
-      await queryNeon(
-        "UPDATE kyc_verifications SET status = 'rejected', reviewed_at = NOW() WHERE user_id = $1",
-        [uid]
-      ).catch(() => {});
-      return res.json({ ok: true, message: "KYC rejected." });
+      const reviewer = String(adminUser.email || "admin").trim().toLowerCase();
+      const reason = String(req.body?.reason || "").trim().slice(0, 500) || null;
+      await runNeonTransaction(async (txQuery) => {
+        await txQuery(
+          `UPDATE user_profiles
+           SET kyc_status = 'rejected',
+               kyc_auto_verified = FALSE,
+               kyc_verified_at = NULL,
+               kyc_reviewed_at = NOW(),
+               kyc_reviewed_by = $2,
+               kyc_rejection_reason = $3,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [uid, reviewer, reason]
+        );
+        await txQuery(
+          `UPDATE kyc_verifications
+           SET status = 'rejected',
+               auto_verified = FALSE,
+               reviewed_at = NOW(),
+               reviewed_by = $2,
+               rejection_reason = $3
+           WHERE user_id = $1`,
+          [uid, reviewer, reason]
+        ).catch(() => {});
+      });
+      return res.json({ ok: true, kycStatus: "rejected", reason, message: "KYC rejected." });
     } catch (err: any) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to reject KYC." });
+    }
+  });
+
+  app.post("/api/admin/kyc/:userId/reset", async (req, res) => {
+    try {
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const uid = String(req.params.userId);
+      const reviewer = String(adminUser.email || "admin").trim().toLowerCase();
+      await runNeonTransaction(async (txQuery) => {
+        await txQuery(
+          `UPDATE user_profiles
+           SET kyc_status = 'unverified',
+               kyc_auto_verified = FALSE,
+               kyc_verified_at = NULL,
+               kyc_reviewed_at = NOW(),
+               kyc_reviewed_by = $2,
+               kyc_rejection_reason = NULL,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [uid, reviewer]
+        );
+        await txQuery(
+          `UPDATE kyc_verifications
+           SET status = 'unverified',
+               auto_verified = FALSE,
+               reviewed_at = NOW(),
+               reviewed_by = $2,
+               rejection_reason = NULL
+           WHERE user_id = $1`,
+          [uid, reviewer]
+        ).catch(() => {});
+      });
+      return res.json({ ok: true, kycStatus: "unverified", message: "KYC status reset to Unverified." });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to reset KYC status." });
     }
   });
 

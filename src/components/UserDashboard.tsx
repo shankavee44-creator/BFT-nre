@@ -1171,9 +1171,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
       const persistedUser = apiRes.user;
       const persistedKycStatus = resolveDeterministicKycStatus({
-        serverProfileStatus: persistedUser.kycStatus,
+        serverProfileStatus: persistedUser.kycStatus || apiRes.kycStatus,
         serverSubmissionStatus: apiRes.kycSubmission?.status,
-        fallbackLocalStatus: 'pending',
+        fallbackLocalStatus: 'verified',
         userId: userProfile.id,
         email: userProfile.email,
       });
@@ -1184,6 +1184,12 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         ...userProfileRef.current,
         ...evalResult.updatedProfile,
         kycStatus: persistedKycStatus,
+        kycAutoVerified: Boolean(
+          persistedUser.kycAutoVerified ?? apiRes.kycAutoVerified ?? persistedKycStatus === 'verified'
+        ),
+        kyc_auto_verified: Boolean(
+          persistedUser.kycAutoVerified ?? apiRes.kycAutoVerified ?? persistedKycStatus === 'verified'
+        ),
         profileLocked: true,
         kycDocumentType: (persistedUser.kycDocType as KYCDocumentType) || docType,
         kycDocumentNumber: persistedUser.kycDocumentNumber || documentNumber.trim(),
@@ -1193,10 +1199,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         kycFrontDocumentUrl: persistedUser.kycFrontDocumentUrl || frontUrl,
         kycBackDocumentUrl: persistedUser.kycBackDocumentUrl || backUrl || undefined,
         kycSelfieUrl: persistedUser.kycSelfieUrl || selfieUrl || undefined,
+        kycStorageProvider: persistedUser.kycStorageProvider || undefined,
         kycSubmittedAt:
           persistedUser.kycSubmittedAt ||
           apiRes.kycSubmission?.submitted_at ||
           new Date(ts).toISOString(),
+        kycVerifiedAt:
+          persistedUser.kycVerifiedAt ||
+          (persistedKycStatus === 'verified' ? new Date(ts).toISOString() : undefined),
+        kycRejectionReason: persistedKycStatus === 'rejected' ? persistedUser.kycRejectionReason : undefined,
+        kycVerificationEndsAt: undefined,
       };
 
       userProfileRef.current = submittedProfile;
@@ -1204,7 +1216,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       setKycMobileStep(2);
       setKycFeedbackSuccess(
         persistedKycStatus === 'verified'
-          ? 'KYC Documents & Live Selfie verified successfully! Your account is now Verified and withdrawals are unlocked.'
+          ? apiRes.message ||
+              'Identity verification completed automatically! Your account is now Verified and withdrawals are unlocked.'
           : apiRes.message ||
               'KYC documents submitted successfully. Your account status is now Pending Verification.'
       );

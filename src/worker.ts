@@ -46,10 +46,25 @@ import {
   verifyAndEnable2faAtomic,
 } from "./utils/neonUnifiedOperations";
 
+export interface WorkerR2Object {
+  arrayBuffer: () => Promise<ArrayBuffer>;
+  httpMetadata?: { contentType?: string };
+}
+
+export interface WorkerR2Bucket {
+  put: (
+    key: string,
+    value: ArrayBuffer | Uint8Array | string,
+    options?: { httpMetadata?: { contentType?: string } }
+  ) => Promise<unknown>;
+  get: (key: string) => Promise<WorkerR2Object | null>;
+}
+
 export interface WorkerEnv extends RuntimeDatabaseEnv {
   ASSETS?: {
     fetch: (request: Request) => Promise<Response>;
   };
+  KYC_BUCKET?: WorkerR2Bucket;
 }
 
 const ADMIN_EMAILS = new Set([
@@ -653,6 +668,27 @@ function formatUserProfile(row: Record<string, any>, latestKyc?: Record<string, 
         return Number.isNaN(d.getTime()) ? "" : d.toISOString();
       })()
     : "";
+  const rawVerifiedAt =
+    row.kyc_verified_at || (kycStatus === "verified" ? latestKyc?.reviewed_at : null) || null;
+  const resolvedVerifiedAt = rawVerifiedAt
+    ? (() => {
+        const d = new Date(rawVerifiedAt);
+        return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+      })()
+    : "";
+  const rawReviewedAt = row.kyc_reviewed_at || latestKyc?.reviewed_at || null;
+  const resolvedReviewedAt = rawReviewedAt
+    ? (() => {
+        const d = new Date(rawReviewedAt);
+        return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+      })()
+    : "";
+  const kycAutoVerified = Boolean(row.kyc_auto_verified ?? latestKyc?.auto_verified ?? false);
+  const kycRejectionReason = row.kyc_rejection_reason || latestKyc?.rejection_reason || "";
+  const kycStorageProvider = row.kyc_storage_provider || latestKyc?.storage_provider || "";
+  const frontUrl = row.kyc_front_url || latestKyc?.document_front_url || "";
+  const backUrl = row.kyc_back_url || latestKyc?.document_back_url || "";
+  const selfieUrl = row.kyc_selfie_url || latestKyc?.selfie_url || "";
 
   return {
     id: String(row.id),
@@ -682,16 +718,25 @@ function formatUserProfile(row: Record<string, any>, latestKyc?: Record<string, 
     profileLocked: detailsConfirmed,
     kycStatus,
     kyc_status: kycStatus,
+    kycAutoVerified,
+    kyc_auto_verified: kycAutoVerified,
     kycDocType: resolvedDocType,
     kycDocumentType: resolvedDocType,
     kycDocumentNumber: resolvedDocNumber,
-    kycFrontDocumentUrl: latestKyc?.document_front_url || "",
-    kycBackDocumentUrl: latestKyc?.document_back_url || "",
-    kycSelfieUrl: latestKyc?.selfie_url || "",
+    kycFrontDocumentUrl: frontUrl,
+    kycBackDocumentUrl: backUrl,
+    kycSelfieUrl: selfieUrl,
     kycDocumentFileName: latestKyc?.front_file_name || "",
     kycBackDocumentFileName: latestKyc?.back_file_name || "",
     kycSelfieFileName: latestKyc?.selfie_file_name || "",
     kycSubmittedAt: resolvedSubmittedAt,
+    kycVerifiedAt: resolvedVerifiedAt,
+    kyc_verified_at: resolvedVerifiedAt,
+    kycReviewedAt: resolvedReviewedAt,
+    kycReviewedBy: row.kyc_reviewed_by || latestKyc?.reviewed_by || "",
+    kycRejectionReason,
+    kyc_rejection_reason: kycRejectionReason,
+    kycStorageProvider,
     is2faEnabled: Boolean(row.is_2fa_enabled),
     twoFactorEnabled: Boolean(row.is_2fa_enabled),
     balance: Number(row.balance ?? 0),
@@ -1513,7 +1558,48 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       });
     }
 
-    // 10. KYC submit & status
+    // 10. KYC submit (auto-verify atomically), status & authenticated R2 document streaming
+    if (rawPath.startsWith("/api/kyc/document/") && method === "GET") {
+      if (!env.KYC_BUCKET) {
+        return jsonResponse(request, { ok: false, error: "Document storage bucket not configured." }, 404);
+      }
+      const docKeyRaw = decodeURIComponent(rawPath.slice("/api/kyc/document/".length));
+      if (!docKeyRaw || docKeyRaw.includes("..") || !/^kyc\/[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+$/.test(docKeyRaw)) {
+        return jsonResponse(request, { ok: false, error: "Invalid document key." }, 400);
+      }
+      const user = await resolveAuthUser(request, env, query);
+      if (!user) {
+        return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      }
+      const ownerPrefix = String(user.id || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+      const isAdminCaller = await isWorkerAdmin(user, request, env);
+      const keyOwner = docKeyRaw.split("/")[1] || "";
+      if (!isAdminCaller && keyOwner !== ownerPrefix) {
+        return jsonResponse(request, { ok: false, error: "Forbidden." }, 403);
+      }
+      const obj = await env.KYC_BUCKET.get(docKeyRaw);
+      if (!obj) {
+        return jsonResponse(request, { ok: false, error: "Document not found." }, 404);
+      }
+      const rawContentType = String(obj.httpMetadata?.contentType || "application/octet-stream").toLowerCase();
+      const safeContentType =
+        rawContentType === "image/jpeg" ||
+        rawContentType === "image/png" ||
+        rawContentType === "image/webp" ||
+        rawContentType === "application/pdf"
+          ? rawContentType
+          : "application/octet-stream";
+      const bytes = await obj.arrayBuffer();
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          "Content-Type": safeContentType,
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "private, max-age=300",
+        },
+      });
+    }
+
     if ((rawPath === "/api/kyc/submit" || rawPath === "/api/kyc/auto-verify") && method === "POST") {
       const contentLength = Number(request.headers.get("content-length") || 0);
       if (Number.isFinite(contentLength) && contentLength > 6_000_000) {
@@ -1548,24 +1634,79 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       }
 
       const clean = validation.data;
-      const isAdminCaller =
-        Boolean(user.is_admin) ||
-        String(user.role || "").toLowerCase() === "admin" ||
-        ADMIN_EMAILS.has(String(user.email || "").trim().toLowerCase());
-      const kycStatus: "pending" | "verified" =
-        rawPath === "/api/kyc/auto-verify" && isAdminCaller ? "verified" : "pending";
-      const kycId = `KYC-${Date.now().toString(36).toUpperCase()}-${randomHex(3).toUpperCase()}`;
-      const reviewedAt = kycStatus === "verified" ? new Date().toISOString() : null;
+      const safeUserKey =
+        String(user.id || "user").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48) || "user";
+      const uploadTs = Date.now();
 
-      let insertedKyc: Record<string, any> | null = null;
-      try {
-        const kycRows = await query(
+      const persistSlot = async (
+        urlValue: string,
+        slot: "front" | "back" | "selfie"
+      ): Promise<{ url: string; provider: "r2" | "neon_inline" | "metadata_ref" }> => {
+        if (!urlValue) return { url: "", provider: "metadata_ref" };
+        if (env.KYC_BUCKET && urlValue.toLowerCase().startsWith("data:")) {
+          const match = urlValue.match(
+            /^data:(image\/(?:jpeg|jpg|png|webp)|application\/pdf);base64,([A-Za-z0-9+/=\s]+)$/i
+          );
+          if (match) {
+            try {
+              const mime = match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase();
+              const ext =
+                mime === "application/pdf"
+                  ? "pdf"
+                  : mime === "image/png"
+                  ? "png"
+                  : mime === "image/webp"
+                  ? "webp"
+                  : "jpg";
+              const binStr = atob(match[2].replace(/\s+/g, ""));
+              const bytes = new Uint8Array(binStr.length);
+              for (let i = 0; i < binStr.length; i++) {
+                bytes[i] = binStr.charCodeAt(i);
+              }
+              const objectKey = `kyc/${safeUserKey}/${slot}_${uploadTs}.${ext}`;
+              await env.KYC_BUCKET.put(objectKey, bytes, { httpMetadata: { contentType: mime } });
+              return { url: `/api/kyc/document/${objectKey}`, provider: "r2" };
+            } catch (r2Err: any) {
+              console.warn(
+                "[Worker KYC R2 upload fallback]:",
+                redactDatabaseSecrets(String(r2Err?.message || r2Err || ""))
+              );
+            }
+          }
+        }
+        return {
+          url: urlValue,
+          provider: urlValue.toLowerCase().startsWith("data:") ? "neon_inline" : "metadata_ref",
+        };
+      };
+
+      const [frontStored, backStored, selfieStored] = await Promise.all([
+        persistSlot(clean.frontDocumentUrl, "front"),
+        persistSlot(clean.backDocumentUrl, "back"),
+        persistSlot(clean.selfieUrl, "selfie"),
+      ]);
+
+      const storageProvider = [frontStored, backStored, selfieStored].some((s) => s.provider === "r2")
+        ? "r2"
+        : [frontStored, backStored, selfieStored].some((s) => s.provider === "neon_inline")
+        ? "neon_inline"
+        : "metadata_ref";
+
+      const kycStatus: "verified" = "verified";
+      const kycAutoVerified = true;
+      const kycId = `KYC-${uploadTs.toString(36).toUpperCase()}-${randomHex(3).toUpperCase()}`;
+      const nowIso = new Date(uploadTs).toISOString();
+
+      const executeAtomicKycWrite = async (
+        runQ: <R = Record<string, any>>(text: string, params?: any[]) => Promise<R[]>
+      ) => {
+        const kycRows = await runQ(
           `INSERT INTO kyc_verifications (
             id, user_id, full_name, date_of_birth, document_type, document_number,
             document_front_url, document_back_url, selfie_url,
             front_file_name, back_file_name, selfie_file_name,
-            status, submitted_at, reviewed_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), $14)
+            status, rejection_reason, submitted_at, reviewed_at, auto_verified, storage_provider
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, NOW(), NOW(), TRUE, $14)
           RETURNING *`,
           [
             kycId,
@@ -1574,87 +1715,88 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
             clean.dateOfBirth,
             clean.docType,
             clean.documentNumber,
-            clean.frontDocumentUrl || null,
-            clean.backDocumentUrl || null,
-            clean.selfieUrl || null,
+            frontStored.url || null,
+            backStored.url || null,
+            selfieStored.url || null,
             clean.frontFileName || null,
             clean.backFileName || null,
             clean.selfieFileName || null,
             kycStatus,
-            reviewedAt,
+            storageProvider,
           ]
         );
-        insertedKyc = kycRows[0] || null;
-      } catch (kycInsertErr: any) {
-        console.warn(
-          "[Worker POST /api/kyc/submit] Primary kyc_verifications insert fallback:",
-          redactDatabaseSecrets(String(kycInsertErr?.message || kycInsertErr || ""))
+
+        const updatedRows = await runQ(
+          `UPDATE user_profiles
+           SET kyc_status = 'verified',
+               kyc_auto_verified = TRUE,
+               kyc_document_type = $1,
+               kyc_document_number = $2,
+               kyc_front_url = $3,
+               kyc_back_url = $4,
+               kyc_selfie_url = $5,
+               kyc_storage_provider = $6,
+               kyc_submitted_at = NOW(),
+               kyc_verified_at = NOW(),
+               kyc_reviewed_at = NOW(),
+               kyc_rejection_reason = NULL,
+               details_confirmed = TRUE,
+               full_name = COALESCE(NULLIF(full_name, ''), NULLIF($7::text, ''), full_name),
+               address = COALESCE(NULLIF(address, ''), NULLIF($8::text, ''), address),
+               date_of_birth = COALESCE(NULLIF(date_of_birth, ''), NULLIF($9::text, ''), date_of_birth),
+               country = COALESCE(NULLIF(country, ''), NULLIF($10::text, ''), country),
+               updated_at = NOW()
+           WHERE id = $11
+           RETURNING *`,
+          [
+            clean.docType,
+            clean.documentNumber,
+            frontStored.url || null,
+            backStored.url || null,
+            selfieStored.url || null,
+            storageProvider,
+            clean.fullName,
+            clean.address,
+            clean.dateOfBirth || "",
+            clean.country,
+            user.id,
+          ]
         );
-        try {
-          const fallbackRows = await query(
-            `INSERT INTO kyc_verifications (
-              id, user_id, full_name, document_type, document_number,
-              document_front_url, document_back_url, selfie_url,
-              status, submitted_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
-            RETURNING *`,
-            [
-              kycId,
-              user.id,
-              clean.fullName,
-              clean.docType,
-              clean.documentNumber,
-              clean.frontDocumentUrl || null,
-              clean.backDocumentUrl || null,
-              clean.selfieUrl || null,
-              kycStatus,
-            ]
-          );
-          insertedKyc = fallbackRows[0] || null;
-        } catch (fallbackErr: any) {
-          console.warn(
-            "[Worker POST /api/kyc/submit] Fallback kyc_verifications insert skipped:",
-            redactDatabaseSecrets(String(fallbackErr?.message || fallbackErr || ""))
-          );
-        }
+
+        return {
+          insertedKyc: kycRows[0] || null,
+          updatedUserRow: updatedRows[0] || null,
+        };
+      };
+
+      let txResult: { insertedKyc: Record<string, any> | null; updatedUserRow: Record<string, any> | null };
+      try {
+        txResult = await createWorkerTransactionRunner(dbUrl)(executeAtomicKycWrite);
+      } catch (txErr: any) {
+        console.warn(
+          "[Worker POST /api/kyc/submit] Transaction pool fallback to HTTP query:",
+          redactDatabaseSecrets(String(txErr?.message || txErr || ""))
+        );
+        txResult = await executeAtomicKycWrite(query);
       }
 
-      const updatedRows = await query(
-        `UPDATE user_profiles
-         SET kyc_status = $1,
-             kyc_document_type = $2,
-             kyc_document_number = $3,
-             kyc_submitted_at = NOW(),
-             details_confirmed = TRUE,
-             full_name = COALESCE(NULLIF(full_name, ''), NULLIF($4::text, ''), full_name),
-             address = COALESCE(NULLIF(address, ''), NULLIF($5::text, ''), address),
-             date_of_birth = COALESCE(NULLIF(date_of_birth, ''), NULLIF($6::text, ''), date_of_birth),
-             country = COALESCE(NULLIF(country, ''), NULLIF($7::text, ''), country),
-             updated_at = NOW()
-         WHERE id = $8
-         RETURNING *`,
-        [
-          kycStatus,
-          clean.docType,
-          clean.documentNumber,
-          clean.fullName,
-          clean.address,
-          clean.dateOfBirth || "",
-          clean.country,
-          user.id,
-        ]
-      );
-
-      const updatedUserRow = updatedRows[0] || {
+      const updatedUserRow = txResult.updatedUserRow || {
         ...user,
         kyc_status: kycStatus,
+        kyc_auto_verified: kycAutoVerified,
         kyc_document_type: clean.docType,
         kyc_document_number: clean.documentNumber,
-        kyc_submitted_at: new Date().toISOString(),
+        kyc_front_url: frontStored.url || null,
+        kyc_back_url: backStored.url || null,
+        kyc_selfie_url: selfieStored.url || null,
+        kyc_storage_provider: storageProvider,
+        kyc_submitted_at: nowIso,
+        kyc_verified_at: nowIso,
+        kyc_rejection_reason: null,
         details_confirmed: true,
       };
       const latestKyc =
-        insertedKyc ||
+        txResult.insertedKyc ||
         (await getLatestKyc(query, String(user.id)).catch(() => null)) || {
           id: kycId,
           user_id: user.id,
@@ -1662,25 +1804,27 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           date_of_birth: clean.dateOfBirth,
           document_type: clean.docType,
           document_number: clean.documentNumber,
-          document_front_url: clean.frontDocumentUrl,
-          document_back_url: clean.backDocumentUrl,
-          selfie_url: clean.selfieUrl,
+          document_front_url: frontStored.url,
+          document_back_url: backStored.url,
+          selfie_url: selfieStored.url,
           front_file_name: clean.frontFileName,
           back_file_name: clean.backFileName,
           selfie_file_name: clean.selfieFileName,
           status: kycStatus,
-          submitted_at: new Date().toISOString(),
+          auto_verified: kycAutoVerified,
+          storage_provider: storageProvider,
+          submitted_at: nowIso,
+          reviewed_at: nowIso,
         };
 
       return jsonResponse(request, {
         ok: true,
         kycStatus,
+        kycAutoVerified,
         user: formatUserProfile(updatedUserRow, latestKyc),
         kycSubmission: latestKyc,
         message:
-          kycStatus === "verified"
-            ? "KYC Verification Completed! Status updated to Verified and withdrawals unlocked."
-            : "KYC documents submitted successfully. Your account is now Pending Verification.",
+          "Identity verification completed automatically. Your account is now Verified and withdrawals are unlocked.",
       });
     }
 
@@ -1692,6 +1836,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       return jsonResponse(request, {
         ok: true,
         kycStatus: normalizedStatus,
+        kycAutoVerified: Boolean(user.kyc_auto_verified ?? latestKyc?.auto_verified ?? false),
         user: formatUserProfile(user, latestKyc),
         kycSubmission: latestKyc,
       });
@@ -2644,9 +2789,28 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
       }
       const uid = decodeURIComponent(approveKycMatch[1]);
-      await query("UPDATE user_profiles SET kyc_status = 'verified', updated_at = NOW() WHERE id = $1", [uid]);
-      await query("UPDATE kyc_verifications SET status = 'verified', reviewed_at = NOW() WHERE user_id = $1", [uid]).catch(() => {});
-      return jsonResponse(request, { ok: true, message: "KYC verified successfully." });
+      const reviewer = String(adminUser.email || "admin").trim().toLowerCase();
+      await query(
+        `UPDATE user_profiles
+         SET kyc_status = 'verified',
+             kyc_verified_at = COALESCE(kyc_verified_at, NOW()),
+             kyc_reviewed_at = NOW(),
+             kyc_reviewed_by = $2,
+             kyc_rejection_reason = NULL,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [uid, reviewer]
+      );
+      await query(
+        `UPDATE kyc_verifications
+         SET status = 'verified',
+             reviewed_at = NOW(),
+             reviewed_by = $2,
+             rejection_reason = NULL
+         WHERE user_id = $1`,
+        [uid, reviewer]
+      ).catch(() => {});
+      return jsonResponse(request, { ok: true, kycStatus: "verified", message: "KYC verified successfully." });
     }
 
     const rejectKycMatch = rawPath.match(/^\/api\/admin\/kyc\/([^/]+)\/reject$/);
@@ -2656,9 +2820,65 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
       }
       const uid = decodeURIComponent(rejectKycMatch[1]);
-      await query("UPDATE user_profiles SET kyc_status = 'rejected', updated_at = NOW() WHERE id = $1", [uid]);
-      await query("UPDATE kyc_verifications SET status = 'rejected', reviewed_at = NOW() WHERE user_id = $1", [uid]).catch(() => {});
-      return jsonResponse(request, { ok: true, message: "KYC rejected." });
+      const body = await readJsonBody(request);
+      const reason = String(body?.reason || "").trim().slice(0, 500) || null;
+      const reviewer = String(adminUser.email || "admin").trim().toLowerCase();
+      await query(
+        `UPDATE user_profiles
+         SET kyc_status = 'rejected',
+             kyc_auto_verified = FALSE,
+             kyc_verified_at = NULL,
+             kyc_reviewed_at = NOW(),
+             kyc_reviewed_by = $2,
+             kyc_rejection_reason = $3,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [uid, reviewer, reason]
+      );
+      await query(
+        `UPDATE kyc_verifications
+         SET status = 'rejected',
+             auto_verified = FALSE,
+             reviewed_at = NOW(),
+             reviewed_by = $2,
+             rejection_reason = $3
+         WHERE user_id = $1`,
+        [uid, reviewer, reason]
+      ).catch(() => {});
+      return jsonResponse(request, { ok: true, kycStatus: "rejected", reason, message: "KYC rejected." });
+    }
+
+    const resetKycMatch = rawPath.match(/^\/api\/admin\/kyc\/([^/]+)\/reset$/);
+    if (resetKycMatch && method === "POST") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+      }
+      const uid = decodeURIComponent(resetKycMatch[1]);
+      const reviewer = String(adminUser.email || "admin").trim().toLowerCase();
+      await query(
+        `UPDATE user_profiles
+         SET kyc_status = 'unverified',
+             kyc_auto_verified = FALSE,
+             kyc_verified_at = NULL,
+             kyc_reviewed_at = NOW(),
+             kyc_reviewed_by = $2,
+             kyc_rejection_reason = NULL,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [uid, reviewer]
+      );
+      await query(
+        `UPDATE kyc_verifications
+         SET status = 'unverified',
+             auto_verified = FALSE,
+             reviewed_at = NOW(),
+             reviewed_by = $2,
+             rejection_reason = NULL
+         WHERE user_id = $1`,
+        [uid, reviewer]
+      ).catch(() => {});
+      return jsonResponse(request, { ok: true, kycStatus: "unverified", message: "KYC status reset to Unverified." });
     }
 
     if (rawPath === "/api/admin/referrals/tree" && method === "GET") {

@@ -509,11 +509,14 @@ export function evaluateKycDocumentUpload(
     };
   }
 
+  const nowIso = new Date(nowMs).toISOString();
+
   return {
     matched: true,
     updatedProfile: {
       ...profile,
-      kycStatus: 'pending',
+      kycStatus: 'verified',
+      kycAutoVerified: true,
       kycDocumentType: doc.docType,
       kycDocumentNumber: cleanDocNumber,
       kycDocumentFileName: doc.frontFileName.trim(),
@@ -524,8 +527,9 @@ export function evaluateKycDocumentUpload(
       kycSelfieUrl: doc.selfieUrl?.trim() || profile.kycSelfieUrl,
       kycExtractedName: effectiveExtractedName.trim(),
       kycExtractedDob: effectiveExtractedDob.trim(),
-      kycSubmittedAt: new Date(nowMs).toISOString().split('T')[0],
-      kycVerificationEndsAt: nowMs + KYC_VERIFICATION_DURATION_MS,
+      kycSubmittedAt: nowIso,
+      kycVerifiedAt: nowIso,
+      kycVerificationEndsAt: undefined,
       kycRejectionReason: undefined,
       profileLocked: true,
     },
@@ -668,7 +672,54 @@ export const MAX_KYC_ACCEPTED_DATA_URL_CHARS = 2_000_000;
 
 const SAFE_KYC_DATA_URL_REGEX =
   /^data:(?:image\/(?:jpeg|jpg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/=\s]+$/i;
-const SAFE_KYC_PATH_REGEX = /^(?:https:\/\/[^\s"'<>]+|\/uploads\/kyc\/[A-Za-z0-9._/-]+|kyc-selfie:\/\/[A-Za-z0-9._/-]+)$/;
+const SAFE_KYC_IMAGE_DATA_URL_REGEX =
+  /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i;
+const SAFE_KYC_PATH_REGEX =
+  /^(?:https:\/\/[^\s"'<>]+|\/api\/kyc\/document\/[A-Za-z0-9._/-]+|\/uploads\/kyc\/[A-Za-z0-9._/-]+|kyc-selfie:\/\/[A-Za-z0-9._/-]+)$/;
+
+/**
+ * Strictly validates a KYC document URL/data URI before placing it in `<a href>` or download controls.
+ * Blocks javascript:, vbscript:, data:text/html, data:image/svg+xml, and unapproved schemes.
+ */
+export function isSafeRenderableKycUrl(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith('javascript:') ||
+    lower.startsWith('vbscript:') ||
+    lower.startsWith('data:text/html') ||
+    lower.startsWith('data:image/svg')
+  ) {
+    return false;
+  }
+  if (lower.startsWith('data:')) {
+    return SAFE_KYC_DATA_URL_REGEX.test(trimmed);
+  }
+  if (trimmed.startsWith('https://')) {
+    return !/[\s"'<>]/.test(trimmed);
+  }
+  if (/^\/api\/kyc\/document\/[A-Za-z0-9._/-]+$/.test(trimmed)) {
+    return !trimmed.includes('..');
+  }
+  return false;
+}
+
+/**
+ * Strictly validates a KYC document URL for inline `<img>` rendering (images only, no PDFs/SVGs).
+ */
+export function isInlinePreviewableKycImage(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('data:application/pdf') || lower.endsWith('.pdf')) return false;
+  if (lower.startsWith('data:')) {
+    return SAFE_KYC_IMAGE_DATA_URL_REGEX.test(trimmed);
+  }
+  return isSafeRenderableKycUrl(trimmed);
+}
 
 export function normalizeKycDocumentType(raw: unknown): KYCDocumentType | null {
   const clean = String(raw || '').trim().toLowerCase();

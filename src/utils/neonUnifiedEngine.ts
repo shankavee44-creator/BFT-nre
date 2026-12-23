@@ -615,6 +615,26 @@ export const NEON_UNIFIED_SCHEMA_STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_user_sessions_expires_at ON user_sessions(expires_at)`,
+  // KYC auto-verify, document URLs, storage provider, and admin audit columns (idempotent)
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_type TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_number TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_submitted_at TIMESTAMPTZ`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_verified_at TIMESTAMPTZ`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_front_url TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_back_url TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_selfie_url TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_storage_provider TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_auto_verified BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_reviewed_by TEXT`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_reviewed_at TIMESTAMPTZ`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_rejection_reason TEXT`,
+  `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS front_file_name TEXT`,
+  `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS back_file_name TEXT`,
+  `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS selfie_file_name TEXT`,
+  `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS reviewed_by TEXT`,
+  `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS auto_verified BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS storage_provider TEXT`,
+  `CREATE INDEX IF NOT EXISTS idx_kyc_verifications_user_submitted ON kyc_verifications(user_id, submitted_at DESC)`,
 ];
 
 /**

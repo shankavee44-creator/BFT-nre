@@ -31,6 +31,8 @@ import {
   Crown,
   Globe,
   Link2,
+  RotateCcw,
+  Download,
 } from 'lucide-react';
 import {
   UserProfile,
@@ -59,6 +61,7 @@ import {
   apiGetAdminKyc,
   apiAdminApproveKyc,
   apiAdminRejectKyc,
+  apiAdminResetKyc,
   apiGetAdminReferralTree,
   apiGetAdminCommissions,
   apiAdminDistributeCommission,
@@ -68,6 +71,10 @@ import {
   apiAdminApproveCountryManagerApplication,
   apiAdminRejectCountryManagerApplication,
 } from '../utils/apiClient';
+import {
+  isInlinePreviewableKycImage,
+  isSafeRenderableKycUrl,
+} from '../utils/kycVerification';
 import { soundEngine } from '../utils/soundEffects';
 import { supabase } from '../utils/supabase';
 import { BftLogo } from './BftLogo';
@@ -117,8 +124,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [depositFilter, setDepositFilter] = useState<'all' | 'pending' | 'approved' | 'declined'>('pending');
   const [withdrawalFilter, setWithdrawalFilter] = useState<'all' | 'pending' | 'completed' | 'declined'>('pending');
-  const [kycFilter, setKycFilter] = useState<'all' | 'pending' | 'verified' | 'rejected'>('pending');
+  const [kycFilter, setKycFilter] = useState<'all' | 'verified' | 'pending' | 'rejected' | 'unverified'>('all');
   const [cmFilter, setCmFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('pending');
+  const [confirmResetKycId, setConfirmResetKycId] = useState<string | null>(null);
 
   // Interactive Modals
   const [selectedUserForBalance, setSelectedUserForBalance] = useState<{
@@ -138,6 +146,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [previewKycDoc, setPreviewKycDoc] = useState<{
     frontUrl: string;
     backUrl?: string;
+    selfieUrl?: string;
     user: any;
   } | null>(null);
 
@@ -288,12 +297,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         })
         .catch(() => {});
 
+      // Load KYC audit queue from Neon immediately so it never waits on slow Supabase queries
+      apiGetAdminKyc()
+        .then((res) => {
+          if (res?.ok) setKycList(res.kycSubmissions || []);
+        })
+        .catch(() => {});
+
       const [
         metricsRes,
         usersRes,
         depositsRes,
         withdrawalsRes,
-        kycRes,
         referralsRes,
         commissionsRes,
         auditRes,
@@ -302,7 +317,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         apiGetAdminUsers(),
         apiGetAdminDeposits(),
         apiGetAdminWithdrawals(),
-        apiGetAdminKyc(),
         apiGetAdminReferralTree(),
         apiGetAdminCommissions(100),
         apiGetAdminAuditLogs(50),
@@ -440,7 +454,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
 
       setWithdrawalsList(mergedWds);
-      if (kycRes.ok) setKycList(kycRes.kycSubmissions || []);
       if (referralsRes.ok) setReferralTree(referralsRes.tree || []);
       if (commissionsRes.ok) setCommissionsList(commissionsRes.commissions || []);
       if (auditRes.ok) setAuditLogs(auditRes.logs || []);
@@ -834,10 +847,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     if (res.ok) {
       showFeedback('success', res.message || 'User KYC verified and approved!');
+      setConfirmResetKycId(null);
       fetchAllAdminData();
     } else {
       showFeedback('error', res.error || 'Failed to approve KYC.');
     }
+  };
+
+  const handleResetKyc = async (userId: string) => {
+    setIsActionLoading(true);
+    const res = await apiAdminResetKyc(userId);
+    setIsActionLoading(false);
+    setConfirmResetKycId(null);
+
+    if (res.ok) {
+      showFeedback('success', res.message || 'User KYC status reset to Unverified.');
+      fetchAllAdminData();
+    } else {
+      showFeedback('error', res.error || 'Failed to reset KYC status.');
+    }
+  };
+
+  const formatKycTimestamp = (raw: any): string => {
+    if (!raw) return '—';
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   };
 
   // Manual Referral Commission Distribution
@@ -2027,11 +2068,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="space-y-4 max-w-7xl mx-auto">
             {/* Filter Buttons */}
             <div className="flex flex-wrap items-center justify-between gap-3 bg-[#11141A] p-3 rounded-2xl border border-white/[0.08]">
-              <div className="flex items-center gap-1.5">
-                {(['pending', 'verified', 'rejected', 'all'] as const).map((filter) => (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['all', 'verified', 'pending', 'rejected', 'unverified'] as const).map((filter) => (
                   <button
                     key={filter}
                     onClick={() => setKycFilter(filter)}
+                    data-testid={`admin-kyc-filter-${filter}`}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold uppercase transition-colors cursor-pointer ${
                       kycFilter === filter
                         ? 'bg-[#22C55E] text-slate-950 font-black'
@@ -2046,110 +2088,246 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </button>
                 ))}
               </div>
+              <span className="text-[11px] font-mono text-slate-400">
+                {kycList.filter((k) => Boolean(k.kyc_auto_verified)).length} auto-verified
+              </span>
             </div>
 
             {/* KYC Submissions Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {filteredKyc.map((sub) => {
-                const status = sub.kyc_status || 'unverified';
+                const status = String(sub.kyc_status || 'unverified').toLowerCase();
+                const isAutoVerified = Boolean(sub.kyc_auto_verified ?? sub.auto_verified);
+                const frontUrl = String(sub.kyc_front_document_url || sub.front_document_url || '');
+                const backUrl = String(sub.kyc_back_document_url || sub.back_document_url || '');
+                const selfieUrl = String(sub.kyc_selfie_url || sub.selfie_url || '');
+                const rejectionReason = String(sub.kyc_rejection_reason || sub.rejection_reason || '');
+                const docSlots = [
+                  { label: 'ID Front', url: frontUrl, fileName: sub.front_file_name },
+                  { label: 'ID Back', url: backUrl, fileName: sub.back_file_name },
+                  { label: 'Selfie', url: selfieUrl, fileName: sub.selfie_file_name },
+                ];
+
                 return (
                   <div
                     key={sub.id}
+                    data-testid={`admin-kyc-card-${sub.id}`}
                     className="bg-[#11141A] border border-white/[0.08] rounded-2xl p-5 flex flex-col justify-between gap-4"
                   >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-white text-sm">
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span className="font-bold text-white text-sm truncate">
                             {sub.full_name || sub.email}
                           </span>
                           <span
+                            data-testid={`admin-kyc-status-${sub.id}`}
                             className={`text-[10px] px-2 py-0.5 rounded font-black uppercase ${
                               status === 'verified'
                                 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
                                 : status === 'pending'
-                                ? 'bg-[#22C55E]/20 text-[#22C55E] border border-[#22C55E]/40'
-                                : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                : status === 'rejected'
+                                ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
+                                : 'bg-white/5 text-slate-300 border border-white/15'
                             }`}
                           >
                             {status}
                           </span>
+                          {isAutoVerified && (
+                            <span
+                              data-testid={`admin-kyc-autoverified-${sub.id}`}
+                              className="text-[10px] px-2 py-0.5 rounded font-mono uppercase bg-sky-500/15 text-sky-300 border border-sky-500/35"
+                            >
+                              Auto-Verified
+                            </span>
+                          )}
                         </div>
-                        <span className="text-[11px] text-slate-400 font-bold">
-                          {sub.kyc_document_type || 'National ID'}
+                        <span className="text-[11px] text-slate-300 font-bold shrink-0">
+                          {sub.kyc_document_type || 'ID Card'}
                         </span>
                       </div>
 
-                      <div className="text-xs text-slate-400 mt-2 space-y-1">
-                        <div>Email: <strong className="text-white">{sub.email}</strong></div>
-                        <div>Doc ID Number: <strong className="text-sky-300">{sub.kyc_document_number || 'N/A'}</strong></div>
-                        <div>Extracted Name: <strong className="text-white">{sub.kyc_extracted_name || sub.full_name}</strong></div>
-                        <div>Date of Birth: <strong className="text-white">{sub.date_of_birth || 'Not specified'}</strong></div>
-                        <div>Country: <strong className="text-white">{sub.country || 'Global'}</strong></div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-400">
+                        <div className="truncate">
+                          Email: <strong className="text-white">{sub.email || '—'}</strong>
+                        </div>
+                        <div className="truncate">
+                          Phone: <strong className="text-white font-mono">{sub.phone || '—'}</strong>
+                        </div>
+                        <div className="truncate">
+                          Doc Number:{' '}
+                          <strong className="text-sky-300 font-mono">
+                            {sub.kyc_document_number || '—'}
+                          </strong>
+                        </div>
+                        <div className="truncate">
+                          DOB: <strong className="text-white font-mono">{sub.date_of_birth || '—'}</strong>
+                        </div>
+                        <div className="truncate">
+                          Country: <strong className="text-white">{sub.country || '—'}</strong>
+                        </div>
+                        <div className="truncate">
+                          Storage:{' '}
+                          <strong className="text-slate-200 font-mono">
+                            {sub.kyc_storage_provider || '—'}
+                          </strong>
+                        </div>
+                        {sub.address && (
+                          <div className="sm:col-span-2 truncate">
+                            Address: <strong className="text-white">{sub.address}</strong>
+                          </div>
+                        )}
                       </div>
 
-                      {/* Document Preview Thumbnails */}
-                      <div className="mt-4 pt-3 border-t border-white/5 flex items-center gap-3">
-                        <div
-                          onClick={() =>
-                            setPreviewKycDoc({
-                              frontUrl:
-                                sub.kyc_front_document_url ||
-                                'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?w=600&auto=format&fit=crop',
-                              backUrl: sub.kyc_back_document_url,
-                              user: sub,
-                            })
-                          }
-                          className="flex-1 p-2 rounded-xl bg-[#171B23] border border-white/[0.08] hover:border-[#22C55E] transition-colors cursor-pointer text-center group"
-                        >
-                          <Eye className="w-4 h-4 text-[#22C55E] mx-auto mb-1 group-hover:scale-110 transition-transform" />
-                          <span className="text-[11px] text-slate-300 font-bold block">
-                            Inspect ID Front & Back
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono text-slate-400 pt-2 border-t border-white/[0.06]">
+                        <span>Submitted: <strong className="text-slate-200">{formatKycTimestamp(sub.kyc_submitted_at || sub.submitted_at)}</strong></span>
+                        <span>Verified: <strong className="text-emerald-300">{formatKycTimestamp(sub.kyc_verified_at || sub.verified_at)}</strong></span>
+                        {(sub.kyc_reviewed_by || sub.reviewed_by) && (
+                          <span>By: <strong className="text-slate-200">{sub.kyc_reviewed_by || sub.reviewed_by}</strong></span>
+                        )}
+                      </div>
+
+                      {rejectionReason && (
+                        <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-200">
+                          <span className="font-bold uppercase tracking-wider text-rose-300 mr-1.5">
+                            Rejection Reason:
                           </span>
+                          {rejectionReason}
                         </div>
+                      )}
+
+                      {/* 3-Slot Document Thumbnails (ID Front, ID Back, Selfie) */}
+                      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/[0.06]">
+                        {docSlots.map((slot) => {
+                          const canInline = isInlinePreviewableKycImage(slot.url);
+                          const canOpen = isSafeRenderableKycUrl(slot.url);
+                          return (
+                            <button
+                              key={slot.label}
+                              type="button"
+                              onClick={() =>
+                                setPreviewKycDoc({
+                                  frontUrl,
+                                  backUrl,
+                                  selfieUrl,
+                                  user: sub,
+                                })
+                              }
+                              className="p-1.5 rounded-xl bg-[#090b0f] border border-white/[0.08] hover:border-[#22C55E]/60 transition-colors cursor-pointer text-center flex flex-col items-center gap-1.5"
+                            >
+                              <div className="w-full h-16 rounded-lg overflow-hidden bg-[#171B23] flex items-center justify-center">
+                                {canInline ? (
+                                  <img
+                                    src={slot.url}
+                                    alt={`${slot.label} for ${sub.full_name || sub.email}`}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : canOpen ? (
+                                  <FileText className="w-5 h-5 text-[#22C55E]" />
+                                ) : (
+                                  <span className="text-[10px] text-slate-500 px-1">
+                                    {slot.fileName ? slot.fileName : slot.url ? 'Ref saved' : 'None'}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[10.5px] font-bold text-slate-300 truncate max-w-full">
+                                {slot.label}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
-                    {/* KYC Actions */}
-                    {status === 'pending' ? (
-                      <div className="flex items-center gap-2 pt-2 border-t border-white/5">
+                    {/* Audit Override Actions */}
+                    <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-white/[0.06]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewKycDoc({
+                            frontUrl,
+                            backUrl,
+                            selfieUrl,
+                            user: sub,
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-[#171B23] hover:bg-white/10 border border-white/[0.08] text-slate-200 font-bold text-[11px] uppercase inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-[#22C55E]" />
+                        <span>Inspect</span>
+                      </button>
+
+                      {status !== 'verified' && (
                         <button
+                          type="button"
                           onClick={() => handleApproveKyc(sub.id)}
                           disabled={isActionLoading}
-                          className="flex-1 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black text-xs uppercase flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                          data-testid={`admin-kyc-approve-${sub.id}`}
+                          className="flex-1 min-w-[96px] py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black text-[11px] uppercase inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5 stroke-[3]" />
-                          <span>Approve KYC</span>
+                          <span>Approve</span>
                         </button>
+                      )}
 
+                      {status !== 'rejected' && (
                         <button
+                          type="button"
                           onClick={() => {
                             setDeclineTarget({
                               type: 'kyc',
                               id: sub.id,
                               title: `Reject KYC for ${sub.full_name || sub.email}`,
                             });
-                            setDeclineReason('');
+                            setDeclineReason(rejectionReason);
                           }}
-                          className="px-3 py-2 rounded-xl bg-rose-950/80 hover:bg-rose-900 border border-rose-500/40 text-rose-300 font-bold text-xs uppercase transition-colors cursor-pointer"
+                          data-testid={`admin-kyc-reject-${sub.id}`}
+                          className="px-3 py-2 rounded-xl bg-rose-950/80 hover:bg-rose-900 border border-rose-500/40 text-rose-300 font-bold text-[11px] uppercase transition-colors cursor-pointer"
                         >
                           Reject
                         </button>
-                      </div>
-                    ) : (
-                      <div className="text-xs text-slate-400 pt-2 border-t border-white/5 flex items-center justify-between">
-                        <span>Status: <strong className="text-white capitalize">{status}</strong></span>
-                        {status === 'verified' && (
-                          <span className="text-emerald-400 text-[11px] font-bold">Withdrawals Unlocked</span>
-                        )}
-                      </div>
-                    )}
+                      )}
+
+                      {confirmResetKycId === sub.id ? (
+                        <div className="flex items-center gap-1.5 ml-auto">
+                          <button
+                            type="button"
+                            onClick={() => handleResetKyc(sub.id)}
+                            disabled={isActionLoading}
+                            data-testid={`admin-kyc-reset-confirm-${sub.id}`}
+                            className="px-2.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[10.5px] uppercase cursor-pointer"
+                          >
+                            Confirm Reset
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmResetKycId(null)}
+                            className="px-2 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-[10.5px] font-bold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        status !== 'unverified' && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmResetKycId(sub.id)}
+                            data-testid={`admin-kyc-reset-${sub.id}`}
+                            className="px-3 py-2 rounded-xl bg-[#171B23] hover:bg-amber-500/15 border border-white/10 hover:border-amber-500/40 text-slate-300 hover:text-amber-300 font-bold text-[11px] uppercase inline-flex items-center gap-1 transition-colors cursor-pointer ml-auto"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Reset</span>
+                          </button>
+                        )
+                      )}
+                    </div>
                   </div>
                 );
               })}
 
               {filteredKyc.length === 0 && (
-                <div className="col-span-2 text-center py-12 rounded-2xl bg-[#11141A] border border-white/5 text-slate-500 text-xs">
+                <div className="lg:col-span-2 text-center py-12 rounded-2xl bg-[#11141A] border border-white/5 text-slate-500 text-xs">
                   No {kycFilter !== 'all' ? kycFilter : ''} KYC records found.
                 </div>
               )}
@@ -2729,74 +2907,131 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
       {/* ================================================================= */}
-      {/* MODAL 3: KYC DUAL-SIDED DOCUMENT PREVIEW */}
+      {/* MODAL 3: KYC 3-DOCUMENT AUDIT PREVIEW (FRONT / BACK / SELFIE)     */}
       {/* ================================================================= */}
       {previewKycDoc && (
-        <div className="fixed inset-0 z-50 bg-[#07080A]/90 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="max-w-2xl w-full bg-[#11141A] border border-white/20 rounded-2xl p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-[#07080A]/90 flex items-center justify-center p-4">
+          <div className="max-w-3xl w-full bg-[#11141A] border border-white/15 rounded-2xl p-6 relative max-h-[90vh] overflow-y-auto">
             <button
+              type="button"
               onClick={() => setPreviewKycDoc(null)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white p-1 rounded-lg bg-white/5"
+              className="absolute top-4 right-4 text-slate-400 hover:text-white p-1.5 rounded-lg bg-white/5 cursor-pointer"
+              aria-label="Close KYC preview"
             >
               <X className="w-5 h-5" />
             </button>
 
-            <div className="flex items-center gap-2 mb-4">
+            <div className="flex flex-wrap items-center gap-2 mb-4 pr-10">
               <FileText className="w-5 h-5 text-[#22C55E]" />
               <h3 className="text-sm font-black text-white uppercase tracking-wider">
-                KYC Identity Documents: {previewKycDoc.user.full_name || previewKycDoc.user.email}
+                KYC Audit Documents: {previewKycDoc.user.full_name || previewKycDoc.user.email}
               </h3>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-              <div>
-                <span className="text-[11px] font-bold text-slate-400 uppercase block mb-1">
-                  Front Side Document
+              {Boolean(previewKycDoc.user.kyc_auto_verified) && (
+                <span className="text-[10px] px-2 py-0.5 rounded font-mono uppercase bg-sky-500/15 text-sky-300 border border-sky-500/35">
+                  Auto-Verified
                 </span>
-                <div className="rounded-xl overflow-hidden border border-white/[0.08] bg-[#171B23] h-48 flex items-center justify-center">
-                  <img
-                    src={previewKycDoc.frontUrl}
-                    alt="Front Document"
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <span className="text-[11px] font-bold text-slate-400 uppercase block mb-1">
-                  Back Side Document
-                </span>
-                <div className="rounded-xl overflow-hidden border border-white/[0.08] bg-[#171B23] h-48 flex items-center justify-center">
-                  {previewKycDoc.backUrl ? (
-                    <img
-                      src={previewKycDoc.backUrl}
-                      alt="Back Document"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <span className="text-xs text-slate-500 italic">No back document uploaded</span>
-                  )}
-                </div>
-              </div>
+              )}
             </div>
 
-            <div className="p-3 rounded-xl bg-[#171B23] border border-white/5 text-xs space-y-1 mb-4">
-              <div>Doc Number: <strong className="text-sky-300">{previewKycDoc.user.kyc_document_number || 'N/A'}</strong></div>
-              <div>Extracted OCR Name: <strong className="text-white">{previewKycDoc.user.kyc_extracted_name || previewKycDoc.user.full_name}</strong></div>
-              <div>Extracted DOB: <strong className="text-white">{previewKycDoc.user.date_of_birth || 'Not specified'}</strong></div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+              {[
+                {
+                  title: 'ID Front Side',
+                  url: previewKycDoc.frontUrl,
+                  fileName: previewKycDoc.user.front_file_name || 'id_front.jpg',
+                },
+                {
+                  title: 'ID Back Side',
+                  url: previewKycDoc.backUrl || '',
+                  fileName: previewKycDoc.user.back_file_name || 'id_back.jpg',
+                },
+                {
+                  title: 'Selfie Photo',
+                  url: previewKycDoc.selfieUrl || '',
+                  fileName: previewKycDoc.user.selfie_file_name || 'selfie.jpg',
+                },
+              ].map((doc) => {
+                const canInline = isInlinePreviewableKycImage(doc.url);
+                const canOpen = isSafeRenderableKycUrl(doc.url);
+                return (
+                  <div key={doc.title} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-300 uppercase">
+                        {doc.title}
+                      </span>
+                      {canOpen && (
+                        <a
+                          href={doc.url}
+                          download={doc.fileName}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[10.5px] font-bold text-[#22C55E] hover:underline inline-flex items-center gap-1"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Save</span>
+                        </a>
+                      )}
+                    </div>
+                    <div className="rounded-xl overflow-hidden border border-white/[0.08] bg-[#090b0f] h-48 flex items-center justify-center">
+                      {canInline ? (
+                        <img
+                          src={doc.url}
+                          alt={doc.title}
+                          className="w-full h-full object-contain"
+                        />
+                      ) : canOpen ? (
+                        <a
+                          href={doc.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-2 rounded-lg bg-[#171B23] border border-white/10 text-xs text-[#22C55E] font-bold inline-flex items-center gap-1.5 hover:border-[#22C55E]/50"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Open File</span>
+                        </a>
+                      ) : (
+                        <span className="text-xs text-slate-500 italic px-3 text-center">
+                          {doc.url ? 'Metadata reference stored' : 'Not uploaded'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 p-3.5 rounded-xl bg-[#090b0f] border border-white/[0.08] text-xs mb-4 text-slate-300">
+              <div>Email: <strong className="text-white">{previewKycDoc.user.email || '—'}</strong></div>
+              <div>Phone: <strong className="text-white font-mono">{previewKycDoc.user.phone || '—'}</strong></div>
+              <div>Document Type: <strong className="text-white">{previewKycDoc.user.kyc_document_type || 'ID Card'}</strong></div>
+              <div>Document Number: <strong className="text-sky-300 font-mono">{previewKycDoc.user.kyc_document_number || '—'}</strong></div>
+              <div>Date of Birth: <strong className="text-white font-mono">{previewKycDoc.user.date_of_birth || '—'}</strong></div>
+              <div>Country: <strong className="text-white">{previewKycDoc.user.country || '—'}</strong></div>
+              {previewKycDoc.user.address && (
+                <div className="sm:col-span-2">Address: <strong className="text-white">{previewKycDoc.user.address}</strong></div>
+              )}
+              <div>Submitted: <strong className="text-slate-200 font-mono">{formatKycTimestamp(previewKycDoc.user.kyc_submitted_at || previewKycDoc.user.submitted_at)}</strong></div>
+              <div>Verified: <strong className="text-emerald-300 font-mono">{formatKycTimestamp(previewKycDoc.user.kyc_verified_at || previewKycDoc.user.verified_at)}</strong></div>
+              {previewKycDoc.user.kyc_rejection_reason && (
+                <div className="sm:col-span-2 text-rose-300">
+                  Rejection Reason: <strong>{previewKycDoc.user.kyc_rejection_reason}</strong>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
                 onClick={() => {
                   handleApproveKyc(previewKycDoc.user.id);
                   setPreviewKycDoc(null);
                 }}
-                className="flex-1 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase"
+                className="flex-1 min-w-[120px] py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase cursor-pointer"
               >
                 Approve Verification
               </button>
               <button
+                type="button"
                 onClick={() => {
                   const targetUser = previewKycDoc.user;
                   setPreviewKycDoc(null);
@@ -2805,10 +3040,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     id: targetUser.id,
                     title: `Reject KYC for ${targetUser.full_name || targetUser.email}`,
                   });
+                  setDeclineReason(targetUser.kyc_rejection_reason || '');
                 }}
-                className="px-4 py-2 rounded-xl bg-rose-950/80 hover:bg-rose-900 border border-rose-500/40 text-rose-300 font-bold text-xs uppercase"
+                className="px-4 py-2.5 rounded-xl bg-rose-950/80 hover:bg-rose-900 border border-rose-500/40 text-rose-300 font-bold text-xs uppercase cursor-pointer"
               >
                 Reject
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = previewKycDoc.user.id;
+                  setPreviewKycDoc(null);
+                  setConfirmResetKycId(targetId);
+                }}
+                className="px-4 py-2.5 rounded-xl bg-[#171B23] hover:bg-amber-500/15 border border-white/10 hover:border-amber-500/40 text-slate-300 hover:text-amber-300 font-bold text-xs uppercase inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset to Unverified</span>
               </button>
             </div>
           </div>

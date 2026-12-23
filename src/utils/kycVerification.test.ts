@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clearKycVerifiedLocks,
+  isInlinePreviewableKycImage,
+  isSafeRenderableKycUrl,
   markKycVerifiedLock,
   resolveDeterministicKycStatus,
   resolveProfileSecuritySummary,
@@ -240,7 +242,23 @@ test('validateAndSanitizeKycSubmissionInput validates fields, blocks unsafe sche
   }
 });
 
-test('Worker /api/kyc/submit reads env.DATABASE_URL, persists kyc_status=pending & metadata, and blocks kycStatus spoofing', async (t) => {
+test('isSafeRenderableKycUrl and isInlinePreviewableKycImage allow safe media and block XSS/traversal URIs', () => {
+  assert.equal(isSafeRenderableKycUrl('data:image/jpeg;base64,/9j/4AAQSkZJRg=='), true);
+  assert.equal(isInlinePreviewableKycImage('data:image/jpeg;base64,/9j/4AAQSkZJRg=='), true);
+  assert.equal(isSafeRenderableKycUrl('data:application/pdf;base64,JVBERi0x'), true);
+  assert.equal(isInlinePreviewableKycImage('data:application/pdf;base64,JVBERi0x'), false);
+  assert.equal(isSafeRenderableKycUrl('/api/kyc/document/kyc/usr_1/front_123.jpg'), true);
+  assert.equal(isSafeRenderableKycUrl('/api/kyc/document/kyc/../secret.txt'), false);
+  assert.equal(isSafeRenderableKycUrl('https://cdn.example.com/kyc/doc.png'), true);
+
+  assert.equal(isSafeRenderableKycUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeRenderableKycUrl('vbscript:msgbox(1)'), false);
+  assert.equal(isSafeRenderableKycUrl('data:text/html;base64,PHNjcmlwdD4='), false);
+  assert.equal(isSafeRenderableKycUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
+  assert.equal(isInlinePreviewableKycImage('data:image/svg+xml;base64,PHN2Zz4='), false);
+});
+
+test('Worker /api/kyc/submit auto-verifies atomically in Neon PostgreSQL, stores docs/metadata, supports R2 owner-only access, and enables admin audit overrides', async (t) => {
   const dotenv = await import('dotenv');
   dotenv.config();
   const liveUrl = process.env.DATABASE_URL;
@@ -252,13 +270,43 @@ test('Worker /api/kyc/submit reads env.DATABASE_URL, persists kyc_status=pending
   const { handleApiRequest } = await import('../worker');
   const { neon } = await import('@neondatabase/serverless');
   const testEmail = `kyc_worker_verify_${Date.now()}@example.com`;
+  const otherEmail = `kyc_worker_other_${Date.now()}@example.com`;
   const prevEnvDbUrl = process.env.DATABASE_URL;
+  const adminKey = process.env.ADMIN_MASTER_KEY || 'bft_admin_master_key_2026';
   let createdUserId: string | null = null;
+  let otherUserId: string | null = null;
+
+  // Lightweight in-memory R2 bucket stub to verify Worker R2 persistence + owner/admin access control
+  const r2Store = new Map<string, { bytes: Uint8Array; contentType?: string }>();
+  const mockR2Bucket = {
+    async put(key: string, value: ArrayBuffer | Uint8Array | string, options?: { httpMetadata?: { contentType?: string } }) {
+      const bytes =
+        value instanceof Uint8Array
+          ? value
+          : value instanceof ArrayBuffer
+          ? new Uint8Array(value)
+          : new TextEncoder().encode(value);
+      r2Store.set(key, { bytes, contentType: options?.httpMetadata?.contentType });
+    },
+    async get(key: string) {
+      const item = r2Store.get(key);
+      if (!item) return null;
+      return {
+        httpMetadata: { contentType: item.contentType },
+        async arrayBuffer(): Promise<ArrayBuffer> {
+          const copy = new Uint8Array(item.bytes.byteLength);
+          copy.set(item.bytes);
+          return copy.buffer;
+        },
+      };
+    },
+  };
 
   // Simulate Cloudflare Worker where ONLY runtime env.DATABASE_URL is set
   delete process.env.DATABASE_URL;
+  const workerEnv = { DATABASE_URL: liveUrl, KYC_BUCKET: mockR2Bucket };
   try {
-    // 1. Register user
+    // 1. Register primary user & secondary user
     const regRes = await handleApiRequest(
       new Request('https://bft-nre.pages.dev/api/auth/register', {
         method: 'POST',
@@ -269,7 +317,7 @@ test('Worker /api/kyc/submit reads env.DATABASE_URL, persists kyc_status=pending
           fullName: 'Jordan Vance',
         }),
       }),
-      { DATABASE_URL: liveUrl }
+      workerEnv
     );
     const regBody = (await regRes.json()) as Record<string, any>;
     assert.equal(regRes.status, 201);
@@ -277,6 +325,22 @@ test('Worker /api/kyc/submit reads env.DATABASE_URL, persists kyc_status=pending
     assert.equal(regBody.user.kycStatus, 'unverified');
     createdUserId = regBody.user.id;
     const token = regBody.token;
+
+    const otherRegRes = await handleApiRequest(
+      new Request('https://bft-nre.pages.dev/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: otherEmail,
+          password: 'KycTestPassword123!',
+          fullName: 'Other User',
+        }),
+      }),
+      workerEnv
+    );
+    const otherRegBody = (await otherRegRes.json()) as Record<string, any>;
+    otherUserId = otherRegBody.user?.id || null;
+    const otherToken = otherRegBody.token;
 
     // 2. Attempt to spoof kycStatus='verified' via /api/profile/update -> must remain 'unverified'
     const spoofRes = await handleApiRequest(
@@ -288,7 +352,7 @@ test('Worker /api/kyc/submit reads env.DATABASE_URL, persists kyc_status=pending
         },
         body: JSON.stringify({ kycStatus: 'verified', phone: '+15550199999' }),
       }),
-      { DATABASE_URL: liveUrl }
+      workerEnv
     );
     const spoofBody = (await spoofRes.json()) as Record<string, any>;
     assert.equal(spoofRes.status, 200);
@@ -304,14 +368,14 @@ test('Worker /api/kyc/submit reads env.DATABASE_URL, persists kyc_status=pending
         },
         body: JSON.stringify({ docType: 'Passport', documentNumber: '' }),
       }),
-      { DATABASE_URL: liveUrl }
+      workerEnv
     );
     const badKycBody = (await badKycRes.json()) as Record<string, any>;
     assert.equal(badKycRes.status, 400);
     assert.equal(badKycBody.ok, false);
     assert.doesNotMatch(String(badKycBody.error || ''), /unexpected server error/i);
 
-    // 4. Submit valid Step 2 KYC -> 200 OK, kyc_status='pending', metadata persisted on user_profiles
+    // 4. Submit valid Step 2 KYC -> 200 OK, auto-verified in transaction, docs stored in R2 & referenced on user_profiles
     const submitRes = await handleApiRequest(
       new Request('https://bft-nre.pages.dev/api/kyc/submit', {
         method: 'POST',
@@ -330,42 +394,157 @@ test('Worker /api/kyc/submit reads env.DATABASE_URL, persists kyc_status=pending
           dateOfBirth: '1993-08-21',
           address: '400 Market St, San Francisco',
           country: 'United States',
-          status: 'verified', // client spoof attempt must be ignored
-          autoVerify: true,
         }),
       }),
-      { DATABASE_URL: liveUrl }
+      workerEnv
     );
     const submitBody = (await submitRes.json()) as Record<string, any>;
     assert.equal(submitRes.status, 200);
     assert.equal(submitBody.ok, true);
-    assert.equal(submitBody.kycStatus, 'pending');
-    assert.equal(submitBody.user.kycStatus, 'pending');
+    assert.equal(submitBody.kycStatus, 'verified');
+    assert.equal(submitBody.kycAutoVerified, true);
+    assert.equal(submitBody.user.kycStatus, 'verified');
+    assert.equal(submitBody.user.kycAutoVerified, true);
     assert.equal(submitBody.user.kycDocumentType, 'Passport');
     assert.equal(submitBody.user.kycDocumentNumber, 'P98765432');
+    assert.equal(submitBody.user.kycStorageProvider, 'r2');
+    assert.match(String(submitBody.user.kycFrontDocumentUrl || ''), /^\/api\/kyc\/document\/kyc\//);
+    assert.match(String(submitBody.user.kycSelfieUrl || ''), /^\/api\/kyc\/document\/kyc\//);
     assert.ok(submitBody.user.kycSubmittedAt);
+    assert.ok(submitBody.user.kycVerifiedAt);
 
-    // 5. Verify /api/kyc/status returns persisted 'pending' status cleanly
+    // 5. Verify owner can fetch R2 document (200), while another user is blocked (403)
+    const frontDocPath = submitBody.user.kycFrontDocumentUrl;
+    const ownerDocRes = await handleApiRequest(
+      new Request(`https://bft-nre.pages.dev${frontDocPath}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      workerEnv
+    );
+    assert.equal(ownerDocRes.status, 200);
+    assert.equal(ownerDocRes.headers.get('X-Content-Type-Options'), 'nosniff');
+
+    const otherDocRes = await handleApiRequest(
+      new Request(`https://bft-nre.pages.dev${frontDocPath}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${otherToken}` },
+      }),
+      workerEnv
+    );
+    assert.equal(otherDocRes.status, 403);
+
+    // 6. Verify /api/kyc/status returns persisted 'verified' status cleanly
     const statusRes = await handleApiRequest(
       new Request('https://bft-nre.pages.dev/api/kyc/status', {
         method: 'GET',
         headers: { Authorization: `Bearer ${token}` },
       }),
-      { DATABASE_URL: liveUrl }
+      workerEnv
     );
     const statusBody = (await statusRes.json()) as Record<string, any>;
     assert.equal(statusRes.status, 200);
-    assert.equal(statusBody.kycStatus, 'pending');
-    assert.equal(statusBody.user.kycStatus, 'pending');
+    assert.equal(statusBody.kycStatus, 'verified');
+    assert.equal(statusBody.kycAutoVerified, true);
     assert.equal(statusBody.user.kycDocumentNumber, 'P98765432');
+
+    // 7. Verify Admin KYC list contains the auto-verified user + document URLs
+    const adminListRes = await handleApiRequest(
+      new Request('https://bft-nre.pages.dev/api/admin/kyc', {
+        method: 'GET',
+        headers: { 'x-admin-key': adminKey },
+      }),
+      workerEnv
+    );
+    const adminListBody = (await adminListRes.json()) as Record<string, any>;
+    assert.equal(adminListRes.status, 200);
+    const row = (adminListBody.kycSubmissions || []).find((k: any) => k.id === createdUserId);
+    assert.ok(row, 'Submitted user must appear in Admin KYC list');
+    assert.equal(row.kyc_status, 'verified');
+    assert.equal(row.kyc_auto_verified, true);
+    assert.equal(row.kyc_front_document_url, frontDocPath);
+
+    // 8. Admin Reject (with reason) -> Reset to Unverified -> Approve override
+    const rejectRes = await handleApiRequest(
+      new Request(`https://bft-nre.pages.dev/api/admin/kyc/${createdUserId}/reject`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+        body: JSON.stringify({ reason: 'Blurry passport corner' }),
+      }),
+      workerEnv
+    );
+    const rejectBody = (await rejectRes.json()) as Record<string, any>;
+    assert.equal(rejectRes.status, 200);
+    assert.equal(rejectBody.kycStatus, 'rejected');
+
+    const statusAfterReject = await (
+      await handleApiRequest(
+        new Request('https://bft-nre.pages.dev/api/kyc/status', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        workerEnv
+      )
+    ).json() as Record<string, any>;
+    assert.equal(statusAfterReject.kycStatus, 'rejected');
+    assert.equal(statusAfterReject.user.kycRejectionReason, 'Blurry passport corner');
+
+    const resetRes = await handleApiRequest(
+      new Request(`https://bft-nre.pages.dev/api/admin/kyc/${createdUserId}/reset`, {
+        method: 'POST',
+        headers: { 'x-admin-key': adminKey },
+      }),
+      workerEnv
+    );
+    assert.equal(resetRes.status, 200);
+
+    const statusAfterReset = await (
+      await handleApiRequest(
+        new Request('https://bft-nre.pages.dev/api/kyc/status', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        workerEnv
+      )
+    ).json() as Record<string, any>;
+    assert.equal(statusAfterReset.kycStatus, 'unverified');
+
+    const approveRes = await handleApiRequest(
+      new Request(`https://bft-nre.pages.dev/api/admin/kyc/${createdUserId}/approve`, {
+        method: 'POST',
+        headers: { 'x-admin-key': adminKey },
+      }),
+      workerEnv
+    );
+    assert.equal(approveRes.status, 200);
+
+    const statusAfterApprove = await (
+      await handleApiRequest(
+        new Request('https://bft-nre.pages.dev/api/kyc/status', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        workerEnv
+      )
+    ).json() as Record<string, any>;
+    assert.equal(statusAfterApprove.kycStatus, 'verified');
+    assert.equal(statusAfterApprove.user.kycRejectionReason, '');
   } finally {
     process.env.DATABASE_URL = prevEnvDbUrl;
-    if (createdUserId) {
-      const sql = neon(liveUrl);
-      await sql.query('DELETE FROM kyc_verifications WHERE user_id = $1', [createdUserId]).catch(() => {});
-      await sql.query('DELETE FROM demo_accounts WHERE user_id = $1', [createdUserId]).catch(() => {});
-      await sql.query('DELETE FROM self_funded_accounts WHERE user_id = $1', [createdUserId]).catch(() => {});
-      await sql.query('DELETE FROM user_profiles WHERE id = $1', [createdUserId]).catch(() => {});
+    const sql = neon(liveUrl);
+    for (const uid of [createdUserId, otherUserId].filter(Boolean) as string[]) {
+      await sql.query('DELETE FROM kyc_verifications WHERE user_id = $1', [uid]).catch(() => {});
+      await sql.query('DELETE FROM demo_accounts WHERE user_id = $1', [uid]).catch(() => {});
+      await sql.query('DELETE FROM self_funded_accounts WHERE user_id = $1', [uid]).catch(() => {});
+      await sql.query('DELETE FROM user_profiles WHERE id = $1', [uid]).catch(() => {});
+    }
+    for (const em of [testEmail, otherEmail]) {
+      const uRows = await sql.query('SELECT id FROM users WHERE LOWER(email) = LOWER($1)', [em]).catch(() => []);
+      for (const u of uRows) {
+        await sql.query('DELETE FROM user_sessions WHERE user_id = $1', [u.id]).catch(() => {});
+        await sql.query('DELETE FROM trading_accounts WHERE user_id = $1', [u.id]).catch(() => {});
+        await sql.query('DELETE FROM users WHERE id = $1', [u.id]).catch(() => {});
+      }
     }
   }
 });

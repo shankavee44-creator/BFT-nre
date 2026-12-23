@@ -1504,27 +1504,140 @@ export async function listAdminWithdrawalsFromNeon(runQuery: SqlQueryFn, statusF
 
 export async function listAdminKycFromNeon(runQuery: SqlQueryFn, statusFilter?: string) {
   const rows = await runQuery(
-    `SELECT k.*, up.email AS user_email, up.full_name AS profile_name, up.kyc_status AS profile_kyc_status, up.country
-     FROM kyc_verifications k
-     LEFT JOIN user_profiles up ON up.id = k.user_id
-     ORDER BY k.submitted_at DESC
-     LIMIT 200`
+    `SELECT
+       up.id AS profile_id,
+       up.email AS user_email,
+       up.full_name AS profile_name,
+       up.phone AS profile_phone,
+       up.address AS profile_address,
+       up.date_of_birth AS profile_dob,
+       up.country AS profile_country,
+       up.kyc_status AS profile_kyc_status,
+       up.kyc_auto_verified AS profile_auto_verified,
+       up.kyc_document_type AS profile_doc_type,
+       up.kyc_document_number AS profile_doc_number,
+       up.kyc_front_url AS profile_front_url,
+       up.kyc_back_url AS profile_back_url,
+       up.kyc_selfie_url AS profile_selfie_url,
+       up.kyc_storage_provider AS profile_storage_provider,
+       up.kyc_submitted_at AS profile_submitted_at,
+       up.kyc_verified_at AS profile_verified_at,
+       up.kyc_reviewed_at AS profile_reviewed_at,
+       up.kyc_reviewed_by AS profile_reviewed_by,
+       up.kyc_rejection_reason AS profile_rejection_reason,
+       u.id AS canonical_user_id,
+       k.id AS kyc_id,
+       k.full_name AS kyc_full_name,
+       k.date_of_birth AS kyc_dob,
+       k.document_type AS kyc_doc_type,
+       k.document_number AS kyc_doc_number,
+       k.document_front_url AS kyc_front_url,
+       k.document_back_url AS kyc_back_url,
+       k.selfie_url AS kyc_selfie_url,
+       k.front_file_name AS kyc_front_file_name,
+       k.back_file_name AS kyc_back_file_name,
+       k.selfie_file_name AS kyc_selfie_file_name,
+       k.status AS kyc_row_status,
+       k.auto_verified AS kyc_row_auto_verified,
+       k.storage_provider AS kyc_row_storage_provider,
+       k.rejection_reason AS kyc_row_rejection_reason,
+       k.submitted_at AS kyc_row_submitted_at,
+       k.reviewed_at AS kyc_row_reviewed_at,
+       k.reviewed_by AS kyc_row_reviewed_by
+     FROM user_profiles up
+     LEFT JOIN users u ON LOWER(u.email) = LOWER(up.email)
+     LEFT JOIN LATERAL (
+       SELECT *
+       FROM kyc_verifications kv
+       WHERE kv.user_id = up.id
+       ORDER BY kv.submitted_at DESC NULLS LAST
+       LIMIT 1
+     ) k ON TRUE
+     WHERE up.kyc_submitted_at IS NOT NULL
+        OR COALESCE(LOWER(up.kyc_status), 'unverified') <> 'unverified'
+        OR up.kyc_front_url IS NOT NULL
+        OR up.kyc_selfie_url IS NOT NULL
+        OR up.kyc_reviewed_at IS NOT NULL
+        OR k.id IS NOT NULL
+     ORDER BY COALESCE(up.kyc_submitted_at, k.submitted_at, up.updated_at, up.created_at) DESC NULLS LAST
+     LIMIT 250`
   ).catch(() => []);
 
-  let list = rows.map((r) => ({
-    id: String(r.id),
-    user_id: String(r.user_id),
-    user_email: r.user_email || "",
-    full_name: r.full_name || r.profile_name || r.user_email || "",
-    country: r.country || "United States",
-    doc_type: r.document_type || "ID Card",
-    document_number: r.document_number || "",
-    front_document_url: r.document_front_url || "",
-    back_document_url: r.document_back_url || "",
-    selfie_url: r.selfie_url || "",
-    status: String(r.profile_kyc_status || r.status || "pending").toLowerCase(),
-    submitted_at: r.submitted_at ? new Date(r.submitted_at).getTime() : Date.now(),
-  }));
+  const toIsoOrNull = (val: any): string | null => {
+    if (!val) return null;
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  };
+
+  let list = rows.map((r) => {
+    const profileId = String(r.profile_id || "");
+    const status = String(r.profile_kyc_status || r.kyc_row_status || "unverified").toLowerCase();
+    const frontUrl = String(r.profile_front_url || r.kyc_front_url || "");
+    const backUrl = String(r.profile_back_url || r.kyc_back_url || "");
+    const selfieUrl = String(r.profile_selfie_url || r.kyc_selfie_url || "");
+    const docType = String(r.profile_doc_type || r.kyc_doc_type || "ID Card");
+    const docNumber = String(r.profile_doc_number || r.kyc_doc_number || "");
+    const autoVerified = Boolean(r.profile_auto_verified ?? r.kyc_row_auto_verified ?? false);
+    const storageProvider = String(r.profile_storage_provider || r.kyc_row_storage_provider || "");
+    const rejectionReason = String(r.profile_rejection_reason || r.kyc_row_rejection_reason || "");
+    const submittedAtIso = toIsoOrNull(r.profile_submitted_at || r.kyc_row_submitted_at);
+    const verifiedAtIso = toIsoOrNull(
+      r.profile_verified_at || (status === "verified" ? r.kyc_row_reviewed_at : null)
+    );
+    const reviewedAtIso = toIsoOrNull(r.profile_reviewed_at || r.kyc_row_reviewed_at);
+    const reviewedBy = String(r.profile_reviewed_by || r.kyc_row_reviewed_by || "");
+    const dob = r.profile_dob
+      ? String(r.profile_dob)
+      : r.kyc_dob
+      ? (() => {
+          const d = new Date(r.kyc_dob);
+          return Number.isNaN(d.getTime()) ? "" : d.toISOString().split("T")[0];
+        })()
+      : "";
+
+    return {
+      id: profileId,
+      kyc_record_id: r.kyc_id ? String(r.kyc_id) : null,
+      user_id: profileId,
+      canonical_user_id: r.canonical_user_id ? String(r.canonical_user_id) : null,
+      email: r.user_email || "",
+      user_email: r.user_email || "",
+      full_name: r.profile_name || r.kyc_full_name || r.user_email || "",
+      phone: r.profile_phone || "",
+      address: r.profile_address || "",
+      date_of_birth: dob,
+      country: r.profile_country || "United States",
+      doc_type: docType,
+      kyc_document_type: docType,
+      document_number: docNumber,
+      kyc_document_number: docNumber,
+      front_document_url: frontUrl,
+      kyc_front_document_url: frontUrl,
+      back_document_url: backUrl,
+      kyc_back_document_url: backUrl,
+      selfie_url: selfieUrl,
+      kyc_selfie_url: selfieUrl,
+      front_file_name: r.kyc_front_file_name || "",
+      back_file_name: r.kyc_back_file_name || "",
+      selfie_file_name: r.kyc_selfie_file_name || "",
+      storage_provider: storageProvider,
+      kyc_storage_provider: storageProvider,
+      status,
+      kyc_status: status,
+      auto_verified: autoVerified,
+      kyc_auto_verified: autoVerified,
+      rejection_reason: rejectionReason,
+      kyc_rejection_reason: rejectionReason,
+      submitted_at: submittedAtIso,
+      kyc_submitted_at: submittedAtIso,
+      verified_at: verifiedAtIso,
+      kyc_verified_at: verifiedAtIso,
+      reviewed_at: reviewedAtIso,
+      kyc_reviewed_at: reviewedAtIso,
+      reviewed_by: reviewedBy,
+      kyc_reviewed_by: reviewedBy,
+    };
+  });
 
   const clean = String(statusFilter || "").trim().toLowerCase();
   if (clean && clean !== "all") {

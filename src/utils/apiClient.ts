@@ -2029,234 +2029,112 @@ export async function apiAdminDeclineWithdrawal(withdrawalId: string, reason?: s
 
 export async function apiGetAdminKyc(status?: string) {
   let backendSubmissions: any[] = [];
+  let backendOk = false;
   try {
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const query = status ? `?status=${encodeURIComponent(status)}` : '';
-      const res = await fetch(`${API_BASE}/api/admin/kyc${query}`, {
-        headers: getAuthHeaders(),
-      });
-      const data = await safeJsonResponse(res);
-      if (data.ok && Array.isArray(data.kycSubmissions)) {
-        backendSubmissions = data.kycSubmissions;
-      }
+    const query = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
+    const res = await fetch(`${API_BASE}/api/admin/kyc${query}`, {
+      headers: getAuthHeaders(),
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (data.ok && Array.isArray(data.kycSubmissions)) {
+      backendSubmissions = data.kycSubmissions;
+      backendOk = true;
     }
   } catch (err: any) {
     console.warn('[Admin KYC Fetch Warning - Backend Query]:', err?.message || err);
   }
 
-  // 1. Relational JOIN Query between kyc_requests and profiles
-  let joinData: any[] | null = null;
-  let joinError: any = null;
-
-  try {
-    const res = await supabase
-      .from('kyc_requests')
-      .select('*, profiles:user_id(id, email, full_name, kyc_status, country, date_of_birth, kyc_doc_type, kyc_doc_number, kyc_front_url, kyc_back_url)')
-      .order('created_at', { ascending: false });
-
-    joinData = res.data;
-    joinError = res.error;
-  } catch (err: any) {
-    joinError = err;
-  }
-
-  // Mandatory console logging required by user
-  console.log('Fetched KYC:', joinData, joinError);
-
-  // Fallback direct queries if relational join error occurred or if profiles/kyc_requests need client-side merging
-  let rawKycRequests: any[] = Array.isArray(joinData) ? joinData : [];
-  let rawProfiles: any[] = [];
-
-  if (joinError || !joinData) {
-    try {
-      const { data: kData, error: kErr } = await supabase
-        .from('kyc_requests')
-        .select('*')
-        .order('created_at', { ascending: false });
-      if (!kErr && Array.isArray(kData)) {
-        rawKycRequests = kData;
-      }
-      console.log('Fetched Fallback kyc_requests:', kData, kErr);
-    } catch (kEx: any) {
-      console.warn('[Admin KYC Fallback kyc_requests error]:', kEx?.message || kEx);
-    }
-  }
-
-  try {
-    const { data: pData, error: pErr } = await supabase
-      .from('profiles')
-      .select('*')
-      .order('created_at', { ascending: false });
-    if (!pErr && Array.isArray(pData)) {
-      rawProfiles = pData;
-    }
-  } catch (pEx: any) {
-    console.warn('[Admin KYC Profiles query error]:', pEx?.message || pEx);
-  }
-
-  const profileMap = new Map<string, any>();
-  for (const p of rawProfiles) {
-    if (!p || !p.id) continue;
-    profileMap.set(String(p.id).toLowerCase(), p);
-  }
-
-  // Map and deduplicate all KYC submissions across kyc_requests, profiles with non-unverified KYC, and backend DB
-  const kycMap = new Map<string, any>();
-
-  const normalizeAndStore = (r: any, profileSource?: any) => {
-    if (!r) return;
-    const userId = String(r.user_id || r.id || profileSource?.id || 'usr_unknown');
-    const profile = profileSource || r.profiles || profileMap.get(userId.toLowerCase());
-
-    const email =
-      r.email ||
-      r.user_email ||
-      profile?.email ||
-      r.profiles?.email ||
-      `${userId.slice(0, 8)}@client-bft.com`;
-
-    const fullName =
-      r.full_name ||
-      r.user_name ||
-      profile?.full_name ||
-      r.profiles?.full_name ||
-      email.split('@')[0] ||
-      'Trader User';
-
-    const rawStatus = String(
-      r.status ||
-      r.kyc_status ||
-      profile?.kyc_status ||
-      r.profiles?.kyc_status ||
-      'pending'
-    ).toLowerCase();
-
-    let resolvedStatus = 'pending';
+  const normalizeRecord = (r: any) => {
+    const userId = String(r.user_id || r.id || '');
+    const rawStatus = String(r.kyc_status || r.status || 'unverified').toLowerCase();
+    let resolvedStatus = 'unverified';
     if (['verified', 'approved'].includes(rawStatus)) {
       resolvedStatus = 'verified';
     } else if (['rejected', 'declined'].includes(rawStatus)) {
       resolvedStatus = 'rejected';
-    } else if (['unverified'].includes(rawStatus)) {
-      resolvedStatus = 'unverified';
-    } else {
+    } else if (['pending', 'pending verification', 'pending_verification'].includes(rawStatus)) {
       resolvedStatus = 'pending';
     }
 
-    const frontUrl =
-      r.id_photo_url ||
-      r.front_document_url ||
-      r.kyc_front_document_url ||
-      r.front_url ||
-      profile?.kyc_front_url ||
-      'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?auto=format&fit=crop&w=800&q=80';
+    const frontUrl = String(
+      r.kyc_front_document_url || r.front_document_url || r.kyc_front_url || r.id_photo_url || ''
+    );
+    const backUrl = String(
+      r.kyc_back_document_url || r.back_document_url || r.kyc_back_url || ''
+    );
+    const selfieUrl = String(
+      r.kyc_selfie_url || r.selfie_url || ''
+    );
+    const docType = String(
+      r.kyc_document_type || r.doc_type || r.document_type || 'ID Card'
+    );
+    const docNumber = String(
+      r.kyc_document_number || r.document_number || r.doc_number || ''
+    );
 
-    const backUrl =
-      r.back_document_url ||
-      r.kyc_back_document_url ||
-      r.back_url ||
-      profile?.kyc_back_url ||
-      '';
-
-    const docType =
-      r.doc_type ||
-      r.kyc_document_type ||
-      r.document_type ||
-      profile?.kyc_doc_type ||
-      'National ID Card';
-
-    const docNumber =
-      r.document_number ||
-      r.kyc_document_number ||
-      r.doc_number ||
-      profile?.kyc_doc_number ||
-      'N/A';
-
-    const country =
-      r.country ||
-      profile?.country ||
-      r.profiles?.country ||
-      'United States';
-
-    const dateOfBirth =
-      r.date_of_birth ||
-      profile?.date_of_birth ||
-      r.profiles?.date_of_birth ||
-      'Not specified';
-
-    const key = userId.toLowerCase();
-    const existing = kycMap.get(key);
-
-    if (!existing || (resolvedStatus !== 'unverified' && existing.kyc_status === 'unverified') || (frontUrl && !existing.kyc_front_document_url)) {
-      kycMap.set(key, {
-        id: r.id ? String(r.id) : `KYC-${userId.slice(0, 8)}`,
-        user_id: userId,
-        email,
-        full_name: fullName,
-        kyc_status: resolvedStatus,
-        kyc_document_type: docType,
-        kyc_document_number: docNumber,
-        kyc_front_document_url: frontUrl,
-        kyc_back_document_url: backUrl,
-        country,
-        date_of_birth: dateOfBirth,
-        submitted_at: r.created_at || r.submitted_at || profile?.created_at || new Date().toISOString(),
-      });
-    }
+    return {
+      id: userId,
+      kyc_record_id: r.kyc_record_id || (r.id && r.id !== userId ? String(r.id) : null),
+      user_id: userId,
+      email: r.email || r.user_email || '',
+      user_email: r.user_email || r.email || '',
+      full_name: r.full_name || r.user_name || r.email || 'Trader User',
+      phone: r.phone || '',
+      address: r.address || '',
+      date_of_birth: r.date_of_birth || '',
+      country: r.country || 'United States',
+      kyc_status: resolvedStatus,
+      status: resolvedStatus,
+      kyc_auto_verified: Boolean(r.kyc_auto_verified ?? r.auto_verified ?? false),
+      auto_verified: Boolean(r.auto_verified ?? r.kyc_auto_verified ?? false),
+      kyc_document_type: docType,
+      doc_type: docType,
+      kyc_document_number: docNumber,
+      document_number: docNumber,
+      kyc_front_document_url: frontUrl,
+      front_document_url: frontUrl,
+      kyc_back_document_url: backUrl,
+      back_document_url: backUrl,
+      kyc_selfie_url: selfieUrl,
+      selfie_url: selfieUrl,
+      front_file_name: r.front_file_name || '',
+      back_file_name: r.back_file_name || '',
+      selfie_file_name: r.selfie_file_name || '',
+      kyc_storage_provider: r.kyc_storage_provider || r.storage_provider || '',
+      kyc_rejection_reason: r.kyc_rejection_reason || r.rejection_reason || '',
+      rejection_reason: r.rejection_reason || r.kyc_rejection_reason || '',
+      submitted_at: r.kyc_submitted_at || r.submitted_at || r.created_at || null,
+      kyc_submitted_at: r.kyc_submitted_at || r.submitted_at || r.created_at || null,
+      verified_at: r.kyc_verified_at || r.verified_at || null,
+      kyc_verified_at: r.kyc_verified_at || r.verified_at || null,
+      reviewed_at: r.kyc_reviewed_at || r.reviewed_at || null,
+      kyc_reviewed_at: r.kyc_reviewed_at || r.reviewed_at || null,
+      reviewed_by: r.kyc_reviewed_by || r.reviewed_by || '',
+      kyc_reviewed_by: r.kyc_reviewed_by || r.reviewed_by || '',
+    };
   };
 
-  // 1. Process kyc_requests rows
-  for (const row of rawKycRequests) {
-    normalizeAndStore(row);
-  }
-
-  // 2. Process backend submissions
-  for (const row of backendSubmissions) {
-    normalizeAndStore(row);
-  }
-
-  // 3. Process profiles with non-unverified status
-  for (const p of rawProfiles) {
-    if (p && p.kyc_status && p.kyc_status !== 'unverified') {
-      normalizeAndStore({ id: p.id, user_id: p.id, kyc_status: p.kyc_status }, p);
+  if (backendOk) {
+    let kycSubmissions = backendSubmissions.map(normalizeRecord);
+    if (status && status !== 'all') {
+      const targetStatus = status.toLowerCase();
+      kycSubmissions = kycSubmissions.filter((k) => k.kyc_status === targetStatus);
     }
+    return { ok: true, kycSubmissions };
   }
 
-  let kycSubmissions = Array.from(kycMap.values());
-
-  if (status && status !== 'all') {
-    const targetStatus = status.toLowerCase();
-    kycSubmissions = kycSubmissions.filter((k) => {
-      const st = String(k.kyc_status || 'unverified').toLowerCase();
-      if (targetStatus === 'pending') {
-        return ['pending', 'pending verification', 'pending_verification'].includes(st);
-      }
-      if (targetStatus === 'verified') {
-        return ['verified', 'approved'].includes(st);
-      }
-      if (targetStatus === 'rejected') {
-        return ['rejected', 'declined'].includes(st);
-      }
-      return st === targetStatus;
-    });
-  }
-
-  return { ok: true, kycSubmissions };
+  return { ok: false, error: 'Failed to load KYC audit records from Neon PostgreSQL.', kycSubmissions: [] };
 }
 
 export async function apiAdminApproveKyc(userId: string) {
   try {
-    if (UUID_REGEX.test(userId)) {
-      await supabase.from('profiles').update({ kyc_status: 'verified' }).eq('id', userId);
-    }
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const res = await fetch(`${API_BASE}/api/admin/kyc/${encodeURIComponent(userId)}/approve`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-      });
-      const data = await safeJsonResponse(res);
-      if (data.ok) return data;
-    }
-    return { ok: true, message: 'User KYC verified and approved!' };
+    const res = await fetch(`${API_BASE}/api/admin/kyc/${encodeURIComponent(userId)}/approve`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+    });
+    return await safeJsonResponse(res);
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Failed to approve KYC' };
   }
@@ -2264,21 +2142,28 @@ export async function apiAdminApproveKyc(userId: string) {
 
 export async function apiAdminRejectKyc(userId: string, reason?: string) {
   try {
-    if (UUID_REGEX.test(userId)) {
-      await supabase.from('profiles').update({ kyc_status: 'rejected' }).eq('id', userId);
-    }
-    if (!IS_SUPABASE_EDGE_BASE) {
-      const res = await fetch(`${API_BASE}/api/admin/kyc/${encodeURIComponent(userId)}/reject`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ reason }),
-      });
-      const data = await safeJsonResponse(res);
-      if (data.ok) return data;
-    }
-    return { ok: true, message: 'User KYC rejected.' };
+    const res = await fetch(`${API_BASE}/api/admin/kyc/${encodeURIComponent(userId)}/reject`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      body: JSON.stringify({ reason: reason || '' }),
+    });
+    return await safeJsonResponse(res);
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Failed to reject KYC' };
+  }
+}
+
+export async function apiAdminResetKyc(userId: string) {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/kyc/${encodeURIComponent(userId)}/reset`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+    });
+    return await safeJsonResponse(res);
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Failed to reset KYC status' };
   }
 }
 
