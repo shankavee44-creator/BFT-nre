@@ -292,6 +292,7 @@ export default function App() {
     const stored = loadProfile();
     return Boolean(stored?.isLoggedIn || hasStoredAuthToken());
   });
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const authSessionEpochRef = useRef<number>(0);
   const isLoggingOutRef = useRef<boolean>(false);
@@ -1592,6 +1593,12 @@ export default function App() {
       if (!isMounted || isLoggingOutRef.current || !userProfileRef.current.isLoggedIn) return;
       const u = payload.user;
       if (!u) return;
+
+      setLastSyncedAt(
+        typeof payload.syncedAt === 'string' && payload.syncedAt
+          ? payload.syncedAt
+          : new Date().toISOString()
+      );
 
       if (payload.version && payload.version === lastAppliedVersion) {
         return;
@@ -3092,6 +3099,7 @@ export default function App() {
             onAccountDeleted={handleAccountDeleted}
             onOpenAdminDashboard={() => setIsAdminDashboardOpen(true)}
             isProfileLoading={isProfileHydrating}
+            lastSyncedAt={lastSyncedAt}
           />
         )}
       </main>

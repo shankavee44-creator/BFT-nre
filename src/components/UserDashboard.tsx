@@ -31,6 +31,12 @@ import {
   ChevronUp,
   Info,
   BarChart3,
+  BarChart2,
+  Wallet,
+  Shield,
+  Users,
+  ArrowLeftRight,
+  RefreshCw,
   Award,
 } from 'lucide-react';
 import {
@@ -47,6 +53,7 @@ import {
   Tooltip,
   CartesianGrid,
   Legend,
+  ReferenceDot,
 } from 'recharts';
 import {
   UserProfile,
@@ -156,11 +163,19 @@ import {
   resolveBreachReasonText,
 } from './BreachStatusBadge';
 import {
+  EQUITY_CURVE_RANGES,
+  buildEquityCurveSeries,
+  buildRecentDashboardTradeRows,
+  computeDashboardSummaryStats,
+  computeTodayRealizedPnl,
   computeWinLossBarPercentages,
+  computeWinLossTieBarPercentages,
   formatDashboardProfitShareBadge,
   formatDashboardSignedUsd,
   formatDashboardUsd,
+  formatRelativeSyncLabel,
   resolveNetPnlSublabel,
+  type EquityCurveRange,
 } from '../utils/dashboardMetrics';
 
 interface UserDashboardProps {
@@ -192,6 +207,7 @@ interface UserDashboardProps {
   onAccountDeleted?: () => void;
   onOpenAdminDashboard?: () => void;
   isProfileLoading?: boolean;
+  lastSyncedAt?: string | null;
 }
 
 export const UserDashboard: React.FC<UserDashboardProps> = ({
@@ -217,6 +233,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   onAccountDeleted,
   onOpenAdminDashboard,
   isProfileLoading = false,
+  lastSyncedAt = null,
 }) => {
   const ADMIN_EMAILS = ['shankavee44@gmail.com', 'admin@bft.io', 'viktor.v@quant-prop.io'];
   const isUserAdmin = Boolean(
@@ -235,6 +252,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   >(initialTab === 'admin_users' && !isUserAdmin ? 'accounts' : initialTab);
   const [isMobileTabDropdownOpen, setIsMobileTabDropdownOpen] = useState(false);
   const [isAccountsDropdownOpen, setIsAccountsDropdownOpen] = useState(false);
+  const [equityRange, setEquityRange] = useState<EquityCurveRange>('1D');
   const accountsDropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -1663,8 +1681,15 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     : 0;
 
   const settledEffectiveTrades = effectiveTrades.filter(
-    (t) => t.status === 'won' || t.status === 'lost' || t.status === 'draw'
+    (t) =>
+      t.status === 'won' ||
+      t.status === 'lost' ||
+      t.status === 'draw' ||
+      t.status === 'tie'
   );
+  const tieTradesCount = effectiveTrades.filter(
+    (t) => t.status === 'draw' || t.status === 'tie'
+  ).length;
   const netRealizedPnlRaw = settledEffectiveTrades.reduce(
     (sum, t) => sum + (Number.isFinite(Number(t.pnl)) ? Number(t.pnl) : 0),
     0
@@ -1715,24 +1740,58 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       : 0;
 
   const winLossBar = computeWinLossBarPercentages(wonTradesCount, lostTradesCount);
+  const winLossTieBar = computeWinLossTieBarPercentages(
+    wonTradesCount,
+    lostTradesCount,
+    tieTradesCount
+  );
   const profitShareBadge = formatDashboardProfitShareBadge({
     isFunded: isSelectedFunded,
     isPersonalLive: isSelectedPersonalLive,
     fundedSplitPercent: fundedProfitSplitPercent,
   });
+  const todayPnlStats = computeTodayRealizedPnl(effectiveTrades);
+  const equityCurve = buildEquityCurveSeries({
+    trades: effectiveTrades,
+    currentBalance: selectedBalance,
+    range: equityRange,
+  });
+  const latestCurvePoint =
+    equityCurve.points.length > 0
+      ? equityCurve.points[equityCurve.points.length - 1]
+      : null;
+  const recentTradeRows = buildRecentDashboardTradeRows(effectiveTrades, 5);
+  const summaryStats = computeDashboardSummaryStats(effectiveTrades);
+  const syncStatusLabel = formatRelativeSyncLabel(lastSyncedAt);
+  const displayWinRate =
+    totalSettled > 0
+      ? `${winRatePercent.toFixed(1)}%`
+      : wonTradesCount + lostTradesCount + tieTradesCount > 0
+      ? `${(
+          (wonTradesCount / (wonTradesCount + lostTradesCount + tieTradesCount)) *
+          100
+        ).toFixed(1)}%`
+      : '0.0%';
 
   if (isMinimalDashboard) {
+    const hasNetPnl = Math.abs(netRealizedPnl) >= 0.005;
+    const isTodayPositive = todayPnlStats.pnl > 0.004;
+    const isTodayNegative = todayPnlStats.pnl < -0.004;
+    const hasBestTrade = summaryStats.bestTradePnl > 0.004;
+    const streakLabel =
+      summaryStats.winStreak === 1 ? '1 Win' : `${summaryStats.winStreak} Wins`;
+
     return (
       <div
         data-testid="minimal-dashboard-view"
-        className="min-h-[calc(100vh-80px)] w-full bg-[#090b0f] py-5 sm:py-8 lg:py-10 px-3 sm:px-6 lg:px-8 font-sans overflow-x-clip"
+        className="min-h-[calc(100vh-80px)] w-full bg-[#090b0f] py-5 sm:py-7 lg:py-8 px-3 sm:px-6 lg:px-8 font-sans overflow-x-clip"
       >
-        <div className="max-w-6xl mx-auto space-y-5 sm:space-y-6 min-w-0">
-          {/* Header & Controls Row — isolated stacking context above stat grid */}
-          <div className="relative z-30 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4">
-            {/* Left: Heading + compact active account pill badge */}
+        <div className="max-w-[1260px] mx-auto space-y-4 sm:space-y-5 min-w-0">
+          {/* Header & Account Switcher Bar — isolated stacking context above stat grid */}
+          <div className="relative z-30 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+            {/* Left: Dashboard title + active account status pill + live sync timestamp */}
             <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
-              <h1 className="text-xl sm:text-2xl font-display font-semibold tracking-tight text-[#F5F7FA]">
+              <h1 className="text-xl sm:text-[26px] font-display font-semibold tracking-tight text-[#F5F7FA] leading-none">
                 Dashboard
               </h1>
 
@@ -1747,7 +1806,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               {currentActiveAccount && activeAccountMeta ? (
                 <div
                   data-testid="dashboard-active-account-pill"
-                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-[#0e1219] border border-white/[0.1] text-[11px] sm:text-xs font-medium text-[#E5E7EB] whitespace-nowrap max-w-full"
+                  className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-[#0d1117] border border-white/[0.1] text-[11px] sm:text-xs font-medium text-[#E5E7EB] whitespace-nowrap max-w-full"
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -1762,7 +1821,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   />
                   <span className="truncate">{activeAccountMeta.label}</span>
                   <span className="text-white/25">·</span>
-                  <span className="text-[#9BA3AF] truncate">
+                  <span className="text-[#8B94A3] truncate">
                     {isDashboardActiveBreached
                       ? dashboardActiveIsSoft
                         ? 'Paused'
@@ -1771,18 +1830,26 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   </span>
                 </div>
               ) : (
-                <span className="inline-flex items-center h-7 px-2.5 rounded-full bg-[#0e1219] border border-white/[0.08] text-[11px] text-[#9BA3AF]">
+                <span className="inline-flex items-center h-7 px-2.5 rounded-full bg-[#0d1117] border border-white/[0.08] text-[11px] text-[#8B94A3]">
                   No account selected
                 </span>
               )}
+
+              <span
+                data-testid="dashboard-sync-status"
+                className="inline-flex items-center gap-1.5 text-[11px] text-[#6E7681] whitespace-nowrap"
+              >
+                <span className="w-1 h-1 rounded-full bg-[#6E7681]/70 shrink-0" />
+                <span>{syncStatusLabel}</span>
+              </span>
             </div>
 
-            {/* Right: Accounts (N) Dropdown Switcher + Open Terminal CTA */}
-            <div className="flex items-center gap-2.5 w-full sm:w-auto shrink-0">
+            {/* Right: Accounts (N) dropdown + Get Funded + Open Terminal -> */}
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-2.5 w-full lg:w-auto shrink-0">
               <div
                 ref={accountsDropdownRef}
                 data-testid="dashboard-account-switcher"
-                className="relative flex-1 sm:flex-none"
+                className="relative flex-1 sm:flex-none min-w-[130px]"
               >
                 <button
                   type="button"
@@ -1817,7 +1884,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       transition:
                         'transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms cubic-bezier(0.16, 1, 0.3, 1)',
                     }}
-                    className="absolute left-0 sm:left-auto sm:right-0 top-[calc(100%+8px)] z-[60] w-[calc(100vw-24px)] sm:w-[320px] rounded-xl bg-[#0c0f15] border border-white/[0.14] shadow-[0_18px_48px_rgba(0,0,0,0.88),0_0_0_1px_rgba(125,211,252,0.06)] overflow-hidden will-change-[transform,opacity]"
+                    className="absolute left-0 sm:left-auto sm:right-0 top-[calc(100%+8px)] z-[60] w-[calc(100vw-24px)] max-w-[320px] sm:w-[320px] rounded-xl bg-[#0c0f15] border border-white/[0.14] shadow-[0_18px_48px_rgba(0,0,0,0.88),0_0_0_1px_rgba(125,211,252,0.06)] overflow-hidden will-change-[transform,opacity]"
                   >
                     <div className="flex items-center justify-between px-3 py-2 border-b border-white/[0.08] bg-[#090b0f]">
                       <span className="text-[11px] font-medium text-[#9BA3AF]">
@@ -1942,6 +2009,18 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 )}
               </div>
 
+              <button
+                type="button"
+                data-testid="dashboard-get-funded-btn"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onOpenChallengeModal();
+                }}
+                className="h-9 px-3.5 rounded-lg bg-[#0d1016] hover:bg-[#131822] border border-white/[0.12] hover:border-white/[0.2] text-xs font-medium text-[#E5E7EB] inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Get Funded
+              </button>
+
               {currentActiveAccount && !isDashboardActiveBreached && (
                 <button
                   type="button"
@@ -1950,7 +2029,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     soundEngine.playUiClick();
                     onOpenTerminal(currentActiveAccount.id);
                   }}
-                  className="h-9 px-3.5 sm:px-4 rounded-lg bg-[#0ecb81] hover:bg-[#15db8d] text-[#05120A] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="flex-1 sm:flex-none h-9 px-3.5 sm:px-4 rounded-lg bg-[#0ecb81] hover:bg-[#15db8d] text-[#05120A] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <span>Open Terminal</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -1959,29 +2038,32 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </div>
           </div>
 
-          {/* Unified Compact 4x2 Hairline Stat Grid (0 heavy shadows, 1px hairline dividers) */}
+          {/* Unified 4x2 KPI Grid Card */}
           <section
             aria-label="Account performance overview"
             data-testid="dashboard-stat-grid"
-            className="relative z-10 rounded-2xl border border-white/[0.08] bg-white/[0.08] overflow-hidden"
+            className="relative z-10 rounded-2xl border border-white/[0.08] bg-white/[0.07] overflow-hidden"
           >
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-px">
               {/* Row 1, Cell 1: Balance */}
-              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2 min-w-0">
-                <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3]">
-                  Balance
-                </span>
+              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Wallet className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
+                  <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3] truncate">
+                    Balance
+                  </span>
+                </div>
                 <div
                   data-testid="dashboard-stat-balance"
-                  className="text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA] truncate"
+                  className="text-lg sm:text-[26px] leading-tight font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA] truncate"
                 >
                   {formatDashboardUsd(selectedBalance)}
                 </div>
-                <span className="text-[10.5px] sm:text-[11px] text-[#6E7681] font-mono tabular-nums truncate">
+                <span className="text-[10.5px] sm:text-[11.5px] text-[#6E7681] truncate">
                   {isSelectedFunded && selectedLiveMetrics
                     ? `Starting ${formatDashboardUsd(selectedLiveMetrics.initialBalance)}`
                     : isSelectedPersonalLive
-                    ? 'Self Capital'
+                    ? 'Self-capital balance'
                     : isSelectedAccountDemo
                     ? 'Virtual practice balance'
                     : 'Current account balance'}
@@ -1989,11 +2071,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               </div>
 
               {/* Row 1, Cell 2: Loss Limit */}
-              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2 min-w-0">
+              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
                 <div className="flex items-center justify-between gap-1.5 min-w-0">
-                  <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3] truncate">
-                    Loss Limit
-                  </span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Shield className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
+                    <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3] truncate">
+                      Loss Limit
+                    </span>
+                  </div>
                   {isSelectedFunded && (
                     <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-[10px] font-mono tabular-nums text-[#CBD5E1] shrink-0">
                       {maxLossLimitPercent}% DD
@@ -2002,7 +2087,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 </div>
                 <div
                   data-testid="dashboard-stat-loss-limit"
-                  className={`text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${
+                  className={`text-lg sm:text-[26px] leading-tight font-mono tabular-nums font-semibold tracking-tight truncate ${
                     isSelectedFunded && isMaxLossBreached
                       ? 'text-[#F43F5E]'
                       : 'text-[#F5F7FA]'
@@ -2032,41 +2117,49 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <span className="text-[10.5px] sm:text-[11px] text-[#6E7681] truncate">
+                  <span className="text-[10.5px] sm:text-[11.5px] text-[#6E7681] truncate">
                     {isSelectedPersonalLive ? 'No drawdown cap' : 'Practice account'}
                   </span>
                 )}
               </div>
 
-              {/* Row 1, Cell 3: Profit */}
-              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2 min-w-0">
-                <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3]">
-                  Profit
-                </span>
+              {/* Row 1, Cell 3: Today's P&L */}
+              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <BarChart2 className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
+                  <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3] truncate">
+                    Today&apos;s P&amp;L
+                  </span>
+                </div>
                 <div
                   data-testid="dashboard-stat-profit"
-                  className={`text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${pnlToneClass(
-                    selectedCurrentProfit
-                  )}`}
+                  className={`text-lg sm:text-[26px] leading-tight font-mono tabular-nums font-semibold tracking-tight truncate ${
+                    isTodayNegative ? 'text-[#F43F5E]' : 'text-[#0ecb81]'
+                  }`}
                 >
-                  {formatDashboardSignedUsd(selectedCurrentProfit)}
+                  {formatDashboardSignedUsd(todayPnlStats.pnl)}
                 </div>
-                <span className="text-[10.5px] sm:text-[11px] text-[#6E7681] font-mono tabular-nums truncate">
-                  {isSelectedFunded && selectedLiveMetrics
-                    ? `${selectedLiveMetrics.netProfitPercent > 0 ? '+' : ''}${selectedLiveMetrics.netProfitPercent.toFixed(2)}% net return`
-                    : 'Current account profit'}
+                <span className="text-[10.5px] sm:text-[11.5px] text-[#6E7681] truncate">
+                  {todayPnlStats.count > 0
+                    ? `${todayPnlStats.count} closed today`
+                    : isTodayPositive || isTodayNegative
+                    ? 'Active session'
+                    : 'Active session'}
                 </span>
               </div>
 
               {/* Row 1, Cell 4: Profit Share */}
-              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2 min-w-0">
+              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
                 <div className="flex items-center justify-between gap-1.5 min-w-0">
-                  <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3] truncate">
-                    Profit Share
-                  </span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Users className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
+                    <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3] truncate">
+                      Profit Share
+                    </span>
+                  </div>
                   <span
                     data-testid="dashboard-profit-share-badge"
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-semibold shrink-0 border ${
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 border ${
                       profitShareBadge.isMuted
                         ? 'bg-white/[0.04] border-white/[0.08] text-[#8B94A3]'
                         : isSelectedFunded
@@ -2079,7 +2172,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 </div>
                 <div
                   data-testid="dashboard-stat-profit-share"
-                  className={`text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${
+                  className={`text-lg sm:text-[26px] leading-tight font-mono tabular-nums font-semibold tracking-tight truncate ${
                     !isSelectedAccountDemo && traderProfitSplitAmount > 0
                       ? 'text-[#0ecb81]'
                       : 'text-[#F5F7FA]'
@@ -2087,7 +2180,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 >
                   {isSelectedAccountDemo ? '$0.00' : formatDashboardUsd(traderProfitSplitAmount)}
                 </div>
-                <span className="text-[10.5px] sm:text-[11px] text-[#6E7681] truncate">
+                <span className="text-[10.5px] sm:text-[11.5px] text-[#6E7681] truncate">
                   {isSelectedFunded
                     ? traderProfitSplitAmount > 0
                       ? 'Eligible funded payout'
@@ -2098,120 +2191,411 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 </span>
               </div>
 
-              {/* Row 2, Cell 1: Total Trades (closed trades count) */}
-              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2 min-w-0">
-                <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3]">
-                  Total Trades
-                </span>
+              {/* Row 2, Cell 1: Total Trades */}
+              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <ArrowLeftRight className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
+                  <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3] truncate">
+                    Total Trades
+                  </span>
+                </div>
                 <div
                   data-testid="dashboard-stat-total-trades"
-                  className="text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA]"
+                  className="text-lg sm:text-[26px] leading-tight font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA]"
                 >
                   {settledEffectiveTrades.length.toLocaleString('en-US')}
                 </div>
-                <span className="text-[10.5px] sm:text-[11px] text-[#6E7681] font-mono tabular-nums truncate">
-                  {settledEffectiveTrades.length === 0 && openEffectiveTradesCount === 0
-                    ? 'No closed trades'
-                    : openEffectiveTradesCount > 0
+                <span className="text-[10.5px] sm:text-[11.5px] text-[#6E7681] truncate">
+                  {openEffectiveTradesCount > 0
                     ? `Closed · ${openEffectiveTradesCount.toLocaleString('en-US')} open`
                     : 'Closed trades'}
                 </span>
               </div>
 
-              {/* Row 2, Cell 2: Win Rate + compact green/red split bar + W won - L lost */}
-              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2 min-w-0">
-                <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3]">
-                  Win Rate
-                </span>
+              {/* Row 2, Cell 2: Win Rate + segmented win/tie/loss bar */}
+              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <TrendingUp className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
+                  <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3] truncate">
+                    Win Rate
+                  </span>
+                </div>
                 <div
                   data-testid="dashboard-stat-win-rate"
-                  className="text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA]"
+                  className="text-lg sm:text-[26px] leading-tight font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA]"
                 >
-                  {totalSettled > 0 ? `${winRatePercent.toFixed(1)}%` : '0.0%'}
+                  {displayWinRate}
                 </div>
                 <div className="space-y-1.5">
                   <div
                     data-testid="dashboard-win-loss-bar"
                     className="w-full h-1 rounded-full bg-white/[0.08] overflow-hidden flex"
                   >
-                    {winLossBar.hasData && (
+                    {(winLossTieBar.hasData || winLossBar.hasData) && (
                       <>
-                        <div
-                          className="h-full bg-[#0ecb81]"
-                          style={{ width: `${winLossBar.winWidthPct}%` }}
-                        />
-                        <div
-                          className="h-full bg-[#F43F5E]"
-                          style={{ width: `${winLossBar.lossWidthPct}%` }}
-                        />
+                        {winLossTieBar.winWidthPct > 0 && (
+                          <div
+                            className="h-full bg-[#0ecb81]"
+                            style={{ width: `${winLossTieBar.winWidthPct}%` }}
+                          />
+                        )}
+                        {winLossTieBar.tieWidthPct > 0 && (
+                          <div
+                            className="h-full bg-[#64748B]"
+                            style={{ width: `${winLossTieBar.tieWidthPct}%` }}
+                          />
+                        )}
+                        {winLossTieBar.lossWidthPct > 0 && (
+                          <div
+                            className="h-full bg-[#F43F5E]"
+                            style={{ width: `${winLossTieBar.lossWidthPct}%` }}
+                          />
+                        )}
                       </>
                     )}
                   </div>
-                  <span className="block text-[10.5px] sm:text-[11px] text-[#6E7681] font-mono tabular-nums truncate">
-                    {wonTradesCount.toLocaleString('en-US')} won -{' '}
-                    {lostTradesCount.toLocaleString('en-US')} lost
+                  <span className="block text-[10.5px] sm:text-[11.5px] text-[#6E7681] truncate">
+                    {wonTradesCount.toLocaleString('en-US')} won ·{' '}
+                    {lostTradesCount.toLocaleString('en-US')} lost ·{' '}
+                    {tieTradesCount.toLocaleString('en-US')} tie
                   </span>
                 </div>
               </div>
 
-              {/* Row 2, Cell 3: Net Profit / Loss */}
-              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2 min-w-0">
-                <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3] truncate">
-                  Net Profit / Loss
-                </span>
+              {/* Row 2, Cell 3: Total Net P&L */}
+              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CreditCard className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
+                  <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3] truncate">
+                    Total Net P&amp;L
+                  </span>
+                </div>
                 <div
                   data-testid="dashboard-net-pnl"
-                  className={`text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight truncate ${pnlToneClass(
-                    netRealizedPnl
-                  )}`}
+                  className={`text-lg sm:text-[26px] leading-tight font-mono tabular-nums font-semibold tracking-tight truncate ${
+                    hasNetPnl ? pnlToneClass(netRealizedPnl) : 'text-[#8B94A3]'
+                  }`}
                 >
                   {formatDashboardSignedUsd(netRealizedPnl)}
                 </div>
-                <span className="text-[10.5px] sm:text-[11px] text-[#6E7681] truncate">
+                <span className="text-[10.5px] sm:text-[11.5px] text-[#6E7681] truncate">
                   {resolveNetPnlSublabel(settledEffectiveTrades.length, netRealizedPnl)}
                 </span>
               </div>
 
               {/* Row 2, Cell 4: Total Turnover */}
-              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2 min-w-0">
-                <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3]">
-                  Total Turnover
-                </span>
+              <div className="bg-[#0b0e14] p-4 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <RefreshCw className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
+                  <span className="text-[11px] sm:text-xs font-medium text-[#8B94A3] truncate">
+                    Total Turnover
+                  </span>
+                </div>
                 <div
                   data-testid="dashboard-stat-turnover"
-                  className="text-lg sm:text-2xl font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA] truncate"
+                  className="text-lg sm:text-[26px] leading-tight font-mono tabular-nums font-semibold tracking-tight text-[#F5F7FA] truncate"
                 >
                   {formatDashboardUsd(totalTurnover)}
                 </div>
-                <span className="text-[10.5px] sm:text-[11px] text-[#6E7681] truncate">
+                <span className="text-[10.5px] sm:text-[11.5px] text-[#6E7681] truncate">
                   {effectiveTrades.length === 0 ? 'No volume recorded' : 'Total traded volume'}
                 </span>
               </div>
             </div>
           </section>
 
-          {/* Compact Seamless Discipline Banner */}
-          <figure
-            data-testid="dashboard-discipline-banner"
-            className="group relative w-full rounded-[14px] border border-white/[0.08] bg-[#000000] overflow-hidden"
+          {/* Middle Analytics Row: Equity Curve (~58%) + Recent Trades (~42%) */}
+          <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+            {/* Equity Curve Card */}
+            <section
+              aria-label="Equity Curve"
+              data-testid="dashboard-equity-curve-card"
+              className="lg:col-span-7 rounded-2xl border border-white/[0.08] bg-[#0b0e14] p-4 sm:p-5 flex flex-col min-w-0"
+            >
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-[15px] font-semibold text-[#F5F7FA] truncate">
+                    Equity Curve
+                  </h2>
+                  {!equityCurve.hasTradesInRange && (
+                    <p className="text-[11px] text-[#6E7681] truncate">
+                      Live baseline · No trades in {equityRange}
+                    </p>
+                  )}
+                </div>
+
+                <div
+                  role="tablist"
+                  aria-label="Equity curve timeframe"
+                  className="inline-flex items-center p-0.5 rounded-lg bg-[#090b0f] border border-white/[0.08] shrink-0"
+                >
+                  {EQUITY_CURVE_RANGES.map((range) => {
+                    const isSelected = equityRange === range;
+                    return (
+                      <button
+                        key={range}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        data-testid={`equity-range-${range}`}
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          setEquityRange(range);
+                        }}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#1a202c] text-[#F5F7FA]'
+                            : 'text-[#6E7681] hover:text-[#CBD5E1]'
+                        }`}
+                      >
+                        {range}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="relative flex-1 min-h-[220px] sm:min-h-[240px] w-full">
+                <ResponsiveContainer width="100%" height={232}>
+                  <AreaChart
+                    data={equityCurve.points}
+                    margin={{ top: 26, right: 8, left: 0, bottom: 2 }}
+                  >
+                    <defs>
+                      <linearGradient id="bftEquityGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#0ecb81" stopOpacity={0.28} />
+                        <stop offset="85%" stopColor="#0ecb81" stopOpacity={0.02} />
+                        <stop offset="100%" stopColor="#0ecb81" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid
+                      stroke="rgba(255,255,255,0.06)"
+                      strokeDasharray="3 3"
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="label"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: '#6E7681', fontSize: 11 }}
+                      minTickGap={28}
+                      dy={6}
+                    />
+                    <YAxis
+                      orientation="right"
+                      domain={[equityCurve.minEquity, equityCurve.maxEquity]}
+                      axisLine={false}
+                      tickLine={false}
+                      width={60}
+                      tick={{ fill: '#6E7681', fontSize: 11 }}
+                      tickFormatter={(val: number) =>
+                        `$${Math.round(val).toLocaleString('en-US')}`
+                      }
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#0c0f15',
+                        borderColor: 'rgba(255,255,255,0.12)',
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        color: '#F5F7FA',
+                        boxShadow: '0 12px 28px rgba(0,0,0,0.65)',
+                      }}
+                      labelStyle={{ color: '#8B94A3', marginBottom: '2px' }}
+                      formatter={(value: unknown) => [
+                        formatDashboardUsd(Number(value ?? 0)),
+                        'Equity',
+                      ]}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="equity"
+                      stroke="#0ecb81"
+                      strokeWidth={2}
+                      fill="url(#bftEquityGrad)"
+                      isAnimationActive={false}
+                      activeDot={{
+                        r: 5,
+                        fill: '#0ecb81',
+                        stroke: '#0b0e14',
+                        strokeWidth: 2,
+                      }}
+                    />
+                    {latestCurvePoint && (
+                      <ReferenceDot
+                        x={latestCurvePoint.label}
+                        y={latestCurvePoint.equity}
+                        r={4.5}
+                        fill="#0ecb81"
+                        stroke="rgba(14,203,129,0.35)"
+                        strokeWidth={5}
+                        label={{
+                          value: formatDashboardUsd(equityCurve.latestEquity),
+                          position: 'top',
+                          offset: 12,
+                          fill: '#F5F7FA',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          textAnchor: 'end',
+                        }}
+                      />
+                    )}
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            {/* Recent Trades Card */}
+            <section
+              aria-label="Recent Trades"
+              data-testid="dashboard-recent-trades-card"
+              className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#0b0e14] p-4 sm:p-5 flex flex-col min-w-0"
+            >
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h2 className="text-sm sm:text-[15px] font-semibold text-[#F5F7FA] truncate">
+                  Recent Trades
+                </h2>
+                <button
+                  type="button"
+                  data-testid="dashboard-view-all-trades-btn"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setActiveTab('analytics');
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#0ecb81] hover:text-[#2ae39a] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <span>View All</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {recentTradeRows.length === 0 ? (
+                <div className="flex-1 min-h-[200px] flex flex-col items-center justify-center text-center rounded-xl border border-dashed border-white/[0.08] bg-[#090b0f]/50 px-4 py-6">
+                  <ArrowLeftRight className="w-5 h-5 text-[#6E7681] mb-2" />
+                  <p className="text-xs font-medium text-[#CBD5E1]">No trades yet</p>
+                  <p className="text-[11px] text-[#6E7681] mt-1 max-w-[220px]">
+                    Open the terminal to place a trade and track live performance here.
+                  </p>
+                </div>
+              ) : (
+                <div className="w-full overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-white/[0.06] text-[11px] font-medium text-[#6E7681]">
+                        <th className="py-2 pr-2 font-medium">Asset</th>
+                        <th className="py-2 px-2 font-medium">Type</th>
+                        <th className="py-2 px-2 font-medium text-right">Amount</th>
+                        <th className="py-2 px-2 font-medium text-right">Result</th>
+                        <th className="py-2 pl-2 font-medium text-right">Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.05] text-xs">
+                      {recentTradeRows.map((row) => {
+                        const isOpen = row.status === 'active';
+                        const isWin = row.pnl > 0.004;
+                        const isLoss = row.pnl < -0.004;
+                        return (
+                          <tr
+                            key={row.id}
+                            className="hover:bg-white/[0.02] transition-colors"
+                          >
+                            <td className="py-3 pr-2 font-medium text-[#E5E7EB] whitespace-nowrap">
+                              {row.asset}
+                            </td>
+                            <td
+                              className={`py-3 px-2 font-medium whitespace-nowrap ${
+                                row.isBuy ? 'text-[#0ecb81]' : 'text-[#F43F5E]'
+                              }`}
+                            >
+                              {row.typeLabel}
+                            </td>
+                            <td className="py-3 px-2 font-mono tabular-nums text-[#CBD5E1] text-right whitespace-nowrap">
+                              {formatDashboardUsd(row.amount)}
+                            </td>
+                            <td
+                              className={`py-3 px-2 font-mono tabular-nums text-right whitespace-nowrap ${
+                                isOpen
+                                  ? 'text-[#7dd3fc]'
+                                  : isWin
+                                  ? 'text-[#0ecb81]'
+                                  : isLoss
+                                  ? 'text-[#F43F5E]'
+                                  : 'text-[#8B94A3]'
+                              }`}
+                            >
+                              {isOpen ? 'Open' : formatDashboardSignedUsd(row.pnl)}
+                            </td>
+                            <td className="py-3 pl-2 font-mono tabular-nums text-[#8B94A3] text-right whitespace-nowrap">
+                              {row.timeLabel}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* 3-Column Summary Strip */}
+          <section
+            aria-label="Trading highlights"
+            data-testid="dashboard-summary-strip"
+            className="relative z-10 rounded-xl border border-white/[0.08] bg-white/[0.07] overflow-hidden"
           >
-            <img
-              src="/assets/aistudio/Gemini_Generated_Image__5__f9502490.jpeg"
-              alt="One clean setup beats ten rushed entries"
-              loading="lazy"
-              decoding="async"
-              className="block w-full h-auto max-h-[96px] sm:max-h-[120px] object-contain object-center mx-auto select-none opacity-95 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:opacity-100 group-hover:scale-[1.015] will-change-[transform,opacity]"
-            />
-            {/* Subtle #090b0f edge vignette so the banner integrates seamlessly into the matte-dark dashboard */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 rounded-[14px]"
-              style={{
-                background:
-                  'linear-gradient(90deg, rgba(9,11,15,0.92) 0%, rgba(9,11,15,0.32) 16%, rgba(9,11,15,0) 32%, rgba(9,11,15,0) 68%, rgba(9,11,15,0.32) 84%, rgba(9,11,15,0.92) 100%), linear-gradient(180deg, rgba(9,11,15,0.55) 0%, rgba(9,11,15,0) 18%, rgba(9,11,15,0) 82%, rgba(9,11,15,0.55) 100%)',
-              }}
-            />
-          </figure>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-px">
+              <div className="bg-[#0b0e14] px-4 sm:px-5 py-3.5 sm:py-4 flex flex-col gap-1 min-w-0">
+                <span className="text-[11px] font-medium text-[#6E7681]">
+                  Most Traded Asset
+                </span>
+                <span className="text-base sm:text-lg font-semibold text-[#F5F7FA] truncate">
+                  {summaryStats.mostTradedAsset}
+                </span>
+              </div>
+
+              <div className="bg-[#0b0e14] px-4 sm:px-5 py-3.5 sm:py-4 flex flex-col gap-1 min-w-0">
+                <span className="text-[11px] font-medium text-[#6E7681]">
+                  Best Trade
+                </span>
+                <span
+                  className={`text-base sm:text-lg font-mono tabular-nums font-semibold truncate ${
+                    hasBestTrade ? 'text-[#0ecb81]' : 'text-[#8B94A3]'
+                  }`}
+                >
+                  {hasBestTrade
+                    ? formatDashboardSignedUsd(summaryStats.bestTradePnl)
+                    : '$0.00'}
+                </span>
+              </div>
+
+              <div className="bg-[#0b0e14] px-4 sm:px-5 py-3.5 sm:py-4 flex flex-col gap-1 min-w-0">
+                <span className="text-[11px] font-medium text-[#6E7681]">
+                  Win Streak
+                </span>
+                <span
+                  className={`text-base sm:text-lg font-semibold truncate ${
+                    summaryStats.winStreak > 0 ? 'text-[#0ecb81]' : 'text-[#8B94A3]'
+                  }`}
+                >
+                  {streakLabel}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* Bottom Full-Width Discipline Strip */}
+          <footer
+            data-testid="dashboard-discipline-banner"
+            className="relative z-10 w-full rounded-xl border border-white/[0.08] border-l-2 border-l-[#0ecb81] bg-[#0b0e14] px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5"
+          >
+            <p className="text-xs sm:text-[13px] text-[#9BA3AF]">
+              One clean setup beats ten rushed entries
+            </p>
+            <span className="text-[11px] sm:text-xs font-medium text-[#6E7681] whitespace-nowrap shrink-0">
+              Trading Discipline
+            </span>
+          </footer>
         </div>
       </div>
     );
