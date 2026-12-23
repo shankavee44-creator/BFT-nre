@@ -26,6 +26,7 @@ import {
   resolve3TierUplineChain,
 } from '../utils/affiliateEngine';
 import {
+  apiCaptureReferralCode,
   apiEmailSessionSync,
   apiLoginWithPassword,
   apiRegisterWithPassword,
@@ -138,15 +139,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   useEffect(() => {
     if (!isVisible) return;
     const searchParams = new URLSearchParams(window.location.search);
-    const urlRef = searchParams.get('ref') || searchParams.get('referral_code');
+    const urlRef =
+      searchParams.get('ref') ||
+      searchParams.get('referral_code') ||
+      searchParams.get('affiliate') ||
+      searchParams.get('r');
 
     const storedCookie = getCookie(COOKIE_NAME) || getStoredReferralCode();
-    setCookieValue(storedCookie);
+    if (storedCookie) {
+      setCookieValue(storedCookie);
+    }
 
-    const detectedCode = (urlRef || initialReferralCode || storedCookie || '').toUpperCase();
-    if (detectedCode) {
-      setReferralCodeInput(detectedCode);
+    const detectedCode = (urlRef || initialReferralCode || storedCookie || '').trim().toUpperCase();
+    if (detectedCode && detectedCode.length >= 3) {
+      setReferralCodeInput((prev) => prev.trim() || detectedCode);
       storeReferralCode(detectedCode);
+      void apiCaptureReferralCode(detectedCode);
     }
     setAuthError(null);
   }, [isVisible, initialReferralCode]);

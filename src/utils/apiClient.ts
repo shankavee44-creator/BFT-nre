@@ -1652,6 +1652,40 @@ export async function apiGetAffiliateDashboard(params?: { userId?: string; email
   }
 }
 
+export async function apiGetAffiliateReferrals(params?: { userId?: string; email?: string }) {
+  try {
+    const query = new URLSearchParams();
+    if (params?.userId) query.set('userId', params.userId);
+    if (params?.email) query.set('email', params.email);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await fetch(`${API_BASE}/api/affiliate/referrals${qs}`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    return await safeJsonResponse(res);
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Failed to fetch referrals' };
+  }
+}
+
+export async function apiCaptureReferralCode(code: string) {
+  const clean = String(code || '').trim().toUpperCase();
+  if (clean.length < 3) return { ok: false, captured: false };
+  try {
+    const res = await fetch(`${API_BASE}/api/affiliate/capture-ref`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({ referralCode: clean }),
+    });
+    return await safeJsonResponse(res);
+  } catch (e: any) {
+    return { ok: false, captured: false, error: e?.message || 'Failed to capture referral code' };
+  }
+}
+
 export async function apiGetLiveMarketPrices() {
   try {
     const res = await fetch(`${API_BASE}/api/market/live-prices`, { cache: 'no-store' });

@@ -172,6 +172,7 @@ import {
   apiGetWithdrawals,
   apiGetUserPurchases,
   apiPlaceTrade,
+  apiCaptureReferralCode,
   apiSettleTrade,
   apiGetUserTrades,
 } from './utils/apiClient';
@@ -850,15 +851,17 @@ export default function App() {
         }
       });
 
-    // Check if user visited with ?ref=USERCODE
+    // Check if user visited with ?ref=USERCODE and persist in localStorage + client cookie + HttpOnly server cookie
     const directUrlRef = hasDirectReferralUrlParam();
     const refCode = checkUrlForReferralCode(userProfile?.id);
     if (directUrlRef) {
       storeReferralCode(directUrlRef);
+      void apiCaptureReferralCode(directUrlRef);
       setActiveReferralNotification(directUrlRef);
       setAuthModalMode('register');
       setIsAuthModalOpen(true);
     } else if (refCode) {
+      void apiCaptureReferralCode(refCode);
       setActiveReferralNotification(refCode);
     }
 
@@ -1749,6 +1752,9 @@ export default function App() {
       if (Array.isArray(payload.commissions)) {
         window.dispatchEvent(new CustomEvent('bft-commissions-updated', { detail: payload.commissions }));
       }
+      if (typeof payload.referralCount === 'number' || Array.isArray(payload.commissions)) {
+        window.dispatchEvent(new CustomEvent('bft-affiliate-updated', { detail: payload }));
+      }
     };
 
     async function hydrateAllFromDB(force: boolean = false) {
@@ -1863,7 +1869,10 @@ export default function App() {
       onSnapshot: (snapshot) => {
         applyAuthoritativeSnapshot(snapshot);
       },
-      onInvalidate: () => {
+      onInvalidate: (eventName) => {
+        if (eventName === 'referral_updated' && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('bft-affiliate-updated', { detail: { type: eventName } }));
+        }
         void hydrateAllFromDB(true);
       },
       onStatusChange: (connected) => {

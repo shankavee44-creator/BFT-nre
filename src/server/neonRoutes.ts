@@ -49,6 +49,14 @@ import {
 } from "../utils/neonRealtimeSnapshot.ts";
 import { mintUserRealtimeCapabilities } from "../utils/neonRealtimeBridge.ts";
 import {
+  buildReferralCookieHeader,
+  ensureNeonReferralSchema,
+  fetchAuthoritativeAffiliateDashboard,
+  linkReferralEdgesTx,
+  normalizeReferralCode,
+  resolveReferralCodeInput,
+} from "../utils/neonReferralOps.ts";
+import {
   checkLandingAiRateLimit,
   extractLandingClientKey,
   sanitizeLandingAiInput,
@@ -360,7 +368,10 @@ export function registerNeonRoutes(
         .trim()
         .slice(0, 120);
       const rawReferral = body.referralCode ?? body.referral_code ?? null;
-      const referralCode = rawReferral ? String(rawReferral).trim().toUpperCase().slice(0, 40) : null;
+      const referralCode = resolveReferralCodeInput({
+        bodyCode: rawReferral,
+        cookieHeader: String(req.headers.cookie || ""),
+      });
       const rememberMe = body.rememberMe !== false && body.remember_me !== false;
 
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -380,13 +391,29 @@ export function registerNeonRoutes(
         });
       }
 
+      await ensureNeonReferralSchema(queryNeon);
       const passwordHash = hashPasswordPbkdf2Node(password);
-      const userRow = await ensureNeonUserProfile({
+      const createdRow = await ensureNeonUserProfile({
         email,
         fullName: fullName || undefined,
         sponsorCode: referralCode,
         passwordHash,
       });
+
+      const referralLinkResult = referralCode
+        ? await runNeonTransaction((txQuery) =>
+            linkReferralEdgesTx(txQuery, {
+              newProfile: createdRow,
+              referralCode,
+              source: "register",
+            })
+          ).catch(() => ({ linked: false, referrerLegacyId: null, referrerUserId: null, edgesCreated: 0 }))
+        : { linked: false, referrerLegacyId: null, referrerUserId: null, edgesCreated: 0 };
+
+      const userRow =
+        referralLinkResult.linked && referralLinkResult.referrerLegacyId && !createdRow.referred_by
+          ? { ...createdRow, referred_by: referralLinkResult.referrerLegacyId }
+          : createdRow;
 
       const { token, expiresAt } = createNeonSessionToken(
         String(userRow.id),
@@ -410,9 +437,12 @@ export function registerNeonRoutes(
 
       return res.status(201).json({
         ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
         token,
         user: formatNeonUserProfile(userRow, latestKyc),
         accounts,
+        referralLinked: referralLinkResult.linked,
       });
     } catch (err: any) {
       console.error(
@@ -1732,43 +1762,42 @@ export function registerNeonRoutes(
     }
   });
 
-  app.get("/api/affiliate/dashboard", async (req, res) => {
+  app.post("/api/affiliate/capture-ref", (req, res) => {
+    res.set(NO_CACHE_HEADERS);
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const code = normalizeReferralCode(body.referralCode ?? body.referral_code ?? body.ref);
+    const existingCookie = resolveReferralCodeInput({
+      cookieHeader: String(req.headers.cookie || ""),
+    });
+    const finalCode = code || existingCookie;
+    if (!finalCode) {
+      return res.json({ ok: true, captured: false, referralCode: null, source: "neon", syncedAt: new Date().toISOString() });
+    }
+    const reqUrl = `${req.protocol || "http"}://${req.get("host") || "localhost"}${req.originalUrl || ""}`;
+    const cookieHeader = buildReferralCookieHeader({
+      requestUrl: reqUrl,
+      forwardedProto: String(req.headers["x-forwarded-proto"] || ""),
+      code: finalCode,
+    });
+    if (cookieHeader) {
+      res.setHeader("Set-Cookie", cookieHeader);
+    }
+    return res.json({
+      ok: true,
+      captured: Boolean(code),
+      referralCode: finalCode,
+      source: "neon",
+      syncedAt: new Date().toISOString(),
+    });
+  });
+
+  app.get(["/api/affiliate/dashboard", "/api/affiliate/referrals"], async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
-      const [referrals, commissions] = await Promise.all([
-        queryNeon(
-          "SELECT id, email, full_name, created_at, funded_balance, self_balance FROM user_profiles WHERE referred_by = $1 OR UPPER(referred_by) = UPPER($2) ORDER BY created_at DESC",
-          [user.id, user.referral_code || ""]
-        ),
-        queryNeon(
-          `SELECT ac.*, su.email AS source_email
-           FROM affiliate_commissions ac
-           JOIN users eu ON eu.id = ac.earner_user_id
-           LEFT JOIN users su ON su.id = ac.source_user_id
-           WHERE LOWER(eu.email) = LOWER($1)
-           ORDER BY ac.created_at DESC
-           LIMIT 100`,
-          [String(user.email || "")]
-        ).catch(() => []),
-      ]);
-      return res.json({
-        ok: true,
-        referralCode: user.referral_code || "",
-        affiliateBalance: Number(user.affiliate_balance ?? 0),
-        totalReferralEarnings: Number(user.total_referral_earnings ?? 0),
-        commissionRates: {
-          tier1Pct: 10,
-          tier2Pct: 5,
-          tier3Pct: 8,
-          fundedPurchasePct: 10,
-          selfCapitalTurnoverPct: 5,
-          fundedWithdrawalPct: 8,
-        },
-        referrals,
-        commissions,
-        serverTime: Date.now(),
-      });
+      const payload = await fetchAuthoritativeAffiliateDashboard(queryNeon, user);
+      return res.json(payload);
     } catch (err: any) {
       return res.status(500).json({
         ok: false,

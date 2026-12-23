@@ -1486,8 +1486,14 @@ export function mergeCommissionLedgers(params: {
       validSponsorIds.has(item.referrerId);
     if (!matchesSponsor) continue;
 
+    const isTurnoverLabel =
+      String(item.packageName || '').toLowerCase().includes('turnover') ||
+      String(item.packageName || '').toLowerCase().includes('self-capital') ||
+      String(item.packageName || '').toLowerCase().includes('self capital') ||
+      String(item.commissionType || '').toLowerCase() === 'turnover';
+
     const cleanPkgName =
-      item.commissionType === 'withdrawal'
+      item.commissionType === 'withdrawal' || isTurnoverLabel
         ? item.packageName
         : formatPurchasedPackageLabel(item.packageName, item.packageTier, item.packagePrice) !== 'No Purchase'
         ? formatPurchasedPackageLabel(item.packageName, item.packageTier, item.packagePrice)

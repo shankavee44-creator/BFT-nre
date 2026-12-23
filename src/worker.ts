@@ -57,6 +57,14 @@ import {
 } from "./utils/neonRealtimeSnapshot";
 import { mintUserRealtimeCapabilities } from "./utils/neonRealtimeBridge";
 import {
+  buildReferralCookieHeader,
+  ensureNeonReferralSchema,
+  fetchAuthoritativeAffiliateDashboard,
+  linkReferralEdgesTx,
+  normalizeReferralCode,
+  resolveReferralCodeInput,
+} from "./utils/neonReferralOps";
+import {
   LANDING_AI_SYSTEM_INSTRUCTION,
   answerLandingFaqDeterministically,
   checkLandingAiRateLimit,
@@ -1455,9 +1463,10 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         .trim()
         .slice(0, 120);
       const rawReferral = body.referralCode ?? body.referral_code ?? null;
-      const referralCode = rawReferral
-        ? String(rawReferral).trim().toUpperCase().slice(0, 40)
-        : null;
+      const referralCode = resolveReferralCodeInput({
+        bodyCode: rawReferral,
+        cookieHeader: request.headers.get("Cookie"),
+      });
       const rememberMe = body.rememberMe !== false && body.remember_me !== false;
 
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -1483,12 +1492,30 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         );
       }
 
+      await ensureNeonReferralSchema(query);
       const passwordHash = await hashPasswordPbkdf2(password);
-      const userRow = await upsertUserProfile(query, {
-        email,
-        fullName: fullName || undefined,
-        sponsorCode: referralCode,
-        passwordHash,
+      const runTx = createWorkerTransactionRunner(dbUrl);
+
+      const { userRow, referralLinkResult } = await runTx(async (txQuery) => {
+        const createdUser = await upsertUserProfile(txQuery, {
+          email,
+          fullName: fullName || undefined,
+          sponsorCode: referralCode,
+          passwordHash,
+        });
+        const linkRes = referralCode
+          ? await linkReferralEdgesTx(txQuery, {
+              newProfile: createdUser,
+              referralCode,
+              source: "register",
+            })
+          : { linked: false, referrerLegacyId: null, referrerUserId: null, edgesCreated: 0 };
+
+        let freshUser = createdUser;
+        if (linkRes.linked && linkRes.referrerLegacyId && !createdUser.referred_by) {
+          freshUser = { ...createdUser, referred_by: linkRes.referrerLegacyId };
+        }
+        return { userRow: freshUser, referralLinkResult: linkRes };
       });
 
       const { token, expiresAt } = await createSessionToken(
@@ -1517,6 +1544,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           token,
           user: formatUserProfile(userRow, latestKyc),
           accounts,
+          referralLinked: referralLinkResult.linked,
         },
         201,
         { "Set-Cookie": buildSessionCookieHeader(request, token, expiresAt) }
@@ -1656,8 +1684,10 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       const email = String(body.email || "").trim().toLowerCase();
       const fullName = String(body.name || body.fullName || body.full_name || "").trim();
       const userIdInput = body.userId ? String(body.userId).trim() : undefined;
-      const rawReferral = body.referralCode ?? body.referral_code ?? null;
-      const referralCode = rawReferral ? String(rawReferral).trim().toUpperCase() : null;
+      const referralCode = resolveReferralCodeInput({
+        bodyCode: body.referralCode ?? body.referral_code ?? null,
+        cookieHeader: request.headers.get("Cookie"),
+      });
       const rememberMe = body.rememberMe !== false && body.remember_me !== false;
 
       if (!email || !email.includes("@")) {
@@ -1670,6 +1700,15 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         fullName: fullName || undefined,
         sponsorCode: referralCode,
       });
+
+      if (referralCode) {
+        await ensureNeonReferralSchema(query).catch(() => {});
+        await linkReferralEdgesTx(query, {
+          newProfile: userRow,
+          referralCode,
+          source: "session",
+        }).catch(() => {});
+      }
 
       const { token, expiresAt } = await createSessionToken(
         env,
@@ -2930,42 +2969,40 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       });
     }
 
-    if (rawPath === "/api/affiliate/dashboard" && method === "GET") {
-      const user = await resolveAuthUser(request, env, query);
-      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
-      const [referrals, commissions] = await Promise.all([
-        query(
-          "SELECT id, email, full_name, created_at, funded_balance, self_balance FROM user_profiles WHERE referred_by = $1 OR UPPER(referred_by) = UPPER($2) ORDER BY created_at DESC",
-          [user.id, user.referral_code || ""]
-        ),
-        query(
-          `SELECT ac.*, su.email AS source_email
-           FROM affiliate_commissions ac
-           JOIN users eu ON eu.id = ac.earner_user_id
-           LEFT JOIN users su ON su.id = ac.source_user_id
-           WHERE LOWER(eu.email) = LOWER($1)
-           ORDER BY ac.created_at DESC
-           LIMIT 100`,
-          [String(user.email || "")]
-        ).catch(() => []),
-      ]);
-      return jsonResponse(request, {
-        ok: true,
-        referralCode: user.referral_code || "",
-        affiliateBalance: Number(user.affiliate_balance ?? 0),
-        totalReferralEarnings: Number(user.total_referral_earnings ?? 0),
-        commissionRates: {
-          tier1Pct: 10,
-          tier2Pct: 5,
-          tier3Pct: 8,
-          fundedPurchasePct: 10,
-          selfCapitalTurnoverPct: 5,
-          fundedWithdrawalPct: 8,
-        },
-        referrals,
-        commissions,
-        serverTime: Date.now(),
+    if (rawPath === "/api/affiliate/capture-ref" && method === "POST") {
+      const body = await readJsonBody(request);
+      const code = normalizeReferralCode(body.referralCode ?? body.referral_code ?? body.ref);
+      const existingCookie = resolveReferralCodeInput({
+        cookieHeader: request.headers.get("Cookie"),
       });
+      // Never overwrite an existing valid referral cookie with an empty/invalid code
+      const finalCode = code || existingCookie;
+      if (!finalCode) {
+        return jsonResponse(request, { ok: true, captured: false, referralCode: null }, 200);
+      }
+      const cookieHeader = buildReferralCookieHeader({
+        requestUrl: request.url,
+        forwardedProto: request.headers.get("x-forwarded-proto"),
+        code: finalCode,
+      });
+      return jsonResponse(
+        request,
+        { ok: true, captured: Boolean(code), referralCode: finalCode },
+        200,
+        cookieHeader ? { "Set-Cookie": cookieHeader } : undefined
+      );
+    }
+
+    if (
+      (rawPath === "/api/affiliate/dashboard" || rawPath === "/api/affiliate/referrals") &&
+      method === "GET"
+    ) {
+      const user = await resolveAuthUser(request, env, query, undefined, {
+        requireValidToken: true,
+      });
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const payload = await fetchAuthoritativeAffiliateDashboard(query, user);
+      return jsonResponse(request, payload, 200);
     }
 
     // 14. Admin Panel Routes (Authoritative Neon PostgreSQL queries & atomic mutations)

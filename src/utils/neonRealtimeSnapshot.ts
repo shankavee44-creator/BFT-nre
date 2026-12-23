@@ -49,6 +49,7 @@ export const REALTIME_INVALIDATION_EVENTS = [
   "trade_updated",
   "auth_updated",
   "kyc_updated",
+  "referral_updated",
 ] as const;
 
 export type RealtimeInvalidationEvent = (typeof REALTIME_INVALIDATION_EVENTS)[number];
@@ -107,6 +108,7 @@ export interface AuthoritativeRealtimeSnapshot {
   withdrawals: Record<string, any>[];
   bonuses: Record<string, any>[];
   commissions: Record<string, any>[];
+  referralCount?: number;
 }
 
 export function sanitizeUserForRealtime(
@@ -198,6 +200,7 @@ export async function computeRealtimeSnapshotVersion(payload: {
   withdrawals: Record<string, any>[];
   bonuses: Record<string, any>[];
   commissions: Record<string, any>[];
+  referralCount?: number;
 }): Promise<string> {
   const canonical = JSON.stringify({
     u: {
@@ -215,6 +218,7 @@ export async function computeRealtimeSnapshotVersion(payload: {
       b100: payload.user.hasUsedBft100,
       aff: payload.user.affiliateBalance,
       ref: payload.user.totalReferralEarnings,
+      refCnt: Number(payload.referralCount ?? 0),
       upd: payload.user.updatedAt,
     },
     a: payload.accounts.map((x) => [
@@ -377,6 +381,22 @@ export function diffRealtimeSnapshotDomains(
     events.push("kyc_updated");
   }
 
+  const prevRefSig = JSON.stringify({
+    cnt: Number(prev.referralCount ?? 0),
+    aff: prev.user.affiliateBalance,
+    ref: prev.user.totalReferralEarnings,
+    c: prev.commissions.map((x) => [x.id, x.status, Number(x.commission_amount ?? x.amount ?? 0)]),
+  });
+  const nextRefSig = JSON.stringify({
+    cnt: Number(next.referralCount ?? 0),
+    aff: next.user.affiliateBalance,
+    ref: next.user.totalReferralEarnings,
+    c: next.commissions.map((x) => [x.id, x.status, Number(x.commission_amount ?? x.amount ?? 0)]),
+  });
+  if (prevRefSig !== nextRefSig) {
+    events.push("referral_updated");
+  }
+
   return events;
 }
 
@@ -390,7 +410,8 @@ export async function buildAuthoritativeRealtimeSnapshot(params: {
   const userId = String(params.userRow.id || "");
   const email = String(params.userRow.email || "");
 
-  const [tradesRaw, paymentsRaw, withdrawalsRaw, bonusesRaw, commissionsRaw] = await Promise.all([
+  const refCode = String(params.userRow.referral_code || "").trim();
+  const [tradesRaw, paymentsRaw, withdrawalsRaw, bonusesRaw, commissionsRaw, refCountRaw] = await Promise.all([
     listUserTradesFromNeon(params.runQuery, params.userRow).catch(() => []),
     listUnifiedPaymentHistoryFromNeon(params.runQuery, params.userRow).catch(() => []),
     params.runQuery(
@@ -419,7 +440,31 @@ export async function buildAuthoritativeRealtimeSnapshot(params: {
        LIMIT 50`,
       [email]
     ).catch(() => []),
+    params.runQuery(
+      `SELECT COUNT(*)::int AS cnt FROM (
+         SELECT DISTINCT LOWER(u.email) AS key
+         FROM referral_edges re
+         JOIN users eu ON eu.id = re.referrer_user_id
+         JOIN users u ON u.id = re.referred_user_id
+         WHERE LOWER(eu.email) = LOWER($1)
+         UNION
+         SELECT DISTINCT LOWER(email) AS key
+         FROM user_profiles
+         WHERE (referred_by = $2 OR ($3 <> '' AND UPPER(referred_by) = UPPER($3)))
+           AND id <> $2
+       ) combined_refs`,
+      [email, userId, refCode]
+    ).catch(() =>
+      params.runQuery(
+        `SELECT COUNT(*)::int AS cnt
+         FROM user_profiles
+         WHERE (referred_by = $1 OR ($2 <> '' AND UPPER(referred_by) = UPPER($2)))
+           AND id <> $1`,
+        [userId, refCode]
+      ).catch(() => [{ cnt: 0 }])
+    ),
   ]);
+  const referralCount = Number(refCountRaw?.[0]?.cnt ?? 0);
 
   const trades = Array.isArray(tradesRaw) ? tradesRaw.slice(0, 50) : [];
   const payments = Array.isArray(paymentsRaw) ? paymentsRaw.slice(0, 100) : [];
@@ -477,6 +522,7 @@ export async function buildAuthoritativeRealtimeSnapshot(params: {
     withdrawals,
     bonuses,
     commissions,
+    referralCount,
   });
 
   const nowMs = Date.now();
@@ -495,5 +541,6 @@ export async function buildAuthoritativeRealtimeSnapshot(params: {
     withdrawals,
     bonuses,
     commissions,
+    referralCount,
   };
 }
