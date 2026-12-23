@@ -82,6 +82,7 @@ import {
   mergeServerProfileOverLocal,
   requestAccountStateSync,
 } from './utils/accountSync';
+import { startAuthenticatedRealtimeStream } from './utils/realtimeSyncClient';
 import {
   loadAffiliateUsers,
   saveAffiliateUsers,
@@ -1673,6 +1674,95 @@ export default function App() {
     // Immediate sync on mount/login/account identity change
     syncAccountState();
 
+    // Dual-layer real-time stream: server-sealed Neon Realtime WS (when configured)
+    // + authenticated SSE stream, keeping 4s polling as a resilient fallback.
+    const stopRealtimeStream = startAuthenticatedRealtimeStream({
+      onSnapshot: (snapshot) => {
+        if (!isMounted || isLoggingOutRef.current || !userProfileRef.current.isLoggedIn) return;
+        const u = snapshot.user;
+        if (!u) return;
+        const twoFactorPayload =
+          snapshot.twoFactor && typeof snapshot.twoFactor === 'object' ? snapshot.twoFactor : null;
+        const mergedServerUser = twoFactorPayload
+          ? {
+              ...u,
+              two_fa_enabled: twoFactorPayload.two_fa_enabled,
+              twoFactorEnabled: twoFactorPayload.twoFactorEnabled,
+              is2faEnabled: twoFactorPayload.is2faEnabled,
+              two_fa_verified_at: twoFactorPayload.two_fa_verified_at,
+              twoFaVerifiedAt: twoFactorPayload.twoFaVerifiedAt,
+            }
+          : u;
+        const protectedIds = getProtectedAccountIds();
+
+        let freshDemoBal: number | null = null;
+        let freshSelfBal: number | null = null;
+        let freshFundedBal: number | null = null;
+
+        if (Array.isArray(snapshot.accounts) && snapshot.accounts.length > 0) {
+          setAccounts((prev) => {
+            const merged = mergeAuthoritativeNeonAccounts(prev, snapshot.accounts, {
+              ownerId: mergedServerUser.id || userProfileRef.current.id,
+              ownerEmail: mergedServerUser.email || userProfileRef.current.email,
+              protectedAccountIds: protectedIds,
+              normalize: sanitizeAccountForAntiBreach,
+            });
+            if (merged !== prev) {
+              saveAccounts(merged);
+            }
+            return merged;
+          });
+
+          const demoAcc = snapshot.accounts.find((a: TradingAccount) => isDemoAccount(a));
+          const personalAcc = snapshot.accounts.find((a: TradingAccount) => isPersonalLiveAccount(a));
+          const fundedAcc = snapshot.accounts.find(
+            (a: TradingAccount) => !isDemoAccount(a) && !isPersonalLiveAccount(a) && a.phase === 'funded'
+          );
+          if (demoAcc && !protectedIds.has(demoAcc.id)) freshDemoBal = Number(demoAcc.currentBalance);
+          if (personalAcc && !protectedIds.has(personalAcc.id)) freshSelfBal = Number(personalAcc.currentBalance);
+          if (fundedAcc && !protectedIds.has(fundedAcc.id)) freshFundedBal = Number(fundedAcc.currentBalance);
+        }
+
+        setUserProfile((prev) => {
+          const resolvedKycStatus = resolveDeterministicKycStatus({
+            serverProfileStatus: mergedServerUser.kycStatus,
+            fallbackLocalStatus: prev.kycStatus,
+            userId: mergedServerUser.id || prev.id,
+            email: mergedServerUser.email || prev.email,
+          });
+          const next = mergeServerProfileOverLocal(prev, mergedServerUser, {
+            freshDemoBal,
+            freshSelfBal,
+            freshFundedBal,
+            resolvedKycStatus,
+          }) as UserProfile;
+          if (next !== prev) {
+            userProfileRef.current = next;
+            saveProfile(next);
+          }
+          return next;
+        });
+
+        // Notify dependent panels (payments, trades, withdrawals, bonuses, commissions)
+        window.dispatchEvent(new CustomEvent('bft-realtime-snapshot', { detail: snapshot }));
+        if (Array.isArray(snapshot.payments)) {
+          window.dispatchEvent(new CustomEvent('bft-payments-updated', { detail: snapshot.payments }));
+        }
+        if (Array.isArray(snapshot.trades)) {
+          window.dispatchEvent(new CustomEvent('bft-trades-updated', { detail: snapshot.trades }));
+        }
+        if (Array.isArray(snapshot.withdrawals)) {
+          window.dispatchEvent(new CustomEvent('bft-withdrawals-updated', { detail: snapshot.withdrawals }));
+        }
+        if (Array.isArray(snapshot.bonuses)) {
+          window.dispatchEvent(new CustomEvent('bft-bonuses-updated', { detail: snapshot.bonuses }));
+        }
+        if (Array.isArray(snapshot.commissions)) {
+          window.dispatchEvent(new CustomEvent('bft-commissions-updated', { detail: snapshot.commissions }));
+        }
+      },
+    });
+
     const pollInterval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         syncAccountState();
@@ -1690,6 +1780,7 @@ export default function App() {
     return () => {
       isMounted = false;
       activeAbort?.abort();
+      stopRealtimeStream();
       window.clearInterval(pollInterval);
       window.removeEventListener('focus', handleImmediateSync);
       document.removeEventListener('visibilitychange', handleVisibilityChange);

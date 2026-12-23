@@ -1,3 +1,14949 @@
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
+  get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
+}) : x)(function(x) {
+  if (typeof require !== "undefined") return require.apply(this, arguments);
+  throw Error('Dynamic require of "' + x + '" is not supported');
+});
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
+};
+var __commonJS = (cb, mod) => function __require2() {
+  try {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  } catch (e) {
+    throw mod = 0, e;
+  }
+};
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
+
+// node_modules/@neon/realtime/dist/pagination/demand.js
+function paginationValue(value) {
+  if (value === null || typeof value === "boolean") return;
+  if (typeof value === "number" && Number.isSafeInteger(value)) return;
+  if (typeof value === "string") {
+    for (let index = 0; index < value.length; index++) {
+      const unit = value.charCodeAt(index);
+      if (unit === 0) throw new Error("Pagination text cannot contain NUL");
+      if (unit >= 55296 && unit <= 56319) {
+        const next = value.charCodeAt(++index);
+        if (next >= 56320 && next <= 57343) continue;
+      } else if (unit < 56320 || unit > 57343) continue;
+      throw new Error("Pagination text must be well-formed Unicode");
+    }
+    return;
+  }
+  throw new Error("Declarative pagination requires null, boolean, safe integer or text values; use compare and createDemand for other values");
+}
+function paginationTypedValue(value, type) {
+  paginationValue(value);
+  if (value === null) return;
+  if (type === "bool" && typeof value === "boolean") return;
+  if ((type === "int2" || type === "int4") && typeof value === "number") {
+    const max = type === "int2" ? 32767 : 2147483647;
+    if (value >= -max - 1 && value <= max) return;
+  }
+  if ((type === "text" || type === "varchar") && typeof value === "string") return;
+  if (type === "uuid" && typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)) return;
+  throw new Error(`Pagination value does not match supported ${type} decoding`);
+}
+var paginationTypeOids;
+var init_demand = __esm({
+  "node_modules/@neon/realtime/dist/pagination/demand.js"() {
+    paginationTypeOids = Object.freeze({
+      bool: 16,
+      int2: 21,
+      int4: 23,
+      text: 25,
+      varchar: 1043,
+      uuid: 2950
+    });
+  }
+});
+
+// node_modules/@neon/realtime/dist/package.js
+var version;
+var init_package = __esm({
+  "node_modules/@neon/realtime/dist/package.js"() {
+    version = "0.3.0";
+  }
+});
+
+// node_modules/@neon/realtime/dist/usage-metadata.js
+function normalizeWrapper(value) {
+  return value === "durable_streams" || value === "tanstack_db" ? value : void 0;
+}
+function clientMetadata(wrapper) {
+  return JSON.stringify({
+    sdk: REALTIME_SDK,
+    release_line: "0.2",
+    version: REALTIME_CLIENT_VERSION,
+    wrapper: normalizeWrapper(wrapper)
+  });
+}
+var REALTIME_CLIENT_VERSION, REALTIME_SDK;
+var init_usage_metadata = __esm({
+  "node_modules/@neon/realtime/dist/usage-metadata.js"() {
+    init_package();
+    REALTIME_CLIENT_VERSION = version;
+    REALTIME_SDK = "javascript";
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/connection/timer.js
+function monotonicNow() {
+  return typeof performance === "undefined" ? Date.now() : performance.now();
+}
+function setDeadlineTimer(callback, delayMs, clearTimer = (handle) => clearTimeout(handle)) {
+  const deadline = monotonicNow() + delayMs;
+  let active = true;
+  let cancelInterval = () => {
+  };
+  const schedule = (remainingMs) => {
+    const handle = setTimeout(() => {
+      if (!active) return;
+      const remaining = deadline - monotonicNow();
+      if (remaining > 0) schedule(remaining);
+      else {
+        active = false;
+        callback();
+      }
+    }, Math.min(MAX_TIMEOUT_MS, Math.ceil(remainingMs)));
+    cancelInterval = () => clearTimer(handle);
+  };
+  schedule(delayMs);
+  return () => {
+    if (!active) return;
+    active = false;
+    cancelInterval();
+  };
+}
+var MAX_TIMEOUT_MS;
+var init_timer = __esm({
+  "node_modules/@neon/realtime/dist/client/connection/timer.js"() {
+    MAX_TIMEOUT_MS = 2 ** 31 - 1;
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/capability-lifetime.js
+function readClock() {
+  return {
+    monotonic: monotonicNow(),
+    wall: Date.now()
+  };
+}
+var CONTROL_FRAME_MARGIN_MS, REFRESH_LEAD_FRACTION, MIN_REFRESH_LEAD_MS, CapabilityDeadline;
+var init_capability_lifetime = __esm({
+  "node_modules/@neon/realtime/dist/client/capability-lifetime.js"() {
+    init_timer();
+    CONTROL_FRAME_MARGIN_MS = 5e3;
+    REFRESH_LEAD_FRACTION = 1 / 3;
+    MIN_REFRESH_LEAD_MS = 1e4;
+    CapabilityDeadline = class CapabilityDeadline2 {
+      expiresAt;
+      lifetimeMs;
+      receivedAt;
+      refreshLeadMs;
+      constructor(expiresAt, lifetimeMs, receivedAt, refreshLeadMs) {
+        this.expiresAt = expiresAt;
+        this.lifetimeMs = lifetimeMs;
+        this.receivedAt = receivedAt;
+        this.refreshLeadMs = refreshLeadMs;
+      }
+      /**
+      * Record a capability received now, or by a request that started at
+      * `receivedAt`, which makes estimates 2 and 3 more cautious.
+      */
+      static of(query, receivedAt = readClock()) {
+        const { expiresAt, issuedAt } = query;
+        if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) return new CapabilityDeadline2(void 0, void 0, receivedAt, 0);
+        const lifetimeMs = typeof issuedAt === "number" && Number.isFinite(issuedAt) && issuedAt < expiresAt ? expiresAt - issuedAt : void 0;
+        const refreshLeadMs = Math.max(MIN_REFRESH_LEAD_MS, (lifetimeMs ?? expiresAt - receivedAt.wall) * REFRESH_LEAD_FRACTION);
+        return new CapabilityDeadline2(expiresAt, lifetimeMs, receivedAt, refreshLeadMs);
+      }
+      /** Start of a request whose result should be recorded with `of()`. */
+      static requestStarted() {
+        return readClock();
+      }
+      /** Estimated remaining lifetime; infinite for a query without expiry. */
+      remainingMs() {
+        if (this.expiresAt === void 0) return Number.POSITIVE_INFINITY;
+        const now = readClock();
+        const sinceReceipt = Math.max(0, now.monotonic - this.receivedAt.monotonic);
+        return Math.min(this.expiresAt - now.wall, this.expiresAt - this.receivedAt.wall - sinceReceipt, (this.lifetimeMs ?? Number.POSITIVE_INFINITY) - sinceReceipt);
+      }
+      /** Milliseconds until the capability should be refreshed. */
+      refreshDueInMs() {
+        return this.remainingMs() - this.refreshLeadMs;
+      }
+      /**
+      * Whether a `renew` or `unsubscribe` sent now is expected to reach Realtime
+      * before the capability expires. See `CONTROL_FRAME_MARGIN_MS`.
+      */
+      addressable() {
+        return this.remainingMs() >= CONTROL_FRAME_MARGIN_MS;
+      }
+      /**
+      * Whether the capability's lifetime still covers the margin, judged only by
+      * the time since receipt (the larger of the monotonic and wall-clock
+      * elapsed times), not by the wall clock's reading. Unlike `addressable()`,
+      * a device clock that runs ahead doesn't make this false. Without
+      * `issuedAt` the lifetime is unknown, so this is false: nothing then
+      * separates a clock running ahead from a capability that is really
+      * about to expire.
+      */
+      withinLifetime() {
+        if (this.expiresAt === void 0) return true;
+        if (this.lifetimeMs === void 0) return false;
+        const now = readClock();
+        const sinceReceipt = Math.max(0, now.monotonic - this.receivedAt.monotonic, now.wall - this.receivedAt.wall);
+        return this.lifetimeMs - sinceReceipt >= CONTROL_FRAME_MARGIN_MS;
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/diagnostics/catalog.js
+var EVENT_CATALOG, LEVEL_PRIORITY;
+var init_catalog = __esm({
+  "node_modules/@neon/realtime/dist/client/diagnostics/catalog.js"() {
+    EVENT_CATALOG = {
+      client_closed: {
+        level: "info",
+        message: "Realtime client closed"
+      },
+      connection_attempt_started: {
+        level: "debug",
+        message: "Realtime connection attempt started"
+      },
+      connection_failed: {
+        level: "error",
+        message: "Realtime connection failed permanently"
+      },
+      connection_heartbeat_ping_sent: {
+        level: "debug",
+        message: "Realtime heartbeat ping sent"
+      },
+      connection_heartbeat_pong_received: {
+        level: "debug",
+        message: "Realtime heartbeat pong received"
+      },
+      connection_heartbeat_timeout: {
+        level: "debug",
+        message: "Realtime connection heartbeat timed out"
+      },
+      connection_lost: {
+        level: "warn",
+        message: "Realtime connection was lost; reconnecting"
+      },
+      connection_publication_committed: {
+        level: "debug",
+        message: "Realtime publication committed"
+      },
+      connection_ready: {
+        level: "info",
+        message: "Realtime connection is ready"
+      },
+      connection_reconnect_exhausted: {
+        level: "error",
+        message: "Realtime reconnect policy was exhausted"
+      },
+      connection_reconnect_scheduled: {
+        level: "debug",
+        message: "Realtime reconnect scheduled"
+      },
+      connection_recovered: {
+        level: "info",
+        message: "Realtime connection recovered"
+      },
+      connection_stable: {
+        level: "debug",
+        message: "Realtime connection is stable"
+      },
+      query_expired: {
+        level: "warn",
+        message: "The query expired"
+      },
+      query_refresh_callback_failed: {
+        level: "warn",
+        message: "Realtime query refresh callback failed; retrying"
+      },
+      query_refresh_callback_started: {
+        level: "debug",
+        message: "Realtime query refresh callback started"
+      },
+      query_refresh_callback_succeeded: {
+        level: "debug",
+        message: "Realtime query refresh callback succeeded"
+      },
+      query_refresh_scheduled: {
+        level: "debug",
+        message: "Realtime query refresh scheduled"
+      },
+      query_refresh_stopped: {
+        level: "error",
+        message: "Realtime query refresh stopped permanently"
+      },
+      subscription_admitted: {
+        level: "debug",
+        message: "Realtime subscription admitted"
+      },
+      subscription_failed: {
+        level: "error",
+        message: "Realtime subscription failed permanently"
+      },
+      subscription_listener_failed: {
+        level: "warn",
+        message: "A Realtime subscription listener failed"
+      },
+      subscription_live: {
+        level: "info",
+        message: "Realtime subscription is live"
+      },
+      subscription_renewal_failed: {
+        level: "warn",
+        message: "Realtime subscription renewal failed"
+      },
+      subscription_renewal_started: {
+        level: "debug",
+        message: "Realtime subscription renewal started"
+      },
+      subscription_renewed: {
+        level: "info",
+        message: "Realtime subscription renewed"
+      },
+      subscription_reset_required: {
+        level: "debug",
+        message: "Realtime subscription requires a new baseline sync"
+      },
+      subscription_resubscribed_before_expiry: {
+        level: "debug",
+        message: "Realtime subscription resubscribed with its replacement capability, because the current one may expire before a renewal arrives"
+      },
+      subscription_retry_scheduled: {
+        level: "debug",
+        message: "Realtime subscription retry scheduled"
+      },
+      subscription_row_decoding_failed: {
+        level: "error",
+        message: "Realtime could not decode a subscription row"
+      },
+      subscription_baseline_sync_completed: {
+        level: "debug",
+        message: "Realtime subscription baseline sync completed"
+      },
+      subscription_baseline_sync_started: {
+        level: "debug",
+        message: "Realtime subscription baseline sync started"
+      },
+      subscription_started: {
+        level: "debug",
+        message: "Realtime subscription started"
+      },
+      subscription_state_changed: {
+        level: "debug",
+        message: "Realtime subscription state changed"
+      },
+      subscription_unsubscribed: {
+        level: "debug",
+        message: "Realtime subscription unsubscribed"
+      }
+    };
+    LEVEL_PRIORITY = {
+      error: 0,
+      warn: 1,
+      info: 2,
+      debug: 3
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/diagnostics/dispatcher.js
+function createDiagnosticDispatcher(logger) {
+  const entries = [];
+  let scheduled = false;
+  return (entry) => {
+    entries.push(entry);
+    if (scheduled) return;
+    scheduled = true;
+    scheduleMicrotask(() => {
+      scheduled = false;
+      for (const queued of entries.splice(0)) try {
+        const result = logger(queued);
+        if (isPromiseLike(result)) Promise.resolve(result).catch(ignoreLoggerFailure);
+      } catch {
+      }
+    });
+  };
+}
+function isPromiseLike(value) {
+  return typeof value === "object" && value !== null || typeof value === "function" ? typeof value.then === "function" : false;
+}
+function logToConsole(entry) {
+  if (typeof console === "undefined") return;
+  (console[entry.level] ?? console.log).call(console, entry);
+}
+var ignoreLoggerFailure, scheduleMicrotask;
+var init_dispatcher = __esm({
+  "node_modules/@neon/realtime/dist/client/diagnostics/dispatcher.js"() {
+    ignoreLoggerFailure = () => void 0;
+    scheduleMicrotask = typeof queueMicrotask === "function" ? queueMicrotask : (callback) => {
+      Promise.resolve().then(callback);
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/diagnostics/projector.js
+function createClientEventSink(options) {
+  const level = options.logLevel ?? "silent";
+  if (!(level === "silent" || Object.hasOwn(LEVEL_PRIORITY, level))) throw new TypeError(`Invalid Realtime log level: ${String(level)}`);
+  if (options.logger !== void 0 && typeof options.logger !== "function") throw new TypeError("Realtime logger must be a function");
+  if (level === "silent") return SILENT_CLIENT_EVENTS;
+  const emit = createEmitter(level, createDiagnosticDispatcher(options.logger ?? logToConsole));
+  let nextSubscriptionId = 0;
+  let everReady = false;
+  let outageStartedAt;
+  let reconnectAttempt;
+  const connection = {
+    attemptStarted: () => emit("connection_attempt_started", optionalAttempt(reconnectAttempt)),
+    ready: () => {
+      const outageStart = outageStartedAt;
+      if (everReady && outageStart !== void 0) emit("connection_recovered", {
+        ...optionalAttempt(reconnectAttempt),
+        durationMs: Math.max(0, Date.now() - outageStart)
+      });
+      else emit("connection_ready", optionalAttempt(reconnectAttempt));
+      everReady = true;
+      outageStartedAt = void 0;
+    },
+    lost: (error, activeSubscriptionCount) => {
+      if (outageStartedAt !== void 0) return;
+      outageStartedAt = Date.now();
+      const coordinatorError = isDiagnosticError(error) ? error : void 0;
+      emit("connection_lost", {
+        activeSubscriptionCount,
+        ...coordinatorError ? {
+          code: coordinatorError.code,
+          retryable: coordinatorError.retryable
+        } : {},
+        ...error === void 0 ? {} : { error }
+      });
+    },
+    reconnectScheduled: (attempt, delayMs) => {
+      reconnectAttempt = attempt;
+      emit("connection_reconnect_scheduled", {
+        attempt,
+        delayMs
+      });
+    },
+    reconnectExhausted: (error) => emit("connection_reconnect_exhausted", errorMetadata(error)),
+    stable: () => {
+      reconnectAttempt = void 0;
+      emit("connection_stable", {});
+    },
+    heartbeatPingSent: () => emit("connection_heartbeat_ping_sent", {}),
+    heartbeatPongReceived: () => emit("connection_heartbeat_pong_received", {}),
+    heartbeatTimedOut: () => emit("connection_heartbeat_timeout", {}),
+    publicationCommitted: (bodyCount) => emit("connection_publication_committed", { bodyCount }),
+    failed: (error) => emit("connection_failed", errorMetadata(error)),
+    episodeEnded: () => {
+      outageStartedAt = void 0;
+      reconnectAttempt = void 0;
+    }
+  };
+  Object.freeze(connection);
+  return Object.freeze({
+    connection,
+    createSubscription: () => createSubscriptionEventSink(`s${++nextSubscriptionId}`, emit),
+    closed: () => emit("client_closed", {})
+  });
+}
+function createEmitter(configuredLevel, dispatch) {
+  return (event, metadata) => {
+    const definition = EVENT_CATALOG[event];
+    if (LEVEL_PRIORITY[definition.level] > LEVEL_PRIORITY[configuredLevel]) return;
+    dispatch(Object.freeze({
+      ...metadata,
+      level: definition.level,
+      event,
+      message: definition.message,
+      timestamp: Date.now()
+    }));
+  };
+}
+function createSubscriptionEventSink(subscriptionId, emit) {
+  const metadata = { subscriptionId };
+  const refresh = {
+    scheduled: (delayMs, expiresAt) => emit("query_refresh_scheduled", {
+      ...metadata,
+      delayMs,
+      expiresAt
+    }),
+    callbackStarted: () => emit("query_refresh_callback_started", metadata),
+    callbackSucceeded: () => emit("query_refresh_callback_succeeded", metadata),
+    callbackFailed: (error) => emit("query_refresh_callback_failed", {
+      ...metadata,
+      error
+    }),
+    stopped: (error) => emit("query_refresh_stopped", {
+      ...metadata,
+      error
+    })
+  };
+  Object.freeze(refresh);
+  let renewalPending = false;
+  return Object.freeze({
+    refresh,
+    started: () => emit("subscription_started", metadata),
+    admitted: () => emit("subscription_admitted", metadata),
+    retryScheduled: (code, attempt, delayMs) => emit("subscription_retry_scheduled", {
+      ...metadata,
+      code,
+      attempt,
+      delayMs
+    }),
+    renewalStarted: () => {
+      if (renewalPending) return;
+      renewalPending = true;
+      emit("subscription_renewal_started", metadata);
+    },
+    resubscribedBeforeExpiry: () => emit("subscription_resubscribed_before_expiry", metadata),
+    renewalFailed: (error) => {
+      renewalPending = false;
+      emit("subscription_renewal_failed", {
+        ...metadata,
+        error
+      });
+    },
+    renewed: () => {
+      renewalPending = false;
+      emit("subscription_renewed", metadata);
+    },
+    unsubscribed: () => emit("subscription_unsubscribed", metadata),
+    live: () => emit("subscription_live", metadata),
+    failed: (error) => emit(error.code === "parser_error" ? "subscription_row_decoding_failed" : "subscription_failed", {
+      ...metadata,
+      ...errorMetadata(error)
+    }),
+    queryUnavailable: (error) => emit("query_expired", {
+      ...metadata,
+      ...errorMetadata(error)
+    }),
+    listenerFailed: (error) => emit("subscription_listener_failed", {
+      ...metadata,
+      error
+    }),
+    stateChanged: (fromStatus, toStatus) => emit("subscription_state_changed", {
+      ...metadata,
+      fromStatus,
+      toStatus
+    }),
+    baselineSyncStarted: () => emit("subscription_baseline_sync_started", metadata),
+    baselineSyncCompleted: (batchCount) => emit("subscription_baseline_sync_completed", {
+      ...metadata,
+      batchCount
+    }),
+    resetRequired: () => emit("subscription_reset_required", metadata)
+  });
+}
+function errorMetadata(error) {
+  return {
+    code: error.code,
+    retryable: error.retryable,
+    error
+  };
+}
+function isDiagnosticError(error) {
+  return error instanceof Error && "code" in error && typeof error.code === "string" && "retryable" in error && typeof error.retryable === "boolean";
+}
+function optionalAttempt(attempt) {
+  return attempt === void 0 ? {} : { attempt };
+}
+var noop, SILENT_REFRESH_EVENTS, SILENT_SUBSCRIPTION_EVENTS, SILENT_CONNECTION_EVENTS, SILENT_CLIENT_EVENTS;
+var init_projector = __esm({
+  "node_modules/@neon/realtime/dist/client/diagnostics/projector.js"() {
+    init_catalog();
+    init_dispatcher();
+    noop = () => void 0;
+    SILENT_REFRESH_EVENTS = Object.freeze({
+      scheduled: noop,
+      callbackStarted: noop,
+      callbackSucceeded: noop,
+      callbackFailed: noop,
+      stopped: noop
+    });
+    SILENT_SUBSCRIPTION_EVENTS = Object.freeze({
+      refresh: SILENT_REFRESH_EVENTS,
+      started: noop,
+      admitted: noop,
+      retryScheduled: noop,
+      renewalStarted: noop,
+      resubscribedBeforeExpiry: noop,
+      renewalFailed: noop,
+      renewed: noop,
+      unsubscribed: noop,
+      live: noop,
+      failed: noop,
+      queryUnavailable: noop,
+      listenerFailed: noop,
+      stateChanged: noop,
+      baselineSyncStarted: noop,
+      baselineSyncCompleted: noop,
+      resetRequired: noop
+    });
+    SILENT_CONNECTION_EVENTS = Object.freeze({
+      attemptStarted: noop,
+      ready: noop,
+      lost: noop,
+      reconnectScheduled: noop,
+      reconnectExhausted: noop,
+      stable: noop,
+      heartbeatPingSent: noop,
+      heartbeatPongReceived: noop,
+      heartbeatTimedOut: noop,
+      publicationCommitted: noop,
+      failed: noop,
+      episodeEnded: noop
+    });
+    SILENT_CLIENT_EVENTS = Object.freeze({
+      connection: SILENT_CONNECTION_EVENTS,
+      createSubscription: () => SILENT_SUBSCRIPTION_EVENTS,
+      closed: noop
+    });
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/mvcc.js
+function parseMvccSnapshot(snapshot) {
+  const xmin = BigInt(snapshot.xmin);
+  const xmax = BigInt(snapshot.xmax);
+  if (xmin > xmax) throw new Error("MVCC xmin exceeds xmax");
+  const xip = /* @__PURE__ */ new Set();
+  for (const encoded of snapshot.xip) {
+    const txid = BigInt(encoded);
+    if (txid < xmin || txid >= xmax) throw new Error("MVCC exclusion is outside [xmin, xmax)");
+    xip.add(txid);
+  }
+  return parsedSnapshot(xmin, xmax, xip);
+}
+function mergeMvccSnapshots(previous, incoming) {
+  const [wider, other] = previous.xmax >= incoming.xmax ? [previous, incoming] : [incoming, previous];
+  const xmin = previous.xmin > incoming.xmin ? previous.xmin : incoming.xmin;
+  const xip = wider.xip.filter((txid) => !other.isVisible(txid));
+  if (xmin === wider.xmin && xip.length === wider.xip.length) return wider;
+  return parsedSnapshot(xmin, wider.xmax, new Set(xip));
+}
+function parsedSnapshot(xmin, xmax, exclusions) {
+  return Object.freeze({
+    xmin,
+    xmax,
+    xip: Object.freeze([...exclusions]),
+    isVisible: (txid) => txid < xmin || txid < xmax && !exclusions.has(txid)
+  });
+}
+var init_mvcc = __esm({
+  "node_modules/@neon/realtime/dist/client/mvcc.js"() {
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/protocol/base64-cell.js
+function isCanonicalBase64Cell(value) {
+  const length = value.length;
+  if (length % 4 !== 0) return false;
+  const lastQuad = length - 4;
+  for (let index = 0; index < lastQuad; index += 1) if (!isBase64Digit(value.charCodeAt(index))) return false;
+  return length === 0 || isFinalQuad(value.slice(lastQuad));
+}
+function isFinalQuad(quad) {
+  if (quad.charAt(3) !== "=") return isBase64Digit(quad.charCodeAt(0)) && isBase64Digit(quad.charCodeAt(1)) && isBase64Digit(quad.charCodeAt(2)) && isBase64Digit(quad.charCodeAt(3));
+  if (!isBase64Digit(quad.charCodeAt(0))) return false;
+  if (quad.charAt(2) === "=") return ONE_BYTE_TAIL.includes(quad.charAt(1));
+  return isBase64Digit(quad.charCodeAt(1)) && TWO_BYTE_TAIL.includes(quad.charAt(2));
+}
+function isBase64Digit(code) {
+  return code >= 65 && code <= 90 || code >= 97 && code <= 122 || code >= 48 && code <= 57 || code === 43 || code === 47;
+}
+var ONE_BYTE_TAIL, TWO_BYTE_TAIL;
+var init_base64_cell = __esm({
+  "node_modules/@neon/realtime/dist/client/protocol/base64-cell.js"() {
+    ONE_BYTE_TAIL = "AQgw";
+    TWO_BYTE_TAIL = "AEIMQUYcgkosw048";
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/protocol/schema-validator.gen.js
+function matchSchemaPattern(pattern, flags) {
+  if (pattern === realtimeSchemaPatterns.base64Cell) return { test: isCanonicalBase64Cell };
+  return new RegExp(pattern, flags);
+}
+function validate54(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  const evaluated0 = validate54.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (typeof data === "string") {
+    if (!pattern3.test(data)) {
+      validate54.errors = [{
+        instancePath,
+        schemaPath: "#/pattern",
+        keyword: "pattern",
+        params: { pattern: "^(?:[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-5])$" }
+      }];
+      return false;
+    }
+  } else {
+    validate54.errors = [{
+      instancePath,
+      schemaPath: "#/type",
+      keyword: "type",
+      params: { type: "string" }
+    }];
+    return false;
+  }
+  validate54.errors = vErrors;
+  return true;
+}
+function validate61(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  const evaluated0 = validate61.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (typeof data === "string") {
+    if (!pattern4.test(data)) {
+      validate61.errors = [{
+        instancePath,
+        schemaPath: "#/pattern",
+        keyword: "pattern",
+        params: { pattern: "^[^\\u0000-\\u001f\\u007f-\\u009f]{1,64}$" }
+      }];
+      return false;
+    }
+  } else {
+    validate61.errors = [{
+      instancePath,
+      schemaPath: "#/type",
+      keyword: "type",
+      params: { type: "string" }
+    }];
+    return false;
+  }
+  validate61.errors = vErrors;
+  return true;
+}
+function validate178(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate178.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (errors === 0) {
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      const tag0 = data.type;
+      if (typeof tag0 == "string") {
+        if (tag0 === "client_info") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing0;
+              if (data.type === void 0 && (missing0 = "type") || data.metadata === void 0 && (missing0 = "metadata")) {
+                validate178.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/0/required",
+                  keyword: "required",
+                  params: { missingProperty: missing0 }
+                }];
+                return false;
+              } else {
+                const _errs5 = errors;
+                for (const key0 in data) if (!(key0 === "type" || key0 === "metadata")) {
+                  validate178.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/0/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key0 }
+                  }];
+                  return false;
+                }
+                if (_errs5 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs6 = errors;
+                    if ("client_info" !== data.type) {
+                      validate178.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/0/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "client_info" }
+                      }];
+                      return false;
+                    }
+                    var valid2 = _errs6 === errors;
+                  } else var valid2 = true;
+                  if (valid2) {
+                    if (data.metadata !== void 0) {
+                      let data1 = data.metadata;
+                      const _errs7 = errors;
+                      if (errors === _errs7) {
+                        if (typeof data1 === "string") {
+                          if (func4(data1) > 4096) {
+                            validate178.errors = [{
+                              instancePath: instancePath + "/metadata",
+                              schemaPath: "#/oneOf/0/properties/metadata/maxLength",
+                              keyword: "maxLength",
+                              params: { limit: 4096 }
+                            }];
+                            return false;
+                          } else if (func4(data1) < 2) {
+                            validate178.errors = [{
+                              instancePath: instancePath + "/metadata",
+                              schemaPath: "#/oneOf/0/properties/metadata/minLength",
+                              keyword: "minLength",
+                              params: { limit: 2 }
+                            }];
+                            return false;
+                          }
+                        } else {
+                          validate178.errors = [{
+                            instancePath: instancePath + "/metadata",
+                            schemaPath: "#/oneOf/0/properties/metadata/type",
+                            keyword: "type",
+                            params: { type: "string" }
+                          }];
+                          return false;
+                        }
+                      }
+                      var valid2 = _errs7 === errors;
+                    } else var valid2 = true;
+                  }
+                }
+              }
+            } else {
+              validate178.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/0/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          var props0 = true;
+        } else if (tag0 === "subscribe") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing1;
+              if (data.type === void 0 && (missing1 = "type") || data.request_id === void 0 && (missing1 = "request_id") || data.authorization === void 0 && (missing1 = "authorization")) {
+                validate178.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/1/required",
+                  keyword: "required",
+                  params: { missingProperty: missing1 }
+                }];
+                return false;
+              } else {
+                const _errs11 = errors;
+                for (const key1 in data) if (!(key1 === "type" || key1 === "request_id" || key1 === "mode" || key1 === "authorization")) {
+                  validate178.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/1/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key1 }
+                  }];
+                  return false;
+                }
+                if (_errs11 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs12 = errors;
+                    if ("subscribe" !== data.type) {
+                      validate178.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/1/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "subscribe" }
+                      }];
+                      return false;
+                    }
+                    var valid4 = _errs12 === errors;
+                  } else var valid4 = true;
+                  if (valid4) {
+                    if (data.request_id !== void 0) {
+                      const _errs13 = errors;
+                      if (!validate54(data.request_id, {
+                        instancePath: instancePath + "/request_id",
+                        parentData: data,
+                        parentDataProperty: "request_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid4 = _errs13 === errors;
+                    } else var valid4 = true;
+                    if (valid4) {
+                      if (data.mode !== void 0) {
+                        let data4 = data.mode;
+                        const _errs14 = errors;
+                        if (!(data4 === "eager" || data4 === "on-demand")) {
+                          validate178.errors = [{
+                            instancePath: instancePath + "/mode",
+                            schemaPath: "#/oneOf/1/properties/mode/enum",
+                            keyword: "enum",
+                            params: { allowedValues: schema20.oneOf[1].properties.mode.enum }
+                          }];
+                          return false;
+                        }
+                        var valid4 = _errs14 === errors;
+                      } else var valid4 = true;
+                      if (valid4) {
+                        if (data.authorization !== void 0) {
+                          let data5 = data.authorization;
+                          const _errs16 = errors;
+                          if (errors === _errs16) {
+                            if (typeof data5 === "string") {
+                              if (func4(data5) > 262144) {
+                                validate178.errors = [{
+                                  instancePath: instancePath + "/authorization",
+                                  schemaPath: "#/oneOf/1/properties/authorization/maxLength",
+                                  keyword: "maxLength",
+                                  params: { limit: 262144 }
+                                }];
+                                return false;
+                              } else if (func4(data5) < 1) {
+                                validate178.errors = [{
+                                  instancePath: instancePath + "/authorization",
+                                  schemaPath: "#/oneOf/1/properties/authorization/minLength",
+                                  keyword: "minLength",
+                                  params: { limit: 1 }
+                                }];
+                                return false;
+                              }
+                            } else {
+                              validate178.errors = [{
+                                instancePath: instancePath + "/authorization",
+                                schemaPath: "#/oneOf/1/properties/authorization/type",
+                                keyword: "type",
+                                params: { type: "string" }
+                              }];
+                              return false;
+                            }
+                          }
+                          var valid4 = _errs16 === errors;
+                        } else var valid4 = true;
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate178.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/1/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "renew") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing2;
+              if (data.type === void 0 && (missing2 = "type") || data.live_id === void 0 && (missing2 = "live_id") || data.authorization === void 0 && (missing2 = "authorization")) {
+                validate178.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/2/required",
+                  keyword: "required",
+                  params: { missingProperty: missing2 }
+                }];
+                return false;
+              } else {
+                const _errs20 = errors;
+                for (const key2 in data) if (!(key2 === "type" || key2 === "live_id" || key2 === "authorization")) {
+                  validate178.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/2/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key2 }
+                  }];
+                  return false;
+                }
+                if (_errs20 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs21 = errors;
+                    if ("renew" !== data.type) {
+                      validate178.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/2/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "renew" }
+                      }];
+                      return false;
+                    }
+                    var valid6 = _errs21 === errors;
+                  } else var valid6 = true;
+                  if (valid6) {
+                    if (data.live_id !== void 0) {
+                      const _errs22 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid6 = _errs22 === errors;
+                    } else var valid6 = true;
+                    if (valid6) {
+                      if (data.authorization !== void 0) {
+                        let data8 = data.authorization;
+                        const _errs23 = errors;
+                        if (errors === _errs23) {
+                          if (typeof data8 === "string") {
+                            if (func4(data8) > 262144) {
+                              validate178.errors = [{
+                                instancePath: instancePath + "/authorization",
+                                schemaPath: "#/oneOf/2/properties/authorization/maxLength",
+                                keyword: "maxLength",
+                                params: { limit: 262144 }
+                              }];
+                              return false;
+                            } else if (func4(data8) < 1) {
+                              validate178.errors = [{
+                                instancePath: instancePath + "/authorization",
+                                schemaPath: "#/oneOf/2/properties/authorization/minLength",
+                                keyword: "minLength",
+                                params: { limit: 1 }
+                              }];
+                              return false;
+                            }
+                          } else {
+                            validate178.errors = [{
+                              instancePath: instancePath + "/authorization",
+                              schemaPath: "#/oneOf/2/properties/authorization/type",
+                              keyword: "type",
+                              params: { type: "string" }
+                            }];
+                            return false;
+                          }
+                        }
+                        var valid6 = _errs23 === errors;
+                      } else var valid6 = true;
+                    }
+                  }
+                }
+              }
+            } else {
+              validate178.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/2/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "unsubscribe") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing3;
+              if (data.type === void 0 && (missing3 = "type") || data.live_id === void 0 && (missing3 = "live_id")) {
+                validate178.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/3/required",
+                  keyword: "required",
+                  params: { missingProperty: missing3 }
+                }];
+                return false;
+              } else {
+                const _errs27 = errors;
+                for (const key3 in data) if (!(key3 === "type" || key3 === "live_id")) {
+                  validate178.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/3/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key3 }
+                  }];
+                  return false;
+                }
+                if (_errs27 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs28 = errors;
+                    if ("unsubscribe" !== data.type) {
+                      validate178.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/3/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "unsubscribe" }
+                      }];
+                      return false;
+                    }
+                    var valid8 = _errs28 === errors;
+                  } else var valid8 = true;
+                  if (valid8) {
+                    if (data.live_id !== void 0) {
+                      const _errs29 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid8 = _errs29 === errors;
+                    } else var valid8 = true;
+                  }
+                }
+              }
+            } else {
+              validate178.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/3/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "read_subset") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing4;
+              if (data.type === void 0 && (missing4 = "type") || data.live_id === void 0 && (missing4 = "live_id") || data.epoch === void 0 && (missing4 = "epoch") || data.subset_id === void 0 && (missing4 = "subset_id") || data.authorization === void 0 && (missing4 = "authorization")) {
+                validate178.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/4/required",
+                  keyword: "required",
+                  params: { missingProperty: missing4 }
+                }];
+                return false;
+              } else {
+                const _errs33 = errors;
+                for (const key4 in data) if (!(key4 === "type" || key4 === "live_id" || key4 === "epoch" || key4 === "subset_id" || key4 === "authorization")) {
+                  validate178.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/4/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key4 }
+                  }];
+                  return false;
+                }
+                if (_errs33 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs34 = errors;
+                    if ("read_subset" !== data.type) {
+                      validate178.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/4/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "read_subset" }
+                      }];
+                      return false;
+                    }
+                    var valid10 = _errs34 === errors;
+                  } else var valid10 = true;
+                  if (valid10) {
+                    if (data.live_id !== void 0) {
+                      const _errs35 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid10 = _errs35 === errors;
+                    } else var valid10 = true;
+                    if (valid10) {
+                      if (data.epoch !== void 0) {
+                        const _errs36 = errors;
+                        if (!validate54(data.epoch, {
+                          instancePath: instancePath + "/epoch",
+                          parentData: data,
+                          parentDataProperty: "epoch",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid10 = _errs36 === errors;
+                      } else var valid10 = true;
+                      if (valid10) {
+                        if (data.subset_id !== void 0) {
+                          const _errs37 = errors;
+                          if (!validate54(data.subset_id, {
+                            instancePath: instancePath + "/subset_id",
+                            parentData: data,
+                            parentDataProperty: "subset_id",
+                            rootData,
+                            dynamicAnchors
+                          })) {
+                            vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                            errors = vErrors.length;
+                          }
+                          var valid10 = _errs37 === errors;
+                        } else var valid10 = true;
+                        if (valid10) {
+                          if (data.authorization !== void 0) {
+                            let data15 = data.authorization;
+                            const _errs38 = errors;
+                            if (errors === _errs38) {
+                              if (typeof data15 === "string") {
+                                if (func4(data15) > 262144) {
+                                  validate178.errors = [{
+                                    instancePath: instancePath + "/authorization",
+                                    schemaPath: "#/oneOf/4/properties/authorization/maxLength",
+                                    keyword: "maxLength",
+                                    params: { limit: 262144 }
+                                  }];
+                                  return false;
+                                } else if (func4(data15) < 1) {
+                                  validate178.errors = [{
+                                    instancePath: instancePath + "/authorization",
+                                    schemaPath: "#/oneOf/4/properties/authorization/minLength",
+                                    keyword: "minLength",
+                                    params: { limit: 1 }
+                                  }];
+                                  return false;
+                                }
+                              } else {
+                                validate178.errors = [{
+                                  instancePath: instancePath + "/authorization",
+                                  schemaPath: "#/oneOf/4/properties/authorization/type",
+                                  keyword: "type",
+                                  params: { type: "string" }
+                                }];
+                                return false;
+                              }
+                            }
+                            var valid10 = _errs38 === errors;
+                          } else var valid10 = true;
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate178.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/4/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "ping") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing5;
+              if (data.type === void 0 && (missing5 = "type") || data.token === void 0 && (missing5 = "token")) {
+                validate178.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/5/required",
+                  keyword: "required",
+                  params: { missingProperty: missing5 }
+                }];
+                return false;
+              } else {
+                const _errs42 = errors;
+                for (const key5 in data) if (!(key5 === "type" || key5 === "token")) {
+                  validate178.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/5/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key5 }
+                  }];
+                  return false;
+                }
+                if (_errs42 === errors) {
+                  if (data.type !== void 0) {
+                    let data16 = data.type;
+                    const _errs43 = errors;
+                    if (!(data16 === "ping" || data16 === "pong")) {
+                      validate178.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/5/properties/type/enum",
+                        keyword: "enum",
+                        params: { allowedValues: schema20.oneOf[5].properties.type.enum }
+                      }];
+                      return false;
+                    }
+                    var valid12 = _errs43 === errors;
+                  } else var valid12 = true;
+                  if (valid12) {
+                    if (data.token !== void 0) {
+                      const _errs44 = errors;
+                      if (!validate61(data.token, {
+                        instancePath: instancePath + "/token",
+                        parentData: data,
+                        parentDataProperty: "token",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate61.errors : vErrors.concat(validate61.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid12 = _errs44 === errors;
+                    } else var valid12 = true;
+                  }
+                }
+              }
+            } else {
+              validate178.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/5/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "pong") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing6;
+              if (data.type === void 0 && (missing6 = "type") || data.token === void 0 && (missing6 = "token")) {
+                validate178.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/5/required",
+                  keyword: "required",
+                  params: { missingProperty: missing6 }
+                }];
+                return false;
+              } else {
+                const _errs47 = errors;
+                for (const key6 in data) if (!(key6 === "type" || key6 === "token")) {
+                  validate178.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/5/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key6 }
+                  }];
+                  return false;
+                }
+                if (_errs47 === errors) {
+                  if (data.type !== void 0) {
+                    let data18 = data.type;
+                    const _errs48 = errors;
+                    if (!(data18 === "ping" || data18 === "pong")) {
+                      validate178.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/5/properties/type/enum",
+                        keyword: "enum",
+                        params: { allowedValues: schema20.oneOf[5].properties.type.enum }
+                      }];
+                      return false;
+                    }
+                    var valid14 = _errs48 === errors;
+                  } else var valid14 = true;
+                  if (valid14) {
+                    if (data.token !== void 0) {
+                      const _errs49 = errors;
+                      if (!validate61(data.token, {
+                        instancePath: instancePath + "/token",
+                        parentData: data,
+                        parentDataProperty: "token",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate61.errors : vErrors.concat(validate61.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid14 = _errs49 === errors;
+                    } else var valid14 = true;
+                  }
+                }
+              }
+            } else {
+              validate178.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/5/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else {
+          validate178.errors = [{
+            instancePath,
+            schemaPath: "#/discriminator",
+            keyword: "discriminator",
+            params: {
+              error: "mapping",
+              tag: "type",
+              tagValue: tag0
+            }
+          }];
+          return false;
+        }
+      } else {
+        validate178.errors = [{
+          instancePath,
+          schemaPath: "#/discriminator",
+          keyword: "discriminator",
+          params: {
+            error: "tag",
+            tag: "type",
+            tagValue: tag0
+          }
+        }];
+        return false;
+      }
+    } else {
+      validate178.errors = [{
+        instancePath,
+        schemaPath: "#/type",
+        keyword: "type",
+        params: { type: "object" }
+      }];
+      return false;
+    }
+  }
+  validate178.errors = vErrors;
+  evaluated0.props = props0;
+  return errors === 0;
+}
+function validate71(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  const evaluated0 = validate71.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (!(typeof data == "number" && !(data % 1) && !isNaN(data) && isFinite(data))) {
+    validate71.errors = [{
+      instancePath,
+      schemaPath: "#/type",
+      keyword: "type",
+      params: { type: "integer" }
+    }];
+    return false;
+  }
+  if (typeof data == "number" && isFinite(data)) {
+    if (data > 2147483647 || isNaN(data)) {
+      validate71.errors = [{
+        instancePath,
+        schemaPath: "#/maximum",
+        keyword: "maximum",
+        params: {
+          comparison: "<=",
+          limit: 2147483647
+        }
+      }];
+      return false;
+    } else if (data < -2147483648 || isNaN(data)) {
+      validate71.errors = [{
+        instancePath,
+        schemaPath: "#/minimum",
+        keyword: "minimum",
+        params: {
+          comparison: ">=",
+          limit: -2147483648
+        }
+      }];
+      return false;
+    }
+  }
+  validate71.errors = vErrors;
+  return true;
+}
+function validate70(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate70.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (errors === 0) {
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      let missing0;
+      if (data.name === void 0 && (missing0 = "name") || data.type_oid === void 0 && (missing0 = "type_oid") || data.typmod === void 0 && (missing0 = "typmod") || data.codec === void 0 && (missing0 = "codec")) {
+        validate70.errors = [{
+          instancePath,
+          schemaPath: "#/required",
+          keyword: "required",
+          params: { missingProperty: missing0 }
+        }];
+        return false;
+      } else {
+        const _errs1 = errors;
+        for (const key0 in data) if (!(key0 === "name" || key0 === "type_oid" || key0 === "typmod" || key0 === "codec")) {
+          validate70.errors = [{
+            instancePath,
+            schemaPath: "#/additionalProperties",
+            keyword: "additionalProperties",
+            params: { additionalProperty: key0 }
+          }];
+          return false;
+        }
+        if (_errs1 === errors) {
+          if (data.name !== void 0) {
+            const _errs2 = errors;
+            if (typeof data.name !== "string") {
+              validate70.errors = [{
+                instancePath: instancePath + "/name",
+                schemaPath: "#/properties/name/type",
+                keyword: "type",
+                params: { type: "string" }
+              }];
+              return false;
+            }
+            var valid0 = _errs2 === errors;
+          } else var valid0 = true;
+          if (valid0) {
+            if (data.type_oid !== void 0) {
+              let data1 = data.type_oid;
+              const _errs4 = errors;
+              if (!(typeof data1 == "number" && !(data1 % 1) && !isNaN(data1) && isFinite(data1))) {
+                validate70.errors = [{
+                  instancePath: instancePath + "/type_oid",
+                  schemaPath: "#/properties/type_oid/type",
+                  keyword: "type",
+                  params: { type: "integer" }
+                }];
+                return false;
+              }
+              if (errors === _errs4) {
+                if (typeof data1 == "number" && isFinite(data1)) {
+                  if (data1 > 4294967295 || isNaN(data1)) {
+                    validate70.errors = [{
+                      instancePath: instancePath + "/type_oid",
+                      schemaPath: "#/properties/type_oid/maximum",
+                      keyword: "maximum",
+                      params: {
+                        comparison: "<=",
+                        limit: 4294967295
+                      }
+                    }];
+                    return false;
+                  } else if (data1 < 1 || isNaN(data1)) {
+                    validate70.errors = [{
+                      instancePath: instancePath + "/type_oid",
+                      schemaPath: "#/properties/type_oid/minimum",
+                      keyword: "minimum",
+                      params: {
+                        comparison: ">=",
+                        limit: 1
+                      }
+                    }];
+                    return false;
+                  }
+                }
+              }
+              var valid0 = _errs4 === errors;
+            } else var valid0 = true;
+            if (valid0) {
+              if (data.typmod !== void 0) {
+                const _errs6 = errors;
+                if (!validate71(data.typmod, {
+                  instancePath: instancePath + "/typmod",
+                  parentData: data,
+                  parentDataProperty: "typmod",
+                  rootData,
+                  dynamicAnchors
+                })) {
+                  vErrors = vErrors === null ? validate71.errors : vErrors.concat(validate71.errors);
+                  errors = vErrors.length;
+                }
+                var valid0 = _errs6 === errors;
+              } else var valid0 = true;
+              if (valid0) {
+                if (data.codec !== void 0) {
+                  let data3 = data.codec;
+                  const _errs7 = errors;
+                  if (!(data3 === "pg_text" || data3 === "bytes")) {
+                    validate70.errors = [{
+                      instancePath: instancePath + "/codec",
+                      schemaPath: "#/properties/codec/enum",
+                      keyword: "enum",
+                      params: { allowedValues: schema24.properties.codec.enum }
+                    }];
+                    return false;
+                  }
+                  var valid0 = _errs7 === errors;
+                } else var valid0 = true;
+              }
+            }
+          }
+        }
+      }
+    } else {
+      validate70.errors = [{
+        instancePath,
+        schemaPath: "#/type",
+        keyword: "type",
+        params: { type: "object" }
+      }];
+      return false;
+    }
+  }
+  validate70.errors = vErrors;
+  return errors === 0;
+}
+function validate75(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  const evaluated0 = validate75.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (typeof data === "string") {
+    if (!pattern5.test(data)) {
+      validate75.errors = [{
+        instancePath,
+        schemaPath: "#/pattern",
+        keyword: "pattern",
+        params: { pattern: "^[0-9A-Z]{5}$" }
+      }];
+      return false;
+    }
+  } else {
+    validate75.errors = [{
+      instancePath,
+      schemaPath: "#/type",
+      keyword: "type",
+      params: { type: "string" }
+    }];
+    return false;
+  }
+  validate75.errors = vErrors;
+  return true;
+}
+function validate77(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  const evaluated0 = validate77.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (!(typeof data == "number" && !(data % 1) && !isNaN(data) && isFinite(data))) {
+    validate77.errors = [{
+      instancePath,
+      schemaPath: "#/type",
+      keyword: "type",
+      params: { type: "integer" }
+    }];
+    return false;
+  }
+  if (typeof data == "number" && isFinite(data)) {
+    if (data > 4294967295 || isNaN(data)) {
+      validate77.errors = [{
+        instancePath,
+        schemaPath: "#/maximum",
+        keyword: "maximum",
+        params: {
+          comparison: "<=",
+          limit: 4294967295
+        }
+      }];
+      return false;
+    } else if (data < 0 || isNaN(data)) {
+      validate77.errors = [{
+        instancePath,
+        schemaPath: "#/minimum",
+        keyword: "minimum",
+        params: {
+          comparison: ">=",
+          limit: 0
+        }
+      }];
+      return false;
+    }
+  }
+  validate77.errors = vErrors;
+  return true;
+}
+function validate86(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  const evaluated0 = validate86.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (typeof data === "string") {
+    if (!pattern6.test(data)) {
+      validate86.errors = [{
+        instancePath,
+        schemaPath: "#/pattern",
+        keyword: "pattern",
+        params: { pattern: "^[0-9a-f]{64}$" }
+      }];
+      return false;
+    }
+  } else {
+    validate86.errors = [{
+      instancePath,
+      schemaPath: "#/type",
+      keyword: "type",
+      params: { type: "string" }
+    }];
+    return false;
+  }
+  validate86.errors = vErrors;
+  return true;
+}
+function validate88(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  const evaluated0 = validate88.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (typeof data === "string") {
+    if (!pattern6.test(data)) {
+      validate88.errors = [{
+        instancePath,
+        schemaPath: "#/pattern",
+        keyword: "pattern",
+        params: { pattern: "^[0-9a-f]{64}$" }
+      }];
+      return false;
+    }
+  } else {
+    validate88.errors = [{
+      instancePath,
+      schemaPath: "#/type",
+      keyword: "type",
+      params: { type: "string" }
+    }];
+    return false;
+  }
+  validate88.errors = vErrors;
+  return true;
+}
+function validate85(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate85.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (!(data && typeof data == "object" && !Array.isArray(data))) {
+    validate85.errors = [{
+      instancePath,
+      schemaPath: "#/type",
+      keyword: "type",
+      params: { type: "object" }
+    }];
+    return false;
+  }
+  const _errs2 = errors;
+  let valid0 = false;
+  let passing0 = null;
+  const _errs3 = errors;
+  if (data && typeof data == "object" && !Array.isArray(data)) {
+    let missing0;
+    if (data.segment_tag === void 0 && (missing0 = "segment_tag")) {
+      const err0 = {
+        instancePath,
+        schemaPath: "#/oneOf/0/required",
+        keyword: "required",
+        params: { missingProperty: missing0 }
+      };
+      if (vErrors === null) vErrors = [err0];
+      else vErrors.push(err0);
+      errors++;
+    } else {
+      const _errs4 = errors;
+      for (const key0 in data) if (!(key0 === "segment_tag")) {
+        const err1 = {
+          instancePath,
+          schemaPath: "#/oneOf/0/additionalProperties",
+          keyword: "additionalProperties",
+          params: { additionalProperty: key0 }
+        };
+        if (vErrors === null) vErrors = [err1];
+        else vErrors.push(err1);
+        errors++;
+        break;
+      }
+      if (_errs4 === errors) {
+        if (data.segment_tag !== void 0) {
+          if (!validate86(data.segment_tag, {
+            instancePath: instancePath + "/segment_tag",
+            parentData: data,
+            parentDataProperty: "segment_tag",
+            rootData,
+            dynamicAnchors
+          })) {
+            vErrors = vErrors === null ? validate86.errors : vErrors.concat(validate86.errors);
+            errors = vErrors.length;
+          }
+        }
+      }
+    }
+  }
+  var _valid0 = _errs3 === errors;
+  if (_valid0) {
+    valid0 = true;
+    passing0 = 0;
+    var props0 = true;
+  }
+  const _errs6 = errors;
+  if (data && typeof data == "object" && !Array.isArray(data)) {
+    let missing1;
+    if (data.row_key === void 0 && (missing1 = "row_key")) {
+      const err2 = {
+        instancePath,
+        schemaPath: "#/oneOf/1/required",
+        keyword: "required",
+        params: { missingProperty: missing1 }
+      };
+      if (vErrors === null) vErrors = [err2];
+      else vErrors.push(err2);
+      errors++;
+    } else {
+      const _errs7 = errors;
+      for (const key1 in data) if (!(key1 === "row_key")) {
+        const err3 = {
+          instancePath,
+          schemaPath: "#/oneOf/1/additionalProperties",
+          keyword: "additionalProperties",
+          params: { additionalProperty: key1 }
+        };
+        if (vErrors === null) vErrors = [err3];
+        else vErrors.push(err3);
+        errors++;
+        break;
+      }
+      if (_errs7 === errors) {
+        if (data.row_key !== void 0) {
+          if (!validate88(data.row_key, {
+            instancePath: instancePath + "/row_key",
+            parentData: data,
+            parentDataProperty: "row_key",
+            rootData,
+            dynamicAnchors
+          })) {
+            vErrors = vErrors === null ? validate88.errors : vErrors.concat(validate88.errors);
+            errors = vErrors.length;
+          }
+        }
+      }
+    }
+  }
+  var _valid0 = _errs6 === errors;
+  if (_valid0 && valid0) {
+    valid0 = false;
+    passing0 = [passing0, 1];
+  } else if (_valid0) {
+    valid0 = true;
+    passing0 = 1;
+    if (props0 !== true) props0 = true;
+  }
+  if (!valid0) {
+    const err4 = {
+      instancePath,
+      schemaPath: "#/oneOf",
+      keyword: "oneOf",
+      params: { passingSchemas: passing0 }
+    };
+    if (vErrors === null) vErrors = [err4];
+    else vErrors.push(err4);
+    errors++;
+    validate85.errors = vErrors;
+    return false;
+  } else {
+    errors = _errs2;
+    if (vErrors !== null) {
+      if (_errs2) vErrors.length = _errs2;
+      else vErrors = null;
+    }
+  }
+  validate85.errors = vErrors;
+  evaluated0.props = props0;
+  return errors === 0;
+}
+function validate91(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate91.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (errors === 0) {
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      let missing0;
+      if (data.from_sequence === void 0 && (missing0 = "from_sequence") || data.through_sequence === void 0 && (missing0 = "through_sequence")) {
+        validate91.errors = [{
+          instancePath,
+          schemaPath: "#/required",
+          keyword: "required",
+          params: { missingProperty: missing0 }
+        }];
+        return false;
+      } else {
+        const _errs2 = errors;
+        for (const key0 in data) if (!(key0 === "from_sequence" || key0 === "through_sequence")) {
+          validate91.errors = [{
+            instancePath,
+            schemaPath: "#/additionalProperties",
+            keyword: "additionalProperties",
+            params: { additionalProperty: key0 }
+          }];
+          return false;
+        }
+        if (_errs2 === errors) {
+          if (data.from_sequence !== void 0) {
+            const _errs3 = errors;
+            if (!validate54(data.from_sequence, {
+              instancePath: instancePath + "/from_sequence",
+              parentData: data,
+              parentDataProperty: "from_sequence",
+              rootData,
+              dynamicAnchors
+            })) {
+              vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+              errors = vErrors.length;
+            }
+            var valid0 = _errs3 === errors;
+          } else var valid0 = true;
+          if (valid0) {
+            if (data.through_sequence !== void 0) {
+              const _errs4 = errors;
+              if (!validate54(data.through_sequence, {
+                instancePath: instancePath + "/through_sequence",
+                parentData: data,
+                parentDataProperty: "through_sequence",
+                rootData,
+                dynamicAnchors
+              })) {
+                vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                errors = vErrors.length;
+              }
+              var valid0 = _errs4 === errors;
+            } else var valid0 = true;
+          }
+        }
+      }
+    } else {
+      validate91.errors = [{
+        instancePath,
+        schemaPath: "#/type",
+        keyword: "type",
+        params: { type: "object" }
+      }];
+      return false;
+    }
+  }
+  validate91.errors = vErrors;
+  return errors === 0;
+}
+function validate84(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate84.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (errors === 0) {
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      const tag0 = data.kind;
+      if (typeof tag0 == "string") {
+        if (tag0 === "all") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing0;
+              if (data.kind === void 0 && (missing0 = "kind")) {
+                validate84.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/0/required",
+                  keyword: "required",
+                  params: { missingProperty: missing0 }
+                }];
+                return false;
+              } else {
+                const _errs5 = errors;
+                for (const key0 in data) if (!(key0 === "kind")) {
+                  validate84.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/0/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key0 }
+                  }];
+                  return false;
+                }
+                if (_errs5 === errors) {
+                  if (data.kind !== void 0) {
+                    if ("all" !== data.kind) {
+                      validate84.errors = [{
+                        instancePath: instancePath + "/kind",
+                        schemaPath: "#/oneOf/0/properties/kind/const",
+                        keyword: "const",
+                        params: { allowedValue: "all" }
+                      }];
+                      return false;
+                    }
+                  }
+                }
+              }
+            } else {
+              validate84.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/0/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          var props0 = true;
+        } else if (tag0 === "selected") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing1;
+              if (data.kind === void 0 && (missing1 = "kind") || data.selectors === void 0 && (missing1 = "selectors") || data.covered === void 0 && (missing1 = "covered")) {
+                validate84.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/1/required",
+                  keyword: "required",
+                  params: { missingProperty: missing1 }
+                }];
+                return false;
+              } else {
+                const _errs9 = errors;
+                for (const key1 in data) if (!(key1 === "kind" || key1 === "selectors" || key1 === "covered" || key1 === "ordered")) {
+                  validate84.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/1/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key1 }
+                  }];
+                  return false;
+                }
+                if (_errs9 === errors) {
+                  if (data.kind !== void 0) {
+                    const _errs10 = errors;
+                    if ("selected" !== data.kind) {
+                      validate84.errors = [{
+                        instancePath: instancePath + "/kind",
+                        schemaPath: "#/oneOf/1/properties/kind/const",
+                        keyword: "const",
+                        params: { allowedValue: "selected" }
+                      }];
+                      return false;
+                    }
+                    var valid4 = _errs10 === errors;
+                  } else var valid4 = true;
+                  if (valid4) {
+                    if (data.selectors !== void 0) {
+                      let data2 = data.selectors;
+                      const _errs11 = errors;
+                      if (errors === _errs11) {
+                        if (Array.isArray(data2)) {
+                          if (data2.length < 1) {
+                            validate84.errors = [{
+                              instancePath: instancePath + "/selectors",
+                              schemaPath: "#/oneOf/1/properties/selectors/minItems",
+                              keyword: "minItems",
+                              params: { limit: 1 }
+                            }];
+                            return false;
+                          } else {
+                            const len0 = data2.length;
+                            for (let i0 = 0; i0 < len0; i0++) {
+                              const _errs13 = errors;
+                              if (!validate85(data2[i0], {
+                                instancePath: instancePath + "/selectors/" + i0,
+                                parentData: data2,
+                                parentDataProperty: i0,
+                                rootData,
+                                dynamicAnchors
+                              })) {
+                                vErrors = vErrors === null ? validate85.errors : vErrors.concat(validate85.errors);
+                                errors = vErrors.length;
+                              }
+                              if (!(_errs13 === errors)) break;
+                            }
+                          }
+                        } else {
+                          validate84.errors = [{
+                            instancePath: instancePath + "/selectors",
+                            schemaPath: "#/oneOf/1/properties/selectors/type",
+                            keyword: "type",
+                            params: { type: "array" }
+                          }];
+                          return false;
+                        }
+                      }
+                      var valid4 = _errs11 === errors;
+                    } else var valid4 = true;
+                    if (valid4) {
+                      if (data.covered !== void 0) {
+                        const _errs14 = errors;
+                        if (!validate91(data.covered, {
+                          instancePath: instancePath + "/covered",
+                          parentData: data,
+                          parentDataProperty: "covered",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate91.errors : vErrors.concat(validate91.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid4 = _errs14 === errors;
+                      } else var valid4 = true;
+                      if (valid4) {
+                        if (data.ordered !== void 0) {
+                          const _errs15 = errors;
+                          if (true !== data.ordered) {
+                            validate84.errors = [{
+                              instancePath: instancePath + "/ordered",
+                              schemaPath: "#/oneOf/1/properties/ordered/const",
+                              keyword: "const",
+                              params: { allowedValue: true }
+                            }];
+                            return false;
+                          }
+                          var valid4 = _errs15 === errors;
+                        } else var valid4 = true;
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate84.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/1/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else {
+          validate84.errors = [{
+            instancePath,
+            schemaPath: "#/discriminator",
+            keyword: "discriminator",
+            params: {
+              error: "mapping",
+              tag: "kind",
+              tagValue: tag0
+            }
+          }];
+          return false;
+        }
+      } else {
+        validate84.errors = [{
+          instancePath,
+          schemaPath: "#/discriminator",
+          keyword: "discriminator",
+          params: {
+            error: "tag",
+            tag: "kind",
+            tagValue: tag0
+          }
+        }];
+        return false;
+      }
+    } else {
+      validate84.errors = [{
+        instancePath,
+        schemaPath: "#/type",
+        keyword: "type",
+        params: { type: "object" }
+      }];
+      return false;
+    }
+  }
+  validate84.errors = vErrors;
+  evaluated0.props = props0;
+  return errors === 0;
+}
+function validate96(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate96.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (errors === 0) {
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      let missing0;
+      if (data.xmin === void 0 && (missing0 = "xmin") || data.xmax === void 0 && (missing0 = "xmax") || data.xip === void 0 && (missing0 = "xip")) {
+        validate96.errors = [{
+          instancePath,
+          schemaPath: "#/required",
+          keyword: "required",
+          params: { missingProperty: missing0 }
+        }];
+        return false;
+      } else {
+        const _errs2 = errors;
+        for (const key0 in data) if (!(key0 === "xmin" || key0 === "xmax" || key0 === "xip")) {
+          validate96.errors = [{
+            instancePath,
+            schemaPath: "#/additionalProperties",
+            keyword: "additionalProperties",
+            params: { additionalProperty: key0 }
+          }];
+          return false;
+        }
+        if (_errs2 === errors) {
+          if (data.xmin !== void 0) {
+            const _errs3 = errors;
+            if (!validate54(data.xmin, {
+              instancePath: instancePath + "/xmin",
+              parentData: data,
+              parentDataProperty: "xmin",
+              rootData,
+              dynamicAnchors
+            })) {
+              vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+              errors = vErrors.length;
+            }
+            var valid0 = _errs3 === errors;
+          } else var valid0 = true;
+          if (valid0) {
+            if (data.xmax !== void 0) {
+              const _errs4 = errors;
+              if (!validate54(data.xmax, {
+                instancePath: instancePath + "/xmax",
+                parentData: data,
+                parentDataProperty: "xmax",
+                rootData,
+                dynamicAnchors
+              })) {
+                vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                errors = vErrors.length;
+              }
+              var valid0 = _errs4 === errors;
+            } else var valid0 = true;
+            if (valid0) {
+              if (data.xip !== void 0) {
+                let data2 = data.xip;
+                const _errs5 = errors;
+                if (errors === _errs5) {
+                  if (Array.isArray(data2)) {
+                    const len0 = data2.length;
+                    for (let i0 = 0; i0 < len0; i0++) {
+                      const _errs7 = errors;
+                      if (!validate54(data2[i0], {
+                        instancePath: instancePath + "/xip/" + i0,
+                        parentData: data2,
+                        parentDataProperty: i0,
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      if (!(_errs7 === errors)) break;
+                    }
+                  } else {
+                    validate96.errors = [{
+                      instancePath: instancePath + "/xip",
+                      schemaPath: "#/properties/xip/type",
+                      keyword: "type",
+                      params: { type: "array" }
+                    }];
+                    return false;
+                  }
+                }
+                var valid0 = _errs5 === errors;
+              } else var valid0 = true;
+            }
+          }
+        }
+      }
+    } else {
+      validate96.errors = [{
+        instancePath,
+        schemaPath: "#/type",
+        keyword: "type",
+        params: { type: "object" }
+      }];
+      return false;
+    }
+  }
+  validate96.errors = vErrors;
+  return errors === 0;
+}
+function validate108(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  const evaluated0 = validate108.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (data && typeof data == "object" && !Array.isArray(data)) {
+    let missing0;
+    if (data.base64 === void 0 && (missing0 = "base64")) {
+      validate108.errors = [{
+        instancePath,
+        schemaPath: "#/required",
+        keyword: "required",
+        params: { missingProperty: missing0 }
+      }];
+      return false;
+    } else {
+      for (const key0 in data) if (!(key0 === "base64")) {
+        validate108.errors = [{
+          instancePath,
+          schemaPath: "#/additionalProperties",
+          keyword: "additionalProperties",
+          params: { additionalProperty: key0 }
+        }];
+        return false;
+      }
+      if (data.base64 !== void 0) {
+        let data0 = data.base64;
+        if (typeof data0 === "string") {
+          if (!pattern8.test(data0)) {
+            validate108.errors = [{
+              instancePath: instancePath + "/base64",
+              schemaPath: "#/properties/base64/pattern",
+              keyword: "pattern",
+              params: { pattern: "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$" }
+            }];
+            return false;
+          }
+        } else {
+          validate108.errors = [{
+            instancePath: instancePath + "/base64",
+            schemaPath: "#/properties/base64/type",
+            keyword: "type",
+            params: { type: "string" }
+          }];
+          return false;
+        }
+      }
+    }
+  } else {
+    validate108.errors = [{
+      instancePath,
+      schemaPath: "#/type",
+      keyword: "type",
+      params: { type: "object" }
+    }];
+    return false;
+  }
+  validate108.errors = vErrors;
+  return true;
+}
+function validate107(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate107.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  const _errs0 = errors;
+  let valid0 = false;
+  let passing0 = null;
+  const _errs1 = errors;
+  if (data !== null) {
+    const err0 = {
+      instancePath,
+      schemaPath: "#/oneOf/0/type",
+      keyword: "type",
+      params: { type: "null" }
+    };
+    if (vErrors === null) vErrors = [err0];
+    else vErrors.push(err0);
+    errors++;
+  }
+  var _valid0 = _errs1 === errors;
+  if (_valid0) {
+    valid0 = true;
+    passing0 = 0;
+  }
+  const _errs3 = errors;
+  if (typeof data !== "string") {
+    const err1 = {
+      instancePath,
+      schemaPath: "#/oneOf/1/type",
+      keyword: "type",
+      params: { type: "string" }
+    };
+    if (vErrors === null) vErrors = [err1];
+    else vErrors.push(err1);
+    errors++;
+  }
+  var _valid0 = _errs3 === errors;
+  if (_valid0 && valid0) {
+    valid0 = false;
+    passing0 = [passing0, 1];
+  } else {
+    if (_valid0) {
+      valid0 = true;
+      passing0 = 1;
+    }
+    const _errs5 = errors;
+    if (!validate108(data, {
+      instancePath,
+      parentData,
+      parentDataProperty,
+      rootData,
+      dynamicAnchors
+    })) {
+      vErrors = vErrors === null ? validate108.errors : vErrors.concat(validate108.errors);
+      errors = vErrors.length;
+    }
+    var _valid0 = _errs5 === errors;
+    if (_valid0 && valid0) {
+      valid0 = false;
+      passing0 = [passing0, 2];
+    } else if (_valid0) {
+      valid0 = true;
+      passing0 = 2;
+      var props0 = true;
+    }
+  }
+  if (!valid0) {
+    const err2 = {
+      instancePath,
+      schemaPath: "#/oneOf",
+      keyword: "oneOf",
+      params: { passingSchemas: passing0 }
+    };
+    if (vErrors === null) vErrors = [err2];
+    else vErrors.push(err2);
+    errors++;
+    validate107.errors = vErrors;
+    return false;
+  } else {
+    errors = _errs0;
+    if (vErrors !== null) {
+      if (_errs0) vErrors.length = _errs0;
+      else vErrors = null;
+    }
+  }
+  validate107.errors = vErrors;
+  evaluated0.props = props0;
+  return errors === 0;
+}
+function validate105(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate105.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (errors === 0) {
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      let missing0;
+      if (data.row_key === void 0 && (missing0 = "row_key") || data.values === void 0 && (missing0 = "values")) {
+        validate105.errors = [{
+          instancePath,
+          schemaPath: "#/required",
+          keyword: "required",
+          params: { missingProperty: missing0 }
+        }];
+        return false;
+      } else {
+        const _errs1 = errors;
+        for (const key0 in data) if (!(key0 === "row_key" || key0 === "values" || key0 === "segment_tag" || key0 === "after_row_key")) {
+          validate105.errors = [{
+            instancePath,
+            schemaPath: "#/additionalProperties",
+            keyword: "additionalProperties",
+            params: { additionalProperty: key0 }
+          }];
+          return false;
+        }
+        if (_errs1 === errors) {
+          if (data.row_key !== void 0) {
+            const _errs2 = errors;
+            if (!validate88(data.row_key, {
+              instancePath: instancePath + "/row_key",
+              parentData: data,
+              parentDataProperty: "row_key",
+              rootData,
+              dynamicAnchors
+            })) {
+              vErrors = vErrors === null ? validate88.errors : vErrors.concat(validate88.errors);
+              errors = vErrors.length;
+            }
+            var valid0 = _errs2 === errors;
+          } else var valid0 = true;
+          if (valid0) {
+            if (data.values !== void 0) {
+              let data1 = data.values;
+              const _errs3 = errors;
+              if (errors === _errs3) {
+                if (Array.isArray(data1)) {
+                  const len0 = data1.length;
+                  for (let i0 = 0; i0 < len0; i0++) {
+                    const _errs5 = errors;
+                    if (!validate107(data1[i0], {
+                      instancePath: instancePath + "/values/" + i0,
+                      parentData: data1,
+                      parentDataProperty: i0,
+                      rootData,
+                      dynamicAnchors
+                    })) {
+                      vErrors = vErrors === null ? validate107.errors : vErrors.concat(validate107.errors);
+                      errors = vErrors.length;
+                    }
+                    if (!(_errs5 === errors)) break;
+                  }
+                } else {
+                  validate105.errors = [{
+                    instancePath: instancePath + "/values",
+                    schemaPath: "#/properties/values/type",
+                    keyword: "type",
+                    params: { type: "array" }
+                  }];
+                  return false;
+                }
+              }
+              var valid0 = _errs3 === errors;
+            } else var valid0 = true;
+            if (valid0) {
+              if (data.segment_tag !== void 0) {
+                const _errs6 = errors;
+                if (!validate86(data.segment_tag, {
+                  instancePath: instancePath + "/segment_tag",
+                  parentData: data,
+                  parentDataProperty: "segment_tag",
+                  rootData,
+                  dynamicAnchors
+                })) {
+                  vErrors = vErrors === null ? validate86.errors : vErrors.concat(validate86.errors);
+                  errors = vErrors.length;
+                }
+                var valid0 = _errs6 === errors;
+              } else var valid0 = true;
+              if (valid0) {
+                if (data.after_row_key !== void 0) {
+                  const _errs7 = errors;
+                  if (!validate88(data.after_row_key, {
+                    instancePath: instancePath + "/after_row_key",
+                    parentData: data,
+                    parentDataProperty: "after_row_key",
+                    rootData,
+                    dynamicAnchors
+                  })) {
+                    vErrors = vErrors === null ? validate88.errors : vErrors.concat(validate88.errors);
+                    errors = vErrors.length;
+                  }
+                  var valid0 = _errs7 === errors;
+                } else var valid0 = true;
+              }
+            }
+          }
+        }
+      }
+    } else {
+      validate105.errors = [{
+        instancePath,
+        schemaPath: "#/type",
+        keyword: "type",
+        params: { type: "object" }
+      }];
+      return false;
+    }
+  }
+  validate105.errors = vErrors;
+  return errors === 0;
+}
+function validate127(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate127.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (errors === 0) {
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      let missing0;
+      if (data.row_key === void 0 && (missing0 = "row_key") || data.values === void 0 && (missing0 = "values")) {
+        validate127.errors = [{
+          instancePath,
+          schemaPath: "#/required",
+          keyword: "required",
+          params: { missingProperty: missing0 }
+        }];
+        return false;
+      } else {
+        const _errs2 = errors;
+        for (const key0 in data) if (!(key0 === "row_key" || key0 === "values")) {
+          validate127.errors = [{
+            instancePath,
+            schemaPath: "#/additionalProperties",
+            keyword: "additionalProperties",
+            params: { additionalProperty: key0 }
+          }];
+          return false;
+        }
+        if (_errs2 === errors) {
+          if (data.row_key !== void 0) {
+            const _errs3 = errors;
+            if (!validate88(data.row_key, {
+              instancePath: instancePath + "/row_key",
+              parentData: data,
+              parentDataProperty: "row_key",
+              rootData,
+              dynamicAnchors
+            })) {
+              vErrors = vErrors === null ? validate88.errors : vErrors.concat(validate88.errors);
+              errors = vErrors.length;
+            }
+            var valid0 = _errs3 === errors;
+          } else var valid0 = true;
+          if (valid0) {
+            if (data.values !== void 0) {
+              let data1 = data.values;
+              const _errs4 = errors;
+              if (errors === _errs4) {
+                if (Array.isArray(data1)) {
+                  const len0 = data1.length;
+                  for (let i0 = 0; i0 < len0; i0++) {
+                    const _errs6 = errors;
+                    if (!validate107(data1[i0], {
+                      instancePath: instancePath + "/values/" + i0,
+                      parentData: data1,
+                      parentDataProperty: i0,
+                      rootData,
+                      dynamicAnchors
+                    })) {
+                      vErrors = vErrors === null ? validate107.errors : vErrors.concat(validate107.errors);
+                      errors = vErrors.length;
+                    }
+                    if (!(_errs6 === errors)) break;
+                  }
+                } else {
+                  validate127.errors = [{
+                    instancePath: instancePath + "/values",
+                    schemaPath: "#/properties/values/type",
+                    keyword: "type",
+                    params: { type: "array" }
+                  }];
+                  return false;
+                }
+              }
+              var valid0 = _errs4 === errors;
+            } else var valid0 = true;
+          }
+        }
+      }
+    } else {
+      validate127.errors = [{
+        instancePath,
+        schemaPath: "#/type",
+        keyword: "type",
+        params: { type: "object" }
+      }];
+      return false;
+    }
+  }
+  validate127.errors = vErrors;
+  return errors === 0;
+}
+function validate140(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  const evaluated0 = validate140.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (typeof data === "string") {
+    if (func4(data) > 64) {
+      validate140.errors = [{
+        instancePath,
+        schemaPath: "#/maxLength",
+        keyword: "maxLength",
+        params: { limit: 64 }
+      }];
+      return false;
+    } else if (func4(data) < 1) {
+      validate140.errors = [{
+        instancePath,
+        schemaPath: "#/minLength",
+        keyword: "minLength",
+        params: { limit: 1 }
+      }];
+      return false;
+    }
+  } else {
+    validate140.errors = [{
+      instancePath,
+      schemaPath: "#/type",
+      keyword: "type",
+      params: { type: "string" }
+    }];
+    return false;
+  }
+  validate140.errors = vErrors;
+  return true;
+}
+function validate145(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate145.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (errors === 0) {
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      let missing0;
+      if (data.live_id === void 0 && (missing0 = "live_id") || data.epoch === void 0 && (missing0 = "epoch") || data.sequence === void 0 && (missing0 = "sequence")) {
+        validate145.errors = [{
+          instancePath,
+          schemaPath: "#/required",
+          keyword: "required",
+          params: { missingProperty: missing0 }
+        }];
+        return false;
+      } else {
+        const _errs1 = errors;
+        for (const key0 in data) if (!(key0 === "live_id" || key0 === "epoch" || key0 === "sequence")) {
+          validate145.errors = [{
+            instancePath,
+            schemaPath: "#/additionalProperties",
+            keyword: "additionalProperties",
+            params: { additionalProperty: key0 }
+          }];
+          return false;
+        }
+        if (_errs1 === errors) {
+          if (data.live_id !== void 0) {
+            const _errs2 = errors;
+            if (!validate54(data.live_id, {
+              instancePath: instancePath + "/live_id",
+              parentData: data,
+              parentDataProperty: "live_id",
+              rootData,
+              dynamicAnchors
+            })) {
+              vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+              errors = vErrors.length;
+            }
+            var valid0 = _errs2 === errors;
+          } else var valid0 = true;
+          if (valid0) {
+            if (data.epoch !== void 0) {
+              const _errs3 = errors;
+              if (!validate54(data.epoch, {
+                instancePath: instancePath + "/epoch",
+                parentData: data,
+                parentDataProperty: "epoch",
+                rootData,
+                dynamicAnchors
+              })) {
+                vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                errors = vErrors.length;
+              }
+              var valid0 = _errs3 === errors;
+            } else var valid0 = true;
+            if (valid0) {
+              if (data.sequence !== void 0) {
+                const _errs4 = errors;
+                if (!validate54(data.sequence, {
+                  instancePath: instancePath + "/sequence",
+                  parentData: data,
+                  parentDataProperty: "sequence",
+                  rootData,
+                  dynamicAnchors
+                })) {
+                  vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                  errors = vErrors.length;
+                }
+                var valid0 = _errs4 === errors;
+              } else var valid0 = true;
+            }
+          }
+        }
+      }
+    } else {
+      validate145.errors = [{
+        instancePath,
+        schemaPath: "#/type",
+        keyword: "type",
+        params: { type: "object" }
+      }];
+      return false;
+    }
+  }
+  validate145.errors = vErrors;
+  return errors === 0;
+}
+function validate150(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate150.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (errors === 0) {
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      const tag0 = data.op;
+      if (typeof tag0 == "string") {
+        if (tag0 === "upsert") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing0;
+              if (data.op === void 0 && (missing0 = "op") || data.row_key === void 0 && (missing0 = "row_key") || data.values === void 0 && (missing0 = "values")) {
+                validate150.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/0/required",
+                  keyword: "required",
+                  params: { missingProperty: missing0 }
+                }];
+                return false;
+              } else {
+                const _errs4 = errors;
+                for (const key0 in data) if (!(key0 === "op" || key0 === "row_key" || key0 === "values" || key0 === "segment_tag")) {
+                  validate150.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/0/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key0 }
+                  }];
+                  return false;
+                }
+                if (_errs4 === errors) {
+                  if (data.op !== void 0) {
+                    const _errs5 = errors;
+                    if ("upsert" !== data.op) {
+                      validate150.errors = [{
+                        instancePath: instancePath + "/op",
+                        schemaPath: "#/oneOf/0/properties/op/const",
+                        keyword: "const",
+                        params: { allowedValue: "upsert" }
+                      }];
+                      return false;
+                    }
+                    var valid2 = _errs5 === errors;
+                  } else var valid2 = true;
+                  if (valid2) {
+                    if (data.row_key !== void 0) {
+                      const _errs6 = errors;
+                      if (!validate88(data.row_key, {
+                        instancePath: instancePath + "/row_key",
+                        parentData: data,
+                        parentDataProperty: "row_key",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate88.errors : vErrors.concat(validate88.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid2 = _errs6 === errors;
+                    } else var valid2 = true;
+                    if (valid2) {
+                      if (data.values !== void 0) {
+                        let data2 = data.values;
+                        const _errs7 = errors;
+                        if (errors === _errs7) {
+                          if (Array.isArray(data2)) {
+                            const len0 = data2.length;
+                            for (let i0 = 0; i0 < len0; i0++) {
+                              const _errs9 = errors;
+                              if (!validate107(data2[i0], {
+                                instancePath: instancePath + "/values/" + i0,
+                                parentData: data2,
+                                parentDataProperty: i0,
+                                rootData,
+                                dynamicAnchors
+                              })) {
+                                vErrors = vErrors === null ? validate107.errors : vErrors.concat(validate107.errors);
+                                errors = vErrors.length;
+                              }
+                              if (!(_errs9 === errors)) break;
+                            }
+                          } else {
+                            validate150.errors = [{
+                              instancePath: instancePath + "/values",
+                              schemaPath: "#/oneOf/0/properties/values/type",
+                              keyword: "type",
+                              params: { type: "array" }
+                            }];
+                            return false;
+                          }
+                        }
+                        var valid2 = _errs7 === errors;
+                      } else var valid2 = true;
+                      if (valid2) {
+                        if (data.segment_tag !== void 0) {
+                          const _errs10 = errors;
+                          if (!validate86(data.segment_tag, {
+                            instancePath: instancePath + "/segment_tag",
+                            parentData: data,
+                            parentDataProperty: "segment_tag",
+                            rootData,
+                            dynamicAnchors
+                          })) {
+                            vErrors = vErrors === null ? validate86.errors : vErrors.concat(validate86.errors);
+                            errors = vErrors.length;
+                          }
+                          var valid2 = _errs10 === errors;
+                        } else var valid2 = true;
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate150.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/0/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          var props1 = true;
+        } else if (tag0 === "remove") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing1;
+              if (data.op === void 0 && (missing1 = "op") || data.row_key === void 0 && (missing1 = "row_key")) {
+                validate150.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/1/required",
+                  keyword: "required",
+                  params: { missingProperty: missing1 }
+                }];
+                return false;
+              } else {
+                const _errs13 = errors;
+                for (const key1 in data) if (!(key1 === "op" || key1 === "row_key")) {
+                  validate150.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/1/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key1 }
+                  }];
+                  return false;
+                }
+                if (_errs13 === errors) {
+                  if (data.op !== void 0) {
+                    const _errs14 = errors;
+                    if ("remove" !== data.op) {
+                      validate150.errors = [{
+                        instancePath: instancePath + "/op",
+                        schemaPath: "#/oneOf/1/properties/op/const",
+                        keyword: "const",
+                        params: { allowedValue: "remove" }
+                      }];
+                      return false;
+                    }
+                    var valid5 = _errs14 === errors;
+                  } else var valid5 = true;
+                  if (valid5) {
+                    if (data.row_key !== void 0) {
+                      const _errs15 = errors;
+                      if (!validate88(data.row_key, {
+                        instancePath: instancePath + "/row_key",
+                        parentData: data,
+                        parentDataProperty: "row_key",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate88.errors : vErrors.concat(validate88.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid5 = _errs15 === errors;
+                    } else var valid5 = true;
+                  }
+                }
+              }
+            } else {
+              validate150.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/1/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props1 !== true) props1 = true;
+        } else if (tag0 === "move") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing2;
+              if (data.op === void 0 && (missing2 = "op") || data.row_key === void 0 && (missing2 = "row_key") || data.after_row_key === void 0 && (missing2 = "after_row_key")) {
+                validate150.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/2/required",
+                  keyword: "required",
+                  params: { missingProperty: missing2 }
+                }];
+                return false;
+              } else {
+                const _errs19 = errors;
+                for (const key2 in data) if (!(key2 === "op" || key2 === "row_key" || key2 === "after_row_key")) {
+                  validate150.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/2/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key2 }
+                  }];
+                  return false;
+                }
+                if (_errs19 === errors) {
+                  if (data.op !== void 0) {
+                    const _errs20 = errors;
+                    if ("move" !== data.op) {
+                      validate150.errors = [{
+                        instancePath: instancePath + "/op",
+                        schemaPath: "#/oneOf/2/properties/op/const",
+                        keyword: "const",
+                        params: { allowedValue: "move" }
+                      }];
+                      return false;
+                    }
+                    var valid7 = _errs20 === errors;
+                  } else var valid7 = true;
+                  if (valid7) {
+                    if (data.row_key !== void 0) {
+                      const _errs21 = errors;
+                      if (!validate88(data.row_key, {
+                        instancePath: instancePath + "/row_key",
+                        parentData: data,
+                        parentDataProperty: "row_key",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate88.errors : vErrors.concat(validate88.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid7 = _errs21 === errors;
+                    } else var valid7 = true;
+                    if (valid7) {
+                      if (data.after_row_key !== void 0) {
+                        let data9 = data.after_row_key;
+                        const _errs22 = errors;
+                        const _errs23 = errors;
+                        let valid8 = false;
+                        let passing0 = null;
+                        const _errs24 = errors;
+                        if (!validate88(data9, {
+                          instancePath: instancePath + "/after_row_key",
+                          parentData: data,
+                          parentDataProperty: "after_row_key",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate88.errors : vErrors.concat(validate88.errors);
+                          errors = vErrors.length;
+                        }
+                        var _valid0 = _errs24 === errors;
+                        if (_valid0) {
+                          valid8 = true;
+                          passing0 = 0;
+                        }
+                        const _errs25 = errors;
+                        if (data9 !== null) {
+                          const err0 = {
+                            instancePath: instancePath + "/after_row_key",
+                            schemaPath: "#/oneOf/2/properties/after_row_key/oneOf/1/type",
+                            keyword: "type",
+                            params: { type: "null" }
+                          };
+                          if (vErrors === null) vErrors = [err0];
+                          else vErrors.push(err0);
+                          errors++;
+                        }
+                        var _valid0 = _errs25 === errors;
+                        if (_valid0 && valid8) {
+                          valid8 = false;
+                          passing0 = [passing0, 1];
+                        } else if (_valid0) {
+                          valid8 = true;
+                          passing0 = 1;
+                        }
+                        if (!valid8) {
+                          const err1 = {
+                            instancePath: instancePath + "/after_row_key",
+                            schemaPath: "#/oneOf/2/properties/after_row_key/oneOf",
+                            keyword: "oneOf",
+                            params: { passingSchemas: passing0 }
+                          };
+                          if (vErrors === null) vErrors = [err1];
+                          else vErrors.push(err1);
+                          errors++;
+                          validate150.errors = vErrors;
+                          return false;
+                        } else {
+                          errors = _errs23;
+                          if (vErrors !== null) {
+                            if (_errs23) vErrors.length = _errs23;
+                            else vErrors = null;
+                          }
+                        }
+                        var valid7 = _errs22 === errors;
+                      } else var valid7 = true;
+                    }
+                  }
+                }
+              }
+            } else {
+              validate150.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/2/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props1 !== true) props1 = true;
+        } else {
+          validate150.errors = [{
+            instancePath,
+            schemaPath: "#/discriminator",
+            keyword: "discriminator",
+            params: {
+              error: "mapping",
+              tag: "op",
+              tagValue: tag0
+            }
+          }];
+          return false;
+        }
+      } else {
+        validate150.errors = [{
+          instancePath,
+          schemaPath: "#/discriminator",
+          keyword: "discriminator",
+          params: {
+            error: "tag",
+            tag: "op",
+            tagValue: tag0
+          }
+        }];
+        return false;
+      }
+    } else {
+      validate150.errors = [{
+        instancePath,
+        schemaPath: "#/type",
+        keyword: "type",
+        params: { type: "object" }
+      }];
+      return false;
+    }
+  }
+  validate150.errors = vErrors;
+  evaluated0.props = props1;
+  return errors === 0;
+}
+function validate164(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate164.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (errors === 0) {
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      let missing0;
+      if (data.live_id === void 0 && (missing0 = "live_id") || data.epoch === void 0 && (missing0 = "epoch") || data.first_sequence === void 0 && (missing0 = "first_sequence")) {
+        validate164.errors = [{
+          instancePath,
+          schemaPath: "#/required",
+          keyword: "required",
+          params: { missingProperty: missing0 }
+        }];
+        return false;
+      } else {
+        const _errs1 = errors;
+        for (const key0 in data) if (!(key0 === "live_id" || key0 === "epoch" || key0 === "first_sequence")) {
+          validate164.errors = [{
+            instancePath,
+            schemaPath: "#/additionalProperties",
+            keyword: "additionalProperties",
+            params: { additionalProperty: key0 }
+          }];
+          return false;
+        }
+        if (_errs1 === errors) {
+          if (data.live_id !== void 0) {
+            const _errs2 = errors;
+            if (!validate54(data.live_id, {
+              instancePath: instancePath + "/live_id",
+              parentData: data,
+              parentDataProperty: "live_id",
+              rootData,
+              dynamicAnchors
+            })) {
+              vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+              errors = vErrors.length;
+            }
+            var valid0 = _errs2 === errors;
+          } else var valid0 = true;
+          if (valid0) {
+            if (data.epoch !== void 0) {
+              const _errs3 = errors;
+              if (!validate54(data.epoch, {
+                instancePath: instancePath + "/epoch",
+                parentData: data,
+                parentDataProperty: "epoch",
+                rootData,
+                dynamicAnchors
+              })) {
+                vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                errors = vErrors.length;
+              }
+              var valid0 = _errs3 === errors;
+            } else var valid0 = true;
+            if (valid0) {
+              if (data.first_sequence !== void 0) {
+                const _errs4 = errors;
+                if (!validate54(data.first_sequence, {
+                  instancePath: instancePath + "/first_sequence",
+                  parentData: data,
+                  parentDataProperty: "first_sequence",
+                  rootData,
+                  dynamicAnchors
+                })) {
+                  vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                  errors = vErrors.length;
+                }
+                var valid0 = _errs4 === errors;
+              } else var valid0 = true;
+            }
+          }
+        }
+      }
+    } else {
+      validate164.errors = [{
+        instancePath,
+        schemaPath: "#/type",
+        keyword: "type",
+        params: { type: "object" }
+      }];
+      return false;
+    }
+  }
+  validate164.errors = vErrors;
+  return errors === 0;
+}
+function validate187(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors = 0;
+  const evaluated0 = validate187.evaluated;
+  if (evaluated0.dynamicProps) evaluated0.props = void 0;
+  if (evaluated0.dynamicItems) evaluated0.items = void 0;
+  if (errors === 0) {
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      const tag0 = data.type;
+      if (typeof tag0 == "string") {
+        if (tag0 === "ready") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing0;
+              if (data.type === void 0 && (missing0 = "type")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/0/required",
+                  keyword: "required",
+                  params: { missingProperty: missing0 }
+                }];
+                return false;
+              } else {
+                const _errs4 = errors;
+                for (const key0 in data) if (!(key0 === "type")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/0/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key0 }
+                  }];
+                  return false;
+                }
+                if (_errs4 === errors) {
+                  if (data.type !== void 0) {
+                    if ("ready" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/0/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "ready" }
+                      }];
+                      return false;
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/0/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          var props0 = true;
+        } else if (tag0 === "subscribed") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing1;
+              if (data.type === void 0 && (missing1 = "type") || data.request_id === void 0 && (missing1 = "request_id") || data.live_id === void 0 && (missing1 = "live_id") || data.epoch === void 0 && (missing1 = "epoch") || data.first_sequence === void 0 && (missing1 = "first_sequence") || data.columns === void 0 && (missing1 = "columns")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/1/required",
+                  keyword: "required",
+                  params: { missingProperty: missing1 }
+                }];
+                return false;
+              } else {
+                const _errs8 = errors;
+                for (const key1 in data) if (!(key1 === "type" || key1 === "request_id" || key1 === "live_id" || key1 === "epoch" || key1 === "first_sequence" || key1 === "columns")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/1/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key1 }
+                  }];
+                  return false;
+                }
+                if (_errs8 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs9 = errors;
+                    if ("subscribed" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/1/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "subscribed" }
+                      }];
+                      return false;
+                    }
+                    var valid4 = _errs9 === errors;
+                  } else var valid4 = true;
+                  if (valid4) {
+                    if (data.request_id !== void 0) {
+                      const _errs10 = errors;
+                      if (!validate54(data.request_id, {
+                        instancePath: instancePath + "/request_id",
+                        parentData: data,
+                        parentDataProperty: "request_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid4 = _errs10 === errors;
+                    } else var valid4 = true;
+                    if (valid4) {
+                      if (data.live_id !== void 0) {
+                        const _errs11 = errors;
+                        if (!validate54(data.live_id, {
+                          instancePath: instancePath + "/live_id",
+                          parentData: data,
+                          parentDataProperty: "live_id",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid4 = _errs11 === errors;
+                      } else var valid4 = true;
+                      if (valid4) {
+                        if (data.epoch !== void 0) {
+                          const _errs12 = errors;
+                          if (!validate54(data.epoch, {
+                            instancePath: instancePath + "/epoch",
+                            parentData: data,
+                            parentDataProperty: "epoch",
+                            rootData,
+                            dynamicAnchors
+                          })) {
+                            vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                            errors = vErrors.length;
+                          }
+                          var valid4 = _errs12 === errors;
+                        } else var valid4 = true;
+                        if (valid4) {
+                          if (data.first_sequence !== void 0) {
+                            const _errs13 = errors;
+                            if (!validate54(data.first_sequence, {
+                              instancePath: instancePath + "/first_sequence",
+                              parentData: data,
+                              parentDataProperty: "first_sequence",
+                              rootData,
+                              dynamicAnchors
+                            })) {
+                              vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                              errors = vErrors.length;
+                            }
+                            var valid4 = _errs13 === errors;
+                          } else var valid4 = true;
+                          if (valid4) {
+                            if (data.columns !== void 0) {
+                              let data6 = data.columns;
+                              const _errs14 = errors;
+                              if (errors === _errs14) {
+                                if (Array.isArray(data6)) {
+                                  const len0 = data6.length;
+                                  for (let i0 = 0; i0 < len0; i0++) {
+                                    const _errs16 = errors;
+                                    if (!validate70(data6[i0], {
+                                      instancePath: instancePath + "/columns/" + i0,
+                                      parentData: data6,
+                                      parentDataProperty: i0,
+                                      rootData,
+                                      dynamicAnchors
+                                    })) {
+                                      vErrors = vErrors === null ? validate70.errors : vErrors.concat(validate70.errors);
+                                      errors = vErrors.length;
+                                    }
+                                    if (!(_errs16 === errors)) break;
+                                  }
+                                } else {
+                                  validate187.errors = [{
+                                    instancePath: instancePath + "/columns",
+                                    schemaPath: "#/oneOf/1/properties/columns/type",
+                                    keyword: "type",
+                                    params: { type: "array" }
+                                  }];
+                                  return false;
+                                }
+                              }
+                              var valid4 = _errs14 === errors;
+                            } else var valid4 = true;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/1/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "subscribe_rejected") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing2;
+              if (data.type === void 0 && (missing2 = "type") || data.request_id === void 0 && (missing2 = "request_id") || data.code === void 0 && (missing2 = "code") || data.message === void 0 && (missing2 = "message")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/2/required",
+                  keyword: "required",
+                  params: { missingProperty: missing2 }
+                }];
+                return false;
+              } else {
+                const _errs19 = errors;
+                for (const key2 in data) if (!(key2 === "type" || key2 === "request_id" || key2 === "code" || key2 === "message" || key2 === "sqlstate" || key2 === "retry_after_ms")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/2/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key2 }
+                  }];
+                  return false;
+                }
+                if (_errs19 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs20 = errors;
+                    if ("subscribe_rejected" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/2/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "subscribe_rejected" }
+                      }];
+                      return false;
+                    }
+                    var valid7 = _errs20 === errors;
+                  } else var valid7 = true;
+                  if (valid7) {
+                    if (data.request_id !== void 0) {
+                      const _errs21 = errors;
+                      if (!validate54(data.request_id, {
+                        instancePath: instancePath + "/request_id",
+                        parentData: data,
+                        parentDataProperty: "request_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid7 = _errs21 === errors;
+                    } else var valid7 = true;
+                    if (valid7) {
+                      if (data.code !== void 0) {
+                        let data10 = data.code;
+                        const _errs22 = errors;
+                        if (!(data10 === "authorization_failed" || data10 === "authorization_expired" || data10 === "backend_unavailable" || data10 === "backend_overloaded" || data10 === "upstream_rejected" || data10 === "resource_exhausted" || data10 === "service_unavailable")) {
+                          validate187.errors = [{
+                            instancePath: instancePath + "/code",
+                            schemaPath: "#/oneOf/2/properties/code/enum",
+                            keyword: "enum",
+                            params: { allowedValues: schema23.oneOf[2].properties.code.enum }
+                          }];
+                          return false;
+                        }
+                        var valid7 = _errs22 === errors;
+                      } else var valid7 = true;
+                      if (valid7) {
+                        if (data.message !== void 0) {
+                          const _errs23 = errors;
+                          if (typeof data.message !== "string") {
+                            validate187.errors = [{
+                              instancePath: instancePath + "/message",
+                              schemaPath: "#/oneOf/2/properties/message/type",
+                              keyword: "type",
+                              params: { type: "string" }
+                            }];
+                            return false;
+                          }
+                          var valid7 = _errs23 === errors;
+                        } else var valid7 = true;
+                        if (valid7) {
+                          if (data.sqlstate !== void 0) {
+                            const _errs25 = errors;
+                            if (!validate75(data.sqlstate, {
+                              instancePath: instancePath + "/sqlstate",
+                              parentData: data,
+                              parentDataProperty: "sqlstate",
+                              rootData,
+                              dynamicAnchors
+                            })) {
+                              vErrors = vErrors === null ? validate75.errors : vErrors.concat(validate75.errors);
+                              errors = vErrors.length;
+                            }
+                            var valid7 = _errs25 === errors;
+                          } else var valid7 = true;
+                          if (valid7) {
+                            if (data.retry_after_ms !== void 0) {
+                              const _errs26 = errors;
+                              if (!validate77(data.retry_after_ms, {
+                                instancePath: instancePath + "/retry_after_ms",
+                                parentData: data,
+                                parentDataProperty: "retry_after_ms",
+                                rootData,
+                                dynamicAnchors
+                              })) {
+                                vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
+                                errors = vErrors.length;
+                              }
+                              var valid7 = _errs26 === errors;
+                            } else var valid7 = true;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/2/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "renewed") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing3;
+              if (data.type === void 0 && (missing3 = "type") || data.live_id === void 0 && (missing3 = "live_id")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/3/required",
+                  keyword: "required",
+                  params: { missingProperty: missing3 }
+                }];
+                return false;
+              } else {
+                const _errs29 = errors;
+                for (const key3 in data) if (!(key3 === "type" || key3 === "live_id")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/3/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key3 }
+                  }];
+                  return false;
+                }
+                if (_errs29 === errors) {
+                  if (data.type !== void 0) {
+                    let data14 = data.type;
+                    const _errs30 = errors;
+                    if (!(data14 === "renewed" || data14 === "unsubscribed")) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/3/properties/type/enum",
+                        keyword: "enum",
+                        params: { allowedValues: schema23.oneOf[3].properties.type.enum }
+                      }];
+                      return false;
+                    }
+                    var valid9 = _errs30 === errors;
+                  } else var valid9 = true;
+                  if (valid9) {
+                    if (data.live_id !== void 0) {
+                      const _errs31 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid9 = _errs31 === errors;
+                    } else var valid9 = true;
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/3/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "unsubscribed") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing4;
+              if (data.type === void 0 && (missing4 = "type") || data.live_id === void 0 && (missing4 = "live_id")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/3/required",
+                  keyword: "required",
+                  params: { missingProperty: missing4 }
+                }];
+                return false;
+              } else {
+                const _errs34 = errors;
+                for (const key4 in data) if (!(key4 === "type" || key4 === "live_id")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/3/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key4 }
+                  }];
+                  return false;
+                }
+                if (_errs34 === errors) {
+                  if (data.type !== void 0) {
+                    let data16 = data.type;
+                    const _errs35 = errors;
+                    if (!(data16 === "renewed" || data16 === "unsubscribed")) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/3/properties/type/enum",
+                        keyword: "enum",
+                        params: { allowedValues: schema23.oneOf[3].properties.type.enum }
+                      }];
+                      return false;
+                    }
+                    var valid11 = _errs35 === errors;
+                  } else var valid11 = true;
+                  if (valid11) {
+                    if (data.live_id !== void 0) {
+                      const _errs36 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid11 = _errs36 === errors;
+                    } else var valid11 = true;
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/3/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "baseline_sync_start") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing5;
+              if (data.type === void 0 && (missing5 = "type") || data.live_id === void 0 && (missing5 = "live_id") || data.epoch === void 0 && (missing5 = "epoch") || data.baseline_sync_attempt === void 0 && (missing5 = "baseline_sync_attempt") || data.scope === void 0 && (missing5 = "scope") || data.mvcc === void 0 && (missing5 = "mvcc")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/4/required",
+                  keyword: "required",
+                  params: { missingProperty: missing5 }
+                }];
+                return false;
+              } else {
+                const _errs40 = errors;
+                for (const key5 in data) if (!(key5 === "type" || key5 === "live_id" || key5 === "epoch" || key5 === "baseline_sync_attempt" || key5 === "scope" || key5 === "mvcc")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/4/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key5 }
+                  }];
+                  return false;
+                }
+                if (_errs40 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs41 = errors;
+                    if ("baseline_sync_start" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/4/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "baseline_sync_start" }
+                      }];
+                      return false;
+                    }
+                    var valid13 = _errs41 === errors;
+                  } else var valid13 = true;
+                  if (valid13) {
+                    if (data.live_id !== void 0) {
+                      const _errs42 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid13 = _errs42 === errors;
+                    } else var valid13 = true;
+                    if (valid13) {
+                      if (data.epoch !== void 0) {
+                        const _errs43 = errors;
+                        if (!validate54(data.epoch, {
+                          instancePath: instancePath + "/epoch",
+                          parentData: data,
+                          parentDataProperty: "epoch",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid13 = _errs43 === errors;
+                      } else var valid13 = true;
+                      if (valid13) {
+                        if (data.baseline_sync_attempt !== void 0) {
+                          const _errs44 = errors;
+                          if (!validate54(data.baseline_sync_attempt, {
+                            instancePath: instancePath + "/baseline_sync_attempt",
+                            parentData: data,
+                            parentDataProperty: "baseline_sync_attempt",
+                            rootData,
+                            dynamicAnchors
+                          })) {
+                            vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                            errors = vErrors.length;
+                          }
+                          var valid13 = _errs44 === errors;
+                        } else var valid13 = true;
+                        if (valid13) {
+                          if (data.scope !== void 0) {
+                            const _errs45 = errors;
+                            if (!validate84(data.scope, {
+                              instancePath: instancePath + "/scope",
+                              parentData: data,
+                              parentDataProperty: "scope",
+                              rootData,
+                              dynamicAnchors
+                            })) {
+                              vErrors = vErrors === null ? validate84.errors : vErrors.concat(validate84.errors);
+                              errors = vErrors.length;
+                            }
+                            var valid13 = _errs45 === errors;
+                          } else var valid13 = true;
+                          if (valid13) {
+                            if (data.mvcc !== void 0) {
+                              const _errs46 = errors;
+                              if (!validate96(data.mvcc, {
+                                instancePath: instancePath + "/mvcc",
+                                parentData: data,
+                                parentDataProperty: "mvcc",
+                                rootData,
+                                dynamicAnchors
+                              })) {
+                                vErrors = vErrors === null ? validate96.errors : vErrors.concat(validate96.errors);
+                                errors = vErrors.length;
+                              }
+                              var valid13 = _errs46 === errors;
+                            } else var valid13 = true;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/4/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "baseline_sync_batch") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing6;
+              if (data.type === void 0 && (missing6 = "type") || data.live_id === void 0 && (missing6 = "live_id") || data.epoch === void 0 && (missing6 = "epoch") || data.baseline_sync_attempt === void 0 && (missing6 = "baseline_sync_attempt") || data.index === void 0 && (missing6 = "index") || data.rows === void 0 && (missing6 = "rows")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/5/required",
+                  keyword: "required",
+                  params: { missingProperty: missing6 }
+                }];
+                return false;
+              } else {
+                const _errs50 = errors;
+                for (const key6 in data) if (!(key6 === "type" || key6 === "live_id" || key6 === "epoch" || key6 === "baseline_sync_attempt" || key6 === "index" || key6 === "rows")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/5/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key6 }
+                  }];
+                  return false;
+                }
+                if (_errs50 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs51 = errors;
+                    if ("baseline_sync_batch" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/5/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "baseline_sync_batch" }
+                      }];
+                      return false;
+                    }
+                    var valid15 = _errs51 === errors;
+                  } else var valid15 = true;
+                  if (valid15) {
+                    if (data.live_id !== void 0) {
+                      const _errs52 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid15 = _errs52 === errors;
+                    } else var valid15 = true;
+                    if (valid15) {
+                      if (data.epoch !== void 0) {
+                        const _errs53 = errors;
+                        if (!validate54(data.epoch, {
+                          instancePath: instancePath + "/epoch",
+                          parentData: data,
+                          parentDataProperty: "epoch",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid15 = _errs53 === errors;
+                      } else var valid15 = true;
+                      if (valid15) {
+                        if (data.baseline_sync_attempt !== void 0) {
+                          const _errs54 = errors;
+                          if (!validate54(data.baseline_sync_attempt, {
+                            instancePath: instancePath + "/baseline_sync_attempt",
+                            parentData: data,
+                            parentDataProperty: "baseline_sync_attempt",
+                            rootData,
+                            dynamicAnchors
+                          })) {
+                            vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                            errors = vErrors.length;
+                          }
+                          var valid15 = _errs54 === errors;
+                        } else var valid15 = true;
+                        if (valid15) {
+                          if (data.index !== void 0) {
+                            const _errs55 = errors;
+                            if (!validate77(data.index, {
+                              instancePath: instancePath + "/index",
+                              parentData: data,
+                              parentDataProperty: "index",
+                              rootData,
+                              dynamicAnchors
+                            })) {
+                              vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
+                              errors = vErrors.length;
+                            }
+                            var valid15 = _errs55 === errors;
+                          } else var valid15 = true;
+                          if (valid15) {
+                            if (data.rows !== void 0) {
+                              let data29 = data.rows;
+                              const _errs56 = errors;
+                              if (errors === _errs56) {
+                                if (Array.isArray(data29)) {
+                                  const len1 = data29.length;
+                                  for (let i1 = 0; i1 < len1; i1++) {
+                                    const _errs58 = errors;
+                                    if (!validate105(data29[i1], {
+                                      instancePath: instancePath + "/rows/" + i1,
+                                      parentData: data29,
+                                      parentDataProperty: i1,
+                                      rootData,
+                                      dynamicAnchors
+                                    })) {
+                                      vErrors = vErrors === null ? validate105.errors : vErrors.concat(validate105.errors);
+                                      errors = vErrors.length;
+                                    }
+                                    if (!(_errs58 === errors)) break;
+                                  }
+                                } else {
+                                  validate187.errors = [{
+                                    instancePath: instancePath + "/rows",
+                                    schemaPath: "#/oneOf/5/properties/rows/type",
+                                    keyword: "type",
+                                    params: { type: "array" }
+                                  }];
+                                  return false;
+                                }
+                              }
+                              var valid15 = _errs56 === errors;
+                            } else var valid15 = true;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/5/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "baseline_sync_end") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing7;
+              if (data.type === void 0 && (missing7 = "type") || data.live_id === void 0 && (missing7 = "live_id") || data.epoch === void 0 && (missing7 = "epoch") || data.baseline_sync_attempt === void 0 && (missing7 = "baseline_sync_attempt") || data.batch_count === void 0 && (missing7 = "batch_count")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/6/required",
+                  keyword: "required",
+                  params: { missingProperty: missing7 }
+                }];
+                return false;
+              } else {
+                const _errs61 = errors;
+                for (const key7 in data) if (!(key7 === "type" || key7 === "live_id" || key7 === "epoch" || key7 === "baseline_sync_attempt" || key7 === "batch_count")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/6/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key7 }
+                  }];
+                  return false;
+                }
+                if (_errs61 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs62 = errors;
+                    if ("baseline_sync_end" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/6/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "baseline_sync_end" }
+                      }];
+                      return false;
+                    }
+                    var valid18 = _errs62 === errors;
+                  } else var valid18 = true;
+                  if (valid18) {
+                    if (data.live_id !== void 0) {
+                      const _errs63 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid18 = _errs63 === errors;
+                    } else var valid18 = true;
+                    if (valid18) {
+                      if (data.epoch !== void 0) {
+                        const _errs64 = errors;
+                        if (!validate54(data.epoch, {
+                          instancePath: instancePath + "/epoch",
+                          parentData: data,
+                          parentDataProperty: "epoch",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid18 = _errs64 === errors;
+                      } else var valid18 = true;
+                      if (valid18) {
+                        if (data.baseline_sync_attempt !== void 0) {
+                          const _errs65 = errors;
+                          if (!validate54(data.baseline_sync_attempt, {
+                            instancePath: instancePath + "/baseline_sync_attempt",
+                            parentData: data,
+                            parentDataProperty: "baseline_sync_attempt",
+                            rootData,
+                            dynamicAnchors
+                          })) {
+                            vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                            errors = vErrors.length;
+                          }
+                          var valid18 = _errs65 === errors;
+                        } else var valid18 = true;
+                        if (valid18) {
+                          if (data.batch_count !== void 0) {
+                            const _errs66 = errors;
+                            if (!validate77(data.batch_count, {
+                              instancePath: instancePath + "/batch_count",
+                              parentData: data,
+                              parentDataProperty: "batch_count",
+                              rootData,
+                              dynamicAnchors
+                            })) {
+                              vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
+                              errors = vErrors.length;
+                            }
+                            var valid18 = _errs66 === errors;
+                          } else var valid18 = true;
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/6/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "subset_start") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing8;
+              if (data.type === void 0 && (missing8 = "type") || data.live_id === void 0 && (missing8 = "live_id") || data.epoch === void 0 && (missing8 = "epoch") || data.subset_id === void 0 && (missing8 = "subset_id") || data.first_sequence === void 0 && (missing8 = "first_sequence") || data.mvcc === void 0 && (missing8 = "mvcc")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/7/required",
+                  keyword: "required",
+                  params: { missingProperty: missing8 }
+                }];
+                return false;
+              } else {
+                const _errs70 = errors;
+                for (const key8 in data) if (!(key8 === "type" || key8 === "live_id" || key8 === "epoch" || key8 === "subset_id" || key8 === "first_sequence" || key8 === "mvcc")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/7/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key8 }
+                  }];
+                  return false;
+                }
+                if (_errs70 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs71 = errors;
+                    if ("subset_start" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/7/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "subset_start" }
+                      }];
+                      return false;
+                    }
+                    var valid20 = _errs71 === errors;
+                  } else var valid20 = true;
+                  if (valid20) {
+                    if (data.live_id !== void 0) {
+                      const _errs72 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid20 = _errs72 === errors;
+                    } else var valid20 = true;
+                    if (valid20) {
+                      if (data.epoch !== void 0) {
+                        const _errs73 = errors;
+                        if (!validate54(data.epoch, {
+                          instancePath: instancePath + "/epoch",
+                          parentData: data,
+                          parentDataProperty: "epoch",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid20 = _errs73 === errors;
+                      } else var valid20 = true;
+                      if (valid20) {
+                        if (data.subset_id !== void 0) {
+                          const _errs74 = errors;
+                          if (!validate54(data.subset_id, {
+                            instancePath: instancePath + "/subset_id",
+                            parentData: data,
+                            parentDataProperty: "subset_id",
+                            rootData,
+                            dynamicAnchors
+                          })) {
+                            vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                            errors = vErrors.length;
+                          }
+                          var valid20 = _errs74 === errors;
+                        } else var valid20 = true;
+                        if (valid20) {
+                          if (data.first_sequence !== void 0) {
+                            const _errs75 = errors;
+                            if (!validate54(data.first_sequence, {
+                              instancePath: instancePath + "/first_sequence",
+                              parentData: data,
+                              parentDataProperty: "first_sequence",
+                              rootData,
+                              dynamicAnchors
+                            })) {
+                              vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                              errors = vErrors.length;
+                            }
+                            var valid20 = _errs75 === errors;
+                          } else var valid20 = true;
+                          if (valid20) {
+                            if (data.mvcc !== void 0) {
+                              const _errs76 = errors;
+                              if (!validate96(data.mvcc, {
+                                instancePath: instancePath + "/mvcc",
+                                parentData: data,
+                                parentDataProperty: "mvcc",
+                                rootData,
+                                dynamicAnchors
+                              })) {
+                                vErrors = vErrors === null ? validate96.errors : vErrors.concat(validate96.errors);
+                                errors = vErrors.length;
+                              }
+                              var valid20 = _errs76 === errors;
+                            } else var valid20 = true;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/7/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "subset_batch") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing9;
+              if (data.type === void 0 && (missing9 = "type") || data.live_id === void 0 && (missing9 = "live_id") || data.epoch === void 0 && (missing9 = "epoch") || data.subset_id === void 0 && (missing9 = "subset_id") || data.index === void 0 && (missing9 = "index") || data.rows === void 0 && (missing9 = "rows")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/8/required",
+                  keyword: "required",
+                  params: { missingProperty: missing9 }
+                }];
+                return false;
+              } else {
+                const _errs80 = errors;
+                for (const key9 in data) if (!(key9 === "type" || key9 === "live_id" || key9 === "epoch" || key9 === "subset_id" || key9 === "index" || key9 === "rows")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/8/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key9 }
+                  }];
+                  return false;
+                }
+                if (_errs80 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs81 = errors;
+                    if ("subset_batch" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/8/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "subset_batch" }
+                      }];
+                      return false;
+                    }
+                    var valid22 = _errs81 === errors;
+                  } else var valid22 = true;
+                  if (valid22) {
+                    if (data.live_id !== void 0) {
+                      const _errs82 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid22 = _errs82 === errors;
+                    } else var valid22 = true;
+                    if (valid22) {
+                      if (data.epoch !== void 0) {
+                        const _errs83 = errors;
+                        if (!validate54(data.epoch, {
+                          instancePath: instancePath + "/epoch",
+                          parentData: data,
+                          parentDataProperty: "epoch",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid22 = _errs83 === errors;
+                      } else var valid22 = true;
+                      if (valid22) {
+                        if (data.subset_id !== void 0) {
+                          const _errs84 = errors;
+                          if (!validate54(data.subset_id, {
+                            instancePath: instancePath + "/subset_id",
+                            parentData: data,
+                            parentDataProperty: "subset_id",
+                            rootData,
+                            dynamicAnchors
+                          })) {
+                            vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                            errors = vErrors.length;
+                          }
+                          var valid22 = _errs84 === errors;
+                        } else var valid22 = true;
+                        if (valid22) {
+                          if (data.index !== void 0) {
+                            const _errs85 = errors;
+                            if (!validate77(data.index, {
+                              instancePath: instancePath + "/index",
+                              parentData: data,
+                              parentDataProperty: "index",
+                              rootData,
+                              dynamicAnchors
+                            })) {
+                              vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
+                              errors = vErrors.length;
+                            }
+                            var valid22 = _errs85 === errors;
+                          } else var valid22 = true;
+                          if (valid22) {
+                            if (data.rows !== void 0) {
+                              let data47 = data.rows;
+                              const _errs86 = errors;
+                              if (errors === _errs86) {
+                                if (Array.isArray(data47)) {
+                                  const len2 = data47.length;
+                                  for (let i2 = 0; i2 < len2; i2++) {
+                                    const _errs88 = errors;
+                                    if (!validate127(data47[i2], {
+                                      instancePath: instancePath + "/rows/" + i2,
+                                      parentData: data47,
+                                      parentDataProperty: i2,
+                                      rootData,
+                                      dynamicAnchors
+                                    })) {
+                                      vErrors = vErrors === null ? validate127.errors : vErrors.concat(validate127.errors);
+                                      errors = vErrors.length;
+                                    }
+                                    if (!(_errs88 === errors)) break;
+                                  }
+                                } else {
+                                  validate187.errors = [{
+                                    instancePath: instancePath + "/rows",
+                                    schemaPath: "#/oneOf/8/properties/rows/type",
+                                    keyword: "type",
+                                    params: { type: "array" }
+                                  }];
+                                  return false;
+                                }
+                              }
+                              var valid22 = _errs86 === errors;
+                            } else var valid22 = true;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/8/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "subset_end") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing10;
+              if (data.type === void 0 && (missing10 = "type") || data.live_id === void 0 && (missing10 = "live_id") || data.epoch === void 0 && (missing10 = "epoch") || data.subset_id === void 0 && (missing10 = "subset_id") || data.batch_count === void 0 && (missing10 = "batch_count")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/9/required",
+                  keyword: "required",
+                  params: { missingProperty: missing10 }
+                }];
+                return false;
+              } else {
+                const _errs92 = errors;
+                for (const key10 in data) if (!(key10 === "type" || key10 === "live_id" || key10 === "epoch" || key10 === "subset_id" || key10 === "batch_count")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/9/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key10 }
+                  }];
+                  return false;
+                }
+                if (_errs92 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs93 = errors;
+                    if ("subset_end" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/9/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "subset_end" }
+                      }];
+                      return false;
+                    }
+                    var valid25 = _errs93 === errors;
+                  } else var valid25 = true;
+                  if (valid25) {
+                    if (data.live_id !== void 0) {
+                      const _errs94 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid25 = _errs94 === errors;
+                    } else var valid25 = true;
+                    if (valid25) {
+                      if (data.epoch !== void 0) {
+                        const _errs95 = errors;
+                        if (!validate54(data.epoch, {
+                          instancePath: instancePath + "/epoch",
+                          parentData: data,
+                          parentDataProperty: "epoch",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid25 = _errs95 === errors;
+                      } else var valid25 = true;
+                      if (valid25) {
+                        if (data.subset_id !== void 0) {
+                          const _errs96 = errors;
+                          if (!validate54(data.subset_id, {
+                            instancePath: instancePath + "/subset_id",
+                            parentData: data,
+                            parentDataProperty: "subset_id",
+                            rootData,
+                            dynamicAnchors
+                          })) {
+                            vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                            errors = vErrors.length;
+                          }
+                          var valid25 = _errs96 === errors;
+                        } else var valid25 = true;
+                        if (valid25) {
+                          if (data.batch_count !== void 0) {
+                            const _errs97 = errors;
+                            if (!validate77(data.batch_count, {
+                              instancePath: instancePath + "/batch_count",
+                              parentData: data,
+                              parentDataProperty: "batch_count",
+                              rootData,
+                              dynamicAnchors
+                            })) {
+                              vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
+                              errors = vErrors.length;
+                            }
+                            var valid25 = _errs97 === errors;
+                          } else var valid25 = true;
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/9/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "subset_error") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing11;
+              if (data.type === void 0 && (missing11 = "type") || data.live_id === void 0 && (missing11 = "live_id") || data.epoch === void 0 && (missing11 = "epoch") || data.subset_id === void 0 && (missing11 = "subset_id") || data.code === void 0 && (missing11 = "code") || data.message === void 0 && (missing11 = "message")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/10/required",
+                  keyword: "required",
+                  params: { missingProperty: missing11 }
+                }];
+                return false;
+              } else {
+                const _errs101 = errors;
+                for (const key11 in data) if (!(key11 === "type" || key11 === "live_id" || key11 === "epoch" || key11 === "subset_id" || key11 === "code" || key11 === "message" || key11 === "sqlstate" || key11 === "retry_after_ms")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/10/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key11 }
+                  }];
+                  return false;
+                }
+                if (_errs101 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs102 = errors;
+                    if ("subset_error" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/10/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "subset_error" }
+                      }];
+                      return false;
+                    }
+                    var valid27 = _errs102 === errors;
+                  } else var valid27 = true;
+                  if (valid27) {
+                    if (data.live_id !== void 0) {
+                      const _errs103 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid27 = _errs103 === errors;
+                    } else var valid27 = true;
+                    if (valid27) {
+                      if (data.epoch !== void 0) {
+                        const _errs104 = errors;
+                        if (!validate54(data.epoch, {
+                          instancePath: instancePath + "/epoch",
+                          parentData: data,
+                          parentDataProperty: "epoch",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid27 = _errs104 === errors;
+                      } else var valid27 = true;
+                      if (valid27) {
+                        if (data.subset_id !== void 0) {
+                          const _errs105 = errors;
+                          if (!validate54(data.subset_id, {
+                            instancePath: instancePath + "/subset_id",
+                            parentData: data,
+                            parentDataProperty: "subset_id",
+                            rootData,
+                            dynamicAnchors
+                          })) {
+                            vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                            errors = vErrors.length;
+                          }
+                          var valid27 = _errs105 === errors;
+                        } else var valid27 = true;
+                        if (valid27) {
+                          if (data.code !== void 0) {
+                            let data58 = data.code;
+                            const _errs106 = errors;
+                            if (!(data58 === "authorization_failed" || data58 === "authorization_expired" || data58 === "upstream_rejected" || data58 === "resource_exhausted" || data58 === "backend_unavailable" || data58 === "backend_overloaded" || data58 === "subset_failed" || data58 === "cancelled" || data58 === "invalidated")) {
+                              validate187.errors = [{
+                                instancePath: instancePath + "/code",
+                                schemaPath: "#/oneOf/10/properties/code/enum",
+                                keyword: "enum",
+                                params: { allowedValues: schema23.oneOf[10].properties.code.enum }
+                              }];
+                              return false;
+                            }
+                            var valid27 = _errs106 === errors;
+                          } else var valid27 = true;
+                          if (valid27) {
+                            if (data.message !== void 0) {
+                              const _errs107 = errors;
+                              if (typeof data.message !== "string") {
+                                validate187.errors = [{
+                                  instancePath: instancePath + "/message",
+                                  schemaPath: "#/oneOf/10/properties/message/type",
+                                  keyword: "type",
+                                  params: { type: "string" }
+                                }];
+                                return false;
+                              }
+                              var valid27 = _errs107 === errors;
+                            } else var valid27 = true;
+                            if (valid27) {
+                              if (data.sqlstate !== void 0) {
+                                const _errs109 = errors;
+                                if (!validate75(data.sqlstate, {
+                                  instancePath: instancePath + "/sqlstate",
+                                  parentData: data,
+                                  parentDataProperty: "sqlstate",
+                                  rootData,
+                                  dynamicAnchors
+                                })) {
+                                  vErrors = vErrors === null ? validate75.errors : vErrors.concat(validate75.errors);
+                                  errors = vErrors.length;
+                                }
+                                var valid27 = _errs109 === errors;
+                              } else var valid27 = true;
+                              if (valid27) {
+                                if (data.retry_after_ms !== void 0) {
+                                  const _errs110 = errors;
+                                  if (!validate77(data.retry_after_ms, {
+                                    instancePath: instancePath + "/retry_after_ms",
+                                    parentData: data,
+                                    parentDataProperty: "retry_after_ms",
+                                    rootData,
+                                    dynamicAnchors
+                                  })) {
+                                    vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
+                                    errors = vErrors.length;
+                                  }
+                                  var valid27 = _errs110 === errors;
+                                } else var valid27 = true;
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/10/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "open") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing12;
+              if (data.type === void 0 && (missing12 = "type") || data.publication_id === void 0 && (missing12 = "publication_id")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/11/required",
+                  keyword: "required",
+                  params: { missingProperty: missing12 }
+                }];
+                return false;
+              } else {
+                const _errs113 = errors;
+                for (const key12 in data) if (!(key12 === "type" || key12 === "publication_id")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/11/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key12 }
+                  }];
+                  return false;
+                }
+                if (_errs113 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs114 = errors;
+                    if ("open" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/11/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "open" }
+                      }];
+                      return false;
+                    }
+                    var valid29 = _errs114 === errors;
+                  } else var valid29 = true;
+                  if (valid29) {
+                    if (data.publication_id !== void 0) {
+                      const _errs115 = errors;
+                      if (!validate140(data.publication_id, {
+                        instancePath: instancePath + "/publication_id",
+                        parentData: data,
+                        parentDataProperty: "publication_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate140.errors : vErrors.concat(validate140.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid29 = _errs115 === errors;
+                    } else var valid29 = true;
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/11/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "keyed_results") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing13;
+              if (data.type === void 0 && (missing13 = "type") || data.publication_id === void 0 && (missing13 = "publication_id") || data.index === void 0 && (missing13 = "index") || data.txids === void 0 && (missing13 = "txids") || data.targets === void 0 && (missing13 = "targets") || data.changes === void 0 && (missing13 = "changes")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/12/required",
+                  keyword: "required",
+                  params: { missingProperty: missing13 }
+                }];
+                return false;
+              } else {
+                const _errs118 = errors;
+                for (const key13 in data) if (!(key13 === "type" || key13 === "publication_id" || key13 === "index" || key13 === "txids" || key13 === "targets" || key13 === "changes")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/12/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key13 }
+                  }];
+                  return false;
+                }
+                if (_errs118 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs119 = errors;
+                    if ("keyed_results" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/12/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "keyed_results" }
+                      }];
+                      return false;
+                    }
+                    var valid31 = _errs119 === errors;
+                  } else var valid31 = true;
+                  if (valid31) {
+                    if (data.publication_id !== void 0) {
+                      const _errs120 = errors;
+                      if (!validate140(data.publication_id, {
+                        instancePath: instancePath + "/publication_id",
+                        parentData: data,
+                        parentDataProperty: "publication_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate140.errors : vErrors.concat(validate140.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid31 = _errs120 === errors;
+                    } else var valid31 = true;
+                    if (valid31) {
+                      if (data.index !== void 0) {
+                        const _errs121 = errors;
+                        if (!validate77(data.index, {
+                          instancePath: instancePath + "/index",
+                          parentData: data,
+                          parentDataProperty: "index",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid31 = _errs121 === errors;
+                      } else var valid31 = true;
+                      if (valid31) {
+                        if (data.txids !== void 0) {
+                          let data67 = data.txids;
+                          const _errs122 = errors;
+                          if (errors === _errs122) {
+                            if (Array.isArray(data67)) {
+                              const len3 = data67.length;
+                              for (let i3 = 0; i3 < len3; i3++) {
+                                const _errs124 = errors;
+                                if (!validate54(data67[i3], {
+                                  instancePath: instancePath + "/txids/" + i3,
+                                  parentData: data67,
+                                  parentDataProperty: i3,
+                                  rootData,
+                                  dynamicAnchors
+                                })) {
+                                  vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                                  errors = vErrors.length;
+                                }
+                                if (!(_errs124 === errors)) break;
+                              }
+                            } else {
+                              validate187.errors = [{
+                                instancePath: instancePath + "/txids",
+                                schemaPath: "#/oneOf/12/properties/txids/type",
+                                keyword: "type",
+                                params: { type: "array" }
+                              }];
+                              return false;
+                            }
+                          }
+                          var valid31 = _errs122 === errors;
+                        } else var valid31 = true;
+                        if (valid31) {
+                          if (data.targets !== void 0) {
+                            let data69 = data.targets;
+                            const _errs125 = errors;
+                            if (errors === _errs125) {
+                              if (Array.isArray(data69)) {
+                                const len4 = data69.length;
+                                for (let i4 = 0; i4 < len4; i4++) {
+                                  const _errs127 = errors;
+                                  if (!validate145(data69[i4], {
+                                    instancePath: instancePath + "/targets/" + i4,
+                                    parentData: data69,
+                                    parentDataProperty: i4,
+                                    rootData,
+                                    dynamicAnchors
+                                  })) {
+                                    vErrors = vErrors === null ? validate145.errors : vErrors.concat(validate145.errors);
+                                    errors = vErrors.length;
+                                  }
+                                  if (!(_errs127 === errors)) break;
+                                }
+                              } else {
+                                validate187.errors = [{
+                                  instancePath: instancePath + "/targets",
+                                  schemaPath: "#/oneOf/12/properties/targets/type",
+                                  keyword: "type",
+                                  params: { type: "array" }
+                                }];
+                                return false;
+                              }
+                            }
+                            var valid31 = _errs125 === errors;
+                          } else var valid31 = true;
+                          if (valid31) {
+                            if (data.changes !== void 0) {
+                              let data71 = data.changes;
+                              const _errs128 = errors;
+                              if (errors === _errs128) {
+                                if (Array.isArray(data71)) {
+                                  const len5 = data71.length;
+                                  for (let i5 = 0; i5 < len5; i5++) {
+                                    const _errs130 = errors;
+                                    if (!validate150(data71[i5], {
+                                      instancePath: instancePath + "/changes/" + i5,
+                                      parentData: data71,
+                                      parentDataProperty: i5,
+                                      rootData,
+                                      dynamicAnchors
+                                    })) {
+                                      vErrors = vErrors === null ? validate150.errors : vErrors.concat(validate150.errors);
+                                      errors = vErrors.length;
+                                    }
+                                    if (!(_errs130 === errors)) break;
+                                  }
+                                } else {
+                                  validate187.errors = [{
+                                    instancePath: instancePath + "/changes",
+                                    schemaPath: "#/oneOf/12/properties/changes/type",
+                                    keyword: "type",
+                                    params: { type: "array" }
+                                  }];
+                                  return false;
+                                }
+                              }
+                              var valid31 = _errs128 === errors;
+                            } else var valid31 = true;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/12/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "segments_pending") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing14;
+              if (data.type === void 0 && (missing14 = "type") || data.publication_id === void 0 && (missing14 = "publication_id") || data.index === void 0 && (missing14 = "index") || data.txids === void 0 && (missing14 = "txids") || data.targets === void 0 && (missing14 = "targets")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/13/required",
+                  keyword: "required",
+                  params: { missingProperty: missing14 }
+                }];
+                return false;
+              } else {
+                const _errs134 = errors;
+                for (const key14 in data) if (!(key14 === "type" || key14 === "publication_id" || key14 === "index" || key14 === "txids" || key14 === "targets")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/13/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key14 }
+                  }];
+                  return false;
+                }
+                if (_errs134 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs135 = errors;
+                    if ("segments_pending" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/13/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "segments_pending" }
+                      }];
+                      return false;
+                    }
+                    var valid36 = _errs135 === errors;
+                  } else var valid36 = true;
+                  if (valid36) {
+                    if (data.publication_id !== void 0) {
+                      const _errs136 = errors;
+                      if (!validate140(data.publication_id, {
+                        instancePath: instancePath + "/publication_id",
+                        parentData: data,
+                        parentDataProperty: "publication_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate140.errors : vErrors.concat(validate140.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid36 = _errs136 === errors;
+                    } else var valid36 = true;
+                    if (valid36) {
+                      if (data.index !== void 0) {
+                        const _errs137 = errors;
+                        if (!validate77(data.index, {
+                          instancePath: instancePath + "/index",
+                          parentData: data,
+                          parentDataProperty: "index",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid36 = _errs137 === errors;
+                      } else var valid36 = true;
+                      if (valid36) {
+                        if (data.txids !== void 0) {
+                          let data76 = data.txids;
+                          const _errs138 = errors;
+                          if (errors === _errs138) {
+                            if (Array.isArray(data76)) {
+                              const len6 = data76.length;
+                              for (let i6 = 0; i6 < len6; i6++) {
+                                const _errs140 = errors;
+                                if (!validate54(data76[i6], {
+                                  instancePath: instancePath + "/txids/" + i6,
+                                  parentData: data76,
+                                  parentDataProperty: i6,
+                                  rootData,
+                                  dynamicAnchors
+                                })) {
+                                  vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                                  errors = vErrors.length;
+                                }
+                                if (!(_errs140 === errors)) break;
+                              }
+                            } else {
+                              validate187.errors = [{
+                                instancePath: instancePath + "/txids",
+                                schemaPath: "#/oneOf/13/properties/txids/type",
+                                keyword: "type",
+                                params: { type: "array" }
+                              }];
+                              return false;
+                            }
+                          }
+                          var valid36 = _errs138 === errors;
+                        } else var valid36 = true;
+                        if (valid36) {
+                          if (data.targets !== void 0) {
+                            let data78 = data.targets;
+                            const _errs141 = errors;
+                            if (errors === _errs141) {
+                              if (Array.isArray(data78)) {
+                                const len7 = data78.length;
+                                for (let i7 = 0; i7 < len7; i7++) {
+                                  const _errs143 = errors;
+                                  if (!validate145(data78[i7], {
+                                    instancePath: instancePath + "/targets/" + i7,
+                                    parentData: data78,
+                                    parentDataProperty: i7,
+                                    rootData,
+                                    dynamicAnchors
+                                  })) {
+                                    vErrors = vErrors === null ? validate145.errors : vErrors.concat(validate145.errors);
+                                    errors = vErrors.length;
+                                  }
+                                  if (!(_errs143 === errors)) break;
+                                }
+                              } else {
+                                validate187.errors = [{
+                                  instancePath: instancePath + "/targets",
+                                  schemaPath: "#/oneOf/13/properties/targets/type",
+                                  keyword: "type",
+                                  params: { type: "array" }
+                                }];
+                                return false;
+                              }
+                            }
+                            var valid36 = _errs141 === errors;
+                          } else var valid36 = true;
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/13/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "reset_required") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing15;
+              if (data.type === void 0 && (missing15 = "type") || data.publication_id === void 0 && (missing15 = "publication_id") || data.index === void 0 && (missing15 = "index") || data.targets === void 0 && (missing15 = "targets")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/14/required",
+                  keyword: "required",
+                  params: { missingProperty: missing15 }
+                }];
+                return false;
+              } else {
+                const _errs146 = errors;
+                for (const key15 in data) if (!(key15 === "type" || key15 === "publication_id" || key15 === "index" || key15 === "targets")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/14/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key15 }
+                  }];
+                  return false;
+                }
+                if (_errs146 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs147 = errors;
+                    if ("reset_required" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/14/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "reset_required" }
+                      }];
+                      return false;
+                    }
+                    var valid40 = _errs147 === errors;
+                  } else var valid40 = true;
+                  if (valid40) {
+                    if (data.publication_id !== void 0) {
+                      const _errs148 = errors;
+                      if (!validate140(data.publication_id, {
+                        instancePath: instancePath + "/publication_id",
+                        parentData: data,
+                        parentDataProperty: "publication_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate140.errors : vErrors.concat(validate140.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid40 = _errs148 === errors;
+                    } else var valid40 = true;
+                    if (valid40) {
+                      if (data.index !== void 0) {
+                        const _errs149 = errors;
+                        if (!validate77(data.index, {
+                          instancePath: instancePath + "/index",
+                          parentData: data,
+                          parentDataProperty: "index",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid40 = _errs149 === errors;
+                      } else var valid40 = true;
+                      if (valid40) {
+                        if (data.targets !== void 0) {
+                          let data83 = data.targets;
+                          const _errs150 = errors;
+                          if (errors === _errs150) {
+                            if (Array.isArray(data83)) {
+                              const len8 = data83.length;
+                              for (let i8 = 0; i8 < len8; i8++) {
+                                const _errs152 = errors;
+                                if (!validate164(data83[i8], {
+                                  instancePath: instancePath + "/targets/" + i8,
+                                  parentData: data83,
+                                  parentDataProperty: i8,
+                                  rootData,
+                                  dynamicAnchors
+                                })) {
+                                  vErrors = vErrors === null ? validate164.errors : vErrors.concat(validate164.errors);
+                                  errors = vErrors.length;
+                                }
+                                if (!(_errs152 === errors)) break;
+                              }
+                            } else {
+                              validate187.errors = [{
+                                instancePath: instancePath + "/targets",
+                                schemaPath: "#/oneOf/14/properties/targets/type",
+                                keyword: "type",
+                                params: { type: "array" }
+                              }];
+                              return false;
+                            }
+                          }
+                          var valid40 = _errs150 === errors;
+                        } else var valid40 = true;
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/14/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "commit") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing16;
+              if (data.type === void 0 && (missing16 = "type") || data.publication_id === void 0 && (missing16 = "publication_id") || data.body_count === void 0 && (missing16 = "body_count") || data.frontier === void 0 && (missing16 = "frontier")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/15/required",
+                  keyword: "required",
+                  params: { missingProperty: missing16 }
+                }];
+                return false;
+              } else {
+                const _errs155 = errors;
+                for (const key16 in data) if (!(key16 === "type" || key16 === "publication_id" || key16 === "body_count" || key16 === "frontier")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/15/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key16 }
+                  }];
+                  return false;
+                }
+                if (_errs155 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs156 = errors;
+                    if ("commit" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/15/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "commit" }
+                      }];
+                      return false;
+                    }
+                    var valid43 = _errs156 === errors;
+                  } else var valid43 = true;
+                  if (valid43) {
+                    if (data.publication_id !== void 0) {
+                      const _errs157 = errors;
+                      if (!validate140(data.publication_id, {
+                        instancePath: instancePath + "/publication_id",
+                        parentData: data,
+                        parentDataProperty: "publication_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate140.errors : vErrors.concat(validate140.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid43 = _errs157 === errors;
+                    } else var valid43 = true;
+                    if (valid43) {
+                      if (data.body_count !== void 0) {
+                        const _errs158 = errors;
+                        if (!validate77(data.body_count, {
+                          instancePath: instancePath + "/body_count",
+                          parentData: data,
+                          parentDataProperty: "body_count",
+                          rootData,
+                          dynamicAnchors
+                        })) {
+                          vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
+                          errors = vErrors.length;
+                        }
+                        var valid43 = _errs158 === errors;
+                      } else var valid43 = true;
+                      if (valid43) {
+                        if (data.frontier !== void 0) {
+                          let data88 = data.frontier;
+                          const _errs159 = errors;
+                          if (errors === _errs159) {
+                            if (data88 && typeof data88 == "object" && !Array.isArray(data88)) {
+                              let missing17;
+                              if (data88.lsn === void 0 && (missing17 = "lsn")) {
+                                validate187.errors = [{
+                                  instancePath: instancePath + "/frontier",
+                                  schemaPath: "#/oneOf/15/properties/frontier/required",
+                                  keyword: "required",
+                                  params: { missingProperty: missing17 }
+                                }];
+                                return false;
+                              } else {
+                                const _errs161 = errors;
+                                for (const key17 in data88) if (!(key17 === "lsn")) {
+                                  validate187.errors = [{
+                                    instancePath: instancePath + "/frontier",
+                                    schemaPath: "#/oneOf/15/properties/frontier/additionalProperties",
+                                    keyword: "additionalProperties",
+                                    params: { additionalProperty: key17 }
+                                  }];
+                                  return false;
+                                }
+                                if (_errs161 === errors) {
+                                  if (data88.lsn !== void 0) {
+                                    let data89 = data88.lsn;
+                                    if (errors === errors) {
+                                      if (typeof data89 === "string") {
+                                        if (!pattern9.test(data89)) {
+                                          validate187.errors = [{
+                                            instancePath: instancePath + "/frontier/lsn",
+                                            schemaPath: "#/oneOf/15/properties/frontier/properties/lsn/pattern",
+                                            keyword: "pattern",
+                                            params: { pattern: "^(0|[1-9A-F][0-9A-F]{0,7})/(0|[1-9A-F][0-9A-F]{0,7})$" }
+                                          }];
+                                          return false;
+                                        }
+                                      } else {
+                                        validate187.errors = [{
+                                          instancePath: instancePath + "/frontier/lsn",
+                                          schemaPath: "#/oneOf/15/properties/frontier/properties/lsn/type",
+                                          keyword: "type",
+                                          params: { type: "string" }
+                                        }];
+                                        return false;
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            } else {
+                              validate187.errors = [{
+                                instancePath: instancePath + "/frontier",
+                                schemaPath: "#/oneOf/15/properties/frontier/type",
+                                keyword: "type",
+                                params: { type: "object" }
+                              }];
+                              return false;
+                            }
+                          }
+                          var valid43 = _errs159 === errors;
+                        } else var valid43 = true;
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/15/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "subscription_error") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing18;
+              if (data.type === void 0 && (missing18 = "type") || data.live_id === void 0 && (missing18 = "live_id") || data.code === void 0 && (missing18 = "code") || data.message === void 0 && (missing18 = "message")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/16/required",
+                  keyword: "required",
+                  params: { missingProperty: missing18 }
+                }];
+                return false;
+              } else {
+                const _errs166 = errors;
+                for (const key18 in data) if (!(key18 === "type" || key18 === "live_id" || key18 === "code" || key18 === "message" || key18 === "sqlstate" || key18 === "retry_after_ms")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/16/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key18 }
+                  }];
+                  return false;
+                }
+                if (_errs166 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs167 = errors;
+                    if ("subscription_error" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/16/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "subscription_error" }
+                      }];
+                      return false;
+                    }
+                    var valid46 = _errs167 === errors;
+                  } else var valid46 = true;
+                  if (valid46) {
+                    if (data.live_id !== void 0) {
+                      const _errs168 = errors;
+                      if (!validate54(data.live_id, {
+                        instancePath: instancePath + "/live_id",
+                        parentData: data,
+                        parentDataProperty: "live_id",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate54.errors : vErrors.concat(validate54.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid46 = _errs168 === errors;
+                    } else var valid46 = true;
+                    if (valid46) {
+                      if (data.code !== void 0) {
+                        let data92 = data.code;
+                        const _errs169 = errors;
+                        if (!(data92 === "authorization_expired" || data92 === "renewal_failed" || data92 === "upstream_cancelled" || data92 === "backend_overloaded" || data92 === "baseline_sync_failed" || data92 === "protocol_error")) {
+                          validate187.errors = [{
+                            instancePath: instancePath + "/code",
+                            schemaPath: "#/oneOf/16/properties/code/enum",
+                            keyword: "enum",
+                            params: { allowedValues: schema23.oneOf[16].properties.code.enum }
+                          }];
+                          return false;
+                        }
+                        var valid46 = _errs169 === errors;
+                      } else var valid46 = true;
+                      if (valid46) {
+                        if (data.message !== void 0) {
+                          const _errs170 = errors;
+                          if (typeof data.message !== "string") {
+                            validate187.errors = [{
+                              instancePath: instancePath + "/message",
+                              schemaPath: "#/oneOf/16/properties/message/type",
+                              keyword: "type",
+                              params: { type: "string" }
+                            }];
+                            return false;
+                          }
+                          var valid46 = _errs170 === errors;
+                        } else var valid46 = true;
+                        if (valid46) {
+                          if (data.sqlstate !== void 0) {
+                            const _errs172 = errors;
+                            if (!validate75(data.sqlstate, {
+                              instancePath: instancePath + "/sqlstate",
+                              parentData: data,
+                              parentDataProperty: "sqlstate",
+                              rootData,
+                              dynamicAnchors
+                            })) {
+                              vErrors = vErrors === null ? validate75.errors : vErrors.concat(validate75.errors);
+                              errors = vErrors.length;
+                            }
+                            var valid46 = _errs172 === errors;
+                          } else var valid46 = true;
+                          if (valid46) {
+                            if (data.retry_after_ms !== void 0) {
+                              const _errs173 = errors;
+                              if (!validate77(data.retry_after_ms, {
+                                instancePath: instancePath + "/retry_after_ms",
+                                parentData: data,
+                                parentDataProperty: "retry_after_ms",
+                                rootData,
+                                dynamicAnchors
+                              })) {
+                                vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
+                                errors = vErrors.length;
+                              }
+                              var valid46 = _errs173 === errors;
+                            } else var valid46 = true;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/16/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "connection_error") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing19;
+              if (data.type === void 0 && (missing19 = "type") || data.code === void 0 && (missing19 = "code") || data.message === void 0 && (missing19 = "message")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/17/required",
+                  keyword: "required",
+                  params: { missingProperty: missing19 }
+                }];
+                return false;
+              } else {
+                const _errs176 = errors;
+                for (const key19 in data) if (!(key19 === "type" || key19 === "code" || key19 === "message")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/17/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key19 }
+                  }];
+                  return false;
+                }
+                if (_errs176 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs177 = errors;
+                    if ("connection_error" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/17/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "connection_error" }
+                      }];
+                      return false;
+                    }
+                    var valid48 = _errs177 === errors;
+                  } else var valid48 = true;
+                  if (valid48) {
+                    if (data.code !== void 0) {
+                      let data97 = data.code;
+                      const _errs178 = errors;
+                      if (!(data97 === "protocol_error" || data97 === "invalid_payload" || data97 === "message_too_large" || data97 === "resource_exhausted" || data97 === "slow_consumer" || data97 === "heartbeat_timeout" || data97 === "backend_session_lost" || data97 === "backend_protocol_error" || data97 === "fence_failed" || data97 === "internal_error")) {
+                        validate187.errors = [{
+                          instancePath: instancePath + "/code",
+                          schemaPath: "#/oneOf/17/properties/code/enum",
+                          keyword: "enum",
+                          params: { allowedValues: schema23.oneOf[17].properties.code.enum }
+                        }];
+                        return false;
+                      }
+                      var valid48 = _errs178 === errors;
+                    } else var valid48 = true;
+                    if (valid48) {
+                      if (data.message !== void 0) {
+                        const _errs179 = errors;
+                        if (typeof data.message !== "string") {
+                          validate187.errors = [{
+                            instancePath: instancePath + "/message",
+                            schemaPath: "#/oneOf/17/properties/message/type",
+                            keyword: "type",
+                            params: { type: "string" }
+                          }];
+                          return false;
+                        }
+                        var valid48 = _errs179 === errors;
+                      } else var valid48 = true;
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/17/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "client_warning") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing20;
+              if (data.type === void 0 && (missing20 = "type") || data.code === void 0 && (missing20 = "code") || data.message === void 0 && (missing20 = "message")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/18/required",
+                  keyword: "required",
+                  params: { missingProperty: missing20 }
+                }];
+                return false;
+              } else {
+                const _errs184 = errors;
+                for (const key20 in data) if (!(key20 === "type" || key20 === "code" || key20 === "message")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/18/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key20 }
+                  }];
+                  return false;
+                }
+                if (_errs184 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs185 = errors;
+                    if ("client_warning" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/18/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "client_warning" }
+                      }];
+                      return false;
+                    }
+                    var valid50 = _errs185 === errors;
+                  } else var valid50 = true;
+                  if (valid50) {
+                    if (data.code !== void 0) {
+                      let data100 = data.code;
+                      const _errs186 = errors;
+                      if (errors === _errs186) {
+                        if (typeof data100 === "string") {
+                          if (func4(data100) > 64) {
+                            validate187.errors = [{
+                              instancePath: instancePath + "/code",
+                              schemaPath: "#/oneOf/18/properties/code/maxLength",
+                              keyword: "maxLength",
+                              params: { limit: 64 }
+                            }];
+                            return false;
+                          } else if (!pattern10.test(data100)) {
+                            validate187.errors = [{
+                              instancePath: instancePath + "/code",
+                              schemaPath: "#/oneOf/18/properties/code/pattern",
+                              keyword: "pattern",
+                              params: { pattern: "^[a-z][a-z0-9_]*$" }
+                            }];
+                            return false;
+                          }
+                        } else {
+                          validate187.errors = [{
+                            instancePath: instancePath + "/code",
+                            schemaPath: "#/oneOf/18/properties/code/type",
+                            keyword: "type",
+                            params: { type: "string" }
+                          }];
+                          return false;
+                        }
+                      }
+                      var valid50 = _errs186 === errors;
+                    } else var valid50 = true;
+                    if (valid50) {
+                      if (data.message !== void 0) {
+                        const _errs188 = errors;
+                        if (typeof data.message !== "string") {
+                          validate187.errors = [{
+                            instancePath: instancePath + "/message",
+                            schemaPath: "#/oneOf/18/properties/message/type",
+                            keyword: "type",
+                            params: { type: "string" }
+                          }];
+                          return false;
+                        }
+                        var valid50 = _errs188 === errors;
+                      } else var valid50 = true;
+                    }
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/18/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "ping") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing21;
+              if (data.type === void 0 && (missing21 = "type") || data.token === void 0 && (missing21 = "token")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/19/required",
+                  keyword: "required",
+                  params: { missingProperty: missing21 }
+                }];
+                return false;
+              } else {
+                const _errs192 = errors;
+                for (const key21 in data) if (!(key21 === "type" || key21 === "token")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/19/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key21 }
+                  }];
+                  return false;
+                }
+                if (_errs192 === errors) {
+                  if (data.type !== void 0) {
+                    let data102 = data.type;
+                    const _errs193 = errors;
+                    if (!(data102 === "ping" || data102 === "pong")) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/19/properties/type/enum",
+                        keyword: "enum",
+                        params: { allowedValues: schema23.oneOf[19].properties.type.enum }
+                      }];
+                      return false;
+                    }
+                    var valid52 = _errs193 === errors;
+                  } else var valid52 = true;
+                  if (valid52) {
+                    if (data.token !== void 0) {
+                      const _errs194 = errors;
+                      if (!validate61(data.token, {
+                        instancePath: instancePath + "/token",
+                        parentData: data,
+                        parentDataProperty: "token",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate61.errors : vErrors.concat(validate61.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid52 = _errs194 === errors;
+                    } else var valid52 = true;
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/19/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "pong") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing22;
+              if (data.type === void 0 && (missing22 = "type") || data.token === void 0 && (missing22 = "token")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/19/required",
+                  keyword: "required",
+                  params: { missingProperty: missing22 }
+                }];
+                return false;
+              } else {
+                const _errs197 = errors;
+                for (const key22 in data) if (!(key22 === "type" || key22 === "token")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/19/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key22 }
+                  }];
+                  return false;
+                }
+                if (_errs197 === errors) {
+                  if (data.type !== void 0) {
+                    let data104 = data.type;
+                    const _errs198 = errors;
+                    if (!(data104 === "ping" || data104 === "pong")) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/19/properties/type/enum",
+                        keyword: "enum",
+                        params: { allowedValues: schema23.oneOf[19].properties.type.enum }
+                      }];
+                      return false;
+                    }
+                    var valid54 = _errs198 === errors;
+                  } else var valid54 = true;
+                  if (valid54) {
+                    if (data.token !== void 0) {
+                      const _errs199 = errors;
+                      if (!validate61(data.token, {
+                        instancePath: instancePath + "/token",
+                        parentData: data,
+                        parentDataProperty: "token",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate61.errors : vErrors.concat(validate61.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid54 = _errs199 === errors;
+                    } else var valid54 = true;
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/19/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else if (tag0 === "progress") {
+          if (errors === errors) {
+            if (data && typeof data == "object" && !Array.isArray(data)) {
+              let missing23;
+              if (data.type === void 0 && (missing23 = "type") || data.mvcc === void 0 && (missing23 = "mvcc")) {
+                validate187.errors = [{
+                  instancePath,
+                  schemaPath: "#/oneOf/20/required",
+                  keyword: "required",
+                  params: { missingProperty: missing23 }
+                }];
+                return false;
+              } else {
+                const _errs203 = errors;
+                for (const key23 in data) if (!(key23 === "type" || key23 === "mvcc")) {
+                  validate187.errors = [{
+                    instancePath,
+                    schemaPath: "#/oneOf/20/additionalProperties",
+                    keyword: "additionalProperties",
+                    params: { additionalProperty: key23 }
+                  }];
+                  return false;
+                }
+                if (_errs203 === errors) {
+                  if (data.type !== void 0) {
+                    const _errs204 = errors;
+                    if ("progress" !== data.type) {
+                      validate187.errors = [{
+                        instancePath: instancePath + "/type",
+                        schemaPath: "#/oneOf/20/properties/type/const",
+                        keyword: "const",
+                        params: { allowedValue: "progress" }
+                      }];
+                      return false;
+                    }
+                    var valid56 = _errs204 === errors;
+                  } else var valid56 = true;
+                  if (valid56) {
+                    if (data.mvcc !== void 0) {
+                      const _errs205 = errors;
+                      if (!validate96(data.mvcc, {
+                        instancePath: instancePath + "/mvcc",
+                        parentData: data,
+                        parentDataProperty: "mvcc",
+                        rootData,
+                        dynamicAnchors
+                      })) {
+                        vErrors = vErrors === null ? validate96.errors : vErrors.concat(validate96.errors);
+                        errors = vErrors.length;
+                      }
+                      var valid56 = _errs205 === errors;
+                    } else var valid56 = true;
+                  }
+                }
+              }
+            } else {
+              validate187.errors = [{
+                instancePath,
+                schemaPath: "#/oneOf/20/type",
+                keyword: "type",
+                params: { type: "object" }
+              }];
+              return false;
+            }
+          }
+          if (props0 !== true) props0 = true;
+        } else {
+          validate187.errors = [{
+            instancePath,
+            schemaPath: "#/discriminator",
+            keyword: "discriminator",
+            params: {
+              error: "mapping",
+              tag: "type",
+              tagValue: tag0
+            }
+          }];
+          return false;
+        }
+      } else {
+        validate187.errors = [{
+          instancePath,
+          schemaPath: "#/discriminator",
+          keyword: "discriminator",
+          params: {
+            error: "tag",
+            tag: "type",
+            tagValue: tag0
+          }
+        }];
+        return false;
+      }
+    } else {
+      validate187.errors = [{
+        instancePath,
+        schemaPath: "#/type",
+        keyword: "type",
+        params: { type: "object" }
+      }];
+      return false;
+    }
+  }
+  validate187.errors = vErrors;
+  evaluated0.props = props0;
+  return errors === 0;
+}
+var realtimeSchemaPatterns, validateClientMessage, schema20, func4, func0, pattern3, pattern4, validateServerMessage, schema23, schema24, pattern5, pattern6, pattern8, pattern9, pattern10;
+var init_schema_validator_gen = __esm({
+  "node_modules/@neon/realtime/dist/client/protocol/schema-validator.gen.js"() {
+    init_base64_cell();
+    realtimeSchemaPatterns = Object.freeze({
+      "base64Cell": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$",
+      "heartbeatToken": "^[^\\u0000-\\u001f\\u007f-\\u009f]{1,64}$",
+      "rowKey": "^[0-9a-f]{64}$",
+      "u64": "^(?:[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-5])$"
+    });
+    validateClientMessage = validate178;
+    schema20 = {
+      "type": "object",
+      "discriminator": { "propertyName": "type" },
+      "oneOf": [
+        {
+          "type": "object",
+          "$comment": "Bounded, extensible connection metadata encoded as JSON. A client must send this exactly once after Ready and before any subscription command.",
+          "required": ["type", "metadata"],
+          "properties": {
+            "type": { "const": "client_info" },
+            "metadata": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 4096
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "request_id",
+            "authorization"
+          ],
+          "properties": {
+            "type": { "const": "subscribe" },
+            "request_id": { "$ref": "#/$defs/u64" },
+            "mode": {
+              "$comment": "Omitted means eager. On-demand receives changes and resets, never complete baselines, selected rounds or moves.",
+              "enum": ["eager", "on-demand"]
+            },
+            "authorization": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 262144
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "live_id",
+            "authorization"
+          ],
+          "properties": {
+            "type": { "const": "renew" },
+            "live_id": { "$ref": "#/$defs/u64" },
+            "authorization": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 262144
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "live_id"],
+          "properties": {
+            "type": { "const": "unsubscribe" },
+            "live_id": { "$ref": "#/$defs/u64" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "$comment": "Run a fresh finite read authorized for this exact parent. Subset IDs must strictly increase across all subscriptions on the public connection; an ID is consumed even if its read is refused. This command is valid only for an on-demand subscription.",
+          "required": [
+            "type",
+            "live_id",
+            "epoch",
+            "subset_id",
+            "authorization"
+          ],
+          "properties": {
+            "type": { "const": "read_subset" },
+            "live_id": { "$ref": "#/$defs/u64" },
+            "epoch": { "$ref": "#/$defs/u64" },
+            "subset_id": { "$ref": "#/$defs/u64" },
+            "authorization": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 262144
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "token"],
+          "properties": {
+            "type": { "enum": ["ping", "pong"] },
+            "token": { "$ref": "#/$defs/heartbeatToken" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    };
+    func4 = (value) => {
+      let length = 0;
+      for (const _codePoint of value) length++;
+      return length;
+    };
+    func0 = matchSchemaPattern;
+    pattern3 = func0("^(?:[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-5])$", "u");
+    validate54.evaluated = {
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    pattern4 = func0("^[^\\u0000-\\u001f\\u007f-\\u009f]{1,64}$", "u");
+    validate61.evaluated = {
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    validate178.evaluated = {
+      "dynamicProps": true,
+      "dynamicItems": false
+    };
+    validateServerMessage = validate187;
+    schema23 = {
+      "type": "object",
+      "discriminator": { "propertyName": "type" },
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "ready" } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "request_id",
+            "live_id",
+            "epoch",
+            "first_sequence",
+            "columns"
+          ],
+          "properties": {
+            "type": { "const": "subscribed" },
+            "request_id": { "$ref": "#/$defs/u64" },
+            "live_id": { "$ref": "#/$defs/u64" },
+            "epoch": { "$ref": "#/$defs/u64" },
+            "first_sequence": { "$ref": "#/$defs/u64" },
+            "columns": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/column" }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "request_id",
+            "code",
+            "message"
+          ],
+          "properties": {
+            "type": { "const": "subscribe_rejected" },
+            "request_id": { "$ref": "#/$defs/u64" },
+            "code": { "enum": [
+              "authorization_failed",
+              "authorization_expired",
+              "backend_unavailable",
+              "backend_overloaded",
+              "upstream_rejected",
+              "resource_exhausted",
+              "service_unavailable"
+            ] },
+            "message": { "type": "string" },
+            "sqlstate": { "$ref": "#/$defs/sqlstate" },
+            "retry_after_ms": { "$ref": "#/$defs/u32" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "live_id"],
+          "properties": {
+            "type": { "enum": ["renewed", "unsubscribed"] },
+            "live_id": { "$ref": "#/$defs/u64" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "$comment": "Starts one baseline attempt. It precedes the attempt's first batch, or its baseline_sync_end when the attempt returns no rows. Within an epoch of a live ID, each attempt has a greater baseline_sync_attempt than the one before. A start before the current attempt's baseline_sync_end retries that baseline: it supersedes the earlier attempt and repeats its scope exactly and, for a selected round, its mvcc. A start after baseline_sync_end, in the same epoch, begins a selected round; an 'all' start there is a protocol error, because a full replacement arrives as reset_required and a new epoch.",
+          "required": [
+            "type",
+            "live_id",
+            "epoch",
+            "baseline_sync_attempt",
+            "scope",
+            "mvcc"
+          ],
+          "properties": {
+            "type": { "const": "baseline_sync_start" },
+            "live_id": { "$ref": "#/$defs/u64" },
+            "epoch": { "$ref": "#/$defs/u64" },
+            "baseline_sync_attempt": { "$ref": "#/$defs/u64" },
+            "scope": { "$ref": "#/$defs/scope" },
+            "mvcc": { "$ref": "#/$defs/mvcc" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "$comment": "Batch indices start at 0 in each attempt and increase by one.",
+          "required": [
+            "type",
+            "live_id",
+            "epoch",
+            "baseline_sync_attempt",
+            "index",
+            "rows"
+          ],
+          "properties": {
+            "type": { "const": "baseline_sync_batch" },
+            "live_id": { "$ref": "#/$defs/u64" },
+            "epoch": { "$ref": "#/$defs/u64" },
+            "baseline_sync_attempt": { "$ref": "#/$defs/u64" },
+            "index": { "$ref": "#/$defs/u32" },
+            "rows": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/row" }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "live_id",
+            "epoch",
+            "baseline_sync_attempt",
+            "batch_count"
+          ],
+          "properties": {
+            "type": { "const": "baseline_sync_end" },
+            "live_id": { "$ref": "#/$defs/u64" },
+            "epoch": { "$ref": "#/$defs/u64" },
+            "baseline_sync_attempt": { "$ref": "#/$defs/u64" },
+            "batch_count": { "$ref": "#/$defs/u32" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "$comment": "Starts one finite read at an exact stream cut. All complete publications before first_sequence have been delivered and are included in its snapshot; later publications follow this message. A start never interrupts an open publication. Reads for a live ID do not overlap.",
+          "required": [
+            "type",
+            "live_id",
+            "epoch",
+            "subset_id",
+            "first_sequence",
+            "mvcc"
+          ],
+          "properties": {
+            "type": { "const": "subset_start" },
+            "live_id": { "$ref": "#/$defs/u64" },
+            "epoch": { "$ref": "#/$defs/u64" },
+            "subset_id": { "$ref": "#/$defs/u64" },
+            "first_sequence": { "$ref": "#/$defs/u64" },
+            "mvcc": { "$ref": "#/$defs/mvcc" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "$comment": "Original SQL-ordered rows, staged until subset_end. Indices start at zero and increase by one. Row keys do not repeat within one read.",
+          "required": [
+            "type",
+            "live_id",
+            "epoch",
+            "subset_id",
+            "index",
+            "rows"
+          ],
+          "properties": {
+            "type": { "const": "subset_batch" },
+            "live_id": { "$ref": "#/$defs/u64" },
+            "epoch": { "$ref": "#/$defs/u64" },
+            "subset_id": { "$ref": "#/$defs/u64" },
+            "index": { "$ref": "#/$defs/u32" },
+            "rows": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/subsetRow" }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "$comment": "Certifies the complete finite result, including an empty result. Apply original rows as upserts followed by every buffered post-cut change atomically. Row absence never removes cached rows. Failed backend reads never emit a successful end. A locally aborted read still consumes its normal terminal response and discards its result.",
+          "required": [
+            "type",
+            "live_id",
+            "epoch",
+            "subset_id",
+            "batch_count"
+          ],
+          "properties": {
+            "type": { "const": "subset_end" },
+            "live_id": { "$ref": "#/$defs/u64" },
+            "epoch": { "$ref": "#/$defs/u64" },
+            "subset_id": { "$ref": "#/$defs/u64" },
+            "batch_count": { "$ref": "#/$defs/u32" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "$comment": "Terminal failure of one read, before or after its start. Discard its staged snapshot and release held live publications. The parent remains usable. A committed reset also invalidates every read of the old epoch.",
+          "required": [
+            "type",
+            "live_id",
+            "epoch",
+            "subset_id",
+            "code",
+            "message"
+          ],
+          "properties": {
+            "type": { "const": "subset_error" },
+            "live_id": { "$ref": "#/$defs/u64" },
+            "epoch": { "$ref": "#/$defs/u64" },
+            "subset_id": { "$ref": "#/$defs/u64" },
+            "code": { "enum": [
+              "authorization_failed",
+              "authorization_expired",
+              "upstream_rejected",
+              "resource_exhausted",
+              "backend_unavailable",
+              "backend_overloaded",
+              "subset_failed",
+              "cancelled",
+              "invalidated"
+            ] },
+            "message": { "type": "string" },
+            "sqlstate": { "$ref": "#/$defs/sqlstate" },
+            "retry_after_ms": { "$ref": "#/$defs/u32" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "publication_id"],
+          "properties": {
+            "type": { "const": "open" },
+            "publication_id": { "$ref": "#/$defs/publicationId" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "publication_id",
+            "index",
+            "txids",
+            "targets",
+            "changes"
+          ],
+          "properties": {
+            "type": { "const": "keyed_results" },
+            "publication_id": { "$ref": "#/$defs/publicationId" },
+            "index": { "$ref": "#/$defs/u32" },
+            "txids": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/u64" }
+            },
+            "targets": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/changeTarget" }
+            },
+            "changes": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/change" }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "$comment": "A publication body that commits a hole: some of each target's rows for this tick arrive later, in a round. From a target's first unresolved hole on, the client holds this tick and every later one for that target and shows none of them until a selected round covering the hole installs, or a reset_required discards them; a first baseline replays held ticks only up to the first hole. It lists no segments, does not change the epoch, and counts in commit's body_count. Every keyed_results and segments_pending body for one live ID in one publication carries the same sequence and the same txids, and a target has at most one hole body per publication. The sequence advances once, at commit. segments_pending and reset_required never target the same live ID in one publication.",
+          "required": [
+            "type",
+            "publication_id",
+            "index",
+            "txids",
+            "targets"
+          ],
+          "properties": {
+            "type": { "const": "segments_pending" },
+            "publication_id": { "$ref": "#/$defs/publicationId" },
+            "index": { "$ref": "#/$defs/u32" },
+            "txids": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/u64" }
+            },
+            "targets": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/changeTarget" }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "publication_id",
+            "index",
+            "targets"
+          ],
+          "properties": {
+            "type": { "const": "reset_required" },
+            "publication_id": { "$ref": "#/$defs/publicationId" },
+            "index": { "$ref": "#/$defs/u32" },
+            "targets": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/resetTarget" }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "publication_id",
+            "body_count",
+            "frontier"
+          ],
+          "properties": {
+            "type": { "const": "commit" },
+            "publication_id": { "$ref": "#/$defs/publicationId" },
+            "body_count": { "$ref": "#/$defs/u32" },
+            "frontier": {
+              "type": "object",
+              "required": ["lsn"],
+              "properties": { "lsn": {
+                "type": "string",
+                "pattern": "^(0|[1-9A-F][0-9A-F]{0,7})/(0|[1-9A-F][0-9A-F]{0,7})$"
+              } },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "live_id",
+            "code",
+            "message"
+          ],
+          "properties": {
+            "type": { "const": "subscription_error" },
+            "live_id": { "$ref": "#/$defs/u64" },
+            "code": { "enum": [
+              "authorization_expired",
+              "renewal_failed",
+              "upstream_cancelled",
+              "backend_overloaded",
+              "baseline_sync_failed",
+              "protocol_error"
+            ] },
+            "message": { "type": "string" },
+            "sqlstate": { "$ref": "#/$defs/sqlstate" },
+            "retry_after_ms": { "$ref": "#/$defs/u32" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "code",
+            "message"
+          ],
+          "properties": {
+            "type": { "const": "connection_error" },
+            "code": { "enum": [
+              "protocol_error",
+              "invalid_payload",
+              "message_too_large",
+              "resource_exhausted",
+              "slow_consumer",
+              "heartbeat_timeout",
+              "backend_session_lost",
+              "backend_protocol_error",
+              "fence_failed",
+              "internal_error"
+            ] },
+            "message": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "$comment": "Non-terminal client warning. The connection and subscriptions remain usable.",
+          "required": [
+            "type",
+            "code",
+            "message"
+          ],
+          "properties": {
+            "type": { "const": "client_warning" },
+            "code": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "message": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "token"],
+          "properties": {
+            "type": { "enum": ["ping", "pong"] },
+            "token": { "$ref": "#/$defs/heartbeatToken" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "$comment": "Ordered installed-processing progress, shared by the connection's subscriptions. The changes it accounts for precede this message. A subscription applies the proof only after its baseline and those changes are installed; one with an unresolved hole holds the proof until the round that resolves the hole installs.",
+          "required": ["type", "mvcc"],
+          "properties": {
+            "type": { "const": "progress" },
+            "mvcc": { "$ref": "#/$defs/mvcc" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    };
+    schema24 = {
+      "type": "object",
+      "required": [
+        "name",
+        "type_oid",
+        "typmod",
+        "codec"
+      ],
+      "properties": {
+        "name": { "type": "string" },
+        "type_oid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "typmod": { "$ref": "#/$defs/i32" },
+        "codec": { "enum": ["pg_text", "bytes"] }
+      },
+      "additionalProperties": false
+    };
+    validate71.evaluated = {
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    validate70.evaluated = {
+      "props": true,
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    pattern5 = func0("^[0-9A-Z]{5}$", "u");
+    validate75.evaluated = {
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    validate77.evaluated = {
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    pattern6 = func0("^[0-9a-f]{64}$", "u");
+    validate86.evaluated = {
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    validate88.evaluated = {
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    validate85.evaluated = {
+      "dynamicProps": true,
+      "dynamicItems": false
+    };
+    validate91.evaluated = {
+      "props": true,
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    validate84.evaluated = {
+      "dynamicProps": true,
+      "dynamicItems": false
+    };
+    validate96.evaluated = {
+      "props": true,
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    pattern8 = func0("^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$", "u");
+    validate108.evaluated = {
+      "props": true,
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    validate107.evaluated = {
+      "dynamicProps": true,
+      "dynamicItems": false
+    };
+    validate105.evaluated = {
+      "props": true,
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    validate127.evaluated = {
+      "props": true,
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    validate140.evaluated = {
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    validate145.evaluated = {
+      "props": true,
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    validate150.evaluated = {
+      "dynamicProps": true,
+      "dynamicItems": false
+    };
+    validate164.evaluated = {
+      "props": true,
+      "dynamicProps": false,
+      "dynamicItems": false
+    };
+    pattern9 = func0("^(0|[1-9A-F][0-9A-F]{0,7})/(0|[1-9A-F][0-9A-F]{0,7})$", "u");
+    pattern10 = func0("^[a-z][a-z0-9_]*$", "u");
+    validate187.evaluated = {
+      "dynamicProps": true,
+      "dynamicItems": false
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/protocol/codec.js
+function encodeClientMessage(message) {
+  assertSchema(validateClientMessage2, message);
+  validateClientUtf8Limits(message);
+  return JSON.stringify(message);
+}
+function decodeServerFrame(text) {
+  try {
+    rejectDuplicateKeys(text);
+  } catch (error) {
+    if (error instanceof ProtocolError) throw error;
+    throw new ProtocolError("not valid JSON");
+  }
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new ProtocolError("not valid JSON");
+  }
+  assertSchema(validateServerMessage2, value);
+  const message = value;
+  validateServerUtf8Limits(message);
+  let mvcc;
+  if (message.type === "baseline_sync_start" || message.type === "subset_start" || message.type === "progress") try {
+    mvcc = parseMvccSnapshot(message.mvcc);
+  } catch (error) {
+    throw new ProtocolError(error instanceof Error ? error.message : "invalid MVCC proof");
+  }
+  return Object.freeze({
+    message: freezeWireValue(message),
+    mvcc
+  });
+}
+function freezeWireValue(value) {
+  if (value === null || typeof value !== "object" || Object.isFrozen(value)) return value;
+  for (const child of Object.values(value)) freezeWireValue(child);
+  return Object.freeze(value);
+}
+function assertSchema(validator, value) {
+  if (!validator(value)) throw new ProtocolError(formatSchemaError(validator.errors));
+}
+function formatSchemaError(errors) {
+  const base64Error = errors?.find((error2) => schemaPattern(error2) === realtimeSchemaPatterns.base64Cell);
+  if (base64Error !== void 0) return `${jsonPointerPath(base64Error.instancePath)} is not canonical base64`;
+  const cellShapeError = errors?.find((error2) => error2.keyword === "oneOf" && /\/values\/[0-9]+$/u.test(error2.instancePath));
+  if (cellShapeError !== void 0) return `${jsonPointerPath(cellShapeError.instancePath)} is not a valid wire cell`;
+  const error = errors?.[0];
+  if (error === void 0) return "does not match the protocol schema";
+  const path3 = jsonPointerPath(error.instancePath);
+  if (error.keyword === "discriminator") {
+    const tag = typeof error.params.tag === "string" ? error.params.tag : "type";
+    const tagValue = error.params.tagValue;
+    return tagValue === void 0 ? `${path3} is missing ${tag}` : `${path3} has unknown ${tag} ${JSON.stringify(tagValue)}`;
+  }
+  if (error.keyword === "required") return `${path3} is missing ${String(error.params.missingProperty)}`;
+  if (error.keyword === "additionalProperties") return `${path3} has unexpected field ${String(error.params.additionalProperty)}`;
+  if (schemaPattern(error) === realtimeSchemaPatterns.u64) return `${path3} is not a canonical positive uint64`;
+  if (schemaPattern(error) === realtimeSchemaPatterns.rowKey) return `${path3} is not a lowercase 32-byte hex digest`;
+  if (schemaPattern(error) === realtimeSchemaPatterns.heartbeatToken) return `${path3} is not a valid heartbeat token`;
+  if (path3.endsWith("frontier.lsn")) return `${path3} is not canonical`;
+  if (error.keyword === "type") return `${path3} must be ${String(error.params.type)}`;
+  if (error.keyword === "enum" || error.keyword === "const") return `${path3} has an unknown value`;
+  if (error.keyword === "minimum" || error.keyword === "maximum") return `${path3} is outside its numeric bounds`;
+  if (error.keyword === "pattern") return `${path3} is outside its format or length bounds`;
+  return `${path3} ${error.message ?? "does not match the protocol schema"}`;
+}
+function schemaPattern(error) {
+  return typeof error.params.pattern === "string" ? error.params.pattern : void 0;
+}
+function jsonPointerPath(pointer) {
+  if (pointer === "") return "message";
+  return pointer.slice(1).split("/").map((segment) => segment.replaceAll("~1", "/").replaceAll("~0", "~")).reduce((path3, segment) => {
+    if (/^[0-9]+$/u.test(segment)) return `${path3}[${segment}]`;
+    return path3 === "" ? segment : `${path3}.${segment}`;
+  }, "");
+}
+function validateClientUtf8Limits(message) {
+  switch (wireString(message, "type")) {
+    case "subscribe":
+    case "renew":
+    case "read_subset":
+      assertMaxUtf8Bytes(wireString(message, "authorization"), "authorization", 262144);
+      break;
+    case "ping":
+    case "pong":
+      assertMaxUtf8Bytes(wireString(message, "token"), "token", 64);
+  }
+}
+function validateServerUtf8Limits(message) {
+  switch (wireString(message, "type")) {
+    case "open":
+    case "keyed_results":
+    case "segments_pending":
+    case "reset_required":
+    case "commit":
+      assertMaxUtf8Bytes(wireString(message, "publication_id"), "publication_id", 64);
+      break;
+    case "ping":
+    case "pong":
+      assertMaxUtf8Bytes(wireString(message, "token"), "token", 64);
+  }
+}
+function assertMaxUtf8Bytes(value, field, maximum) {
+  if (utf8ByteLength(value) > maximum) throw new ProtocolError(`${field} exceeds its UTF-8 byte limit`);
+}
+function wireString(value, field) {
+  return value[field];
+}
+function utf8ByteLength(value) {
+  return UTF8.encode(value).byteLength;
+}
+function rejectDuplicateKeys(text) {
+  const objects = [];
+  for (let index = 0; index < text.length; index += 1) {
+    const token = text[index];
+    if (token === "{") objects.push(/* @__PURE__ */ new Set());
+    else if (token === "[") objects.push(void 0);
+    else if (token === "}" || token === "]") objects.pop();
+    else if (token === '"') {
+      const start = index;
+      index += 1;
+      while (index < text.length && text[index] !== '"') {
+        if (text[index] === "\\") index += 1;
+        index += 1;
+      }
+      let after = index + 1;
+      while (after < text.length && /\s/u.test(text.charAt(after))) after += 1;
+      if (text[after] !== ":") continue;
+      const keys = objects.at(-1);
+      if (keys === void 0) throw new ProtocolError("object key appears outside an object");
+      const key = JSON.parse(text.slice(start, index + 1));
+      if (keys.has(key)) throw new ProtocolError("duplicate object key");
+      keys.add(key);
+    }
+  }
+}
+var UTF8, validateClientMessage2, validateServerMessage2, ProtocolError;
+var init_codec = __esm({
+  "node_modules/@neon/realtime/dist/client/protocol/codec.js"() {
+    init_mvcc();
+    init_schema_validator_gen();
+    UTF8 = new TextEncoder();
+    validateClientMessage2 = validateClientMessage;
+    validateServerMessage2 = validateServerMessage;
+    ProtocolError = class extends Error {
+      constructor(message) {
+        super(`Invalid Realtime protocol message: ${message}`);
+        this.name = "ProtocolError";
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/protocol/messages.js
+var REALTIME_SUBPROTOCOL;
+var init_messages = __esm({
+  "node_modules/@neon/realtime/dist/client/protocol/messages.js"() {
+    REALTIME_SUBPROTOCOL = "neon.realtime.v4";
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/query-error.js
+var PublicLiveQueryError;
+var init_query_error = __esm({
+  "node_modules/@neon/realtime/dist/client/query-error.js"() {
+    PublicLiveQueryError = class extends Error {
+      code;
+      retryable;
+      sqlState;
+      constructor(code, retryable, message = `Live query failed: ${code}`, options) {
+        super(message, options);
+        this.code = code;
+        this.retryable = retryable;
+        this.name = "LiveQueryError";
+        this.sqlState = options?.sqlState;
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/reconciliation/ordered-changes.js
+function validateChangeOrder(changes) {
+  const moved = /* @__PURE__ */ new Set();
+  const predecessors = /* @__PURE__ */ new Set();
+  const removed = /* @__PURE__ */ new Set();
+  let placements = false;
+  for (const change of changes) {
+    if (change.op !== "move") {
+      if (placements) throw new ProtocolError("contents follow moves");
+      if (change.op === "remove") removed.add(change.row_key);
+      continue;
+    }
+    placements = true;
+    if (change.row_key === change.after_row_key) throw new ProtocolError("move anchors itself");
+    if (moved.has(change.row_key)) throw new ProtocolError("duplicate moved row key");
+    if (predecessors.has(change.after_row_key)) throw new ProtocolError("conflicting move predecessors");
+    moved.add(change.row_key);
+    predecessors.add(change.after_row_key);
+  }
+  if (!placements) return;
+  const placed = /* @__PURE__ */ new Set();
+  const seenContents = /* @__PURE__ */ new Set();
+  for (const change of changes) {
+    if (change.op !== "move") {
+      if (seenContents.has(change.row_key)) throw new ProtocolError("duplicate content row key");
+      seenContents.add(change.row_key);
+      continue;
+    }
+    const anchor = change.after_row_key;
+    if (removed.has(change.row_key) || anchor !== null && removed.has(anchor)) throw new ProtocolError("move references a removed row");
+    if (anchor !== null && moved.has(anchor) && !placed.has(anchor)) throw new ProtocolError("moved anchor is placed later");
+    placed.add(change.row_key);
+  }
+}
+function applyMaterializedChanges(rows, changes) {
+  const hasMoves = changes.some((change) => change.type === "move");
+  if (hasMoves) {
+    const moved = new Set(changes.flatMap((change) => change.type === "move" ? [change.rowId] : []));
+    for (const change of changes) if (change.type === "upsert" && !rows.has(change.rowId) && !moved.has(change.rowId)) throw new ProtocolError("ordered entrant has no move");
+  }
+  for (const change of changes) if (change.type === "remove") rows.delete(change.rowId);
+  else if (change.type === "upsert") rows.set(change.rowId, change.row);
+  if (!hasMoves) return rows;
+  const links = /* @__PURE__ */ new Map();
+  let head = null;
+  let tail = null;
+  for (const [rowId, row] of rows) {
+    const link = {
+      rowId,
+      row,
+      previous: tail,
+      next: null
+    };
+    links.set(rowId, link);
+    if (tail === null) head = link;
+    else tail.next = link;
+    tail = link;
+  }
+  for (const change of changes) {
+    if (change.type !== "move") continue;
+    const link = links.get(change.rowId);
+    const anchor = change.afterRowId === null ? null : links.get(change.afterRowId);
+    if (!link) throw new ProtocolError("move references a missing row");
+    if (anchor === void 0) throw new ProtocolError("move references a missing anchor");
+    if (link.previous === anchor) continue;
+    if (link.previous === null) head = link.next;
+    else link.previous.next = link.next;
+    if (link.next !== null) link.next.previous = link.previous;
+    const successor = anchor === null ? head : anchor.next;
+    link.previous = anchor;
+    link.next = successor;
+    if (anchor === null) head = link;
+    else anchor.next = link;
+    if (successor !== null) successor.previous = link;
+  }
+  const ordered = /* @__PURE__ */ new Map();
+  for (let link = head; link !== null; link = link.next) ordered.set(link.rowId, link.row);
+  return ordered;
+}
+var init_ordered_changes = __esm({
+  "node_modules/@neon/realtime/dist/client/reconciliation/ordered-changes.js"() {
+    init_codec();
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/reconciliation/rounds.js
+function roundPlan(scope, mvcc) {
+  const tags = /* @__PURE__ */ new Set();
+  const rowKeys = /* @__PURE__ */ new Set();
+  for (const selector of scope.selectors) if ("segment_tag" in selector) tags.add(selector.segment_tag);
+  else rowKeys.add(selector.row_key);
+  return {
+    tags,
+    rowKeys,
+    from: BigInt(scope.covered.from_sequence),
+    through: BigInt(scope.covered.through_sequence),
+    ordered: scope.ordered === true,
+    mvcc
+  };
+}
+function samePlan(left, right) {
+  return sameSet(left.tags, right.tags) && sameSet(left.rowKeys, right.rowKeys) && left.from === right.from && left.through === right.through && left.ordered === right.ordered && left.mvcc.xmin === right.mvcc.xmin && left.mvcc.xmax === right.mvcc.xmax && sameSet(new Set(left.mvcc.xip), new Set(right.mvcc.xip));
+}
+function inScope(plan, rowKey, tag) {
+  return tag === void 0 ? plan.rowKeys.has(rowKey) : plan.tags.has(tag);
+}
+function planInstall(members, backlog, covered, plan, rows) {
+  const touched = /* @__PURE__ */ new Map();
+  const shown = (rowKey) => {
+    const entry = touched.get(rowKey);
+    return entry === void 0 ? members.has(rowKey) : entry.upsert !== null;
+  };
+  const txids = [];
+  for (const tick of backlog.slice(0, covered)) {
+    for (const change of tick.batch.changes) {
+      if (change.op === "move") throw new ProtocolError("a covered tick carries a move");
+      const entry = touched.get(change.row_key);
+      touched.set(change.row_key, {
+        upsert: change.op === "upsert" ? change : null,
+        placed: change.op === "upsert" && (entry === void 0 ? members.has(change.row_key) : entry.upsert !== null && entry.placed)
+      });
+    }
+    for (const txid of tick.batch.txids) txids.push(txid);
+  }
+  for (const rowKey of members.selected(plan)) if (!touched.has(rowKey)) touched.set(rowKey, {
+    upsert: null,
+    placed: false
+  });
+  for (const [rowKey, entry] of touched) if (entry.upsert !== null && inScope(plan, rowKey, entry.upsert.segment_tag)) touched.set(rowKey, {
+    upsert: null,
+    placed: false
+  });
+  const moves = [];
+  let previous = null;
+  for (const row of rows) {
+    if (shown(row.row_key)) throw new ProtocolError("a round row is shown outside its scope");
+    if (plan.ordered) {
+      const anchor = row.after_row_key ?? previous;
+      if (anchor !== null && !shown(anchor)) throw new ProtocolError("round placement references a missing anchor");
+      moves.push(Object.freeze({
+        op: "move",
+        row_key: row.row_key,
+        after_row_key: anchor
+      }));
+      previous = row.row_key;
+    }
+    touched.set(row.row_key, {
+      upsert: Object.freeze({
+        op: "upsert",
+        row_key: row.row_key,
+        values: row.values,
+        ...row.segment_tag === void 0 ? {} : { segment_tag: row.segment_tag }
+      }),
+      placed: true
+    });
+  }
+  const removes = [];
+  const upserts = [];
+  for (const [rowKey, entry] of touched) {
+    if (plan.ordered && entry.upsert !== null && !entry.placed) throw new ProtocolError("an ordered round shows a row it does not place");
+    if (members.has(rowKey) && (entry.upsert === null || !plan.ordered)) removes.push(Object.freeze({
+      op: "remove",
+      row_key: rowKey
+    }));
+    if (entry.upsert !== null) upserts.push(entry.upsert);
+  }
+  const changes = Object.freeze([
+    ...removes,
+    ...upserts,
+    ...moves
+  ]);
+  if (plan.ordered) validateChangeOrder(changes);
+  let end = covered;
+  while (end < backlog.length && !backlog[end]?.hole) end += 1;
+  return {
+    batch: Object.freeze({
+      changes,
+      txids: Object.freeze(txids)
+    }),
+    later: backlog.slice(covered, end),
+    shown: end
+  };
+}
+function sameSet(left, right) {
+  return left.size === right.size && [...left].every((item) => right.has(item));
+}
+var Membership;
+var init_rounds = __esm({
+  "node_modules/@neon/realtime/dist/client/reconciliation/rounds.js"() {
+    init_codec();
+    init_ordered_changes();
+    Membership = class {
+      members = /* @__PURE__ */ new Map();
+      segments = /* @__PURE__ */ new Map();
+      has(rowKey) {
+        return this.members.has(rowKey);
+      }
+      /** Show only these rows. */
+      reset(rows) {
+        this.members.clear();
+        this.segments.clear();
+        for (const row of rows) this.set(row.row_key, row.segment_tag);
+      }
+      /** Apply one program's contents. A move keeps the row's segment. */
+      apply(changes) {
+        for (const change of changes) if (change.op === "upsert") this.set(change.row_key, change.segment_tag);
+        else if (change.op === "remove") this.delete(change.row_key);
+      }
+      /** The visible row keys a scope removes, before any covered tick. */
+      *selected(plan) {
+        for (const tag of plan.tags) yield* this.segments.get(tag)?.keys ?? [];
+        for (const rowKey of plan.rowKeys) if (this.members.get(rowKey) === null) yield rowKey;
+      }
+      set(rowKey, tag) {
+        const current = this.members.get(rowKey);
+        if (current !== void 0 && current?.tag === tag) return;
+        this.delete(rowKey);
+        if (tag === void 0) {
+          this.members.set(rowKey, null);
+          return;
+        }
+        let segment = this.segments.get(tag);
+        if (!segment) {
+          segment = {
+            tag,
+            keys: /* @__PURE__ */ new Set()
+          };
+          this.segments.set(tag, segment);
+        }
+        segment.keys.add(rowKey);
+        this.members.set(rowKey, segment);
+      }
+      delete(rowKey) {
+        const segment = this.members.get(rowKey);
+        if (segment === void 0) return;
+        this.members.delete(rowKey);
+        if (segment === null) return;
+        segment.keys.delete(rowKey);
+        if (segment.keys.size === 0) this.segments.delete(segment.tag);
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/reconciliation/subset-read.js
+var PendingSubsetRead;
+var init_subset_read = __esm({
+  "node_modules/@neon/realtime/dist/client/reconciliation/subset-read.js"() {
+    init_mvcc();
+    init_codec();
+    PendingSubsetRead = class {
+      liveId;
+      subsetId;
+      epoch;
+      callbacks;
+      nextBatch;
+      rows = [];
+      keys = /* @__PURE__ */ new Set();
+      proof;
+      constructor(liveId, subsetId, epoch, callbacks) {
+        this.liveId = liveId;
+        this.subsetId = subsetId;
+        this.epoch = epoch;
+        this.callbacks = callbacks;
+      }
+      get active() {
+        return this.callbacks !== void 0;
+      }
+      holdProgress(proof) {
+        this.proof = this.proof ? mergeMvccSnapshots(this.proof, proof) : proof;
+      }
+      takeProgress() {
+        const proof = this.proof;
+        this.proof = void 0;
+        return proof;
+      }
+      start() {
+        if (this.nextBatch !== void 0) throw new ProtocolError("duplicate subset start");
+        this.nextBatch = 0;
+      }
+      append(index, rows, columnCount) {
+        if (this.nextBatch === void 0 || index !== this.nextBatch) throw new ProtocolError("invalid subset batch index");
+        this.nextBatch += 1;
+        if (!this.active) return;
+        for (const row of rows) {
+          if (row.values.length !== columnCount) throw new ProtocolError("subset row arity does not match columns");
+          if (this.keys.has(row.row_key)) throw new ProtocolError("subset contains a duplicate row key");
+          this.keys.add(row.row_key);
+          this.rows.push(row);
+        }
+      }
+      finish(batchCount) {
+        if (this.nextBatch === void 0 || this.nextBatch !== batchCount) throw new ProtocolError("invalid subset end");
+        const rows = Object.freeze(this.rows);
+        this.rows = [];
+        this.keys.clear();
+        return rows;
+      }
+      /** Detach before callbacks can reenter, cancel or unsubscribe. */
+      detach() {
+        const callbacks = this.callbacks;
+        this.callbacks = void 0;
+        this.rows = [];
+        this.keys.clear();
+        this.proof = void 0;
+        return callbacks;
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/reconciliation/reconciler.js
+function baselineSyncVersion(epoch, attempt) {
+  return {
+    epoch: BigInt(epoch),
+    attempt: BigInt(attempt)
+  };
+}
+function sameVersion(left, right) {
+  return right !== void 0 && left.epoch === right.epoch && left.attempt === right.attempt;
+}
+function isOlder(candidate, current) {
+  return current !== void 0 && (candidate.epoch < current.epoch || candidate.epoch === current.epoch && candidate.attempt < current.attempt);
+}
+function sameStrings(left, right) {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+var SILENT_RECONCILIATION_EVENTS, BaselineSyncPublicationReconciler;
+var init_reconciler = __esm({
+  "node_modules/@neon/realtime/dist/client/reconciliation/reconciler.js"() {
+    init_mvcc();
+    init_codec();
+    init_query_error();
+    init_ordered_changes();
+    init_rounds();
+    init_subset_read();
+    SILENT_RECONCILIATION_EVENTS = Object.freeze({ publicationCommitted: () => void 0 });
+    BaselineSyncPublicationReconciler = class {
+      events;
+      targets = /* @__PURE__ */ new Map();
+      subsets = /* @__PURE__ */ new Map();
+      publication;
+      constructor(events = SILENT_RECONCILIATION_EVENTS) {
+        this.events = events;
+      }
+      add(input) {
+        if (this.targets.has(input.liveId)) throw new ProtocolError("duplicate live ID");
+        this.targets.set(input.liveId, {
+          target: input.target,
+          onDemand: input.mode === "on-demand",
+          lifecycle: input.lifecycle,
+          columnCount: input.columnCount,
+          active: true,
+          epoch: BigInt(input.epoch),
+          nextSequence: BigInt(input.firstSequence),
+          backlog: [],
+          members: new Membership(),
+          live: input.mode === "on-demand"
+        });
+      }
+      /** Register before sending a read; cancellation retires only that read. */
+      registerSubset(liveId, subsetId, callbacks) {
+        const state = this.target(liveId);
+        if (!state.active || !state.onDemand) throw new PublicLiveQueryError("invalidated", false, "Subset reads require an active on-demand subscription");
+        if (this.subsets.has(subsetId)) throw new ProtocolError("duplicate subset ID");
+        const read = new PendingSubsetRead(liveId, subsetId, state.epoch, callbacks);
+        this.subsets.set(subsetId, read);
+        return {
+          epoch: state.epoch.toString(),
+          cancel: (reason = new PublicLiveQueryError("cancelled", false, "Subset read cancelled")) => {
+            if (this.subsets.get(subsetId) !== read) return;
+            const proof = read.takeProgress();
+            const observer = read.detach();
+            if (!observer) return;
+            try {
+              if (state.subset === read) this.flushSubsetBacklog(state, proof);
+            } finally {
+              observer.failed(reason);
+            }
+          }
+        };
+      }
+      subsetTarget(message) {
+        const state = this.target(message.live_id);
+        if (!state.active || BigInt(message.epoch) < state.epoch) return void 0;
+        const read = this.subsets.get(message.subset_id);
+        if (BigInt(message.epoch) !== state.epoch || !read || read.liveId !== message.live_id || read.epoch !== state.epoch) throw new ProtocolError("invalid subset target");
+        return {
+          state,
+          read
+        };
+      }
+      subsetStart(message, mvcc) {
+        const found = this.subsetTarget(message);
+        if (!found) return;
+        const { state, read } = found;
+        if (state.subset || BigInt(message.first_sequence) !== state.nextSequence || state.backlog.length !== 0) throw new ProtocolError("invalid subset stream cut");
+        if (!mvcc) parseMvccSnapshot(message.mvcc);
+        read.start();
+        state.subset = read;
+      }
+      subsetBatch(message) {
+        const found = this.subsetTarget(message);
+        if (!found) return;
+        if (found.state.subset !== found.read) throw new ProtocolError("subset batch without start");
+        found.read.append(message.index, message.rows, found.state.columnCount);
+      }
+      subsetEnd(message) {
+        const found = this.subsetTarget(message);
+        if (!found) return;
+        const { state, read } = found;
+        if (state.subset !== read) throw new ProtocolError("subset end without start");
+        const rows = read.finish(message.batch_count);
+        if (!read.active) {
+          this.subsets.delete(read.subsetId);
+          state.subset = void 0;
+          return;
+        }
+        const held = state.backlog;
+        const changes = rows.map((row) => ({
+          op: "upsert",
+          row_key: row.row_key,
+          values: row.values
+        }));
+        const txids = /* @__PURE__ */ new Set();
+        for (const tick of held) {
+          for (const change of tick.batch.changes) changes.push(change);
+          for (const txid of tick.batch.txids) txids.add(txid);
+        }
+        const batch = Object.freeze({
+          changes: Object.freeze(changes),
+          txids: Object.freeze([...txids]),
+          subset: Object.freeze({
+            subsetId: read.subsetId,
+            rowCount: rows.length
+          })
+        });
+        const current = () => this.targets.get(read.liveId) === state && state.active && read.active && state.subset === read;
+        const retireTerminal = () => {
+          if (this.subsets.get(read.subsetId) === read) this.subsets.delete(read.subsetId);
+          if (state.subset === read) state.subset = void 0;
+        };
+        try {
+          const install = state.target.prepare(void 0, [batch]);
+          if (!current()) {
+            retireTerminal();
+            return;
+          }
+          install();
+        } catch (error) {
+          if (!current()) {
+            retireTerminal();
+            return;
+          }
+          if (error instanceof ProtocolError) throw error;
+          const observer2 = read.detach();
+          state.active = false;
+          state.live = false;
+          state.subset = void 0;
+          this.subsets.delete(read.subsetId);
+          this.releaseBacklog(state);
+          this.invalidateSubsets(state);
+          try {
+            state.target.decodeFailed(error);
+          } finally {
+            observer2?.failed(error);
+          }
+          return;
+        }
+        const proof = read.takeProgress();
+        const observer = read.detach();
+        this.subsets.delete(read.subsetId);
+        state.subset = void 0;
+        state.backlog = [];
+        state.target.publishBatch(batch);
+        for (const tick of held) if (tick.proof) state.target.applyProgress(tick.proof);
+        if (proof) state.target.applyProgress(proof);
+        observer?.completed();
+      }
+      subsetError(message) {
+        const found = this.subsetTarget(message);
+        if (!found) return;
+        const { state, read } = found;
+        const proof = read.takeProgress();
+        const observer = read.detach();
+        this.subsets.delete(read.subsetId);
+        try {
+          if (state.subset === read) {
+            state.subset = void 0;
+            this.flushSubsetBacklog(state, proof);
+          }
+        } finally {
+          observer?.failed(new PublicLiveQueryError(message.code, [
+            "backend_unavailable",
+            "backend_overloaded",
+            "resource_exhausted"
+          ].includes(message.code), message.message, { sqlState: message.sqlstate }));
+        }
+      }
+      flushSubsetBacklog(state, proof) {
+        const held = state.backlog;
+        const batches = held.map((tick) => tick.batch);
+        try {
+          const install = state.target.prepare(void 0, batches);
+          if (!state.active || state.backlog !== held) return;
+          install();
+        } catch (error) {
+          if (error instanceof ProtocolError) throw error;
+          state.active = false;
+          state.live = false;
+          this.releaseBacklog(state);
+          state.target.decodeFailed(error);
+          return;
+        }
+        state.backlog = [];
+        for (const batch of batches) state.target.publishBatch(batch);
+        for (const tick of held) if (tick.proof) state.target.applyProgress(tick.proof);
+        if (proof) state.target.applyProgress(proof);
+      }
+      invalidateSubsets(state, retryable = false) {
+        state.subset = void 0;
+        for (const [id, read] of this.subsets) {
+          if (this.targets.get(read.liveId) !== state) continue;
+          this.subsets.delete(id);
+          read.detach()?.failed(new PublicLiveQueryError("invalidated", retryable, "Subset read invalidated"));
+        }
+      }
+      /**
+      * Stop local delivery while retaining protocol state until unsubscribe is
+      * acknowledged. Decoding may already have marked the target inactive.
+      */
+      deactivate(liveId) {
+        const state = this.target(liveId);
+        state.active = false;
+        this.invalidateSubsets(state);
+        state.baselineSync = void 0;
+        this.releaseBacklog(state);
+        state.live = false;
+        this.publication?.batches.delete(liveId);
+        this.publication?.resets.delete(liveId);
+      }
+      remove(liveId) {
+        const state = this.targets.get(liveId);
+        if (!state) return;
+        this.invalidateSubsets(state);
+        for (const [id, read] of this.subsets) if (read.liveId === liveId) this.subsets.delete(id);
+        this.releaseBacklog(state);
+        this.publication?.batches.delete(liveId);
+        this.publication?.resets.delete(liveId);
+        this.targets.delete(liveId);
+      }
+      clear() {
+        for (const state of this.targets.values()) this.invalidateSubsets(state);
+        this.subsets.clear();
+        this.targets.clear();
+        this.publication = void 0;
+      }
+      accept(message, mvcc) {
+        if (this.publication && message.type.startsWith("subset_")) throw new ProtocolError("subset read interrupted a publication");
+        if ((message.type === "baseline_sync_start" || message.type === "baseline_sync_batch" || message.type === "baseline_sync_end") && this.target(message.live_id).onDemand) throw new ProtocolError("on-demand subscriptions cannot receive baselines");
+        if (this.publication && (message.type === "baseline_sync_start" || message.type === "baseline_sync_batch" || message.type === "baseline_sync_end")) throw new ProtocolError("baseline sync interrupted a publication");
+        switch (message.type) {
+          case "subset_start":
+            this.subsetStart(message, mvcc);
+            return;
+          case "subset_batch":
+            this.subsetBatch(message);
+            return;
+          case "subset_end":
+            this.subsetEnd(message);
+            return;
+          case "subset_error":
+            this.subsetError(message);
+            return;
+          case "progress":
+            this.progress(mvcc ?? parseMvccSnapshot(message.mvcc));
+            return;
+          case "baseline_sync_start":
+            this.baselineSyncStart(message, mvcc);
+            return;
+          case "baseline_sync_batch":
+            this.baselineSyncBatch(message);
+            return;
+          case "baseline_sync_end":
+            this.baselineSyncEnd(message);
+            return;
+          case "open":
+            this.publicationOpen(message.publication_id);
+            return;
+          case "keyed_results":
+            this.keyedResults(message);
+            return;
+          case "segments_pending":
+            this.segmentsPending(message);
+            return;
+          case "reset_required":
+            this.stageReset(message);
+            return;
+          case "commit":
+            this.publicationCommit(message.publication_id, message.body_count);
+            return;
+        }
+      }
+      progress(mvcc) {
+        if (this.publication) throw new ProtocolError("progress interrupted a publication");
+        for (const state of this.targets.values()) {
+          if (!state.active || !state.live) continue;
+          if (state.subset?.active) {
+            state.subset.holdProgress(mvcc);
+            continue;
+          }
+          const held = state.backlog.at(-1);
+          if (!held) state.target.applyProgress(mvcc);
+          else held.proof = held.proof ? mergeMvccSnapshots(held.proof, mvcc) : mvcc;
+        }
+      }
+      baselineSyncStart(message, mvcc) {
+        const state = this.target(message.live_id);
+        if (!state.active) return;
+        const version2 = baselineSyncVersion(message.epoch, message.baseline_sync_attempt);
+        if (version2.epoch < state.epoch || isOlder(version2, state.latestBaselineSync)) return;
+        if (version2.epoch !== state.epoch || sameVersion(version2, state.latestBaselineSync) || message.scope.kind === "selected" !== state.live) throw new ProtocolError("invalid baseline sync start");
+        const round = message.scope.kind === "selected" ? roundPlan(message.scope, mvcc ?? parseMvccSnapshot(message.mvcc)) : void 0;
+        if (round) this.checkRoundStart(state, round);
+        state.latestBaselineSync = version2;
+        state.baselineSync = {
+          version: version2,
+          mvcc: message.mvcc,
+          round,
+          nextBatch: 0,
+          rows: [],
+          rowKeys: /* @__PURE__ */ new Set()
+        };
+        state.target.baselineSyncStarted();
+      }
+      baselineSyncBatch(message) {
+        const state = this.target(message.live_id);
+        if (!state.active) return;
+        const version2 = baselineSyncVersion(message.epoch, message.baseline_sync_attempt);
+        if (version2.epoch < state.epoch || isOlder(version2, state.latestBaselineSync)) return;
+        const baselineSync = state.baselineSync;
+        if (version2.epoch !== state.epoch || !baselineSync || !sameVersion(version2, baselineSync.version) || message.index !== baselineSync.nextBatch) throw new ProtocolError("invalid baseline sync batch");
+        for (const row of message.rows) {
+          if (row.values.length !== state.columnCount) throw new ProtocolError("baseline sync row arity does not match columns");
+          if (baselineSync.rowKeys.has(row.row_key)) throw new ProtocolError("baseline sync contains a duplicate row key");
+          if (baselineSync.round && !inScope(baselineSync.round, row.row_key, row.segment_tag)) throw new ProtocolError("a round row is outside its scope");
+          baselineSync.rowKeys.add(row.row_key);
+          baselineSync.rows.push(row);
+        }
+        baselineSync.nextBatch += 1;
+      }
+      baselineSyncEnd(message) {
+        const state = this.target(message.live_id);
+        if (!state.active) return;
+        const version2 = baselineSyncVersion(message.epoch, message.baseline_sync_attempt);
+        if (version2.epoch < state.epoch || isOlder(version2, state.latestBaselineSync)) return;
+        const baselineSync = state.baselineSync;
+        if (version2.epoch !== state.epoch || !baselineSync || !sameVersion(version2, baselineSync.version) || message.batch_count !== baselineSync.nextBatch) throw new ProtocolError("invalid baseline sync end");
+        if (baselineSync.round) {
+          this.installRound(message.live_id, state, baselineSync, message.batch_count);
+          return;
+        }
+        const hole = state.backlog.findIndex((tick) => tick.hole);
+        const shown = hole === -1 ? state.backlog.length : hole;
+        const replay = state.backlog.slice(0, shown).map((tick) => tick.batch);
+        const rows = Object.freeze([...baselineSync.rows]);
+        try {
+          state.target.prepare(rows, replay)();
+        } catch (error) {
+          if (error instanceof ProtocolError) throw error;
+          state.baselineSync = void 0;
+          this.releaseBacklog(state);
+          state.active = false;
+          state.live = false;
+          state.target.decodeFailed(error);
+          return;
+        }
+        state.members.reset(rows);
+        for (const batch of replay) state.members.apply(batch.changes);
+        state.baselineSync = void 0;
+        state.backlog = state.backlog.slice(shown);
+        state.target.baselineSyncCompleted(message.batch_count);
+        state.target.publishReset(rows, baselineSync.mvcc);
+        for (const batch of replay) state.target.publishBatch(batch);
+        state.live = true;
+        state.lifecycle?.ready();
+        state.target.caughtUp();
+      }
+      publicationOpen(publicationId) {
+        if (this.publication) throw new ProtocolError("overlapping publication");
+        this.publication = {
+          id: publicationId,
+          nextBody: 0,
+          batches: /* @__PURE__ */ new Map(),
+          resets: /* @__PURE__ */ new Map()
+        };
+      }
+      keyedResults(message) {
+        const publication = this.publicationBody(message.publication_id, message.index);
+        const bodyTargets = /* @__PURE__ */ new Set();
+        for (const target of message.targets) {
+          const state = this.target(target.live_id);
+          if (bodyTargets.has(target.live_id)) throw new ProtocolError("invalid publication target");
+          bodyTargets.add(target.live_id);
+          if (!state.active) continue;
+          const existing = this.stagedTarget(publication, state, target, message.txids);
+          for (const change of message.changes) {
+            if (state.onDemand && change.op === "move") throw new ProtocolError("on-demand subscriptions cannot receive moves");
+            if (change.op === "upsert" && change.values.length !== state.columnCount) throw new ProtocolError("publication row arity does not match columns");
+          }
+          if (existing) for (const change of message.changes) existing.changes.push(change);
+          else publication.batches.set(target.live_id, {
+            changes: [...message.changes],
+            txids: message.txids,
+            nextSequence: BigInt(target.sequence) + 1n,
+            hole: false
+          });
+        }
+      }
+      segmentsPending(message) {
+        const publication = this.publicationBody(message.publication_id, message.index);
+        for (const target of message.targets) {
+          const state = this.target(target.live_id);
+          if (!state.active) continue;
+          if (state.onDemand) throw new ProtocolError("on-demand subscriptions cannot receive segment rounds");
+          const existing = this.stagedTarget(publication, state, target, message.txids);
+          if (existing) existing.hole = true;
+          else publication.batches.set(target.live_id, {
+            changes: [],
+            txids: message.txids,
+            nextSequence: BigInt(target.sequence) + 1n,
+            hole: true
+          });
+        }
+      }
+      /**
+      * Check one body's target against the tick staged for it so far: every body
+      * for one live ID in one publication carries the same sequence and txids.
+      */
+      stagedTarget(publication, state, target, txids) {
+        const sequence = BigInt(target.sequence);
+        const existing = publication.batches.get(target.live_id);
+        if (publication.resets.has(target.live_id) || state.epoch !== BigInt(target.epoch) || state.nextSequence !== sequence || existing && (existing.nextSequence !== sequence + 1n || !sameStrings(existing.txids, txids))) throw new ProtocolError("invalid publication target");
+        return existing;
+      }
+      stageReset(message) {
+        const publication = this.publicationBody(message.publication_id, message.index);
+        for (const target of message.targets) {
+          const state = this.target(target.live_id);
+          if (!state.active) continue;
+          const epoch = BigInt(target.epoch);
+          if (epoch <= state.epoch || publication.batches.has(target.live_id) || publication.resets.has(target.live_id)) throw new ProtocolError("invalid reset target");
+          publication.resets.set(target.live_id, {
+            epoch,
+            firstSequence: BigInt(target.first_sequence)
+          });
+        }
+      }
+      publicationCommit(publicationId, bodyCount) {
+        const publication = this.publication;
+        if (!publication || publication.id !== publicationId || publication.nextBody !== bodyCount) throw new ProtocolError("invalid publication commit");
+        const committed = [];
+        for (const staged of publication.batches.values()) validateChangeOrder(staged.changes);
+        for (const [liveId, staged] of publication.batches) {
+          const state = this.target(liveId);
+          const batch = Object.freeze({
+            changes: Object.freeze([...staged.changes]),
+            txids: Object.freeze([...staged.txids])
+          });
+          const applies = state.live && !staged.hole && state.backlog.length === 0 && !state.subset?.active;
+          try {
+            const install = applies ? state.target.prepare(void 0, [batch]) : void 0;
+            if (this.publication !== publication) return;
+            committed.push({
+              state,
+              staged,
+              batch,
+              install
+            });
+          } catch (error) {
+            if (this.publication !== publication) return;
+            if (error instanceof ProtocolError) throw error;
+            committed.push({
+              state,
+              staged,
+              batch,
+              failure: { error }
+            });
+          }
+        }
+        this.publication = void 0;
+        for (const { state, staged, batch, install, failure } of committed) {
+          state.nextSequence = staged.nextSequence;
+          if (failure) {
+            state.active = false;
+            state.live = false;
+          } else if (install) {
+            install();
+            if (!state.onDemand) state.members.apply(batch.changes);
+          } else state.backlog.push({
+            batch,
+            hole: staged.hole
+          });
+        }
+        const resetStates = [];
+        for (const [liveId, reset] of publication.resets) {
+          const state = this.target(liveId);
+          state.epoch = reset.epoch;
+          state.nextSequence = reset.firstSequence;
+          state.latestBaselineSync = void 0;
+          state.baselineSync = void 0;
+          this.invalidateSubsets(state, true);
+          this.releaseBacklog(state);
+          state.live = state.onDemand;
+          resetStates.push(state);
+        }
+        this.events.publicationCommitted(bodyCount);
+        for (const state of resetStates) {
+          state.lifecycle?.interrupted();
+          state.target.resetRequired();
+          if (state.onDemand) state.lifecycle?.ready();
+        }
+        for (const { state, failure } of committed) if (failure) state.target.decodeFailed(failure.error);
+        for (const { state, batch, install } of committed) if (install) state.target.publishBatch(batch);
+      }
+      publicationBody(publicationId, index) {
+        const publication = this.publication;
+        if (!publication || publication.id !== publicationId || publication.nextBody !== index) throw new ProtocolError("invalid publication body");
+        publication.nextBody += 1;
+        return publication;
+      }
+      /**
+      * Check a selected round's start. Its covered range runs from the first
+      * unresolved hole through ticks already received, and a retry repeats the
+      * staged round's plan.
+      */
+      checkRoundStart(state, round) {
+        const firstHole = state.nextSequence - BigInt(state.backlog.length);
+        if (!state.backlog[0]?.hole || round.from !== firstHole || round.through < round.from || round.through >= state.nextSequence) throw new ProtocolError("invalid covered range");
+        const staged = state.baselineSync?.round;
+        if (staged && !samePlan(staged, round)) throw new ProtocolError("a retry changed its round's plan");
+        if (state.ordered !== void 0 && state.ordered !== round.ordered) throw new ProtocolError("a selected round changed its ordering");
+        state.ordered = round.ordered;
+      }
+      /**
+      * Install a selected round at its end: the covered ticks, the round and the
+      * later ticks up to the next hole become visible in one step, as ordinary
+      * updates.
+      */
+      installRound(liveId, state, staged, batchCount) {
+        const round = staged.round;
+        const covered = Number(round.through - (state.nextSequence - BigInt(state.backlog.length))) + 1;
+        const plan = planInstall(state.members, state.backlog, covered, round, staged.rows);
+        const batches = [plan.batch, ...plan.later.map((tick) => tick.batch)];
+        const current = () => this.targets.get(liveId) === state && state.active && state.baselineSync === staged;
+        let install;
+        try {
+          install = state.target.prepare(void 0, batches);
+        } catch (error) {
+          if (!current()) return;
+          if (error instanceof ProtocolError) throw error;
+          state.baselineSync = void 0;
+          this.releaseBacklog(state);
+          state.active = false;
+          state.live = false;
+          state.target.decodeFailed(error);
+          return;
+        }
+        if (!current()) return;
+        install();
+        for (const batch of batches) state.members.apply(batch.changes);
+        const released = state.backlog.splice(0, plan.shown);
+        state.baselineSync = void 0;
+        state.target.baselineSyncCompleted(batchCount);
+        for (const batch of batches) state.target.publishBatch(batch);
+        state.target.applyProgress(round.mvcc);
+        for (const tick of released) if (tick.proof) state.target.applyProgress(tick.proof);
+      }
+      releaseBacklog(state) {
+        state.backlog = [];
+      }
+      target(liveId) {
+        const target = this.targets.get(liveId);
+        if (!target) throw new ProtocolError("unknown live ID");
+        return target;
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/connection/heartbeat.js
+function positiveSafeInteger(value, name) {
+  if (!Number.isSafeInteger(value) || value <= 0) throw new RangeError(`${name} must be a positive safe integer`);
+  return value;
+}
+var DEFAULT_IDLE_MS, DEFAULT_TIMEOUT_MS, ConnectionHeartbeat;
+var init_heartbeat = __esm({
+  "node_modules/@neon/realtime/dist/client/connection/heartbeat.js"() {
+    DEFAULT_IDLE_MS = 2e4;
+    DEFAULT_TIMEOUT_MS = 1e4;
+    ConnectionHeartbeat = class {
+      callbacks;
+      idleMs;
+      timeoutMs;
+      setTimer;
+      clearTimer;
+      idleTimer;
+      timeoutTimer;
+      generation = 0;
+      nextToken = 1;
+      active = false;
+      constructor(options, callbacks) {
+        this.callbacks = callbacks;
+        this.idleMs = positiveSafeInteger(options.idleMs ?? DEFAULT_IDLE_MS, "heartbeat.idleMs");
+        this.timeoutMs = positiveSafeInteger(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, "heartbeat.timeoutMs");
+        this.setTimer = options.setTimer ?? ((callback, delayMs) => setTimeout(callback, delayMs));
+        this.clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle));
+      }
+      start() {
+        this.active = true;
+        this.armIdleTimer();
+      }
+      /** Any valid inbound message proves that the peer is still processing. */
+      received() {
+        if (!this.active) return;
+        this.armIdleTimer();
+      }
+      stop() {
+        this.active = false;
+        this.clearTimers();
+      }
+      armIdleTimer() {
+        this.clearTimers();
+        const generation = this.generation;
+        this.idleTimer = this.setTimer(() => {
+          if (!this.active || generation !== this.generation) return;
+          this.idleTimer = void 0;
+          this.callbacks.sendPing(`c${this.nextToken++}`);
+          if (!this.active || generation !== this.generation) return;
+          this.timeoutTimer = this.setTimer(() => {
+            if (!this.active || generation !== this.generation) return;
+            this.timeoutTimer = void 0;
+            this.callbacks.timedOut();
+          }, this.timeoutMs);
+        }, this.idleMs);
+      }
+      clearTimers() {
+        this.generation += 1;
+        if (this.idleTimer !== void 0) this.clearTimer(this.idleTimer);
+        if (this.timeoutTimer !== void 0) this.clearTimer(this.timeoutTimer);
+        this.idleTimer = void 0;
+        this.timeoutTimer = void 0;
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/connection/reconnect.js
+function equalJitterDelayMs(attempt, baseMs, capMs, random) {
+  const half = Math.min(capMs, baseMs * 2 ** attempt) / 2;
+  return half + unitInterval(random(), "reconnect.random") * half;
+}
+function positiveSafeInteger2(value, name) {
+  if (!Number.isSafeInteger(value) || value <= 0) throw new RangeError(`${name} must be a positive safe integer`);
+  return value;
+}
+function unitInterval(value, name) {
+  if (!Number.isFinite(value) || value < 0 || value >= 1) throw new RangeError(`${name} must return a finite number in [0, 1)`);
+  return value;
+}
+function nonnegativeFinite(value, name) {
+  if (!Number.isFinite(value) || value < 0) throw new RangeError(`${name} must return a non-negative finite number`);
+  return value;
+}
+var ReconnectBackoff;
+var init_reconnect = __esm({
+  "node_modules/@neon/realtime/dist/client/connection/reconnect.js"() {
+    init_timer();
+    ReconnectBackoff = class {
+      stabilityMs;
+      baseMs;
+      capMs;
+      maxAttempts;
+      maxElapsedMs;
+      unbounded;
+      overloadJitterCapMs;
+      random;
+      now;
+      setTimerImpl;
+      attempt = 0;
+      exponent = 0;
+      startedAt;
+      constructor(options = {}) {
+        this.baseMs = positiveSafeInteger2(options.baseMs ?? 1e3, "reconnect.baseMs");
+        this.capMs = positiveSafeInteger2(options.capMs ?? 6e4, "reconnect.capMs");
+        if (this.baseMs > this.capMs) throw new RangeError("reconnect.baseMs must not exceed reconnect.capMs");
+        this.stabilityMs = positiveSafeInteger2(options.stabilityMs ?? 3e4, "reconnect.stabilityMs");
+        this.unbounded = options.unbounded ?? (options.maxAttempts === void 0 && options.maxElapsedMs === void 0);
+        this.maxAttempts = positiveSafeInteger2(options.maxAttempts ?? 20, "reconnect.maxAttempts");
+        this.maxElapsedMs = positiveSafeInteger2(options.maxElapsedMs ?? 9e5, "reconnect.maxElapsedMs");
+        this.overloadJitterCapMs = positiveSafeInteger2(options.overloadJitterCapMs ?? 3e4, "reconnect.overloadJitterCapMs");
+        const configuredRandom = options.random ?? Math.random;
+        let firstRandom = unitInterval(configuredRandom(), "reconnect.random");
+        this.random = () => {
+          if (firstRandom !== void 0) {
+            const value = firstRandom;
+            firstRandom = void 0;
+            return value;
+          }
+          return unitInterval(configuredRandom(), "reconnect.random");
+        };
+        const configuredNow = options.now ?? monotonicNow;
+        let lastNow = nonnegativeFinite(configuredNow(), "reconnect.now");
+        this.now = () => {
+          const sampled = nonnegativeFinite(configuredNow(), "reconnect.now");
+          lastNow = Math.max(lastNow, sampled);
+          return lastNow;
+        };
+        const clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle));
+        this.setTimerImpl = (callback, delayMs) => {
+          if (!options.setTimer) return setDeadlineTimer(callback, delayMs, clearTimer);
+          let active = true;
+          const handle = options.setTimer(() => {
+            if (!active) return;
+            active = false;
+            callback();
+          }, delayMs);
+          return () => {
+            if (!active) return;
+            active = false;
+            clearTimer(handle);
+          };
+        };
+      }
+      get active() {
+        return this.startedAt !== void 0;
+      }
+      next(retryAfterMs) {
+        const now = this.now();
+        this.startedAt ??= now;
+        const elapsedMs = now - this.startedAt;
+        if (!this.unbounded && (this.attempt >= this.maxAttempts || elapsedMs >= this.maxElapsedMs)) return;
+        const remainingMs = this.unbounded ? Number.POSITIVE_INFINITY : this.maxElapsedMs - elapsedMs;
+        let delayMs;
+        if (retryAfterMs === void 0) {
+          delayMs = Math.min(equalJitterDelayMs(this.exponent, this.baseMs, this.capMs, this.random), remainingMs);
+          this.exponent += 1;
+        } else {
+          const hint = Math.max(retryAfterMs, 100);
+          const ceiling = Math.max(hint, Math.min(2 * hint, this.overloadJitterCapMs));
+          delayMs = hint + this.random() * (ceiling - hint);
+        }
+        this.attempt += 1;
+        return Object.freeze({
+          attempt: this.attempt,
+          delayMs,
+          remainingMs
+        });
+      }
+      reset() {
+        this.attempt = 0;
+        this.exponent = 0;
+        this.startedAt = void 0;
+      }
+      setTimer(callback, delayMs) {
+        return this.setTimerImpl(callback, delayMs);
+      }
+      clearTimer(handle) {
+        handle();
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/connection/subscription-recovery.js
+var SubscriptionRecovery;
+var init_subscription_recovery = __esm({
+  "node_modules/@neon/realtime/dist/client/connection/subscription-recovery.js"() {
+    init_reconnect();
+    init_timer();
+    SubscriptionRecovery = class {
+      options;
+      callbacks;
+      episode;
+      stabilityGeneration = 0;
+      constructor(options, callbacks) {
+        this.options = options;
+        this.callbacks = callbacks;
+      }
+      get waiting() {
+        return this.episode?.waiting ?? false;
+      }
+      /** Returns false when recovery is disabled or its policy is exhausted. */
+      retry(error, retryAfterMs) {
+        if (this.options === false) return false;
+        this.interrupted();
+        let episode;
+        let attempt;
+        try {
+          const options = typeof this.options === "object" ? this.options : {};
+          episode = this.episode ??= {
+            backoff: new ReconnectBackoff(options),
+            error,
+            waiting: false
+          };
+          episode.error = error;
+          attempt = episode.backoff.next(retryAfterMs);
+        } catch {
+          this.cancel();
+          return false;
+        }
+        if (!attempt) {
+          this.cancel();
+          return false;
+        }
+        if (episode.delayTimer !== void 0) episode.backoff.clearTimer(episode.delayTimer);
+        episode.waiting = true;
+        if (episode.deadlineTimer === void 0 && Number.isFinite(attempt.remainingMs)) episode.deadlineTimer = setDeadlineTimer(() => {
+          if (this.episode !== episode) return;
+          this.cancel();
+          this.callbacks.exhausted(episode.error);
+        }, attempt.remainingMs);
+        episode.delayTimer = episode.backoff.setTimer(() => {
+          if (this.episode !== episode || !episode.waiting) return;
+          episode.delayTimer = void 0;
+          episode.waiting = false;
+          this.callbacks.resubscribe();
+        }, attempt.delayMs);
+        this.callbacks.scheduled(error.code, attempt.attempt, attempt.delayMs);
+        return true;
+      }
+      /** Start stability after an eager baseline or a changes-only admission is ready. */
+      ready() {
+        const episode = this.episode;
+        if (!episode || episode.waiting) return;
+        this.interrupted();
+        const generation = this.stabilityGeneration;
+        episode.stabilityTimer = episode.backoff.setTimer(() => {
+          if (this.episode === episode && this.stabilityGeneration === generation) this.cancel();
+        }, episode.backoff.stabilityMs);
+      }
+      /** Socket loss, query replacement, and baseline resets preserve the episode. */
+      interrupted() {
+        this.stabilityGeneration += 1;
+        const episode = this.episode;
+        if (episode?.stabilityTimer !== void 0) {
+          episode.backoff.clearTimer(episode.stabilityTimer);
+          episode.stabilityTimer = void 0;
+        }
+      }
+      cancel() {
+        this.interrupted();
+        const episode = this.episode;
+        if (!episode) return;
+        this.episode = void 0;
+        if (episode.delayTimer !== void 0) episode.backoff.clearTimer(episode.delayTimer);
+        if (episode.deadlineTimer !== void 0) episode.deadlineTimer();
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/connection/subset-requests.js
+var SubsetRequests;
+var init_subset_requests = __esm({
+  "node_modules/@neon/realtime/dist/client/connection/subset-requests.js"() {
+    init_query_error();
+    SubsetRequests = class {
+      owner;
+      queued = [];
+      current;
+      dispatching = false;
+      constructor(owner) {
+        this.owner = owner;
+      }
+      read(subset, signal) {
+        if (signal?.aborted) return Promise.reject(signal.reason);
+        return new Promise((resolve, reject) => {
+          const request = {
+            subset,
+            resolve,
+            reject,
+            settled: false
+          };
+          const abort = () => {
+            if (request.settled) return;
+            if (this.current === request && request.registration && request.id !== void 0) try {
+              request.registration.cancel(signal?.reason);
+            } catch (error) {
+              this.owner.transportFailed(error);
+            }
+            else {
+              this.queued = this.queued.filter((pending) => pending !== request);
+              this.fail(request, signal?.reason);
+            }
+          };
+          if (signal) {
+            signal.addEventListener("abort", abort, { once: true });
+            request.cleanup = () => signal.removeEventListener("abort", abort);
+          }
+          this.queued.push(request);
+          this.dispatch();
+        });
+      }
+      dispatch() {
+        if (this.dispatching) return;
+        this.dispatching = true;
+        try {
+          while (!this.current) {
+            const liveId = this.owner.liveId();
+            if (!liveId) return;
+            const request = this.queued.shift();
+            if (!request) return;
+            if (request.subset.expiresAt <= Date.now()) {
+              this.fail(request, new PublicLiveQueryError("authorization_expired", false, "Sealed subset has expired"));
+              continue;
+            }
+            const id = this.owner.nextId();
+            request.id = id;
+            this.current = request;
+            try {
+              request.registration = this.owner.register(liveId, id, {
+                completed: () => {
+                  if (request.settled) return;
+                  request.settled = true;
+                  request.cleanup?.();
+                  request.resolve(id);
+                },
+                failed: (error) => this.fail(request, error)
+              });
+            } catch (error) {
+              this.current = void 0;
+              this.fail(request, error);
+              continue;
+            }
+            try {
+              if (!this.owner.send({
+                type: "read_subset",
+                live_id: liveId,
+                epoch: request.registration.epoch,
+                subset_id: id,
+                authorization: request.subset.capability
+              })) this.owner.transportFailed(/* @__PURE__ */ new Error("Subset transport closed"));
+            } catch (error) {
+              this.owner.transportFailed(error);
+            }
+          }
+        } finally {
+          this.dispatching = false;
+        }
+      }
+      /** Advance only after consuming the terminal frame, including cancelled reads. */
+      terminal(subsetId, epoch) {
+        if (this.current?.id !== subsetId || this.current.registration?.epoch !== epoch) return;
+        this.current = void 0;
+        this.dispatch();
+      }
+      invalidate(error = new PublicLiveQueryError("invalidated", false, "Subset read invalidated")) {
+        for (const request of this.queued) this.fail(request, error);
+        this.queued = [];
+        this.current?.cleanup?.();
+        this.current = void 0;
+      }
+      fail(request, error) {
+        if (request.settled) return;
+        request.settled = true;
+        request.cleanup?.();
+        request.reject(error);
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/connection/coordinator.js
+function reportClientWarning(message) {
+  try {
+    if (typeof console !== "undefined") console.error(`[Neon Realtime] ${message}`);
+  } catch {
+  }
+}
+function defaultWebSocketFactory(url, protocols) {
+  return new WebSocket(url, protocols);
+}
+function validateSealedQuery(query) {
+  if (!query || typeof query.capability !== "string" || !query.capability) throw new Error("Invalid sealed live query");
+}
+function requiresReplacementQuery(code) {
+  return code === "authorization_expired";
+}
+function promiseWithResolvers() {
+  let resolve;
+  let reject;
+  return {
+    promise: new Promise((resolvePromise, rejectPromise) => {
+      resolve = resolvePromise;
+      reject = rejectPromise;
+    }),
+    resolve,
+    reject
+  };
+}
+var SOCKET_CONNECTING, SOCKET_OPEN, SOCKET_CLOSING, SOCKET_CLOSED, SOCKET_CLOSE_GRACE_MS, NORMAL_CLOSE, APPLICATION_CLOSE, ConnectionCoordinatorError, ManagedSubscription, ConnectionCoordinator;
+var init_coordinator = __esm({
+  "node_modules/@neon/realtime/dist/client/connection/coordinator.js"() {
+    init_usage_metadata();
+    init_capability_lifetime();
+    init_projector();
+    init_codec();
+    init_messages();
+    init_query_error();
+    init_reconciler();
+    init_heartbeat();
+    init_reconnect();
+    init_subscription_recovery();
+    init_subset_requests();
+    init_timer();
+    SOCKET_CONNECTING = 0;
+    SOCKET_OPEN = 1;
+    SOCKET_CLOSING = 2;
+    SOCKET_CLOSED = 3;
+    SOCKET_CLOSE_GRACE_MS = 1e3;
+    NORMAL_CLOSE = 1e3;
+    APPLICATION_CLOSE = 4e3;
+    ConnectionCoordinatorError = class extends Error {
+      code;
+      retryable;
+      sqlState;
+      constructor(code, retryable, message, options) {
+        super(message, options);
+        this.code = code;
+        this.retryable = retryable;
+        this.name = "ConnectionCoordinatorError";
+        this.sqlState = options?.sqlState;
+      }
+    };
+    ManagedSubscription = class {
+      query;
+      queryDeadline;
+      callbacks;
+      events;
+      recovery;
+      mode;
+      state = "active";
+      requestId;
+      requestedCapability;
+      acceptedCapability;
+      /**
+      * Expiry of the capability Realtime holds for `liveId`. Without it, the
+      * live ID is not addressed with `renew` or `unsubscribe`.
+      */
+      acceptedDeadline;
+      liveId;
+      renewing;
+      queuedRenewals = [];
+      subsets;
+      /** An early resubscribe waits for the current delivery to finish. */
+      resubscribeDeferred = false;
+      constructor(query, queryDeadline, callbacks, events, recovery, mode) {
+        this.query = query;
+        this.queryDeadline = queryDeadline;
+        this.callbacks = callbacks;
+        this.events = events;
+        this.recovery = recovery;
+        this.mode = mode;
+      }
+      /** Forget a detached wire attempt, preserving renewals for re-admission. */
+      resetWire() {
+        this.subsets?.invalidate();
+        this.recovery.interrupted();
+        this.requestId = void 0;
+        this.requestedCapability = void 0;
+        this.acceptedCapability = void 0;
+        this.acceptedDeadline = void 0;
+        this.liveId = void 0;
+        if (this.renewing) {
+          this.queuedRenewals.unshift(this.renewing);
+          this.renewing = void 0;
+        }
+      }
+    };
+    ConnectionCoordinator = class {
+      options;
+      managedSubscriptions = /* @__PURE__ */ new Set();
+      activeSubscriptions = /* @__PURE__ */ new Set();
+      pendingRequests = /* @__PURE__ */ new Map();
+      liveSubscriptions = /* @__PURE__ */ new Map();
+      detachingLiveIds = /* @__PURE__ */ new Set();
+      expiringLiveIds = /* @__PURE__ */ new Map();
+      unansweredControlFrames = /* @__PURE__ */ new Map();
+      delivering = 0;
+      reconciler;
+      webSocketFactory;
+      metadata;
+      reconnect;
+      heartbeat;
+      events;
+      socket;
+      reconnectTimer;
+      reconnectDeadlineTimer;
+      stabilityTimer;
+      reconnectGeneration = 0;
+      reconnectEpisodeGeneration = 0;
+      /**
+      * A server-reported `protocol_error` already used its one reconnect.
+      * Cleared when Realtime answers a `renew` or `unsubscribe` after it, or the
+      * reconnect episode ends.
+      */
+      serverProtocolRetryUsed = false;
+      reportedClientWarnings = /* @__PURE__ */ new Set();
+      requestId = 0n;
+      subsetId = 0n;
+      ready = false;
+      disposed = false;
+      /** True while disconnected() notifies subscriptions; connect() waits. */
+      disconnecting = false;
+      terminalConnection;
+      pendingConnectionError;
+      constructor(options) {
+        this.options = options;
+        if (!options.url) throw new Error("Realtime requires a WebSocket URL");
+        this.metadata = clientMetadata(options.wrapper);
+        this.events = options.events ?? SILENT_CLIENT_EVENTS;
+        this.reconciler = new BaselineSyncPublicationReconciler(this.events === SILENT_CLIENT_EVENTS ? void 0 : this.reconciliationEvents());
+        this.webSocketFactory = options.webSocketFactory ?? defaultWebSocketFactory;
+        if (options.reconnect !== false) {
+          const reconnectOptions = options.reconnect === true || options.reconnect === void 0 ? {} : options.reconnect;
+          this.reconnect = new ReconnectBackoff(reconnectOptions);
+        }
+        if (options.heartbeat !== false) {
+          const heartbeatOptions = options.heartbeat === true || options.heartbeat === void 0 ? {} : options.heartbeat;
+          this.heartbeat = new ConnectionHeartbeat(heartbeatOptions, {
+            sendPing: (token) => {
+              if (this.send({
+                type: "ping",
+                token
+              })) this.events.connection.heartbeatPingSent();
+            },
+            timedOut: () => {
+              this.events.connection.heartbeatTimedOut();
+              this.pendingConnectionError = new ConnectionCoordinatorError("heartbeat_timeout", true, "Realtime connection heartbeat timed out");
+              this.closeSocket(APPLICATION_CLOSE, "heartbeat timeout");
+            }
+          });
+        }
+      }
+      subscribe(query, callbacks, mode = "eager") {
+        if (this.disposed) throw new Error("Realtime client is closed");
+        validateSealedQuery(query);
+        const events = callbacks.events ?? this.events.createSubscription();
+        const managed = new ManagedSubscription(query, CapabilityDeadline.of(query), callbacks, events, new SubscriptionRecovery(this.options.reconnect, {
+          resubscribe: () => this.sendSubscribe(managed),
+          exhausted: (error) => this.failLocalSubscription(managed, error),
+          scheduled: (code, attempt, delayMs) => events.retryScheduled(code, attempt, delayMs)
+        }), mode);
+        if (mode === "on-demand") managed.subsets = new SubsetRequests({
+          nextId: () => (++this.subsetId).toString(),
+          liveId: () => this.ready && this.socket?.readyState === SOCKET_OPEN && managed.state === "active" ? managed.liveId : void 0,
+          register: (liveId, subsetId, observer) => {
+            const registration = this.reconciler.registerSubset(liveId, subsetId, observer);
+            return {
+              ...registration,
+              cancel: (reason) => this.deliver(() => registration.cancel(reason))
+            };
+          },
+          send: (message) => this.send(message),
+          transportFailed: (cause) => {
+            this.pendingConnectionError = new ConnectionCoordinatorError("connection_lost", true, "Realtime subset transport failed", { cause });
+            this.closeSocket(APPLICATION_CLOSE, "subset transport failed");
+          }
+        });
+        this.managedSubscriptions.add(managed);
+        this.activeSubscriptions.add(managed);
+        managed.events.started();
+        if (this.terminalConnection) this.failSubscription(managed, this.terminalConnection);
+        else {
+          this.connect();
+          if (this.ready) this.sendSubscribe(managed);
+        }
+        return Object.freeze({
+          readSubset: (subset, signal) => {
+            if (managed.state !== "active" || !managed.subsets) return Promise.reject(/* @__PURE__ */ new Error("Subset reads require an active on-demand subscription"));
+            return managed.subsets.read(subset, signal);
+          },
+          renew: (replacement, receivedAt) => this.renew(managed, replacement, receivedAt),
+          fail: (error) => this.failLocalSubscription(managed, error),
+          unsubscribe: () => this.unsubscribe(managed)
+        });
+      }
+      close() {
+        if (this.disposed) return;
+        this.disposed = true;
+        this.cancelReconnectEpisode();
+        const error = /* @__PURE__ */ new Error("Realtime client is closed");
+        for (const subscription of this.managedSubscriptions) {
+          subscription.subsets?.invalidate(error);
+          subscription.recovery.cancel();
+          this.rejectRenewals(subscription, error);
+        }
+        this.managedSubscriptions.clear();
+        this.activeSubscriptions.clear();
+        this.pendingRequests.clear();
+        this.liveSubscriptions.clear();
+        this.detachingLiveIds.clear();
+        this.expiringLiveIds.clear();
+        this.unansweredControlFrames.clear();
+        this.reconciler.clear();
+        this.closeSocket(NORMAL_CLOSE, "client closed");
+      }
+      renew(subscription, query, receivedAt) {
+        validateSealedQuery(query);
+        if (subscription.state === "closed") return Promise.reject(/* @__PURE__ */ new Error("Live-query subscription is closed"));
+        if (subscription.state === "failed" || this.terminalConnection) return Promise.reject(new ConnectionCoordinatorError("connection_lost", false, "Realtime connection cannot recover"));
+        const deadline = CapabilityDeadline.of(query, receivedAt);
+        subscription.query = query;
+        subscription.queryDeadline = deadline;
+        this.rejectQueuedRenewals(subscription, new ConnectionCoordinatorError("renewal_superseded", false, "Live-query renewal was superseded by a newer sealed query"));
+        const renewal = promiseWithResolvers();
+        const pending = {
+          query,
+          deadline,
+          resolve: () => renewal.resolve(),
+          reject: renewal.reject
+        };
+        subscription.queuedRenewals.push(pending);
+        if (subscription.state === "awaiting_query") {
+          subscription.state = "active";
+          this.activeSubscriptions.add(subscription);
+          subscription.callbacks.connecting();
+          this.connect();
+          if (this.ready) this.sendSubscribe(subscription);
+          return renewal.promise;
+        }
+        this.sendNextRenewal(subscription);
+        return renewal.promise;
+      }
+      unsubscribe(subscription) {
+        if (subscription.state === "closed") return;
+        subscription.recovery.cancel();
+        subscription.state = "closed";
+        subscription.subsets?.invalidate(/* @__PURE__ */ new Error("Live-query subscription is closed"));
+        this.managedSubscriptions.delete(subscription);
+        this.activeSubscriptions.delete(subscription);
+        subscription.events.unsubscribed();
+        const inFlightRenewal = subscription.renewing?.deadline;
+        this.rejectRenewals(subscription, /* @__PURE__ */ new Error("Live-query subscription is closed"));
+        if (subscription.liveId) this.detach(subscription.liveId, subscription.acceptedDeadline, inFlightRenewal);
+        if (this.activeSubscriptions.size === 0) {
+          this.cancelReconnectEpisode();
+          this.closeSocket(NORMAL_CLOSE, "no active subscriptions");
+        }
+      }
+      connect() {
+        if (this.disposed || this.disconnecting || this.terminalConnection || this.socket?.readyState === SOCKET_CONNECTING || this.socket?.readyState === SOCKET_OPEN) return;
+        if (this.socket) {
+          this.closeSocket(APPLICATION_CLOSE, "connection not open");
+          return;
+        }
+        this.cancelReconnect();
+        this.ready = false;
+        this.events.connection.attemptStarted();
+        let socket;
+        try {
+          socket = this.webSocketFactory(this.options.url, REALTIME_SUBPROTOCOL);
+        } catch (error) {
+          this.noteConnectionLost(error);
+          this.scheduleReconnect();
+          return;
+        }
+        this.socket = socket;
+        socket.addEventListener("message", (event) => {
+          if (this.socket !== socket) return;
+          if (typeof event.data !== "string") {
+            this.protocolFailure("server sent a non-text frame");
+            return;
+          }
+          this.receive(event.data);
+        });
+        socket.addEventListener("close", () => {
+          if (this.socket !== socket) return;
+          this.heartbeat?.stop();
+          this.socket = void 0;
+          this.disconnected();
+        });
+        socket.addEventListener("error", () => {
+          if (this.socket === socket) this.closeSocket(APPLICATION_CLOSE, "connection failed");
+        });
+      }
+      receive(text) {
+        try {
+          const frame = decodeServerFrame(text);
+          this.heartbeat?.received();
+          this.route(frame.message, frame.mvcc);
+        } catch (error) {
+          this.protocolFailure(error instanceof Error ? error.message : "invalid server message");
+        }
+      }
+      route(message, mvcc) {
+        if (!this.ready) {
+          if (message.type === "ping") {
+            this.send({
+              type: "pong",
+              token: message.token
+            });
+            return;
+          }
+          if (message.type !== "ready") throw new ProtocolError("expected ready as the first server message");
+          this.ready = true;
+          this.send({
+            type: "client_info",
+            metadata: this.metadata
+          });
+          this.events.connection.ready();
+          this.pendingConnectionError = void 0;
+          this.heartbeat?.start();
+          this.armReconnectStability(this.socket);
+          for (const subscription of this.activeSubscriptions) this.sendSubscribe(subscription);
+          return;
+        }
+        switch (message.type) {
+          case "ready":
+            throw new ProtocolError("received duplicate ready");
+          case "subscribed":
+            this.admitted(message);
+            return;
+          case "subscribe_rejected":
+            this.rejected(message);
+            return;
+          case "renewed":
+            this.renewed(message.live_id);
+            return;
+          case "unsubscribed":
+            this.unsubscribed(message.live_id);
+            return;
+          case "subscription_error":
+            this.subscriptionError(message);
+            return;
+          case "connection_error":
+            this.connectionError(message.code, message.message);
+            return;
+          case "client_warning":
+            this.clientWarning(message);
+            return;
+          case "subset_start":
+          case "subset_batch":
+          case "subset_end":
+          case "subset_error": {
+            const subscription = this.liveSubscriptions.get(message.live_id);
+            if (message.type === "subset_error" && !subscription) return;
+            this.deliver(() => this.reconciler.accept(message, mvcc));
+            if (message.type === "subset_end" || message.type === "subset_error") subscription?.subsets?.terminal(message.subset_id, message.epoch);
+            return;
+          }
+          case "ping":
+            this.send({
+              type: "pong",
+              token: message.token
+            });
+            return;
+          case "pong":
+            this.events.connection.heartbeatPongReceived();
+            return;
+          case "baseline_sync_start":
+          case "baseline_sync_batch":
+          case "baseline_sync_end":
+          case "open":
+          case "keyed_results":
+          case "segments_pending":
+          case "reset_required":
+          case "commit":
+          case "progress":
+            this.deliver(() => this.reconciler.accept(message, mvcc));
+            return;
+        }
+      }
+      /** Keep early resubscription outside synchronous wire or cancellation delivery. */
+      deliver(operation) {
+        this.delivering += 1;
+        try {
+          return operation();
+        } finally {
+          this.delivering -= 1;
+        }
+      }
+      clientWarning(message) {
+        const warningKey = `${message.code}\0${message.message}`;
+        if (this.reportedClientWarnings.has(warningKey)) return;
+        this.reportedClientWarnings.add(warningKey);
+        reportClientWarning(message.message);
+      }
+      admitted(message) {
+        const request = this.pendingRequests.get(message.request_id);
+        const subscription = request?.subscription;
+        if (!request || !subscription || subscription.liveId || this.liveSubscriptions.has(message.live_id)) throw new ProtocolError("invalid subscription admission");
+        this.pendingRequests.delete(message.request_id);
+        subscription.requestId = void 0;
+        if (subscription.state === "closed" || subscription.state === "failed") {
+          this.reconciler.add({
+            liveId: message.live_id,
+            epoch: message.epoch,
+            firstSequence: message.first_sequence,
+            columnCount: message.columns.length,
+            target: subscription.callbacks.reconciliation,
+            mode: subscription.mode
+          });
+          this.detach(message.live_id, request.deadline);
+          return;
+        }
+        if (subscription.state !== "active") throw new ProtocolError("admitted an inactive subscription");
+        const acceptedCapability = subscription.requestedCapability;
+        if (!acceptedCapability) throw new ProtocolError("admitted a subscription without a sealed query");
+        subscription.liveId = message.live_id;
+        subscription.acceptedCapability = acceptedCapability;
+        subscription.acceptedDeadline = request.deadline;
+        this.liveSubscriptions.set(message.live_id, subscription);
+        subscription.callbacks.admitted(message.columns);
+        this.reconciler.add({
+          liveId: message.live_id,
+          epoch: message.epoch,
+          firstSequence: message.first_sequence,
+          columnCount: message.columns.length,
+          target: subscription.callbacks.reconciliation,
+          mode: subscription.mode,
+          lifecycle: subscription.mode === "on-demand" ? {
+            ready: () => subscription.recovery.ready(),
+            interrupted: () => {
+              subscription.subsets?.invalidate(new PublicLiveQueryError("invalidated", true, "Subset read invalidated by reset"));
+              subscription.recovery.interrupted();
+            }
+          } : subscription.recovery
+        });
+        subscription.events.admitted();
+        subscription.requestedCapability = void 0;
+        if (acceptedCapability === subscription.query.capability) this.resolveRenewals(subscription);
+        else if (subscription.queuedRenewals.length > 0) this.sendNextRenewal(subscription);
+        if (subscription.mode === "on-demand" && subscription.state === "active" && subscription.liveId === message.live_id) {
+          subscription.recovery.ready();
+          subscription.callbacks.reconciliation.caughtUp();
+          subscription.subsets?.dispatch();
+        }
+      }
+      rejected(message) {
+        const subscription = this.pendingRequests.get(message.request_id)?.subscription;
+        if (!subscription) throw new ProtocolError("unknown subscribe request ID");
+        this.pendingRequests.delete(message.request_id);
+        subscription.requestId = void 0;
+        if (subscription.state === "closed" || subscription.state === "failed") return;
+        if (message.code === "backend_overloaded" || message.code === "backend_unavailable" || message.code === "resource_exhausted") {
+          this.retrySubscription(subscription, message);
+          return;
+        }
+        const replacementRequired = requiresReplacementQuery(message.code);
+        const error = new ConnectionCoordinatorError(message.code, replacementRequired, message.message, { sqlState: message.sqlstate });
+        if (replacementRequired) {
+          this.awaitReplacementQuery(subscription, subscription.requestedCapability, error);
+          return;
+        }
+        this.failSubscription(subscription, error);
+      }
+      renewed(liveId) {
+        this.controlFrameAnswered(liveId);
+        if (this.detachingLiveIds.has(liveId)) return;
+        if (this.expiringLiveIds.has(liveId)) {
+          if (this.expiringLiveIds.get(liveId)?.addressable()) {
+            this.expiringLiveIds.delete(liveId);
+            this.sendUnsubscribe(liveId);
+          } else this.expiringLiveIds.set(liveId, void 0);
+          return;
+        }
+        const subscription = this.liveSubscriptions.get(liveId);
+        if (!subscription?.renewing) throw new ProtocolError("unexpected renewal response");
+        const renewal = subscription.renewing;
+        subscription.renewing = void 0;
+        subscription.acceptedCapability = renewal.query.capability;
+        subscription.acceptedDeadline = renewal.deadline;
+        renewal.resolve();
+        subscription.events.renewed();
+        this.sendNextRenewal(subscription);
+      }
+      unsubscribed(liveId) {
+        this.controlFrameAnswered(liveId);
+        if (this.detachingLiveIds.delete(liveId)) {
+          this.reconciler.remove(liveId);
+          return;
+        }
+        const subscription = this.liveSubscriptions.get(liveId);
+        if (!subscription) throw new ProtocolError("unknown unsubscribed live ID");
+        this.liveSubscriptions.delete(liveId);
+        this.reconciler.remove(liveId);
+        subscription.liveId = void 0;
+        if (subscription.state !== "closed") throw new ProtocolError("server detached an active subscription");
+      }
+      subscriptionError(message) {
+        const { live_id: liveId, code, sqlstate: sqlState } = message;
+        if (code === "renewal_failed") this.controlFrameAnswered(liveId, false);
+        if (this.detachingLiveIds.has(liveId)) return;
+        if (this.expiringLiveIds.delete(liveId)) {
+          this.reconciler.remove(liveId);
+          return;
+        }
+        const subscription = this.liveSubscriptions.get(liveId);
+        if (!subscription) throw new ProtocolError("unknown subscription error live ID");
+        if (code === "backend_overloaded" || code === "upstream_cancelled") {
+          this.retrySubscription(subscription, message);
+          return;
+        }
+        const replacementRequired = requiresReplacementQuery(code);
+        const error = new ConnectionCoordinatorError(code, replacementRequired, message.message, { sqlState });
+        if (replacementRequired) {
+          this.awaitReplacementQuery(subscription, subscription.acceptedCapability, error);
+          return;
+        }
+        this.failSubscription(subscription, error);
+      }
+      /** Retry subscribe_rejected and subscription_error with optional hint. */
+      retrySubscription(subscription, message) {
+        const error = new ConnectionCoordinatorError(message.code, false, message.message, { sqlState: message.sqlstate });
+        if (!subscription.recovery.retry(error, message.retry_after_ms)) {
+          this.failSubscription(subscription, error);
+          return;
+        }
+        if (subscription.requestId) this.pendingRequests.delete(subscription.requestId);
+        if (subscription.liveId) {
+          this.liveSubscriptions.delete(subscription.liveId);
+          this.reconciler.remove(subscription.liveId);
+        }
+        subscription.resetWire();
+        subscription.callbacks.connecting();
+      }
+      connectionError(code, message) {
+        const retryServerProtocolError = code === "protocol_error" && this.reconnect !== void 0 && !this.serverProtocolRetryUsed && this.unansweredControlFrames.size > 0;
+        if (retryServerProtocolError || [
+          "resource_exhausted",
+          "slow_consumer",
+          "heartbeat_timeout",
+          "backend_session_lost",
+          "fence_failed",
+          "internal_error"
+        ].includes(code)) {
+          if (retryServerProtocolError && this.activeSubscriptions.size > 0) this.serverProtocolRetryUsed = true;
+          this.pendingConnectionError = new ConnectionCoordinatorError(code, true, message);
+          this.closeSocket(APPLICATION_CLOSE, "server connection error");
+        } else this.failConnection(new ConnectionCoordinatorError(code, false, message));
+      }
+      sendSubscribe(subscription) {
+        if (subscription.state !== "active" || !this.ready || subscription.recovery.waiting || subscription.requestId || subscription.liveId) return;
+        this.requestId += 1n;
+        const requestId = this.requestId.toString();
+        subscription.requestId = requestId;
+        subscription.requestedCapability = subscription.query.capability;
+        this.pendingRequests.set(requestId, {
+          subscription,
+          deadline: subscription.queryDeadline
+        });
+        if (subscription.queuedRenewals.length > 0) subscription.events.renewalStarted();
+        this.send({
+          type: "subscribe",
+          request_id: requestId,
+          authorization: subscription.query.capability,
+          ...subscription.mode === "on-demand" ? { mode: subscription.mode } : {}
+        });
+      }
+      sendNextRenewal(subscription) {
+        if (subscription.state !== "active" || subscription.renewing || !subscription.liveId || !this.ready) return;
+        const next = subscription.queuedRenewals[0];
+        if (!next) return;
+        const held = subscription.acceptedDeadline;
+        const clockAhead = held !== void 0 && !next.deadline.addressable() && held.withinLifetime();
+        if (!held?.addressable() && !clockAhead) {
+          this.resubscribeBeforeExpiry(subscription);
+          return;
+        }
+        const liveId = subscription.liveId;
+        subscription.queuedRenewals.shift();
+        subscription.renewing = next;
+        subscription.events.renewalStarted();
+        this.sendControlFrame(liveId, {
+          type: "renew",
+          live_id: liveId,
+          authorization: next.query.capability
+        });
+      }
+      /**
+      * The capability Realtime holds for this live ID may expire before a renew
+      * reaches it. Leave the live ID for Realtime to end and subscribe again
+      * with the newest capability, as after `authorization_expired`. Queued
+      * renewals settle when the new subscription is admitted. The subscription
+      * shows `connecting` until the new subscription's first result.
+      */
+      resubscribeBeforeExpiry(subscription) {
+        if (this.delivering > 0) {
+          if (subscription.resubscribeDeferred) return;
+          subscription.resubscribeDeferred = true;
+          queueMicrotask(() => {
+            subscription.resubscribeDeferred = false;
+            this.sendNextRenewal(subscription);
+          });
+          return;
+        }
+        const liveId = subscription.liveId;
+        if (!liveId) return;
+        this.leaveToExpire(liveId);
+        subscription.resetWire();
+        subscription.events.resubscribedBeforeExpiry();
+        subscription.callbacks.connecting();
+        this.sendSubscribe(subscription);
+      }
+      /**
+      * Stop delivering a live ID's frames and end it on the server. If its
+      * capability may expire before an `unsubscribe` reaches Realtime, or its
+      * expiry is unknown, leave it for Realtime to end at expiry instead.
+      * `inFlightRenewal` is the deadline of a renewal sent for the live ID and
+      * not yet answered.
+      */
+      detach(liveId, deadline, inFlightRenewal) {
+        if (!deadline?.addressable() || inFlightRenewal?.addressable() === false) {
+          this.leaveToExpire(liveId, inFlightRenewal);
+          return;
+        }
+        this.reconciler.deactivate(liveId);
+        this.liveSubscriptions.delete(liveId);
+        this.sendUnsubscribe(liveId);
+      }
+      sendUnsubscribe(liveId) {
+        this.detachingLiveIds.add(liveId);
+        this.sendControlFrame(liveId, {
+          type: "unsubscribe",
+          live_id: liveId
+        });
+      }
+      /**
+      * Send a `renew` or `unsubscribe`, counting it as unanswered first: a
+      * transport may deliver the reply, or close, before `send()` returns.
+      */
+      sendControlFrame(liveId, message) {
+        if (!this.socket || this.socket.readyState !== SOCKET_OPEN) return;
+        this.controlFrameSent(liveId);
+        this.send(message);
+      }
+      leaveToExpire(liveId, inFlightRenewal) {
+        this.reconciler.deactivate(liveId);
+        this.liveSubscriptions.delete(liveId);
+        this.expiringLiveIds.set(liveId, inFlightRenewal);
+      }
+      controlFrameSent(liveId) {
+        this.unansweredControlFrames.set(liveId, (this.unansweredControlFrames.get(liveId) ?? 0) + 1);
+      }
+      /**
+      * Realtime answered one `renew` or `unsubscribe` for `liveId`. An accepted
+      * one shows it handles them correctly, so a later server-reported
+      * `protocol_error` may reconnect again.
+      */
+      controlFrameAnswered(liveId, accepted = true) {
+        const count = this.unansweredControlFrames.get(liveId) ?? 0;
+        if (count === 0) return;
+        if (count === 1) this.unansweredControlFrames.delete(liveId);
+        else this.unansweredControlFrames.set(liveId, count - 1);
+        if (accepted) this.serverProtocolRetryUsed = false;
+      }
+      disconnected() {
+        this.ready = false;
+        this.cancelStabilityTimer();
+        this.pendingRequests.clear();
+        this.liveSubscriptions.clear();
+        this.detachingLiveIds.clear();
+        this.expiringLiveIds.clear();
+        this.unansweredControlFrames.clear();
+        this.reconciler.clear();
+        if (!this.disposed && !this.terminalConnection && this.activeSubscriptions.size > 0) this.noteConnectionLost(this.pendingConnectionError);
+        for (const subscription of this.activeSubscriptions) subscription.resetWire();
+        this.disconnecting = true;
+        try {
+          for (const subscription of this.activeSubscriptions) subscription.callbacks.connecting();
+        } finally {
+          this.disconnecting = false;
+        }
+        if (!this.disposed && !this.terminalConnection && this.activeSubscriptions.size > 0) this.scheduleReconnect();
+      }
+      scheduleReconnect() {
+        if (!this.reconnect) {
+          this.reconnectExhausted();
+          return;
+        }
+        let attempt;
+        try {
+          attempt = this.reconnect.next();
+        } catch {
+          this.reconnectExhausted();
+          return;
+        }
+        if (!attempt) {
+          this.reconnectExhausted();
+          return;
+        }
+        this.events.connection.reconnectScheduled(attempt.attempt, attempt.delayMs);
+        if (this.reconnectDeadlineTimer === void 0 && Number.isFinite(attempt.remainingMs)) {
+          const episodeGeneration = ++this.reconnectEpisodeGeneration;
+          this.reconnectDeadlineTimer = setDeadlineTimer(() => {
+            this.reconnectDeadlineTimer = void 0;
+            if (episodeGeneration === this.reconnectEpisodeGeneration && this.reconnect?.active) this.reconnectExhausted();
+          }, attempt.remainingMs);
+        }
+        const generation = ++this.reconnectGeneration;
+        this.reconnectTimer = this.reconnect.setTimer(() => {
+          if (generation !== this.reconnectGeneration || this.disposed || this.terminalConnection || this.activeSubscriptions.size === 0) return;
+          this.reconnectTimer = void 0;
+          this.connect();
+        }, attempt.delayMs);
+      }
+      armReconnectStability(socket) {
+        if (!socket || !this.reconnect?.active) return;
+        this.cancelStabilityTimer();
+        const episodeGeneration = this.reconnectEpisodeGeneration;
+        this.stabilityTimer = this.reconnect.setTimer(() => {
+          if (episodeGeneration !== this.reconnectEpisodeGeneration || this.socket !== socket || !this.ready || socket.readyState !== SOCKET_OPEN) return;
+          this.stabilityTimer = void 0;
+          this.reconnect?.reset();
+          this.cancelReconnectDeadline();
+          this.events.connection.stable();
+        }, this.reconnect.stabilityMs);
+      }
+      reconnectExhausted() {
+        if (this.terminalConnection) return;
+        const error = new ConnectionCoordinatorError("connection_lost", false, "Realtime connection could not be restored");
+        this.events.connection.reconnectExhausted(error);
+        this.terminateConnection(error);
+      }
+      failSubscription(subscription, error) {
+        this.terminateSubscription(subscription, error, () => subscription.events.failed(error));
+      }
+      terminateSubscription(subscription, error, beforeCallbacks) {
+        subscription.recovery.cancel();
+        subscription.state = "failed";
+        this.activeSubscriptions.delete(subscription);
+        if (subscription.requestId) this.pendingRequests.delete(subscription.requestId);
+        if (subscription.liveId) {
+          this.liveSubscriptions.delete(subscription.liveId);
+          this.reconciler.remove(subscription.liveId);
+        }
+        subscription.resetWire();
+        this.rejectRenewals(subscription, error);
+        beforeCallbacks?.();
+        subscription.callbacks.failed(error);
+      }
+      failLocalSubscription(subscription, error) {
+        if (subscription.state === "failed" || subscription.state === "closed") return;
+        subscription.recovery.cancel();
+        subscription.state = "failed";
+        this.activeSubscriptions.delete(subscription);
+        const liveId = subscription.liveId;
+        if (liveId) this.detach(liveId, subscription.acceptedDeadline, subscription.renewing?.deadline);
+        subscription.resetWire();
+        this.rejectRenewals(subscription, error);
+        subscription.events.failed(error);
+        subscription.callbacks.failed(error);
+        if (this.activeSubscriptions.size === 0) {
+          this.cancelReconnectEpisode();
+          this.closeSocket(NORMAL_CLOSE, "no active subscriptions");
+        }
+      }
+      awaitReplacementQuery(subscription, rejectedCapability, error) {
+        this.activeSubscriptions.delete(subscription);
+        if (subscription.requestId) this.pendingRequests.delete(subscription.requestId);
+        if (subscription.liveId) {
+          this.liveSubscriptions.delete(subscription.liveId);
+          this.reconciler.remove(subscription.liveId);
+        }
+        subscription.resetWire();
+        subscription.events.queryUnavailable(error);
+        subscription.callbacks.queryUnavailable();
+        if (this.disposed || subscription.state === "closed" || subscription.state === "failed") return;
+        if (rejectedCapability !== void 0 && subscription.query.capability !== rejectedCapability) {
+          subscription.state = "active";
+          this.activeSubscriptions.add(subscription);
+          subscription.callbacks.connecting();
+          this.connect();
+          if (this.ready) this.sendSubscribe(subscription);
+          return;
+        }
+        subscription.state = "awaiting_query";
+        this.rejectRenewals(subscription, error);
+      }
+      protocolFailure(message) {
+        this.failConnection(new ConnectionCoordinatorError("protocol_error", false, message));
+      }
+      failConnection(error) {
+        if (this.terminalConnection) return;
+        this.events.connection.failed(error);
+        this.terminateConnection(error);
+      }
+      terminateConnection(error) {
+        this.terminalConnection = error;
+        this.cancelReconnectEpisode();
+        const subscriptions = [...this.managedSubscriptions].filter((subscription) => subscription.state === "active" || subscription.state === "awaiting_query");
+        for (const subscription of subscriptions) this.terminateSubscription(subscription, error);
+        this.closeSocket(APPLICATION_CLOSE, "protocol failure");
+      }
+      rejectRenewals(subscription, error) {
+        subscription.renewing?.reject(error);
+        subscription.renewing = void 0;
+        this.rejectQueuedRenewals(subscription, error);
+      }
+      rejectQueuedRenewals(subscription, error) {
+        for (const renewal of subscription.queuedRenewals) renewal.reject(error);
+        subscription.queuedRenewals = [];
+      }
+      resolveRenewals(subscription) {
+        const renewed = subscription.renewing !== void 0 || subscription.queuedRenewals.length > 0;
+        subscription.renewing?.resolve();
+        subscription.renewing = void 0;
+        for (const renewal of subscription.queuedRenewals) renewal.resolve();
+        subscription.queuedRenewals = [];
+        if (renewed) subscription.events.renewed();
+      }
+      send(message) {
+        if (!this.socket || this.socket.readyState !== SOCKET_OPEN) return false;
+        this.socket.send(encodeClientMessage(message));
+        return true;
+      }
+      closeSocket(code, reason) {
+        this.heartbeat?.stop();
+        const socket = this.socket;
+        if (!socket) return;
+        let forceCloseTimer;
+        socket.addEventListener("close", () => {
+          if (forceCloseTimer !== void 0) clearTimeout(forceCloseTimer);
+          forceCloseTimer = void 0;
+        });
+        this.socket = void 0;
+        try {
+          if (socket.readyState < SOCKET_CLOSING) socket.close(code, reason);
+          const terminate = socket.terminate?.bind(socket);
+          if (terminate && socket.readyState < SOCKET_CLOSED) forceCloseTimer = setTimeout(() => {
+            forceCloseTimer = void 0;
+            if (socket.readyState < SOCKET_CLOSED) terminate();
+          }, SOCKET_CLOSE_GRACE_MS);
+        } finally {
+          this.disconnected();
+        }
+      }
+      cancelReconnect() {
+        this.reconnectGeneration += 1;
+        if (this.reconnectTimer !== void 0) this.reconnect?.clearTimer(this.reconnectTimer);
+        this.reconnectTimer = void 0;
+      }
+      cancelStabilityTimer() {
+        if (this.stabilityTimer !== void 0) this.reconnect?.clearTimer(this.stabilityTimer);
+        this.stabilityTimer = void 0;
+      }
+      cancelReconnectDeadline() {
+        this.reconnectEpisodeGeneration += 1;
+        if (this.reconnectDeadlineTimer !== void 0) this.reconnectDeadlineTimer();
+        this.reconnectDeadlineTimer = void 0;
+      }
+      cancelReconnectEpisode() {
+        this.cancelReconnect();
+        this.cancelStabilityTimer();
+        this.cancelReconnectDeadline();
+        this.reconnect?.reset();
+        this.serverProtocolRetryUsed = false;
+        this.pendingConnectionError = void 0;
+        this.events.connection.episodeEnded();
+      }
+      noteConnectionLost(error) {
+        this.events.connection.lost(error, this.activeSubscriptions.size);
+      }
+      reconciliationEvents() {
+        return { publicationCommitted: (bodyCount) => this.events.connection.publicationCommitted(bodyCount) };
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/diagnostics/subscription-context.js
+function registerSubscriptionEvents(subscription, events) {
+  if (events !== SILENT_SUBSCRIPTION_EVENTS) subscriptionEvents.set(subscription, events);
+}
+function subscriptionEventsFor(subscription) {
+  return subscription === void 0 ? SILENT_SUBSCRIPTION_EVENTS : subscriptionEvents.get(subscription) ?? SILENT_SUBSCRIPTION_EVENTS;
+}
+var subscriptionEvents;
+var init_subscription_context = __esm({
+  "node_modules/@neon/realtime/dist/client/diagnostics/subscription-context.js"() {
+    init_projector();
+    subscriptionEvents = /* @__PURE__ */ new WeakMap();
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/postgres/date.js
+function parsePostgresDate(value) {
+  const infinity = parseInfinity(value);
+  if (infinity !== void 0) return infinity;
+  const match = DATE_PATTERN.exec(value);
+  if (!match) throw new Error("Invalid PostgreSQL date value");
+  return localDate({
+    year: match[4] === "BC" ? 1 - Number(match[1]) : Number(match[1]),
+    month: Number(match[2]) - 1,
+    day: Number(match[3]),
+    hour: 0,
+    minute: 0,
+    second: 0,
+    millisecond: 0
+  });
+}
+function parsePostgresTimestamp(value) {
+  const infinity = parseInfinity(value);
+  if (infinity !== void 0) return infinity;
+  const match = TIMESTAMP_PATTERN.exec(value);
+  if (!match) throw new Error("Invalid PostgreSQL timestamp value");
+  return localDate(parts(match));
+}
+function parsePostgresTimestampWithTimeZone(value) {
+  const infinity = parseInfinity(value);
+  if (infinity !== void 0) return infinity;
+  const match = TIMESTAMPTZ_PATTERN.exec(value);
+  if (!match) throw new Error("Invalid PostgreSQL timestamptz value");
+  const parsed = parts(match);
+  assertDateParts(parsed, "timestamptz");
+  const sign = match[8] === "+" ? 1 : -1;
+  const offsetHours = Number(match[9]);
+  const offsetMinutes = Number(match[10] ?? 0);
+  const offsetRemainderSeconds = Number(match[11] ?? 0);
+  if (offsetHours > 15 || offsetMinutes > 59 || offsetRemainderSeconds > 59) throw new Error("Invalid PostgreSQL timestamptz offset");
+  const offsetSeconds = (offsetHours * 60 * 60 + offsetMinutes * 60 + offsetRemainderSeconds) * sign;
+  const result = /* @__PURE__ */ new Date(0);
+  result.setUTCFullYear(parsed.year, parsed.month, parsed.day);
+  result.setUTCHours(parsed.hour, parsed.minute, parsed.second, parsed.millisecond);
+  result.setTime(result.getTime() - offsetSeconds * 1e3);
+  assertValidDate(result, "timestamptz");
+  return result;
+}
+function parsePostgresJsDate(value) {
+  const match = DATE_PATTERN.exec(value);
+  if (!match || match[4]) throw new Error("Invalid PostgreSQL date value");
+  const parsed = {
+    year: Number(match[1]),
+    month: Number(match[2]) - 1,
+    day: Number(match[3]),
+    hour: 0,
+    minute: 0,
+    second: 0,
+    millisecond: 0
+  };
+  assertDateParts(parsed, "date");
+  const result = /* @__PURE__ */ new Date(0);
+  result.setUTCFullYear(parsed.year, parsed.month, parsed.day);
+  result.setUTCHours(0, 0, 0, 0);
+  assertValidDate(result, "date");
+  return result;
+}
+function parts(match) {
+  const rawYear = Number(match[1]);
+  return {
+    year: match.at(-1) === "BC" ? 1 - rawYear : rawYear,
+    month: Number(match[2]) - 1,
+    day: Number(match[3]),
+    hour: Number(match[4] ?? 0),
+    minute: Number(match[5] ?? 0),
+    second: Number(match[6] ?? 0),
+    millisecond: Number((match[7] ?? "").padEnd(3, "0").slice(0, 3) || 0)
+  };
+}
+function localDate(value) {
+  assertDateParts(value, "date or timestamp");
+  const result = /* @__PURE__ */ new Date(0);
+  result.setFullYear(value.year, value.month, value.day);
+  result.setHours(value.hour, value.minute, value.second, value.millisecond);
+  assertValidDate(result, "date or timestamp");
+  return result;
+}
+function assertDateParts(value, type) {
+  const maxDay = [
+    31,
+    isLeapYear(value.year) ? 29 : 28,
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31
+  ][value.month] ?? 0;
+  if (value.month < 0 || value.month > 11 || value.day < 1 || value.day > maxDay || value.hour < 0 || value.hour > 23 || value.minute < 0 || value.minute > 59 || value.second < 0 || value.second > 59) throw new Error(`Invalid PostgreSQL ${type} value`);
+}
+function isLeapYear(year) {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+function assertValidDate(value, type) {
+  if (!Number.isFinite(value.getTime())) throw new Error(`Invalid PostgreSQL ${type} value`);
+}
+function parseInfinity(value) {
+  if (value === "infinity") return Infinity;
+  if (value === "-infinity") return -Infinity;
+}
+var DATE_PATTERN, TIMESTAMP_PATTERN, TIMESTAMPTZ_PATTERN;
+var init_date = __esm({
+  "node_modules/@neon/realtime/dist/client/postgres/date.js"() {
+    DATE_PATTERN = /^(\d{4,})-(\d{2})-(\d{2})(?:\s+(BC))?$/;
+    TIMESTAMP_PATTERN = /^(\d{4,})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(?:\s+(BC))?$/;
+    TIMESTAMPTZ_PATTERN = /^(\d{4,})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?([+-])(\d{2})(?::?(\d{2}))?(?::?(\d{2}))?(?:\s+(BC))?$/;
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/postgres/oids.js
+var pgTypeOids, arrayTypeEntries, postgresArrayTypes;
+var init_oids = __esm({
+  "node_modules/@neon/realtime/dist/client/postgres/oids.js"() {
+    pgTypeOids = Object.freeze({
+      bool: 16,
+      bytea: 17,
+      char: 18,
+      name: 19,
+      int8: 20,
+      int2: 21,
+      int4: 23,
+      text: 25,
+      oid: 26,
+      json: 114,
+      xml: 142,
+      point: 600,
+      lseg: 601,
+      path: 602,
+      box: 603,
+      polygon: 604,
+      line: 628,
+      cidr: 650,
+      macaddr8: 774,
+      money: 790,
+      float4: 700,
+      float8: 701,
+      circle: 718,
+      macaddr: 829,
+      inet: 869,
+      bpchar: 1042,
+      varchar: 1043,
+      date: 1082,
+      time: 1083,
+      timestamp: 1114,
+      timestamptz: 1184,
+      interval: 1186,
+      timetz: 1266,
+      bit: 1560,
+      varbit: 1562,
+      numeric: 1700,
+      uuid: 2950,
+      pgLsn: 3220,
+      jsonb: 3802,
+      cstring: 2275,
+      jsonArray: 199,
+      boolArray: 1e3,
+      byteaArray: 1001,
+      charArray: 1002,
+      nameArray: 1003,
+      int2Array: 1005,
+      int4Array: 1007,
+      textArray: 1009,
+      int8Array: 1016,
+      pointArray: 1017,
+      lsegArray: 1018,
+      pathArray: 1019,
+      boxArray: 1020,
+      float4Array: 1021,
+      float8Array: 1022,
+      polygonArray: 1027,
+      oidArray: 1028,
+      macaddrArray: 1040,
+      inetArray: 1041,
+      bpcharArray: 1014,
+      varcharArray: 1015,
+      dateArray: 1182,
+      timeArray: 1183,
+      timestampArray: 1115,
+      timestamptzArray: 1185,
+      intervalArray: 1187,
+      numericArray: 1231,
+      timetzArray: 1270,
+      bitArray: 1561,
+      varbitArray: 1563,
+      uuidArray: 2951,
+      pgLsnArray: 3221,
+      jsonbArray: 3807,
+      lineArray: 629,
+      cidrArray: 651,
+      circleArray: 719,
+      macaddr8Array: 775,
+      moneyArray: 791,
+      xmlArray: 143,
+      cstringArray: 1263
+    });
+    arrayTypeEntries = [
+      [pgTypeOids.jsonArray, {
+        elementOid: pgTypeOids.json,
+        delimiter: ","
+      }],
+      [pgTypeOids.boolArray, {
+        elementOid: pgTypeOids.bool,
+        delimiter: ","
+      }],
+      [pgTypeOids.byteaArray, {
+        elementOid: pgTypeOids.bytea,
+        delimiter: ","
+      }],
+      [pgTypeOids.charArray, {
+        elementOid: pgTypeOids.char,
+        delimiter: ","
+      }],
+      [pgTypeOids.nameArray, {
+        elementOid: pgTypeOids.name,
+        delimiter: ","
+      }],
+      [pgTypeOids.int2Array, {
+        elementOid: pgTypeOids.int2,
+        delimiter: ","
+      }],
+      [pgTypeOids.int4Array, {
+        elementOid: pgTypeOids.int4,
+        delimiter: ","
+      }],
+      [pgTypeOids.textArray, {
+        elementOid: pgTypeOids.text,
+        delimiter: ","
+      }],
+      [pgTypeOids.int8Array, {
+        elementOid: pgTypeOids.int8,
+        delimiter: ","
+      }],
+      [pgTypeOids.pointArray, {
+        elementOid: pgTypeOids.point,
+        delimiter: ","
+      }],
+      [pgTypeOids.lsegArray, {
+        elementOid: pgTypeOids.lseg,
+        delimiter: ","
+      }],
+      [pgTypeOids.pathArray, {
+        elementOid: pgTypeOids.path,
+        delimiter: ","
+      }],
+      [pgTypeOids.boxArray, {
+        elementOid: pgTypeOids.box,
+        delimiter: ";"
+      }],
+      [pgTypeOids.float4Array, {
+        elementOid: pgTypeOids.float4,
+        delimiter: ","
+      }],
+      [pgTypeOids.float8Array, {
+        elementOid: pgTypeOids.float8,
+        delimiter: ","
+      }],
+      [pgTypeOids.polygonArray, {
+        elementOid: pgTypeOids.polygon,
+        delimiter: ","
+      }],
+      [pgTypeOids.oidArray, {
+        elementOid: pgTypeOids.oid,
+        delimiter: ","
+      }],
+      [pgTypeOids.macaddrArray, {
+        elementOid: pgTypeOids.macaddr,
+        delimiter: ","
+      }],
+      [pgTypeOids.inetArray, {
+        elementOid: pgTypeOids.inet,
+        delimiter: ","
+      }],
+      [pgTypeOids.bpcharArray, {
+        elementOid: pgTypeOids.bpchar,
+        delimiter: ","
+      }],
+      [pgTypeOids.varcharArray, {
+        elementOid: pgTypeOids.varchar,
+        delimiter: ","
+      }],
+      [pgTypeOids.dateArray, {
+        elementOid: pgTypeOids.date,
+        delimiter: ","
+      }],
+      [pgTypeOids.timeArray, {
+        elementOid: pgTypeOids.time,
+        delimiter: ","
+      }],
+      [pgTypeOids.timestampArray, {
+        elementOid: pgTypeOids.timestamp,
+        delimiter: ","
+      }],
+      [pgTypeOids.timestamptzArray, {
+        elementOid: pgTypeOids.timestamptz,
+        delimiter: ","
+      }],
+      [pgTypeOids.intervalArray, {
+        elementOid: pgTypeOids.interval,
+        delimiter: ","
+      }],
+      [pgTypeOids.numericArray, {
+        elementOid: pgTypeOids.numeric,
+        delimiter: ","
+      }],
+      [pgTypeOids.timetzArray, {
+        elementOid: pgTypeOids.timetz,
+        delimiter: ","
+      }],
+      [pgTypeOids.bitArray, {
+        elementOid: pgTypeOids.bit,
+        delimiter: ","
+      }],
+      [pgTypeOids.varbitArray, {
+        elementOid: pgTypeOids.varbit,
+        delimiter: ","
+      }],
+      [pgTypeOids.uuidArray, {
+        elementOid: pgTypeOids.uuid,
+        delimiter: ","
+      }],
+      [pgTypeOids.pgLsnArray, {
+        elementOid: pgTypeOids.pgLsn,
+        delimiter: ","
+      }],
+      [pgTypeOids.jsonbArray, {
+        elementOid: pgTypeOids.jsonb,
+        delimiter: ","
+      }],
+      [pgTypeOids.lineArray, {
+        elementOid: pgTypeOids.line,
+        delimiter: ","
+      }],
+      [pgTypeOids.cidrArray, {
+        elementOid: pgTypeOids.cidr,
+        delimiter: ","
+      }],
+      [pgTypeOids.circleArray, {
+        elementOid: pgTypeOids.circle,
+        delimiter: ","
+      }],
+      [pgTypeOids.macaddr8Array, {
+        elementOid: pgTypeOids.macaddr8,
+        delimiter: ","
+      }],
+      [pgTypeOids.moneyArray, {
+        elementOid: pgTypeOids.money,
+        delimiter: ","
+      }],
+      [pgTypeOids.xmlArray, {
+        elementOid: pgTypeOids.xml,
+        delimiter: ","
+      }],
+      [pgTypeOids.cstringArray, {
+        elementOid: pgTypeOids.cstring,
+        delimiter: ","
+      }]
+    ];
+    postgresArrayTypes = new Map(arrayTypeEntries);
+  }
+});
+
+// node_modules/postgres-array/index.js
+var require_postgres_array = __commonJS({
+  "node_modules/postgres-array/index.js"(exports) {
+    "use strict";
+    var BACKSLASH = "\\";
+    var DQUOT = '"';
+    var LBRACE = "{";
+    var RBRACE = "}";
+    var LBRACKET = "[";
+    var EQUALS = "=";
+    var COMMA = ",";
+    var NULL_STRING = "NULL";
+    function makeParseArrayWithTransform(transform) {
+      const haveTransform = transform != null;
+      return function parseArray2(str) {
+        const rbraceIndex = str.length - 1;
+        if (rbraceIndex === 1) {
+          return [];
+        }
+        if (str[rbraceIndex] !== RBRACE) {
+          throw new Error("Invalid array text - must end with }");
+        }
+        let position = 0;
+        if (str[position] === LBRACKET) {
+          position = str.indexOf(EQUALS) + 1;
+        }
+        if (str[position++] !== LBRACE) {
+          throw new Error("Invalid array text - must start with {");
+        }
+        const output = [];
+        let current = output;
+        const stack = [];
+        let currentStringStart = position;
+        let currentString = "";
+        let expectValue = true;
+        for (; position < rbraceIndex; ++position) {
+          let char = str[position];
+          if (char === DQUOT) {
+            currentStringStart = ++position;
+            let dquot = str.indexOf(DQUOT, currentStringStart);
+            let backSlash = str.indexOf(BACKSLASH, currentStringStart);
+            while (backSlash !== -1 && backSlash < dquot) {
+              position = backSlash;
+              const part2 = str.slice(currentStringStart, position);
+              currentString += part2;
+              currentStringStart = ++position;
+              if (dquot === position++) {
+                dquot = str.indexOf(DQUOT, position);
+              }
+              backSlash = str.indexOf(BACKSLASH, position);
+            }
+            position = dquot;
+            const part = str.slice(currentStringStart, position);
+            currentString += part;
+            current.push(haveTransform ? transform(currentString) : currentString);
+            currentString = "";
+            expectValue = false;
+          } else if (char === LBRACE) {
+            const newArray = [];
+            current.push(newArray);
+            stack.push(current);
+            current = newArray;
+            currentStringStart = position + 1;
+            expectValue = true;
+          } else if (char === COMMA) {
+            expectValue = true;
+          } else if (char === RBRACE) {
+            expectValue = false;
+            const arr = stack.pop();
+            if (arr === void 0) {
+              throw new Error("Invalid array text - too many '}'");
+            }
+            current = arr;
+          } else if (expectValue) {
+            currentStringStart = position;
+            while ((char = str[position]) !== COMMA && char !== RBRACE && position < rbraceIndex) {
+              ++position;
+            }
+            const part = str.slice(currentStringStart, position--);
+            current.push(
+              part === NULL_STRING ? null : haveTransform ? transform(part) : part
+            );
+            expectValue = false;
+          } else {
+            throw new Error("Was expecting delimeter");
+          }
+        }
+        return output;
+      };
+    }
+    var parseArray = makeParseArrayWithTransform();
+    exports.parse = (source, transform) => transform != null ? makeParseArrayWithTransform(transform)(source) : parseArray(source);
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/postgres/parsers.js
+function defineParsers(parsers) {
+  return Object.freeze({ ...parsers });
+}
+function createParserRegistry(overrides) {
+  const parsers = /* @__PURE__ */ new Map();
+  const overridden = /* @__PURE__ */ new Set();
+  addParsers(parsers, nodePostgresParsers, void 0);
+  addParsers(parsers, overrides, overridden);
+  return Object.freeze({
+    isDefault: (oid) => parsers.get(oid) === nodePostgresParsers[oid],
+    parse(oid, value) {
+      const arrayType = postgresArrayTypes.get(oid);
+      if (arrayType && arrayType.delimiter === "," && !overridden.has(oid)) {
+        if (typeof value !== "string") throw new Error("PostgreSQL arrays require pg_text input");
+        return (0, import_postgres_array.parse)(value, (element) => {
+          if (arrayType.elementOid === pgTypeOids.bytea) return parseWith(parsers, arrayType.elementOid, decodeBytea(element));
+          return parseWith(parsers, arrayType.elementOid, element);
+        });
+      }
+      return parseWith(parsers, oid, value);
+    }
+  });
+}
+function addParsers(target, source, overridden) {
+  if (source === void 0) return;
+  if (source === null || typeof source !== "object" || Array.isArray(source)) throw new TypeError("Realtime parsers must be an OID-keyed object");
+  for (const [key, parser] of Object.entries(source)) {
+    if (!/^[1-9][0-9]*$/.test(key)) throw new TypeError(`Invalid PostgreSQL parser OID ${JSON.stringify(key)}`);
+    const oid = Number(key);
+    if (!Number.isSafeInteger(oid) || oid > 4294967295) throw new TypeError(`Invalid PostgreSQL parser OID ${JSON.stringify(key)}`);
+    if (typeof parser !== "function") throw new TypeError(`PostgreSQL parser for OID ${oid} must be a function`);
+    target.set(oid, parser);
+    overridden?.add(oid);
+  }
+}
+function parseWith(parsers, oid, value) {
+  const parser = parsers.get(oid);
+  if (!parser) return value;
+  return parser(value);
+}
+function parseBoolean(value) {
+  if (value === "t") return true;
+  if (value === "f") return false;
+  throw new Error("Invalid PostgreSQL bool value");
+}
+function parseInteger(value, minimum, maximum, type) {
+  if (!/^-?(?:0|[1-9][0-9]*)$/.test(value)) throw new Error(`Invalid PostgreSQL ${type} value`);
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < minimum || parsed > maximum) throw new Error(`Invalid PostgreSQL ${type} value`);
+  return parsed;
+}
+function parseInt8(value) {
+  if (!/^-?(?:0|[1-9][0-9]*)$/.test(value)) throw new Error("Invalid PostgreSQL int8 value");
+  const parsed = BigInt(value);
+  if (parsed < -9223372036854775808n || parsed > 9223372036854775807n) throw new Error("Invalid PostgreSQL int8 value");
+  return value;
+}
+function parseFloatValue(value, type) {
+  if (value === "NaN") return NaN;
+  if (value === "Infinity") return Infinity;
+  if (value === "-Infinity") return -Infinity;
+  if (!/^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)$/.test(value)) throw new Error(`Invalid PostgreSQL ${type} value`);
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) throw new Error(`Invalid PostgreSQL ${type} value`);
+  return parsed;
+}
+function parseNumeric(value) {
+  if (value !== "NaN" && value !== "Infinity" && value !== "-Infinity" && !/^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)$/.test(value)) throw new Error("Invalid PostgreSQL numeric value");
+  return value;
+}
+function parseJson(value) {
+  return JSON.parse(value);
+}
+function decodeBytea(value) {
+  if (!/^\\x(?:[0-9a-fA-F]{2})*$/.test(value)) throw new Error("Invalid PostgreSQL bytea value");
+  const bytes = new Uint8Array((value.length - 2) / 2);
+  for (let index = 0; index < bytes.length; index += 1) bytes[index] = Number.parseInt(value.slice(2 + index * 2, 4 + index * 2), 16);
+  return bytes;
+}
+var import_postgres_array, nodePostgresParsers, postgresJsParsers;
+var init_parsers = __esm({
+  "node_modules/@neon/realtime/dist/client/postgres/parsers.js"() {
+    init_date();
+    init_oids();
+    import_postgres_array = __toESM(require_postgres_array(), 1);
+    nodePostgresParsers = defineParsers({
+      [pgTypeOids.bool]: parseBoolean,
+      [pgTypeOids.bytea]: (value) => value,
+      [pgTypeOids.int2]: (value) => parseInteger(value, -32768, 32767, "int2"),
+      [pgTypeOids.int4]: (value) => parseInteger(value, -2147483648, 2147483647, "int4"),
+      [pgTypeOids.int8]: parseInt8,
+      [pgTypeOids.oid]: (value) => parseInteger(value, 0, 4294967295, "oid"),
+      [pgTypeOids.float4]: (value) => parseFloatValue(value, "float4"),
+      [pgTypeOids.float8]: (value) => parseFloatValue(value, "float8"),
+      [pgTypeOids.numeric]: parseNumeric,
+      [pgTypeOids.json]: parseJson,
+      [pgTypeOids.jsonb]: parseJson,
+      [pgTypeOids.date]: parsePostgresDate,
+      [pgTypeOids.timestamp]: parsePostgresTimestamp,
+      [pgTypeOids.timestamptz]: parsePostgresTimestampWithTimeZone
+    });
+    postgresJsParsers = defineParsers({ [pgTypeOids.date]: parsePostgresJsDate });
+  }
+});
+
+// node_modules/base64-js/index.js
+var require_base64_js = __commonJS({
+  "node_modules/base64-js/index.js"(exports) {
+    "use strict";
+    exports.byteLength = byteLength;
+    exports.toByteArray = toByteArray2;
+    exports.fromByteArray = fromByteArray;
+    var lookup = [];
+    var revLookup = [];
+    var Arr = typeof Uint8Array !== "undefined" ? Uint8Array : Array;
+    var code = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (i = 0, len = code.length; i < len; ++i) {
+      lookup[i] = code[i];
+      revLookup[code.charCodeAt(i)] = i;
+    }
+    var i;
+    var len;
+    revLookup["-".charCodeAt(0)] = 62;
+    revLookup["_".charCodeAt(0)] = 63;
+    function getLens(b64) {
+      var len2 = b64.length;
+      if (len2 % 4 > 0) {
+        throw new Error("Invalid string. Length must be a multiple of 4");
+      }
+      var validLen = b64.indexOf("=");
+      if (validLen === -1) validLen = len2;
+      var placeHoldersLen = validLen === len2 ? 0 : 4 - validLen % 4;
+      return [validLen, placeHoldersLen];
+    }
+    function byteLength(b64) {
+      var lens = getLens(b64);
+      var validLen = lens[0];
+      var placeHoldersLen = lens[1];
+      return (validLen + placeHoldersLen) * 3 / 4 - placeHoldersLen;
+    }
+    function _byteLength(b64, validLen, placeHoldersLen) {
+      return (validLen + placeHoldersLen) * 3 / 4 - placeHoldersLen;
+    }
+    function toByteArray2(b64) {
+      var tmp;
+      var lens = getLens(b64);
+      var validLen = lens[0];
+      var placeHoldersLen = lens[1];
+      var arr = new Arr(_byteLength(b64, validLen, placeHoldersLen));
+      var curByte = 0;
+      var len2 = placeHoldersLen > 0 ? validLen - 4 : validLen;
+      var i2;
+      for (i2 = 0; i2 < len2; i2 += 4) {
+        tmp = revLookup[b64.charCodeAt(i2)] << 18 | revLookup[b64.charCodeAt(i2 + 1)] << 12 | revLookup[b64.charCodeAt(i2 + 2)] << 6 | revLookup[b64.charCodeAt(i2 + 3)];
+        arr[curByte++] = tmp >> 16 & 255;
+        arr[curByte++] = tmp >> 8 & 255;
+        arr[curByte++] = tmp & 255;
+      }
+      if (placeHoldersLen === 2) {
+        tmp = revLookup[b64.charCodeAt(i2)] << 2 | revLookup[b64.charCodeAt(i2 + 1)] >> 4;
+        arr[curByte++] = tmp & 255;
+      }
+      if (placeHoldersLen === 1) {
+        tmp = revLookup[b64.charCodeAt(i2)] << 10 | revLookup[b64.charCodeAt(i2 + 1)] << 4 | revLookup[b64.charCodeAt(i2 + 2)] >> 2;
+        arr[curByte++] = tmp >> 8 & 255;
+        arr[curByte++] = tmp & 255;
+      }
+      return arr;
+    }
+    function tripletToBase64(num) {
+      return lookup[num >> 18 & 63] + lookup[num >> 12 & 63] + lookup[num >> 6 & 63] + lookup[num & 63];
+    }
+    function encodeChunk(uint8, start, end) {
+      var tmp;
+      var output = [];
+      for (var i2 = start; i2 < end; i2 += 3) {
+        tmp = (uint8[i2] << 16 & 16711680) + (uint8[i2 + 1] << 8 & 65280) + (uint8[i2 + 2] & 255);
+        output.push(tripletToBase64(tmp));
+      }
+      return output.join("");
+    }
+    function fromByteArray(uint8) {
+      var tmp;
+      var len2 = uint8.length;
+      var extraBytes = len2 % 3;
+      var parts2 = [];
+      var maxChunkLength = 16383;
+      for (var i2 = 0, len22 = len2 - extraBytes; i2 < len22; i2 += maxChunkLength) {
+        parts2.push(encodeChunk(uint8, i2, i2 + maxChunkLength > len22 ? len22 : i2 + maxChunkLength));
+      }
+      if (extraBytes === 1) {
+        tmp = uint8[len2 - 1];
+        parts2.push(
+          lookup[tmp >> 2] + lookup[tmp << 4 & 63] + "=="
+        );
+      } else if (extraBytes === 2) {
+        tmp = (uint8[len2 - 2] << 8) + uint8[len2 - 1];
+        parts2.push(
+          lookup[tmp >> 10] + lookup[tmp >> 4 & 63] + lookup[tmp << 2 & 63] + "="
+        );
+      }
+      return parts2.join("");
+    }
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/base64.js
+function decodeBase64(value) {
+  return (0, import_base64_js.toByteArray)(value);
+}
+var import_base64_js;
+var init_base64 = __esm({
+  "node_modules/@neon/realtime/dist/client/base64.js"() {
+    import_base64_js = __toESM(require_base64_js(), 1);
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/sealed-query.js
+function validateSealedQuery2(query) {
+  if (!query || typeof query.capability !== "string" || !validCompactJweHeader(query.capability) || typeof query.queryFingerprint !== "string" || !/^[0-9a-f]{64}$/.test(query.queryFingerprint) || !Number.isSafeInteger(query.expiresAt) || query.expiresAt <= 0 || query.issuedAt !== void 0 && (!Number.isSafeInteger(query.issuedAt) || query.issuedAt < 0 || query.issuedAt >= query.expiresAt)) throw new Error("Invalid sealed live query");
+}
+function validCompactJweHeader(capability) {
+  try {
+    const segments = capability.split(".");
+    if (segments.length !== 5 || segments[1] !== "" || segments.some((part, index) => index !== 1 && !part)) return false;
+    const encodedHeader = segments[0];
+    if (!encodedHeader) return false;
+    const header = JSON.parse(decodeAscii(decodeBase64Url2(encodedHeader)));
+    return isRecord(header) && Object.keys(header).sort().join(",") === "alg,enc,v" && header.alg === "dir" && header.enc === "A256GCM" && (header.v === 1 || header.v === 2);
+  } catch {
+    return false;
+  }
+}
+function decodeAscii(value) {
+  let decoded = "";
+  for (const byte of value) {
+    if (byte > 127) throw new Error();
+    decoded += String.fromCharCode(byte);
+  }
+  return decoded;
+}
+function decodeBase64Url2(value) {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error();
+  const standard = value.replace(/-/g, "+").replace(/_/g, "/");
+  return decodeBase64(standard + "=".repeat((4 - standard.length % 4) % 4));
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+var init_sealed_query = __esm({
+  "node_modules/@neon/realtime/dist/client/sealed-query.js"() {
+    init_base64();
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/query-refresh.js
+var REFRESH_RETRY_MS, subscriptionControllers, QueryRefreshController;
+var init_query_refresh = __esm({
+  "node_modules/@neon/realtime/dist/client/query-refresh.js"() {
+    init_capability_lifetime();
+    init_subscription_context();
+    init_sealed_query();
+    REFRESH_RETRY_MS = 1e3;
+    subscriptionControllers = /* @__PURE__ */ new WeakMap();
+    QueryRefreshController = class {
+      options;
+      query;
+      /** When `query` should be refreshed; absent until initial sealing completes. */
+      deadline;
+      refreshQuery;
+      refreshAbort;
+      /** The latest refreshed query and when the call that returned it started. */
+      refreshed;
+      refreshTimer;
+      refreshInFlight = false;
+      refreshStopped = false;
+      active = false;
+      generation = 0;
+      lifecycleGeneration = 0;
+      nextReplacementId = 0;
+      appliedReplacementId = 0;
+      refreshEvents;
+      subscription;
+      constructor(options) {
+        this.options = options;
+        this.query = options.query;
+        this.deadline = options.query ? CapabilityDeadline.of(options.query) : void 0;
+        this.refreshQuery = options.refreshQuery;
+        this.subscription = options.subscription;
+        this.refreshEvents = subscriptionEventsFor(options.subscription).refresh;
+        if (options.subscription) subscriptionControllers.set(options.subscription, this);
+      }
+      /** @internal Framework owners retain credentials across subscription recreation. */
+      static forSubscription(subscription) {
+        return subscriptionControllers.get(subscription);
+      }
+      /**
+      * @internal When the refresh that returned `query` started, if this
+      * controller obtained it. The SDK times the renewal from then.
+      */
+      requestStartOf(query) {
+        return this.refreshed?.query === query ? this.refreshed.requestedAt : void 0;
+      }
+      /** Return the capability currently managed by this controller. */
+      currentQuery() {
+        if (!this.query) throw new Error("Live query has not been sealed yet");
+        return this.query;
+      }
+      /** @internal Install the first capability after application-owned sealing. */
+      initializeQuery(query) {
+        if (this.query) throw new Error("Live query is already initialized");
+        this.query = query;
+        this.deadline = CapabilityDeadline.of(query);
+        this.scheduleRefresh();
+      }
+      /**
+      * Replace the callback used to obtain a fresh capability.
+      *
+      * Passing `undefined` disables scheduled refreshes without stopping the
+      * controller.
+      */
+      setRefreshCallback(refreshQuery) {
+        this.refreshQuery = refreshQuery;
+        this.clearTimer();
+        if (this.active && !this.refreshInFlight && !this.refreshStopped) this.scheduleRefresh();
+      }
+      /**
+      * Associate the active subscription managed by this controller. Refreshes
+      * stop once it is in error or closed.
+      */
+      setSubscription(subscription) {
+        this.subscription = subscription;
+        this.refreshEvents = subscriptionEventsFor(subscription).refresh;
+        if (subscription) subscriptionControllers.set(subscription, this);
+      }
+      /**
+      * Apply a replacement capability immediately and schedule its next refresh.
+      *
+      * @throws If the replacement capability belongs to a different query, or if
+      * applying it to the active subscription fails.
+      */
+      async replaceSealedQuery(query) {
+        this.assertSameQuery(query);
+        const deadline = CapabilityDeadline.of(query);
+        const generation = this.lifecycleGeneration;
+        const replacementId = ++this.nextReplacementId;
+        await this.options.renewSubscription(query);
+        if (generation !== this.lifecycleGeneration || replacementId < this.appliedReplacementId) return;
+        this.appliedReplacementId = replacementId;
+        this.query = query;
+        this.deadline = deadline;
+        this.refreshStopped = false;
+        this.options.onSubscriptionRenewed?.();
+        this.scheduleRefresh();
+      }
+      /** Start scheduling refreshes. Calling this more than once has no effect. */
+      start() {
+        if (this.active) return;
+        this.active = true;
+        this.refreshStopped = false;
+        this.scheduleRefresh();
+      }
+      /** Stop scheduling refreshes and ignore any refresh already in flight. */
+      stop() {
+        this.lifecycleGeneration += 1;
+        this.pause();
+      }
+      /** @internal Pause automatic work without retiring pending manual renewals. */
+      pause() {
+        this.active = false;
+        this.generation += 1;
+        this.clearTimer();
+        this.refreshAbort?.abort();
+        this.refreshAbort = void 0;
+        this.refreshInFlight = false;
+        this.refreshStopped = false;
+      }
+      scheduleRefresh(delay) {
+        this.clearTimer();
+        const query = this.query;
+        const deadline = this.deadline;
+        if (!this.active || !query || !deadline || !this.refreshQuery || this.refreshStopped) return;
+        const refreshDelay = delay ?? Math.max(0, deadline.refreshDueInMs());
+        this.refreshEvents.scheduled(refreshDelay, query.expiresAt);
+        this.refreshTimer = setTimeout(() => {
+          this.refreshTimer = void 0;
+          this.refresh();
+        }, refreshDelay);
+      }
+      async refresh() {
+        const refreshQuery = this.refreshQuery;
+        if (!this.active || !refreshQuery || this.refreshInFlight || this.refreshStopped) return;
+        if (this.subscriptionEnded()) {
+          this.refreshStopped = true;
+          return;
+        }
+        this.refreshInFlight = true;
+        const generation = this.generation;
+        const abort = new AbortController();
+        this.refreshAbort = abort;
+        this.refreshEvents.callbackStarted();
+        const requestedAt = CapabilityDeadline.requestStarted();
+        try {
+          const query = await refreshQuery({ signal: abort.signal });
+          if (!this.isCurrent(generation)) return;
+          if (this.subscriptionEnded()) {
+            this.refreshStopped = true;
+            return;
+          }
+          try {
+            validateSealedQuery2(query);
+            this.assertSameQuery(query);
+          } catch (error) {
+            this.refreshStopped = true;
+            this.refreshEvents.stopped(error);
+            this.options.onRefreshExhausted(error);
+            return;
+          }
+          this.refreshEvents.callbackSucceeded();
+          this.appliedReplacementId = ++this.nextReplacementId;
+          this.query = query;
+          this.deadline = CapabilityDeadline.of(query, requestedAt);
+          this.refreshed = {
+            query,
+            requestedAt
+          };
+          this.scheduleRefresh(Math.max(REFRESH_RETRY_MS, this.deadline.refreshDueInMs()));
+          this.renewSubscriptionRecoverably(query, generation);
+        } catch (error) {
+          if (!this.isCurrent(generation)) return;
+          this.refreshEvents.callbackFailed(error);
+          if (this.subscriptionEnded()) {
+            this.refreshStopped = true;
+            return;
+          }
+          this.scheduleRefresh(REFRESH_RETRY_MS);
+        } finally {
+          if (generation === this.generation) {
+            this.refreshInFlight = false;
+            this.refreshAbort = void 0;
+          }
+        }
+      }
+      async renewSubscriptionRecoverably(query, generation) {
+        try {
+          await this.options.renewSubscription(query);
+          if (this.isCurrent(generation) && this.query === query) this.options.onSubscriptionRenewed?.();
+        } catch {
+          if (!this.isCurrent(generation) || this.query !== query) return;
+          if (this.subscriptionEnded()) {
+            this.refreshStopped = true;
+            this.clearTimer();
+            return;
+          }
+          this.scheduleRefresh(REFRESH_RETRY_MS);
+        }
+      }
+      subscriptionEnded() {
+        const status = this.subscription?.getState().status;
+        return status === "error" || status === "closed";
+      }
+      assertSameQuery(query) {
+        if (query.queryFingerprint !== this.currentQuery().queryFingerprint) throw new Error("Live-query renewal must be for the same query");
+      }
+      isCurrent(generation) {
+        return this.active && generation === this.generation;
+      }
+      clearTimer() {
+        if (this.refreshTimer !== void 0) clearTimeout(this.refreshTimer);
+        this.refreshTimer = void 0;
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/pagination/ordering.js
+function bindPaginationOrdering(ordering, columns, parsers) {
+  const declaration = declarations.get(ordering);
+  if (!declaration) return ordering;
+  return makeOrdering(declaration, declaration.map(({ column }) => {
+    const metadata = columns.find((field) => field.name === column);
+    const type = Object.keys(paginationTypeOids).find((key) => paginationTypeOids[key] === metadata?.type_oid);
+    if (!metadata || !type || metadata.codec !== "pg_text") throw new Error(`Unsupported pagination ordering column ${JSON.stringify(column)}; use custom compare/createDemand callbacks`);
+    if (!parsers.isDefault(metadata.type_oid)) throw new Error(`Declarative pagination requires supported default decoding for ${JSON.stringify(column)}; use custom compare/createDemand callbacks`);
+    return type;
+  }));
+}
+function makeOrdering(ordering, types) {
+  const values = (row) => ordering.map(({ column }, index) => {
+    const value = row[column];
+    if (types) paginationTypedValue(value, types[index]);
+    else paginationValue(value);
+    return value;
+  });
+  return {
+    compare(a, b) {
+      const left = values(a);
+      const right = values(b);
+      for (let index = 0; index < ordering.length; index++) {
+        const { direction, nulls } = ordering[index];
+        const x = left[index];
+        const y = right[index];
+        if (x === y) continue;
+        if (x === null) return nulls === "first" ? -1 : 1;
+        if (y === null) return nulls === "first" ? 1 : -1;
+        if (typeof x !== typeof y) throw new Error("Pagination ordering values must have matching types");
+        const compared = typeof x === "string" && typeof y === "string" ? compareText(x, y) : x < y ? -1 : 1;
+        return direction === "desc" ? -compared : compared;
+      }
+      return 0;
+    },
+    createDemand({ after, limit }) {
+      if (!types) throw new Error("Declarative pagination demand requires parent subscription metadata");
+      if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error("Pagination limit must be a positive safe integer");
+      return {
+        version: 1,
+        ordering: ordering.map((column, index) => ({
+          ...column,
+          type: types[index]
+        })),
+        after: after === null ? null : values(after),
+        limit
+      };
+    }
+  };
+}
+function compareText(a, b) {
+  let left = 0;
+  let right = 0;
+  while (left < a.length && right < b.length) {
+    const x = a.codePointAt(left) ?? 0;
+    const y = b.codePointAt(right) ?? 0;
+    if (x !== y) return x < y ? -1 : 1;
+    left += x > 65535 ? 2 : 1;
+    right += y > 65535 ? 2 : 1;
+  }
+  return left < a.length ? 1 : right < b.length ? -1 : 0;
+}
+var declarations;
+var init_ordering = __esm({
+  "node_modules/@neon/realtime/dist/client/pagination/ordering.js"() {
+    init_demand();
+    declarations = /* @__PURE__ */ new WeakMap();
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/pagination/subscription.js
+function validatePaginationOptions(options) {
+  if (!Number.isSafeInteger(options?.pageSize) || options.pageSize <= 0) throw new Error("Pagination pageSize must be a positive safe integer");
+  if (typeof options.ordering?.compare !== "function" || typeof options.ordering?.createDemand !== "function" || typeof options.sealer?.sealSubset !== "function") throw new Error("Pagination requires compare, createDemand and sealSubset");
+}
+function abortable(promise, signal) {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    promise.then(resolve, reject).finally(() => {
+      signal.removeEventListener("abort", abort);
+    });
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
+}
+var PaginatedSubscription;
+var init_subscription = __esm({
+  "node_modules/@neon/realtime/dist/client/pagination/subscription.js"() {
+    init_subscription_context();
+    init_parsers();
+    init_query_error();
+    init_query_refresh();
+    init_ordering();
+    PaginatedSubscription = class {
+      raw;
+      options;
+      parsers;
+      events;
+      listeners = /* @__PURE__ */ new Set();
+      stateListeners = /* @__PURE__ */ new Set();
+      cleanup;
+      rows = /* @__PURE__ */ new Map();
+      data = Object.freeze([]);
+      boundary = null;
+      loaded = false;
+      exhausted;
+      nextPageError;
+      generation = 0;
+      stateVersion = 0;
+      pending;
+      closed = false;
+      failure;
+      snapshot;
+      ordering;
+      constructor(raw, options, parsers = createParserRegistry(void 0)) {
+        this.raw = raw;
+        this.options = options;
+        this.parsers = parsers;
+        this.events = subscriptionEventsFor(raw);
+        registerSubscriptionEvents(this, this.events);
+        QueryRefreshController.forSubscription(raw)?.setSubscription(this);
+        this.snapshot = this.currentSnapshot();
+        this.cleanup = [raw.onUpdate((update) => this.update(update)), raw.onStateChange((state) => {
+          if (state.status === "closed" || state.status === "error") {
+            this.invalidate(state.error ?? /* @__PURE__ */ new Error("Paginated subscription is closed"), state.status === "error");
+            if (state.status === "closed" && !this.failure) this.closed = true;
+          }
+          this.publish();
+          if (this.closed) this.disposeListeners();
+        })];
+      }
+      getState = () => {
+        if (this.closed) return {
+          status: "closed",
+          error: void 0
+        };
+        return this.failure ? {
+          status: "error",
+          error: this.failure
+        } : this.raw.getState();
+      };
+      getColumns = () => this.raw.getColumns();
+      getSnapshot = () => this.snapshot;
+      onChange = (listener) => {
+        if (this.closed) return () => {
+        };
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+      };
+      onStateChange = (listener) => {
+        if (this.closed) return () => {
+        };
+        this.stateListeners.add(listener);
+        return () => this.stateListeners.delete(listener);
+      };
+      renew = (query) => this.failure ? Promise.reject(this.failure) : this.raw.renew(query);
+      autoRenew = () => {
+        if (!this.raw.autoRenew) throw new Error("Automatic renewal requires a parent-sealing callback");
+        return this.raw.autoRenew();
+      };
+      awaitTxId = async (txid, timeout) => {
+        const generation = this.generation;
+        const started = Date.now();
+        await this.raw.awaitTxId(txid, timeout);
+        const receipt = this.pending?.holding ? this.pending.commit : void 0;
+        if (receipt) {
+          if (timeout === void 0) await receipt;
+          else {
+            const remaining = Math.max(0, timeout - (Date.now() - started));
+            let timer;
+            try {
+              await Promise.race([receipt, new Promise((_, reject) => {
+                timer = setTimeout(() => reject(/* @__PURE__ */ new Error("Timed out awaiting transaction")), remaining);
+              })]);
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+        }
+        if (generation !== this.generation) throw new Error("Paginated subscription was invalidated");
+      };
+      unsubscribe = () => {
+        if (this.closed) return;
+        this.closed = true;
+        this.invalidate(/* @__PURE__ */ new Error("Paginated subscription is closed"));
+        this.raw.unsubscribe();
+        this.publish();
+        this.disposeListeners();
+      };
+      loadNextPage = () => {
+        if (this.pending) return this.pending.promise;
+        const state = this.getState();
+        if (state.status === "closed" || state.status === "error") return Promise.reject(state.error ?? /* @__PURE__ */ new Error("Subscription is closed"));
+        if (this.exhausted) return Promise.resolve();
+        let committed;
+        const commit = new Promise((resolve) => {
+          committed = resolve;
+        });
+        const load = {
+          generation: this.generation,
+          controller: new AbortController(),
+          buffered: [],
+          commit,
+          committed,
+          holding: false,
+          promise: Promise.resolve()
+        };
+        this.pending = load;
+        this.nextPageError = void 0;
+        load.promise = Promise.resolve().then(() => this.load(load));
+        this.publish();
+        return load.promise;
+      };
+      async load(load) {
+        try {
+          this.requireCurrent(load);
+          const columns = await this.waitForColumns(load.controller.signal);
+          this.requireCurrent(load);
+          this.ordering = bindPaginationOrdering(this.options.ordering, columns, this.parsers);
+          const demand = this.ordering.createDemand({
+            after: this.boundary,
+            limit: this.options.pageSize
+          });
+          const grants = await abortable(this.options.sealer.sealSubset({
+            demand,
+            signal: load.controller.signal
+          }), load.controller.signal);
+          this.requireCurrent(load);
+          if (!Array.isArray(grants) || grants.length === 0) throw new Error("Pagination sealing must return a nonempty array");
+          let count = 0;
+          let boundary = this.boundary;
+          for (const grant of grants) {
+            const { snapshot } = await this.raw.readSubset(grant, { signal: load.controller.signal });
+            this.requireCurrent(load);
+            count += snapshot.rowCount;
+            if (snapshot.lastRow !== null && (boundary === null || this.compare(snapshot.lastRow, boundary) > 0)) boundary = snapshot.lastRow;
+          }
+          const exhausted = count < this.options.pageSize;
+          const candidate = this.apply(load.buffered, true, boundary, exhausted);
+          this.install(candidate);
+          this.boundary = boundary;
+          this.loaded = true;
+          this.exhausted = exhausted;
+          this.pending = void 0;
+          this.publish();
+        } catch (error) {
+          if (this.pending === load && load.generation === this.generation) try {
+            this.install(this.apply(load.buffered, this.loaded, this.boundary, this.exhausted === true));
+            this.nextPageError = error;
+            this.pending = void 0;
+            this.publish();
+          } catch (comparisonError) {
+            this.fail(comparisonError);
+          }
+          throw error;
+        } finally {
+          load.committed();
+        }
+      }
+      update(update) {
+        if (this.closed || this.failure) return;
+        if (update.type === "reset") {
+          this.invalidate(/* @__PURE__ */ new Error("Paginated subscription was reset"));
+          this.ordering = void 0;
+          this.rows = /* @__PURE__ */ new Map();
+          this.data = Object.freeze([]);
+          this.boundary = null;
+          this.loaded = false;
+          this.exhausted = void 0;
+          this.nextPageError = void 0;
+          this.publish();
+          return;
+        }
+        const load = this.pending;
+        if (load && (load.holding || update.batch.source === "subset")) {
+          load.holding = true;
+          load.buffered.push(update);
+          return;
+        }
+        try {
+          this.install(this.apply([update], this.loaded, this.boundary, this.exhausted === true));
+          this.publish();
+        } catch (error) {
+          this.fail(error);
+        }
+      }
+      apply(updates, loaded, boundary, exhausted) {
+        let candidate = this.rows;
+        const writable = () => {
+          if (candidate === this.rows) candidate = new Map(this.rows);
+          return candidate;
+        };
+        for (const update of updates) for (const change of update.changes) if (change.type === "upsert" && loaded && (exhausted || boundary !== null && this.compare(change.row, boundary) <= 0) && change.type === "upsert") {
+          if (candidate.get(change.rowId) !== change.row) writable().set(change.rowId, change.row);
+        } else if (candidate.has(change.rowId)) writable().delete(change.rowId);
+        return candidate;
+      }
+      install(candidate) {
+        if (candidate === this.rows || candidate.size === this.rows.size && [...candidate].every(([id, row]) => this.rows.get(id) === row)) return;
+        const data = [...candidate.values()].sort((a, b) => this.compare(a, b));
+        this.rows = candidate;
+        this.data = Object.freeze(data);
+      }
+      compare(a, b) {
+        const result = (this.ordering ?? this.options.ordering).compare(a, b);
+        if (typeof result !== "number" || Number.isNaN(result)) throw new Error("Pagination compare must return an ordered number");
+        return result;
+      }
+      waitForColumns(signal) {
+        const columns = this.raw.getColumns();
+        if (columns) return Promise.resolve(columns);
+        if (signal.aborted) return Promise.reject(signal.reason);
+        return new Promise((resolve, reject) => {
+          let detach = () => {
+          };
+          const cleanup = () => {
+            detach();
+            signal.removeEventListener("abort", abort);
+          };
+          const abort = () => {
+            cleanup();
+            reject(signal.reason);
+          };
+          const check = () => {
+            const state = this.raw.getState();
+            const next = this.raw.getColumns();
+            if (signal.aborted) {
+              abort();
+              return;
+            }
+            if (state.status === "closed" || state.status === "error") {
+              cleanup();
+              reject(state.error ?? /* @__PURE__ */ new Error("Subscription closed before admission"));
+            } else if (next) {
+              cleanup();
+              resolve(next);
+            }
+          };
+          detach = this.raw.onStateChange(check);
+          signal.addEventListener("abort", abort, { once: true });
+          check();
+        });
+      }
+      requireCurrent(load) {
+        if (this.pending !== load || load.generation !== this.generation) throw load.controller.signal.reason ?? /* @__PURE__ */ new Error("Page load was invalidated");
+        load.controller.signal.throwIfAborted();
+      }
+      invalidate(reason, preservePreviousRange = false) {
+        this.generation += 1;
+        const load = this.pending;
+        this.pending = void 0;
+        try {
+          if (preservePreviousRange && load) this.install(this.apply(load.buffered, this.loaded, this.boundary, this.exhausted === true));
+        } catch (error) {
+          this.fail(error);
+        } finally {
+          load?.controller.abort(reason);
+          load?.committed();
+        }
+      }
+      fail(cause) {
+        this.failure = new PublicLiveQueryError("pagination_ordering_failed", false, "Pagination ordering failed", { cause });
+        this.events.failed(this.failure);
+        this.invalidate(this.failure);
+        this.raw.unsubscribe();
+        this.publish();
+      }
+      currentSnapshot() {
+        return Object.freeze({
+          ...this.getState(),
+          data: this.data,
+          isLoadingNextPage: this.pending !== void 0,
+          hasNextPage: this.exhausted === void 0 ? void 0 : !this.exhausted,
+          nextPageError: this.nextPageError
+        });
+      }
+      publish() {
+        const previous = this.snapshot;
+        const next = this.currentSnapshot();
+        if (previous.status === next.status && previous.error === next.error && previous.data === next.data && previous.isLoadingNextPage === next.isLoadingNextPage && previous.hasNextPage === next.hasNextPage && previous.nextPageError === next.nextPageError) return;
+        this.snapshot = next;
+        if (previous.status !== next.status || previous.error !== next.error) {
+          const stateVersion = ++this.stateVersion;
+          for (const listener of [...this.stateListeners]) {
+            if (this.stateVersion !== stateVersion) return;
+            this.notify(() => listener(this.snapshot));
+          }
+        }
+        for (const listener of [...this.listeners]) {
+          if (this.snapshot !== next) return;
+          this.notify(() => listener(next));
+        }
+      }
+      notify(callback) {
+        try {
+          callback();
+        } catch (error) {
+          this.events.listenerFailed(error);
+        }
+      }
+      disposeListeners() {
+        for (const cleanup of this.cleanup) cleanup();
+        this.listeners.clear();
+        this.stateListeners.clear();
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/sealed-subset.js
+function validateSealedSubset(subset) {
+  try {
+    validateSealedQuery2({
+      capability: subset.capability,
+      queryFingerprint: subset.parentQueryFingerprint,
+      expiresAt: subset.expiresAt
+    });
+  } catch (cause) {
+    let reason;
+    if (!subset || typeof subset !== "object") reason = "expected an object";
+    else if (typeof subset.capability !== "string") reason = "capability must be a string";
+    else if (typeof subset.parentQueryFingerprint !== "string" || !/^[0-9a-f]{64}$/.test(subset.parentQueryFingerprint)) reason = "parentQueryFingerprint must be 64 lowercase hexadecimal characters";
+    else if (!Number.isSafeInteger(subset.expiresAt) || subset.expiresAt <= 0) reason = "expiresAt must be a positive safe integer";
+    else reason = "capability has an unsupported format";
+    throw new Error(`Invalid sealed subset: ${reason}`, { cause });
+  }
+  if (new TextEncoder().encode(subset.capability).byteLength > 262144) throw new Error("Invalid sealed subset: capability exceeds the 262144-byte UTF-8 limit");
+}
+var init_sealed_subset = __esm({
+  "node_modules/@neon/realtime/dist/client/sealed-subset.js"() {
+    init_sealed_query();
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/postgres/value-decoder.js
+function validateColumns(columns) {
+  if (columns.length === 0) throw new ProtocolError("Live query has no result columns");
+  const names = /* @__PURE__ */ new Set();
+  for (const column of columns) {
+    if (!column.name || names.has(column.name)) throw new ProtocolError("Realtime result columns must have unique names");
+    const requiredCodec = column.type_oid === pgTypeOids.bytea ? "bytes" : "pg_text";
+    if (column.codec !== requiredCodec) throw new ProtocolError(`PostgreSQL type OID ${column.type_oid} requires the ${requiredCodec} codec`);
+    names.add(column.name);
+  }
+}
+function decodeRow(values, columns, parsers) {
+  if (values.length !== columns.length) throw new ProtocolError("Realtime row does not match its result columns");
+  return Object.freeze(Object.fromEntries(values.map((cell, index) => {
+    const column = columns[index];
+    if (!column) throw new ProtocolError("Realtime row does not match its result columns");
+    return [column.name, decodeCell(cell, column, parsers)];
+  })));
+}
+function decodeCell(cell, column, parsers) {
+  if (cell === null) return null;
+  let input;
+  if (column.codec === "pg_text") {
+    if (typeof cell !== "string") throw new ProtocolError("Realtime received bytes for a text column");
+    input = cell;
+  } else {
+    if (typeof cell === "string") throw new ProtocolError("Realtime received text for a binary column");
+    try {
+      input = decodeBase64(cell.base64);
+    } catch (cause) {
+      throw new ProtocolError(cause instanceof Error ? cause.message : "Invalid base64 result value");
+    }
+  }
+  try {
+    return parsers.parse(column.type_oid, input);
+  } catch (cause) {
+    throw new PostgresValueParserError(column, cause);
+  }
+}
+var PostgresValueParserError;
+var init_value_decoder = __esm({
+  "node_modules/@neon/realtime/dist/client/postgres/value-decoder.js"() {
+    init_base64();
+    init_codec();
+    init_oids();
+    PostgresValueParserError = class extends Error {
+      columnName;
+      oid;
+      constructor(column, cause) {
+        super(`Realtime could not parse result column ${JSON.stringify(column.name)} (PostgreSQL type OID ${column.type_oid})`, { cause });
+        this.name = "PostgresValueParserError";
+        this.columnName = column.name;
+        this.oid = column.type_oid;
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/row-waiter.js
+function waitForRows(subscription, matches, timeout) {
+  if (timeout !== void 0 && (!Number.isFinite(timeout) || timeout < 0)) return Promise.reject(/* @__PURE__ */ new Error("Live-query row timeout must be a non-negative number"));
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let unsubscribe = () => void 0;
+    let timer;
+    const cleanup = () => {
+      unsubscribe();
+      if (timer !== void 0) clearTimeout(timer);
+    };
+    const succeed = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    const inspect = (snapshot) => {
+      try {
+        if (snapshot.data !== void 0 && matches(snapshot.data)) {
+          succeed();
+          return;
+        }
+      } catch (error) {
+        fail(error);
+        return;
+      }
+      if (snapshot.status === "error") fail(snapshot.error);
+      else if (snapshot.status === "closed") fail(/* @__PURE__ */ new Error("Live-query subscription is closed"));
+    };
+    unsubscribe = subscription.onChange(inspect);
+    if (timeout !== void 0) timer = setTimeout(() => fail(/* @__PURE__ */ new Error("Timed out waiting for live-query rows")), timeout);
+    inspect(subscription.getSnapshot());
+  });
+}
+var init_row_waiter = __esm({
+  "node_modules/@neon/realtime/dist/client/row-waiter.js"() {
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/transaction-tracker.js
+function normalizeTxid(txid) {
+  if (typeof txid !== "string" || !/^\d+$/.test(txid)) throw new Error("Live-query transaction ID must be a decimal string");
+  const parsed = BigInt(txid);
+  if (parsed > 18446744073709551615n) throw new Error("Live-query transaction ID exceeds uint64");
+  return {
+    text: parsed.toString(),
+    value: parsed
+  };
+}
+var MAX_RECENT_TXIDS, TransactionTracker;
+var init_transaction_tracker = __esm({
+  "node_modules/@neon/realtime/dist/client/transaction-tracker.js"() {
+    init_mvcc();
+    MAX_RECENT_TXIDS = 1e3;
+    TransactionTracker = class {
+      recent = /* @__PURE__ */ new Set();
+      recentOrder = [];
+      waiting = /* @__PURE__ */ new Map();
+      visibility;
+      closed = false;
+      closeError;
+      wait = async (txid, timeout) => {
+        const normalized = normalizeTxid(txid);
+        if (timeout !== void 0 && (!Number.isFinite(timeout) || timeout < 0)) throw new Error("Live-query transaction timeout must be a non-negative number");
+        if (this.closed) throw this.closeError ?? /* @__PURE__ */ new Error("Live-query subscription is closed");
+        if (this.recent.has(normalized.text) || this.visibility?.isVisible(normalized.value)) return;
+        return new Promise((resolve, reject) => {
+          const waiter = {
+            resolve,
+            reject,
+            timer: timeout === void 0 ? void 0 : setTimeout(() => {
+              this.remove(normalized.text, waiter);
+              reject(/* @__PURE__ */ new Error(`Timed out waiting for live-query transaction ${normalized.text}`));
+            }, timeout)
+          };
+          const waiters = this.waiting.get(normalized.text) ?? /* @__PURE__ */ new Set();
+          waiters.add(waiter);
+          this.waiting.set(normalized.text, waiters);
+        });
+      };
+      seen(txid) {
+        if (this.closed) return;
+        const normalized = normalizeTxid(txid).text;
+        if (!this.recent.has(normalized)) {
+          this.recent.add(normalized);
+          this.recentOrder.push(normalized);
+          while (this.recentOrder.length > MAX_RECENT_TXIDS) {
+            const oldest = this.recentOrder.shift();
+            if (oldest !== void 0) this.recent.delete(oldest);
+          }
+        }
+        this.resolve(normalized);
+      }
+      /** Record an installed snapshot and resolve every visible wait. */
+      applySnapshot(snapshot) {
+        if (this.closed) return;
+        this.applyProgress(parseMvccSnapshot(snapshot));
+      }
+      /** Record progress only after every covered change has been installed. */
+      applyProgress(snapshot) {
+        if (this.closed) return;
+        this.visibility = this.visibility ? mergeMvccSnapshots(this.visibility, snapshot) : snapshot;
+        for (const txid of this.waiting.keys()) if (this.visibility.isVisible(BigInt(txid))) this.resolve(txid);
+      }
+      close(error = /* @__PURE__ */ new Error("Live-query subscription is closed")) {
+        if (this.closed) return;
+        this.closed = true;
+        this.closeError = error;
+        for (const waiters of this.waiting.values()) for (const waiter of waiters) {
+          if (waiter.timer !== void 0) clearTimeout(waiter.timer);
+          waiter.reject(error);
+        }
+        this.waiting.clear();
+        this.recent.clear();
+        this.recentOrder.length = 0;
+        this.visibility = void 0;
+      }
+      remove(txid, waiter) {
+        const waiters = this.waiting.get(txid);
+        if (!waiters) return;
+        waiters.delete(waiter);
+        if (waiters.size === 0) this.waiting.delete(txid);
+      }
+      resolve(txid) {
+        const waiters = this.waiting.get(txid);
+        if (!waiters) return;
+        this.waiting.delete(txid);
+        for (const waiter of waiters) {
+          if (waiter.timer !== void 0) clearTimeout(waiter.timer);
+          waiter.resolve();
+        }
+      }
+    };
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/subscription.js
+function sameState(left, right) {
+  return left.status === right.status && left.error === right.error;
+}
+function listen(listeners, listener) {
+  listeners.add(listener);
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    listeners.delete(listener);
+  };
+}
+var Subscription, connectingState, staleState;
+var init_subscription2 = __esm({
+  "node_modules/@neon/realtime/dist/client/subscription.js"() {
+    init_coordinator();
+    init_value_decoder();
+    init_query_error();
+    init_query_refresh();
+    init_codec();
+    init_ordered_changes();
+    init_row_waiter();
+    init_transaction_tracker();
+    Subscription = class {
+      owner;
+      query;
+      materialized;
+      parsers;
+      events;
+      sealer;
+      mode;
+      state;
+      snapshot;
+      rows;
+      initialized;
+      columns;
+      stagedReset;
+      appliedBatches = /* @__PURE__ */ new Map();
+      completedSubsets = /* @__PURE__ */ new Map();
+      onDemandContinuity = false;
+      onDemandListeners = /* @__PURE__ */ new Set();
+      updateListeners = /* @__PURE__ */ new Set();
+      stateListeners = /* @__PURE__ */ new Set();
+      changeListeners = /* @__PURE__ */ new Set();
+      transactions = new TransactionTracker();
+      queryRefresh;
+      stopAutoRenew;
+      refreshError;
+      stateBeforeRefreshError;
+      initialization;
+      closed = false;
+      constructor(owner, query, materialized, parsers, initialData, events, sealer, mode = "eager") {
+        this.owner = owner;
+        this.query = query;
+        this.materialized = materialized;
+        this.parsers = parsers;
+        this.events = events;
+        this.sealer = sealer;
+        this.mode = mode;
+        if (mode === "on-demand" && (materialized || initialData !== void 0)) throw new Error("On-demand subscriptions do not support SDK materialization or initialData");
+        if (materialized) this.rows = new Map((initialData ?? []).map((row, index) => [`preloaded:${index}`, row]));
+        this.initialized = initialData !== void 0;
+        this.state = connectingState;
+        this.snapshot = this.makeSnapshot(this.rows && this.initialized ? Object.freeze([...this.rows.values()]) : void 0);
+        this.queryRefresh = new QueryRefreshController({
+          query,
+          refreshQuery: sealer?.seal,
+          renewSubscription: (replacement) => this.applyRenewal(replacement, this.queryRefresh.requestStartOf(replacement)),
+          onRefreshExhausted: (cause) => {
+            this.stateBeforeRefreshError = this.state;
+            this.refreshError = new PublicLiveQueryError("QUERY_REFRESH_FAILED", false, cause instanceof Error ? cause.message : "Live query refresh failed", { cause });
+            this.setLifecycle(Object.freeze({
+              status: "error",
+              error: this.refreshError
+            }));
+          },
+          subscription: this
+        });
+      }
+      currentQuery() {
+        return this.queryRefresh.currentQuery();
+      }
+      setInitialization(initialization) {
+        this.initialization = initialization;
+      }
+      initializeQuery(query) {
+        this.query = query;
+        this.queryRefresh.initializeQuery(query);
+      }
+      replaceSealedQuery(query) {
+        this.query = query;
+      }
+      renewalFailed(error) {
+        this.events.renewalFailed(error);
+      }
+      admit(columns) {
+        validateColumns(columns);
+        this.columns = Object.freeze(columns.map((column) => Object.freeze({ ...column })));
+        if (this.mode === "on-demand") this.onDemandContinuity = true;
+      }
+      getColumns = () => this.state.status === "error" || this.closed ? void 0 : this.columns;
+      getState = () => this.state;
+      getSnapshot = () => this.snapshot;
+      onUpdate = (listener) => listen(this.updateListeners, listener);
+      onDemandUpdate = (listener) => listen(this.onDemandListeners, listener);
+      takeSubsetResult(subsetId) {
+        const result = this.completedSubsets.get(subsetId);
+        if (!result) throw new Error("Subset completed without an installed result");
+        this.completedSubsets.delete(subsetId);
+        return result;
+      }
+      onStateChange = (listener) => listen(this.stateListeners, listener);
+      awaitTxId = (txid, timeout) => this.transactions.wait(txid, timeout);
+      awaitRows = (matches, timeout) => {
+        if (!this.materialized) return Promise.reject(/* @__PURE__ */ new Error("Raw live-query subscriptions do not expose rows"));
+        return waitForRows(this, matches, timeout);
+      };
+      onChange = (listener) => {
+        if (!this.materialized) throw new Error("Raw live-query subscriptions do not expose snapshots");
+        return listen(this.changeListeners, listener);
+      };
+      renew = (query) => this.initialization ? this.initialization.then(() => this.queryRefresh.replaceSealedQuery(query)) : this.queryRefresh.replaceSealedQuery(query);
+      autoRenew = () => {
+        if (this.closed) throw new Error("Live-query subscription is closed");
+        if (!this.sealer?.seal) throw new Error("Automatic renewal requires sealer.seal");
+        if (this.stopAutoRenew) return this.stopAutoRenew;
+        const stop = () => {
+          if (this.stopAutoRenew !== stop) return;
+          this.stopAutoRenew = void 0;
+          this.queryRefresh.pause();
+        };
+        this.stopAutoRenew = stop;
+        this.queryRefresh.start();
+        return stop;
+      };
+      applyRenewal = (query, receivedAt) => {
+        if (this.closed) return Promise.reject(/* @__PURE__ */ new Error("Live-query subscription is closed"));
+        if (query.queryFingerprint !== this.query?.queryFingerprint) return Promise.reject(/* @__PURE__ */ new Error("Live-query renewal must be for the same query"));
+        const precedingState = this.state.status === "error" || this.state.status === "stale" ? this.state : void 0;
+        if (precedingState && !this.refreshError) this.setLifecycle(connectingState);
+        const refreshError = this.refreshError;
+        return this.owner.renew(this, query, receivedAt).then(() => {
+          if (refreshError && this.refreshError === refreshError && !this.closed) {
+            this.refreshError = void 0;
+            const state = this.stateBeforeRefreshError ?? connectingState;
+            this.stateBeforeRefreshError = void 0;
+            this.setLifecycle(state);
+          }
+        }).catch((error) => {
+          if (precedingState && this.state.status !== "error" && !(error instanceof ConnectionCoordinatorError && error.code === "renewal_superseded")) this.setLifecycle(precedingState);
+          throw error;
+        });
+      };
+      unsubscribe = () => {
+        if (this.closed) return;
+        this.owner.unsubscribe(this);
+      };
+      baselineSyncStarted() {
+        if (this.closed) return;
+        this.events.baselineSyncStarted();
+      }
+      prepare(wireRows, batches) {
+        if (this.closed) return () => {
+        };
+        if (this.mode === "on-demand" && wireRows !== void 0) throw new ProtocolError("on-demand subscriptions cannot replace rows");
+        const reset = wireRows === void 0 ? void 0 : this.decodeReset(wireRows);
+        const decodedBatches = /* @__PURE__ */ new Map();
+        let hasMoves = false;
+        for (const batch of batches) decodedBatches.set(batch.changes, this.decodeBatch(batch, () => {
+          hasMoves = true;
+        }));
+        const incrementalContents = reset === void 0 && !hasMoves;
+        let candidate = this.rows ? reset ? new Map(reset.map(({ rowId, row }) => [rowId, row])) : incrementalContents ? this.rows : new Map(this.rows) : void 0;
+        if (candidate && !incrementalContents) for (const prepared of decodedBatches.values()) candidate = applyMaterializedChanges(candidate, prepared.changes);
+        let data = candidate && !incrementalContents && (reset !== void 0 || this.initialized) ? Object.freeze([...candidate.values()]) : void 0;
+        return () => {
+          if (this.closed) return;
+          if (candidate && incrementalContents) {
+            for (const prepared of decodedBatches.values()) applyMaterializedChanges(candidate, prepared.changes);
+            data = this.initialized ? Object.freeze([...candidate.values()]) : void 0;
+          }
+          this.rows = candidate;
+          this.stagedReset = reset ? { rows: reset } : void 0;
+          for (const [changes, decoded] of decodedBatches) this.appliedBatches.set(changes, decoded);
+          if (reset) this.initialized = true;
+          this.snapshot = this.makeSnapshot(data);
+        };
+      }
+      decodeFailed(error) {
+        if (!(error instanceof PostgresValueParserError)) throw error;
+        this.appliedBatches.clear();
+        this.stagedReset = void 0;
+        this.owner.parserFailed(this, error);
+      }
+      publishReset(_wireRows, mvcc) {
+        if (this.closed) return;
+        const staged = this.stagedReset;
+        if (!staged) throw new Error("Realtime published an uninstalled reset");
+        this.stagedReset = void 0;
+        this.transactions.applySnapshot(mvcc);
+        this.notify(this.updateListeners, Object.freeze({
+          type: "rows",
+          rows: staged.rows
+        }));
+      }
+      publishBatch(batch) {
+        if (this.closed) return;
+        const prepared = this.appliedBatches.get(batch.changes) ?? (batch.changes.length === 0 && !batch.subset ? this.decodeBatch(batch, () => {
+        }) : void 0);
+        if (!prepared) throw new Error("Realtime published an unapplied batch");
+        this.appliedBatches.delete(batch.changes);
+        if (prepared.mode === "on-demand") {
+          const summary = prepared.subset;
+          if (summary) this.completedSubsets.set(summary.subsetId, summary);
+          const info = summary ? Object.freeze({
+            source: "subset",
+            subsetId: summary.subsetId,
+            txids: batch.txids
+          }) : Object.freeze({
+            source: "stream",
+            txids: batch.txids
+          });
+          this.notify(this.onDemandListeners, Object.freeze({
+            type: "changes",
+            changes: prepared.changes,
+            batch: info
+          }));
+        } else this.notify(this.updateListeners, Object.freeze({
+          type: "changes",
+          changes: prepared.changes,
+          batch: Object.freeze({ txids: batch.txids })
+        }));
+        if (this.materialized && this.state.status === "live") this.notify(this.changeListeners, this.snapshot);
+        for (const txid of batch.txids) this.transactions.seen(txid);
+      }
+      applyProgress(mvcc) {
+        this.transactions.applyProgress(mvcc);
+      }
+      caughtUp() {
+        if (this.closed) return;
+        const becameLive = this.state.status !== "live";
+        this.setLifecycle(Object.freeze({
+          status: "live",
+          error: void 0
+        }), false, becameLive ? () => this.events.live() : void 0);
+        if (this.materialized) this.notify(this.changeListeners, this.snapshot);
+      }
+      baselineSyncCompleted(batchCount) {
+        if (this.closed) return;
+        this.events.baselineSyncCompleted(batchCount);
+      }
+      resetRequired() {
+        if (this.closed) return;
+        this.events.resetRequired();
+        if (this.mode === "on-demand") this.notify(this.onDemandListeners, Object.freeze({ type: "reset" }));
+      }
+      connecting() {
+        this.resetSynchronization();
+        this.setLifecycle(connectingState);
+      }
+      queryUnavailable() {
+        this.resetSynchronization();
+        this.setLifecycle(staleState);
+      }
+      fail(error) {
+        this.columns = void 0;
+        this.stopAutoRenew?.();
+        this.queryRefresh.stop();
+        this.refreshError = void 0;
+        this.stateBeforeRefreshError = void 0;
+        const publicError = new PublicLiveQueryError(error.code, error.retryable, error.message, {
+          cause: error.cause,
+          sqlState: error.sqlState
+        });
+        this.transactions.close(publicError);
+        this.setLifecycle(Object.freeze({
+          status: "error",
+          error: publicError
+        }));
+      }
+      markClosed() {
+        if (this.closed) return;
+        this.closed = true;
+        this.columns = void 0;
+        this.stopAutoRenew?.();
+        this.queryRefresh.stop();
+        this.transactions.close();
+        this.setLifecycle(Object.freeze({
+          status: "closed",
+          error: void 0
+        }));
+      }
+      decodeBatch(batch, onMove) {
+        if (this.mode === "on-demand") {
+          const changes2 = Object.freeze(batch.changes.map((change) => {
+            if (change.op === "move") throw new ProtocolError("on-demand subscriptions cannot receive moves");
+            return this.decodeContent(change);
+          }));
+          let subset;
+          if (batch.subset) {
+            const { subsetId, rowCount } = batch.subset;
+            const last = rowCount === 0 ? void 0 : changes2[rowCount - 1];
+            if (rowCount > 0 && last?.type !== "upsert") throw new Error("Subset original rows are missing from their additive batch");
+            subset = Object.freeze({
+              subsetId,
+              snapshot: Object.freeze({
+                rowCount,
+                lastRow: last?.type === "upsert" ? last.row : null
+              })
+            });
+          }
+          return Object.freeze({
+            mode: "on-demand",
+            changes: changes2,
+            subset
+          });
+        }
+        const changes = Object.freeze(batch.changes.map((change) => {
+          if (change.op === "move") {
+            onMove();
+            return Object.freeze({
+              type: "move",
+              rowId: change.row_key,
+              afterRowId: change.after_row_key
+            });
+          }
+          return this.decodeContent(change);
+        }));
+        return Object.freeze({
+          mode: "eager",
+          changes
+        });
+      }
+      decodeContent(change) {
+        if (change.op === "remove") return Object.freeze({
+          type: "remove",
+          rowId: change.row_key
+        });
+        return Object.freeze({
+          type: "upsert",
+          rowId: change.row_key,
+          row: decodeRow(change.values, this.requireColumns(), this.requireParsers())
+        });
+      }
+      decodeReset(wireRows) {
+        const columns = this.requireColumns();
+        const rowIds = /* @__PURE__ */ new Set();
+        return Object.freeze(wireRows.map((wireRow) => {
+          if (rowIds.has(wireRow.row_key)) throw new Error("Duplicate Realtime row ID");
+          rowIds.add(wireRow.row_key);
+          return Object.freeze({
+            rowId: wireRow.row_key,
+            row: decodeRow(wireRow.values, columns, this.requireParsers())
+          });
+        }));
+      }
+      requireColumns() {
+        if (!this.columns) throw new Error("Live-query subscription is not admitted");
+        return this.columns;
+      }
+      requireParsers() {
+        return this.parsers;
+      }
+      resetSynchronization() {
+        this.columns = void 0;
+        this.appliedBatches.clear();
+        this.stagedReset = void 0;
+        if (this.onDemandContinuity) {
+          this.onDemandContinuity = false;
+          this.notify(this.onDemandListeners, Object.freeze({ type: "reset" }));
+        }
+      }
+      setLifecycle(state, publishChange = true, beforeListeners) {
+        if (this.closed && state.status !== "closed") return;
+        if (this.refreshError && state.status !== "closed" && state.status !== "error") {
+          this.stateBeforeRefreshError = state;
+          return;
+        }
+        if (sameState(this.state, state)) return;
+        const previousStatus = this.state.status;
+        this.state = state;
+        this.snapshot = this.makeSnapshot();
+        this.events.stateChanged(previousStatus, state.status);
+        beforeListeners?.();
+        this.notify(this.stateListeners, this.state);
+        if (publishChange && this.materialized) this.notify(this.changeListeners, this.snapshot);
+      }
+      notify(listeners, ...args) {
+        for (const listener of [...listeners]) try {
+          listener(...args);
+        } catch (error) {
+          this.events.listenerFailed(error);
+        }
+      }
+      makeSnapshot(data = this.snapshot?.data) {
+        return Object.freeze({
+          ...this.state,
+          data
+        });
+      }
+    };
+    connectingState = Object.freeze({
+      status: "connecting",
+      error: void 0
+    });
+    staleState = Object.freeze({
+      status: "stale",
+      error: void 0
+    });
+  }
+});
+
+// node_modules/@neon/realtime/dist/client/realtime-client.js
+var realtime_client_exports = {};
+__export(realtime_client_exports, {
+  createRealtimeClient: () => createRealtimeClient,
+  createRealtimeClientInternal: () => createRealtimeClientInternal
+});
+function withAbort(promise, signal) {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    const cleanup = () => signal.removeEventListener("abort", abort);
+    promise.then((value) => {
+      cleanup();
+      resolve(value);
+    }, (error) => {
+      cleanup();
+      reject(error);
+    });
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
+}
+function createRealtimeClient(options) {
+  return new RealtimeClientImpl(options);
+}
+function createRealtimeClientInternal(options) {
+  return new RealtimeClientImpl(options);
+}
+var RealtimeClientImpl;
+var init_realtime_client = __esm({
+  "node_modules/@neon/realtime/dist/client/realtime-client.js"() {
+    init_coordinator();
+    init_projector();
+    init_subscription_context();
+    init_subscription();
+    init_parsers();
+    init_query_refresh();
+    init_sealed_query();
+    init_sealed_subset();
+    init_subscription2();
+    RealtimeClientImpl = class {
+      coordinator;
+      handles = /* @__PURE__ */ new Map();
+      disposed = false;
+      parsers;
+      events;
+      constructor(options) {
+        this.events = createClientEventSink(options);
+        this.coordinator = new ConnectionCoordinator({
+          url: options.url,
+          wrapper: options.wrapper,
+          events: this.events,
+          webSocketFactory: options.webSocketFactory
+        });
+        this.parsers = createParserRegistry(options.parsers);
+      }
+      subscribePaginated(queryOrOptions, options) {
+        const configuration = options ?? queryOrOptions;
+        validatePaginationOptions(configuration);
+        const raw = options ? this.subscribe(queryOrOptions, {
+          mode: "on-demand",
+          sealer: options.sealer
+        }) : this.subscribe({
+          mode: "on-demand",
+          sealer: configuration.sealer
+        });
+        return new PaginatedSubscription(raw, configuration, this.parsers);
+      }
+      subscribe(queryOrOptions, options) {
+        if (this.disposed) throw new Error("Realtime client is closed");
+        const sealsInitialQuery = options === void 0 && queryOrOptions !== null && typeof queryOrOptions === "object" && "sealer" in queryOrOptions;
+        const query = sealsInitialQuery ? void 0 : queryOrOptions;
+        if (sealsInitialQuery) options = queryOrOptions;
+        else validateSealedQuery2(query);
+        if (sealsInitialQuery && typeof options?.sealer?.seal !== "function") throw new Error("Initial query sealing requires sealer.seal");
+        const mode = options?.mode === void 0 ? "eager" : options.mode;
+        if (mode !== "eager" && mode !== "on-demand") throw new Error("Invalid Realtime subscription mode");
+        if (mode === "on-demand" && (options?.materialize === true || options && "initialData" in options && options.initialData !== void 0)) throw new Error("On-demand subscriptions do not support SDK materialization or initialData");
+        const materialized = mode === "eager" && options?.materialize !== false;
+        const events = this.events.createSubscription();
+        const initialData = materialized && options && "initialData" in options ? options.initialData : void 0;
+        const subscription = new Subscription(this, query, materialized, this.parsers, initialData, events, options?.sealer, mode);
+        registerSubscriptionEvents(subscription, events);
+        QueryRefreshController.forSubscription(subscription)?.setSubscription(subscription);
+        const connection = {};
+        this.handles.set(subscription, connection);
+        if (query) this.attach(subscription, query, events);
+        else {
+          const seal = options?.sealer?.seal;
+          if (!seal) throw new Error("Initial query sealing requires sealer.seal");
+          const abort = new AbortController();
+          const ready = withAbort(Promise.resolve().then(() => {
+            abort.signal.throwIfAborted();
+            return seal({ signal: abort.signal });
+          }), abort.signal).then((sealedQuery) => {
+            abort.signal.throwIfAborted();
+            validateSealedQuery2(sealedQuery);
+            subscription.initializeQuery(sealedQuery);
+            this.attach(subscription, sealedQuery, events);
+          }).catch((cause) => {
+            if (!abort.signal.aborted) subscription.fail(new ConnectionCoordinatorError("QUERY_SEAL_FAILED", false, cause instanceof Error ? cause.message : "Initial query sealing failed", { cause }));
+            throw cause;
+          }).finally(() => {
+            connection.initialization = void 0;
+          });
+          connection.initialization = {
+            abort,
+            ready
+          };
+          subscription.setInitialization(ready);
+          ready.catch(() => {
+          });
+        }
+        if (mode === "on-demand") {
+          const facade = Object.freeze({
+            getState: subscription.getState,
+            getColumns: subscription.getColumns,
+            onStateChange: subscription.onStateChange,
+            onUpdate: subscription.onDemandUpdate,
+            awaitTxId: subscription.awaitTxId,
+            renew: subscription.renew,
+            unsubscribe: subscription.unsubscribe,
+            autoRenew: subscription.autoRenew,
+            readSubset: (subset, readOptions) => this.readSubset(subscription, subset, readOptions?.signal)
+          });
+          registerSubscriptionEvents(facade, events);
+          QueryRefreshController.forSubscription(subscription)?.setSubscription(facade);
+          return facade;
+        }
+        return subscription;
+      }
+      attach(subscription, query, events) {
+        const handle = this.coordinator.subscribe(query, {
+          events,
+          reconciliation: subscription,
+          admitted: (columns) => subscription.admit(columns),
+          connecting: () => subscription.connecting(),
+          queryUnavailable: () => subscription.queryUnavailable(),
+          failed: (error) => subscription.fail(error)
+        }, subscription.mode);
+        if (this.disposed || subscription.closed) {
+          handle.unsubscribe();
+          subscription.markClosed();
+          throw new Error(this.disposed ? "Realtime client is closed" : "Live-query subscription is closed");
+        }
+        const connection = this.handles.get(subscription);
+        if (connection) connection.handle = handle;
+      }
+      async readSubset(subscription, subset, signal) {
+        validateSealedSubset(subset);
+        const pending = this.handles.get(subscription)?.initialization;
+        if (pending) await withAbort(pending.ready, signal);
+        const state = subscription.getState();
+        if (state.status === "error") throw state.error;
+        if (state.status === "closed") throw new Error("Live-query subscription is closed");
+        if (subset.parentQueryFingerprint !== subscription.currentQuery().queryFingerprint) throw new Error("Sealed subset belongs to a different parent query");
+        if (signal?.aborted) throw signal.reason;
+        const handle = this.handles.get(subscription)?.handle;
+        if (!handle) throw new Error("Live-query subscription is closed");
+        const id = await handle.readSubset(subset, signal);
+        return subscription.takeSubsetResult(id);
+      }
+      async renew(subscription, query, receivedAt) {
+        validateSealedQuery2(query);
+        const handle = this.handles.get(subscription)?.handle;
+        if (!handle) throw new Error("Live-query subscription is closed");
+        try {
+          await handle.renew(query, receivedAt);
+          subscription.replaceSealedQuery(query);
+        } catch (error) {
+          if (subscription.getState().status !== "closed" && (!(error instanceof ConnectionCoordinatorError) || error.retryable)) subscription.renewalFailed(error);
+          throw error;
+        }
+      }
+      unsubscribe(subscription) {
+        const connection = this.handles.get(subscription);
+        this.handles.delete(subscription);
+        connection?.initialization?.abort.abort(/* @__PURE__ */ new Error("Live-query subscription is closed"));
+        connection?.handle?.unsubscribe();
+        subscription.markClosed();
+      }
+      parserFailed(subscription, cause) {
+        const handle = this.handles.get(subscription)?.handle;
+        if (!handle) return;
+        handle.fail(new ConnectionCoordinatorError("parser_error", false, cause.message, { cause: cause.cause }));
+      }
+      close() {
+        if (this.disposed) return;
+        this.disposed = true;
+        for (const [subscription, connection] of this.handles) {
+          subscription.markClosed();
+          connection.initialization?.abort.abort(/* @__PURE__ */ new Error("Realtime client is closed"));
+        }
+        this.handles.clear();
+        this.coordinator.close();
+        this.events.closed();
+      }
+    };
+  }
+});
+
+// node_modules/ws/lib/constants.js
+var require_constants = __commonJS({
+  "node_modules/ws/lib/constants.js"(exports, module) {
+    "use strict";
+    var BINARY_TYPES = ["nodebuffer", "arraybuffer", "fragments"];
+    var hasBlob = typeof Blob !== "undefined";
+    if (hasBlob) BINARY_TYPES.push("blob");
+    module.exports = {
+      BINARY_TYPES,
+      CLOSE_TIMEOUT: 3e4,
+      EMPTY_BUFFER: Buffer.alloc(0),
+      GUID: "258EAFA5-E914-47DA-95CA-C5AB0DC85B11",
+      hasBlob,
+      kForOnEventAttribute: /* @__PURE__ */ Symbol("kIsForOnEventAttribute"),
+      kListener: /* @__PURE__ */ Symbol("kListener"),
+      kStatusCode: /* @__PURE__ */ Symbol("status-code"),
+      kWebSocket: /* @__PURE__ */ Symbol("websocket"),
+      NOOP: () => {
+      }
+    };
+  }
+});
+
+// node_modules/ws/lib/buffer-util.js
+var require_buffer_util = __commonJS({
+  "node_modules/ws/lib/buffer-util.js"(exports, module) {
+    "use strict";
+    var { websocketMask, websocketUnmask } = __require("http");
+    var {
+      types: { isAnyArrayBuffer }
+    } = __require("util");
+    var { EMPTY_BUFFER } = require_constants();
+    var FastBuffer = Buffer[Symbol.species];
+    function concat(list, totalLength) {
+      if (list.length === 0) return EMPTY_BUFFER;
+      if (list.length === 1) return list[0];
+      const target = Buffer.allocUnsafe(totalLength);
+      let offset = 0;
+      for (let i = 0; i < list.length; i++) {
+        const buf = list[i];
+        target.set(buf, offset);
+        offset += buf.length;
+      }
+      if (offset < totalLength) {
+        return new FastBuffer(target.buffer, target.byteOffset, offset);
+      }
+      return target;
+    }
+    function concatSlow(list, totalLength) {
+      if (list.length === 0) return EMPTY_BUFFER;
+      if (list.length === 1) {
+        const buf = list[0];
+        if (buf.length === buf.buffer.byteLength) return buf;
+        const target2 = Buffer.allocUnsafeSlow(buf.length);
+        target2.set(buf);
+        return target2;
+      }
+      const target = Buffer.allocUnsafeSlow(totalLength);
+      let offset = 0;
+      for (let i = 0; i < list.length; i++) {
+        const buf = list[i];
+        target.set(buf, offset);
+        offset += buf.length;
+      }
+      if (offset < totalLength) {
+        return new FastBuffer(target.buffer, target.byteOffset, offset);
+      }
+      return target;
+    }
+    function _mask(source, mask, output, offset, length) {
+      for (let i = 0; i < length; i++) {
+        output[offset + i] = source[i] ^ mask[i & 3];
+      }
+    }
+    function _unmask(buffer, mask) {
+      for (let i = 0; i < buffer.length; i++) {
+        buffer[i] ^= mask[i & 3];
+      }
+    }
+    function toArrayBuffer(buf) {
+      if (buf.length === buf.buffer.byteLength) {
+        return buf.buffer;
+      }
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length);
+    }
+    function toBuffer(data) {
+      toBuffer.readOnly = true;
+      if (Buffer.isBuffer(data)) return data;
+      let buf;
+      if (isAnyArrayBuffer(data)) {
+        buf = new FastBuffer(data);
+      } else if (ArrayBuffer.isView(data)) {
+        buf = new FastBuffer(data.buffer, data.byteOffset, data.byteLength);
+      } else {
+        buf = Buffer.from(data);
+        toBuffer.readOnly = false;
+      }
+      return buf;
+    }
+    module.exports = {
+      concat,
+      concatSlow,
+      mask: _mask,
+      toArrayBuffer,
+      toBuffer,
+      unmask: _unmask
+    };
+    if (websocketMask) {
+      module.exports.mask = function(source, mask, output, offset, length) {
+        if (length < 24) _mask(source, mask, output, offset, length);
+        else websocketMask(source, mask, output, offset, length);
+      };
+      module.exports.unmask = function(buffer, mask) {
+        if (buffer.length < 24) _unmask(buffer, mask);
+        else websocketUnmask(buffer, mask);
+      };
+    } else if (!process.env.WS_NO_BUFFER_UTIL) {
+      try {
+        const bufferUtil = __require("bufferutil");
+        module.exports.mask = function(source, mask, output, offset, length) {
+          if (length < 48) _mask(source, mask, output, offset, length);
+          else bufferUtil.mask(source, mask, output, offset, length);
+        };
+        module.exports.unmask = function(buffer, mask) {
+          if (buffer.length < 32) _unmask(buffer, mask);
+          else bufferUtil.unmask(buffer, mask);
+        };
+      } catch (e) {
+      }
+    }
+  }
+});
+
+// node_modules/ws/lib/limiter.js
+var require_limiter = __commonJS({
+  "node_modules/ws/lib/limiter.js"(exports, module) {
+    "use strict";
+    var kDone = /* @__PURE__ */ Symbol("kDone");
+    var kRun = /* @__PURE__ */ Symbol("kRun");
+    var Limiter = class {
+      /**
+       * Creates a new `Limiter`.
+       *
+       * @param {Number} [concurrency=Infinity] The maximum number of jobs allowed
+       *     to run concurrently
+       */
+      constructor(concurrency) {
+        this[kDone] = () => {
+          this.pending--;
+          this[kRun]();
+        };
+        this.concurrency = concurrency || Infinity;
+        this.jobs = [];
+        this.pending = 0;
+      }
+      /**
+       * Adds a job to the queue.
+       *
+       * @param {Function} job The job to run
+       * @public
+       */
+      add(job) {
+        this.jobs.push(job);
+        this[kRun]();
+      }
+      /**
+       * Removes a job from the queue and runs it if possible.
+       *
+       * @private
+       */
+      [kRun]() {
+        if (this.pending === this.concurrency) return;
+        if (this.jobs.length) {
+          const job = this.jobs.shift();
+          this.pending++;
+          job(this[kDone]);
+        }
+      }
+    };
+    module.exports = Limiter;
+  }
+});
+
+// node_modules/ws/lib/permessage-deflate.js
+var require_permessage_deflate = __commonJS({
+  "node_modules/ws/lib/permessage-deflate.js"(exports, module) {
+    "use strict";
+    var zlib = __require("zlib");
+    var bufferUtil = require_buffer_util();
+    var Limiter = require_limiter();
+    var { kStatusCode, NOOP } = require_constants();
+    var FastBuffer = Buffer[Symbol.species];
+    var TRAILER = Buffer.from([0, 0, 255, 255]);
+    var kPerMessageDeflate = /* @__PURE__ */ Symbol("permessage-deflate");
+    var kTotalLength = /* @__PURE__ */ Symbol("total-length");
+    var kCallback = /* @__PURE__ */ Symbol("callback");
+    var kBuffers = /* @__PURE__ */ Symbol("buffers");
+    var windowBitsRegex = /^(?:[89]|1[0-5])$/;
+    var zlibLimiter;
+    var PerMessageDeflate2 = class {
+      /**
+       * Creates a PerMessageDeflate instance.
+       *
+       * @param {Object} [options] Configuration options
+       * @param {(Boolean|Number)} [options.clientMaxWindowBits] Advertise support
+       *     for, or request, a custom client window size
+       * @param {Boolean} [options.clientNoContextTakeover=false] Advertise/
+       *     acknowledge disabling of client context takeover
+       * @param {Number} [options.concurrencyLimit=10] The number of concurrent
+       *     calls to zlib
+       * @param {Boolean} [options.isServer=false] Create the instance in either
+       *     server or client mode
+       * @param {Number} [options.maxPayload=0] The maximum allowed message length
+       * @param {(Boolean|Number)} [options.serverMaxWindowBits] Request/confirm the
+       *     use of a custom server window size
+       * @param {Boolean} [options.serverNoContextTakeover=false] Request/accept
+       *     disabling of server context takeover
+       * @param {Number} [options.threshold=1024] Size (in bytes) below which
+       *     messages should not be compressed if context takeover is disabled
+       * @param {Object} [options.zlibDeflateOptions] Options to pass to zlib on
+       *     deflate
+       * @param {Object} [options.zlibInflateOptions] Options to pass to zlib on
+       *     inflate
+       */
+      constructor(options) {
+        this._options = options || {};
+        this._threshold = this._options.threshold !== void 0 ? this._options.threshold : 1024;
+        this._maxPayload = this._options.maxPayload | 0;
+        this._isServer = !!this._options.isServer;
+        this._deflate = null;
+        this._inflate = null;
+        this.params = null;
+        if (!zlibLimiter) {
+          const concurrency = this._options.concurrencyLimit !== void 0 ? this._options.concurrencyLimit : 10;
+          zlibLimiter = new Limiter(concurrency);
+        }
+      }
+      /**
+       * @type {String}
+       */
+      static get extensionName() {
+        return "permessage-deflate";
+      }
+      /**
+       * Create an extension negotiation offer.
+       *
+       * @return {Object} Extension parameters
+       * @public
+       */
+      offer() {
+        const params = {};
+        if (this._options.serverNoContextTakeover) {
+          params.server_no_context_takeover = true;
+        }
+        if (this._options.clientNoContextTakeover) {
+          params.client_no_context_takeover = true;
+        }
+        if (this._options.serverMaxWindowBits) {
+          params.server_max_window_bits = this._options.serverMaxWindowBits;
+        }
+        if (this._options.clientMaxWindowBits) {
+          params.client_max_window_bits = this._options.clientMaxWindowBits;
+        } else if (this._options.clientMaxWindowBits == null) {
+          params.client_max_window_bits = true;
+        }
+        return params;
+      }
+      /**
+       * Accept an extension negotiation offer/response.
+       *
+       * @param {Array} configurations The extension negotiation offers/response
+       * @return {Object} Accepted configuration
+       * @public
+       */
+      accept(configurations) {
+        configurations = this.normalizeParams(configurations);
+        this.params = this._isServer ? this.acceptAsServer(configurations) : this.acceptAsClient(configurations);
+        return this.params;
+      }
+      /**
+       * Releases all resources used by the extension.
+       *
+       * @public
+       */
+      cleanup() {
+        if (this._inflate) {
+          this._inflate.close();
+          this._inflate = null;
+        }
+        if (this._deflate) {
+          const callback = this._deflate[kCallback];
+          this._deflate.close();
+          this._deflate = null;
+          if (callback) {
+            callback(
+              new Error(
+                "The deflate stream was closed while data was being processed"
+              )
+            );
+          }
+        }
+      }
+      /**
+       *  Accept an extension negotiation offer.
+       *
+       * @param {Array} offers The extension negotiation offers
+       * @return {Object} Accepted configuration
+       * @private
+       */
+      acceptAsServer(offers) {
+        const opts = this._options;
+        const accepted = offers.find((params) => {
+          if (opts.serverNoContextTakeover === false && params.server_no_context_takeover || params.server_max_window_bits && (opts.serverMaxWindowBits === false || typeof opts.serverMaxWindowBits === "number" && opts.serverMaxWindowBits > params.server_max_window_bits) || typeof opts.clientMaxWindowBits === "number" && (typeof params.client_max_window_bits === "number" ? opts.clientMaxWindowBits > params.client_max_window_bits : !params.client_max_window_bits)) {
+            return false;
+          }
+          return true;
+        });
+        if (!accepted) {
+          throw new Error("None of the extension offers can be accepted");
+        }
+        if (opts.serverNoContextTakeover) {
+          accepted.server_no_context_takeover = true;
+        }
+        if (opts.clientNoContextTakeover) {
+          accepted.client_no_context_takeover = true;
+        }
+        if (typeof opts.serverMaxWindowBits === "number") {
+          accepted.server_max_window_bits = opts.serverMaxWindowBits;
+        }
+        if (typeof opts.clientMaxWindowBits === "number") {
+          accepted.client_max_window_bits = opts.clientMaxWindowBits;
+        } else if (accepted.client_max_window_bits === true || opts.clientMaxWindowBits === false) {
+          delete accepted.client_max_window_bits;
+        }
+        return accepted;
+      }
+      /**
+       * Accept the extension negotiation response.
+       *
+       * @param {Array} response The extension negotiation response
+       * @return {Object} Accepted configuration
+       * @private
+       */
+      acceptAsClient(response) {
+        if (response.length > 1) {
+          throw new Error("Multiple extension negotiation responses");
+        }
+        const params = response[0];
+        if (!params.client_no_context_takeover) {
+          if (this._options.clientNoContextTakeover) {
+            params.client_no_context_takeover = true;
+          }
+        } else if (this._options.clientNoContextTakeover === false) {
+          throw new Error('Unexpected parameter "client_no_context_takeover"');
+        }
+        if (this._options.serverNoContextTakeover && !params.server_no_context_takeover) {
+          throw new Error('Missing parameter "server_no_context_takeover"');
+        }
+        if (!params.client_max_window_bits) {
+          if (typeof this._options.clientMaxWindowBits === "number") {
+            params.client_max_window_bits = this._options.clientMaxWindowBits;
+          }
+        } else if (this._options.clientMaxWindowBits === false || typeof this._options.clientMaxWindowBits === "number" && params.client_max_window_bits > this._options.clientMaxWindowBits) {
+          throw new Error(
+            'Unexpected or invalid parameter "client_max_window_bits"'
+          );
+        }
+        if (typeof this._options.serverMaxWindowBits === "number" && (!params.server_max_window_bits || params.server_max_window_bits > this._options.serverMaxWindowBits)) {
+          throw new Error('Missing or invalid parameter "server_max_window_bits"');
+        }
+        return params;
+      }
+      /**
+       * Normalize parameters.
+       *
+       * @param {Array} configurations The extension negotiation offers/response
+       * @return {Array} The offers/response with normalized parameters
+       * @private
+       */
+      normalizeParams(configurations) {
+        configurations.forEach((params) => {
+          Object.keys(params).forEach((key) => {
+            let value = params[key];
+            if (value.length > 1) {
+              throw new Error(`Parameter "${key}" must have only a single value`);
+            }
+            value = value[0];
+            if (key === "client_max_window_bits") {
+              if (value !== true) {
+                if (!windowBitsRegex.test(value)) {
+                  throw new TypeError(
+                    `Invalid value for parameter "${key}": ${value}`
+                  );
+                }
+                value = +value;
+              } else if (!this._isServer) {
+                throw new TypeError(
+                  `Invalid value for parameter "${key}": ${value}`
+                );
+              }
+            } else if (key === "server_max_window_bits") {
+              if (!windowBitsRegex.test(value)) {
+                throw new TypeError(
+                  `Invalid value for parameter "${key}": ${value}`
+                );
+              }
+              value = +value;
+            } else if (key === "client_no_context_takeover" || key === "server_no_context_takeover") {
+              if (value !== true) {
+                throw new TypeError(
+                  `Invalid value for parameter "${key}": ${value}`
+                );
+              }
+            } else {
+              throw new Error(`Unknown parameter "${key}"`);
+            }
+            params[key] = value;
+          });
+        });
+        return configurations;
+      }
+      /**
+       * Decompress data. Concurrency limited.
+       *
+       * @param {Buffer} data Compressed data
+       * @param {Boolean} fin Specifies whether or not this is the last fragment
+       * @param {Function} callback Callback
+       * @public
+       */
+      decompress(data, fin, callback) {
+        zlibLimiter.add((done) => {
+          this._decompress(data, fin, (err, result) => {
+            done();
+            callback(err, result);
+          });
+        });
+      }
+      /**
+       * Compress data. Concurrency limited.
+       *
+       * @param {(Buffer|String)} data Data to compress
+       * @param {Boolean} fin Specifies whether or not this is the last fragment
+       * @param {Function} callback Callback
+       * @public
+       */
+      compress(data, fin, callback) {
+        zlibLimiter.add((done) => {
+          this._compress(data, fin, (err, result) => {
+            done();
+            callback(err, result);
+          });
+        });
+      }
+      /**
+       * Decompress data.
+       *
+       * @param {Buffer} data Compressed data
+       * @param {Boolean} fin Specifies whether or not this is the last fragment
+       * @param {Function} callback Callback
+       * @private
+       */
+      _decompress(data, fin, callback) {
+        const endpoint = this._isServer ? "client" : "server";
+        if (!this._inflate) {
+          const key = `${endpoint}_max_window_bits`;
+          const windowBits = typeof this.params[key] !== "number" ? zlib.Z_DEFAULT_WINDOWBITS : this.params[key];
+          this._inflate = zlib.createInflateRaw({
+            ...this._options.zlibInflateOptions,
+            windowBits
+          });
+          this._inflate[kPerMessageDeflate] = this;
+          this._inflate[kTotalLength] = 0;
+          this._inflate[kBuffers] = [];
+          this._inflate.on("error", inflateOnError);
+          this._inflate.on("data", inflateOnData);
+        }
+        this._inflate[kCallback] = callback;
+        this._inflate.write(data);
+        if (fin) this._inflate.write(TRAILER);
+        this._inflate.flush(() => {
+          if (!this._inflate) {
+            return;
+          }
+          const concat = fin ? bufferUtil.concat : bufferUtil.concatSlow;
+          const data2 = concat(this._inflate[kBuffers], this._inflate[kTotalLength]);
+          if (this._inflate._readableState.endEmitted) {
+            this._inflate.close();
+            this._inflate = null;
+          } else {
+            this._inflate[kTotalLength] = 0;
+            this._inflate[kBuffers] = [];
+            if (fin && this.params[`${endpoint}_no_context_takeover`]) {
+              this._inflate.reset();
+            }
+          }
+          callback(null, data2);
+        });
+      }
+      /**
+       * Compress data.
+       *
+       * @param {(Buffer|String)} data Data to compress
+       * @param {Boolean} fin Specifies whether or not this is the last fragment
+       * @param {Function} callback Callback
+       * @private
+       */
+      _compress(data, fin, callback) {
+        const endpoint = this._isServer ? "server" : "client";
+        if (!this._deflate) {
+          const key = `${endpoint}_max_window_bits`;
+          const windowBits = typeof this.params[key] !== "number" ? zlib.Z_DEFAULT_WINDOWBITS : this.params[key];
+          this._deflate = zlib.createDeflateRaw({
+            ...this._options.zlibDeflateOptions,
+            windowBits
+          });
+          this._deflate[kTotalLength] = 0;
+          this._deflate[kBuffers] = [];
+          this._deflate.on("data", deflateOnData);
+        }
+        this._deflate[kCallback] = callback;
+        this._deflate.write(data);
+        this._deflate.flush(zlib.Z_SYNC_FLUSH, () => {
+          if (!this._deflate) {
+            return;
+          }
+          let data2 = bufferUtil.concat(
+            this._deflate[kBuffers],
+            this._deflate[kTotalLength]
+          );
+          if (fin) {
+            data2 = new FastBuffer(data2.buffer, data2.byteOffset, data2.length - 4);
+          }
+          this._deflate[kCallback] = null;
+          this._deflate[kTotalLength] = 0;
+          this._deflate[kBuffers] = [];
+          if (fin && this.params[`${endpoint}_no_context_takeover`]) {
+            this._deflate.reset();
+          }
+          callback(null, data2);
+        });
+      }
+    };
+    module.exports = PerMessageDeflate2;
+    function deflateOnData(chunk) {
+      this[kBuffers].push(chunk);
+      this[kTotalLength] += chunk.length;
+    }
+    function inflateOnData(chunk) {
+      this[kTotalLength] += chunk.length;
+      if (this[kPerMessageDeflate]._maxPayload < 1 || this[kTotalLength] <= this[kPerMessageDeflate]._maxPayload) {
+        this[kBuffers].push(chunk);
+        return;
+      }
+      this.removeListener("data", inflateOnData);
+      this.removeListener("error", inflateOnError);
+      this.on("error", NOOP);
+      this.close();
+      this[kPerMessageDeflate]._inflate = null;
+      const err = new RangeError("Max payload size exceeded");
+      err.code = "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH";
+      err[kStatusCode] = 1009;
+      this[kCallback](err);
+    }
+    function inflateOnError(err) {
+      this[kPerMessageDeflate]._inflate = null;
+      err[kStatusCode] = 1007;
+      this[kCallback](err);
+    }
+  }
+});
+
+// node_modules/ws/lib/validation.js
+var require_validation = __commonJS({
+  "node_modules/ws/lib/validation.js"(exports, module) {
+    "use strict";
+    var { isUtf8 } = __require("buffer");
+    var { hasBlob } = require_constants();
+    var tokenChars = [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      // 0 - 15
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      // 16 - 31
+      0,
+      1,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      0,
+      1,
+      1,
+      0,
+      // 32 - 47
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      // 48 - 63
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      // 64 - 79
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      1,
+      // 80 - 95
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      // 96 - 111
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0
+      // 112 - 127
+    ];
+    function isValidStatusCode(code) {
+      return code >= 1e3 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006 || code >= 3e3 && code <= 4999;
+    }
+    function _isValidUTF8(buf) {
+      const len = buf.length;
+      let i = 0;
+      while (i < len) {
+        if ((buf[i] & 128) === 0) {
+          i++;
+        } else if ((buf[i] & 224) === 192) {
+          if (i + 1 === len || (buf[i + 1] & 192) !== 128 || (buf[i] & 254) === 192) {
+            return false;
+          }
+          i += 2;
+        } else if ((buf[i] & 240) === 224) {
+          if (i + 2 >= len || (buf[i + 1] & 192) !== 128 || (buf[i + 2] & 192) !== 128 || buf[i] === 224 && (buf[i + 1] & 224) === 128 || // Overlong
+          buf[i] === 237 && (buf[i + 1] & 224) === 160) {
+            return false;
+          }
+          i += 3;
+        } else if ((buf[i] & 248) === 240) {
+          if (i + 3 >= len || (buf[i + 1] & 192) !== 128 || (buf[i + 2] & 192) !== 128 || (buf[i + 3] & 192) !== 128 || buf[i] === 240 && (buf[i + 1] & 240) === 128 || // Overlong
+          buf[i] === 244 && buf[i + 1] > 143 || buf[i] > 244) {
+            return false;
+          }
+          i += 4;
+        } else {
+          return false;
+        }
+      }
+      return true;
+    }
+    function isBlob(value) {
+      return hasBlob && typeof value === "object" && typeof value.arrayBuffer === "function" && typeof value.type === "string" && typeof value.stream === "function" && (value[Symbol.toStringTag] === "Blob" || value[Symbol.toStringTag] === "File");
+    }
+    module.exports = {
+      isBlob,
+      isValidStatusCode,
+      isValidUTF8: _isValidUTF8,
+      tokenChars
+    };
+    if (isUtf8) {
+      module.exports.isValidUTF8 = function(buf) {
+        return buf.length < 24 ? _isValidUTF8(buf) : isUtf8(buf);
+      };
+    } else if (!process.env.WS_NO_UTF_8_VALIDATE) {
+      try {
+        const isValidUTF8 = __require("utf-8-validate");
+        module.exports.isValidUTF8 = function(buf) {
+          return buf.length < 32 ? _isValidUTF8(buf) : isValidUTF8(buf);
+        };
+      } catch (e) {
+      }
+    }
+  }
+});
+
+// node_modules/ws/lib/receiver.js
+var require_receiver = __commonJS({
+  "node_modules/ws/lib/receiver.js"(exports, module) {
+    "use strict";
+    var { Writable } = __require("stream");
+    var PerMessageDeflate2 = require_permessage_deflate();
+    var {
+      BINARY_TYPES,
+      EMPTY_BUFFER,
+      kStatusCode,
+      kWebSocket
+    } = require_constants();
+    var { concat, toArrayBuffer, unmask } = require_buffer_util();
+    var { isValidStatusCode, isValidUTF8 } = require_validation();
+    var FastBuffer = Buffer[Symbol.species];
+    var GET_INFO = 0;
+    var GET_PAYLOAD_LENGTH_16 = 1;
+    var GET_PAYLOAD_LENGTH_64 = 2;
+    var GET_MASK = 3;
+    var GET_DATA = 4;
+    var INFLATING = 5;
+    var DEFER_EVENT = 6;
+    var Receiver2 = class extends Writable {
+      /**
+       * Creates a Receiver instance.
+       *
+       * @param {Object} [options] Options object
+       * @param {Boolean} [options.allowSynchronousEvents=true] Specifies whether
+       *     any of the `'message'`, `'ping'`, and `'pong'` events can be emitted
+       *     multiple times in the same tick
+       * @param {String} [options.binaryType=nodebuffer] The type for binary data
+       * @param {Object} [options.extensions] An object containing the negotiated
+       *     extensions
+       * @param {Boolean} [options.isServer=false] Specifies whether to operate in
+       *     client or server mode
+       * @param {Number} [options.maxBufferedChunks=0] The maximum number of
+       *     buffered data chunks
+       * @param {Number} [options.maxFragments=0] The maximum number of message
+       *     fragments
+       * @param {Number} [options.maxPayload=0] The maximum allowed message length
+       * @param {Boolean} [options.skipUTF8Validation=false] Specifies whether or
+       *     not to skip UTF-8 validation for text and close messages
+       */
+      constructor(options = {}) {
+        super();
+        this._allowSynchronousEvents = options.allowSynchronousEvents !== void 0 ? options.allowSynchronousEvents : true;
+        this._binaryType = options.binaryType || BINARY_TYPES[0];
+        this._extensions = options.extensions || {};
+        this._isServer = !!options.isServer;
+        this._maxBufferedChunks = options.maxBufferedChunks | 0;
+        this._maxFragments = options.maxFragments | 0;
+        this._maxPayload = options.maxPayload | 0;
+        this._skipUTF8Validation = !!options.skipUTF8Validation;
+        this[kWebSocket] = void 0;
+        this._bufferedBytes = 0;
+        this._buffers = [];
+        this._headIndex = 0;
+        this._compressed = false;
+        this._payloadLength = 0;
+        this._mask = void 0;
+        this._fragmented = 0;
+        this._masked = false;
+        this._fin = false;
+        this._opcode = 0;
+        this._totalPayloadLength = 0;
+        this._messageLength = 0;
+        this._numFragments = 0;
+        this._fragments = [];
+        this._errored = false;
+        this._loop = false;
+        this._state = GET_INFO;
+      }
+      /**
+       * Implements `Writable.prototype._write()`.
+       *
+       * @param {Buffer} chunk The chunk of data to write
+       * @param {String} encoding The character encoding of `chunk`
+       * @param {Function} cb Callback
+       * @private
+       */
+      _write(chunk, encoding, cb) {
+        if (this._errored || this._opcode === 8 && this._state === GET_INFO) {
+          cb();
+          return;
+        }
+        if (this._maxBufferedChunks > 0 && this._buffers.length >= this._maxBufferedChunks) {
+          cb(
+            this.createError(
+              RangeError,
+              "Too many buffered chunks",
+              false,
+              1008,
+              "WS_ERR_TOO_MANY_BUFFERED_PARTS"
+            )
+          );
+          return;
+        }
+        this._bufferedBytes += chunk.length;
+        this._buffers.push(chunk);
+        this.startLoop(cb);
+      }
+      /**
+       * Consumes `n` bytes from the buffered data.
+       *
+       * @param {Number} n The number of bytes to consume
+       * @return {Buffer} The consumed bytes
+       * @private
+       */
+      consume(n) {
+        this._bufferedBytes -= n;
+        const head = this._buffers[this._headIndex];
+        if (n === head.length) {
+          this._headIndex++;
+          if (!this._fin && !this._compressed && this._state === GET_DATA && head.length !== head.buffer.byteLength) {
+            const dst2 = Buffer.allocUnsafeSlow(n);
+            dst2.set(head);
+            return dst2;
+          }
+          return head;
+        }
+        if (n < head.length) {
+          this._buffers[this._headIndex] = new FastBuffer(
+            head.buffer,
+            head.byteOffset + n,
+            head.length - n
+          );
+          if (!this._fin && !this._compressed && this._state === GET_DATA) {
+            const dst2 = Buffer.allocUnsafeSlow(n);
+            dst2.set(new Uint8Array(head.buffer, head.byteOffset, n));
+            return dst2;
+          }
+          return new FastBuffer(head.buffer, head.byteOffset, n);
+        }
+        let dst;
+        if (!this._fin && !this._compressed && this._state === GET_DATA) {
+          dst = Buffer.allocUnsafeSlow(n);
+        } else {
+          dst = Buffer.allocUnsafe(n);
+        }
+        do {
+          const buf = this._buffers[this._headIndex];
+          const offset = dst.length - n;
+          if (n >= buf.length) {
+            dst.set(buf, offset);
+            this._headIndex++;
+          } else {
+            dst.set(new Uint8Array(buf.buffer, buf.byteOffset, n), offset);
+            this._buffers[this._headIndex] = new FastBuffer(
+              buf.buffer,
+              buf.byteOffset + n,
+              buf.length - n
+            );
+          }
+          n -= buf.length;
+        } while (n > 0);
+        return dst;
+      }
+      /**
+       * Flushes already consumed buffers.
+       *
+       * @private
+       */
+      flushConsumedBuffers() {
+        if (this._headIndex === 0) return;
+        this._buffers.splice(0, this._headIndex);
+        this._headIndex = 0;
+      }
+      /**
+       * Starts the parsing loop.
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      startLoop(cb) {
+        this._loop = true;
+        do {
+          switch (this._state) {
+            case GET_INFO:
+              this.getInfo(cb);
+              break;
+            case GET_PAYLOAD_LENGTH_16:
+              this.getPayloadLength16(cb);
+              break;
+            case GET_PAYLOAD_LENGTH_64:
+              this.getPayloadLength64(cb);
+              break;
+            case GET_MASK:
+              this.getMask();
+              break;
+            case GET_DATA:
+              this.getData(cb);
+              break;
+            case INFLATING:
+            case DEFER_EVENT:
+              this.flushConsumedBuffers();
+              this._loop = false;
+              return;
+          }
+        } while (this._loop);
+        this.flushConsumedBuffers();
+        if (!this._errored) cb();
+      }
+      /**
+       * Reads the first two bytes of a frame.
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      getInfo(cb) {
+        if (this._bufferedBytes < 2) {
+          this._loop = false;
+          return;
+        }
+        let buf = this._buffers[this._headIndex];
+        if (buf.length > 2) {
+          this._bufferedBytes -= 2;
+          this._buffers[this._headIndex] = new FastBuffer(
+            buf.buffer,
+            buf.byteOffset + 2,
+            buf.length - 2
+          );
+        } else {
+          buf = this.consume(2);
+        }
+        if ((buf[0] & 48) !== 0) {
+          const error = this.createError(
+            RangeError,
+            "RSV2 and RSV3 must be clear",
+            true,
+            1002,
+            "WS_ERR_UNEXPECTED_RSV_2_3"
+          );
+          cb(error);
+          return;
+        }
+        const compressed = (buf[0] & 64) === 64;
+        if (compressed && !this._extensions[PerMessageDeflate2.extensionName]) {
+          const error = this.createError(
+            RangeError,
+            "RSV1 must be clear",
+            true,
+            1002,
+            "WS_ERR_UNEXPECTED_RSV_1"
+          );
+          cb(error);
+          return;
+        }
+        this._fin = (buf[0] & 128) === 128;
+        this._opcode = buf[0] & 15;
+        this._payloadLength = buf[1] & 127;
+        if (this._opcode === 0) {
+          if (compressed) {
+            const error = this.createError(
+              RangeError,
+              "RSV1 must be clear",
+              true,
+              1002,
+              "WS_ERR_UNEXPECTED_RSV_1"
+            );
+            cb(error);
+            return;
+          }
+          if (!this._fragmented) {
+            const error = this.createError(
+              RangeError,
+              "invalid opcode 0",
+              true,
+              1002,
+              "WS_ERR_INVALID_OPCODE"
+            );
+            cb(error);
+            return;
+          }
+          this._opcode = this._fragmented;
+        } else if (this._opcode === 1 || this._opcode === 2) {
+          if (this._fragmented) {
+            const error = this.createError(
+              RangeError,
+              `invalid opcode ${this._opcode}`,
+              true,
+              1002,
+              "WS_ERR_INVALID_OPCODE"
+            );
+            cb(error);
+            return;
+          }
+          this._compressed = compressed;
+        } else if (this._opcode > 7 && this._opcode < 11) {
+          if (!this._fin) {
+            const error = this.createError(
+              RangeError,
+              "FIN must be set",
+              true,
+              1002,
+              "WS_ERR_EXPECTED_FIN"
+            );
+            cb(error);
+            return;
+          }
+          if (compressed) {
+            const error = this.createError(
+              RangeError,
+              "RSV1 must be clear",
+              true,
+              1002,
+              "WS_ERR_UNEXPECTED_RSV_1"
+            );
+            cb(error);
+            return;
+          }
+          if (this._payloadLength > 125 || this._opcode === 8 && this._payloadLength === 1) {
+            const error = this.createError(
+              RangeError,
+              `invalid payload length ${this._payloadLength}`,
+              true,
+              1002,
+              "WS_ERR_INVALID_CONTROL_PAYLOAD_LENGTH"
+            );
+            cb(error);
+            return;
+          }
+        } else {
+          const error = this.createError(
+            RangeError,
+            `invalid opcode ${this._opcode}`,
+            true,
+            1002,
+            "WS_ERR_INVALID_OPCODE"
+          );
+          cb(error);
+          return;
+        }
+        if (!this._fin && !this._fragmented) this._fragmented = this._opcode;
+        this._masked = (buf[1] & 128) === 128;
+        if (this._isServer) {
+          if (!this._masked) {
+            const error = this.createError(
+              RangeError,
+              "MASK must be set",
+              true,
+              1002,
+              "WS_ERR_EXPECTED_MASK"
+            );
+            cb(error);
+            return;
+          }
+        } else if (this._masked) {
+          const error = this.createError(
+            RangeError,
+            "MASK must be clear",
+            true,
+            1002,
+            "WS_ERR_UNEXPECTED_MASK"
+          );
+          cb(error);
+          return;
+        }
+        if (this._payloadLength === 126) this._state = GET_PAYLOAD_LENGTH_16;
+        else if (this._payloadLength === 127) this._state = GET_PAYLOAD_LENGTH_64;
+        else this.haveLength(cb);
+      }
+      /**
+       * Gets extended payload length (7+16).
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      getPayloadLength16(cb) {
+        if (this._bufferedBytes < 2) {
+          this._loop = false;
+          return;
+        }
+        this._payloadLength = this.consume(2).readUInt16BE(0);
+        this.haveLength(cb);
+      }
+      /**
+       * Gets extended payload length (7+64).
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      getPayloadLength64(cb) {
+        if (this._bufferedBytes < 8) {
+          this._loop = false;
+          return;
+        }
+        const buf = this.consume(8);
+        const num = buf.readUInt32BE(0);
+        if (num > Math.pow(2, 53 - 32) - 1) {
+          const error = this.createError(
+            RangeError,
+            "Unsupported WebSocket frame: payload length > 2^53 - 1",
+            false,
+            1009,
+            "WS_ERR_UNSUPPORTED_DATA_PAYLOAD_LENGTH"
+          );
+          cb(error);
+          return;
+        }
+        this._payloadLength = num * Math.pow(2, 32) + buf.readUInt32BE(4);
+        this.haveLength(cb);
+      }
+      /**
+       * Payload length has been read.
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      haveLength(cb) {
+        if (this._payloadLength && this._opcode < 8) {
+          this._totalPayloadLength += this._payloadLength;
+          if (this._totalPayloadLength > this._maxPayload && this._maxPayload > 0) {
+            const error = this.createError(
+              RangeError,
+              "Max payload size exceeded",
+              false,
+              1009,
+              "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH"
+            );
+            cb(error);
+            return;
+          }
+        }
+        if (this._masked) this._state = GET_MASK;
+        else this._state = GET_DATA;
+      }
+      /**
+       * Reads mask bytes.
+       *
+       * @private
+       */
+      getMask() {
+        if (this._bufferedBytes < 4) {
+          this._loop = false;
+          return;
+        }
+        this._mask = this.consume(4);
+        this._state = GET_DATA;
+      }
+      /**
+       * Reads data bytes.
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      getData(cb) {
+        let data = EMPTY_BUFFER;
+        if (this._payloadLength) {
+          if (this._bufferedBytes < this._payloadLength) {
+            this._loop = false;
+            return;
+          }
+          data = this.consume(this._payloadLength);
+          if (this._masked && (this._mask[0] | this._mask[1] | this._mask[2] | this._mask[3]) !== 0) {
+            unmask(data, this._mask);
+          }
+        }
+        this._mask = void 0;
+        if (this._opcode > 7) {
+          this.controlMessage(data, cb);
+          return;
+        }
+        if (this._maxFragments > 0 && ++this._numFragments > this._maxFragments) {
+          const error = this.createError(
+            RangeError,
+            "Too many message fragments",
+            false,
+            1008,
+            "WS_ERR_TOO_MANY_BUFFERED_PARTS"
+          );
+          cb(error);
+          return;
+        }
+        if (this._compressed) {
+          this._state = INFLATING;
+          this.decompress(data, cb);
+          return;
+        }
+        if (data.length) {
+          this._messageLength = this._totalPayloadLength;
+          this._fragments.push(data);
+        }
+        this.dataMessage(cb);
+      }
+      /**
+       * Decompresses data.
+       *
+       * @param {Buffer} data Compressed data
+       * @param {Function} cb Callback
+       * @private
+       */
+      decompress(data, cb) {
+        const perMessageDeflate = this._extensions[PerMessageDeflate2.extensionName];
+        perMessageDeflate.decompress(data, this._fin, (err, buf) => {
+          if (err) return cb(err);
+          if (buf.length) {
+            this._messageLength += buf.length;
+            if (this._messageLength > this._maxPayload && this._maxPayload > 0) {
+              const error = this.createError(
+                RangeError,
+                "Max payload size exceeded",
+                false,
+                1009,
+                "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH"
+              );
+              cb(error);
+              return;
+            }
+            this._fragments.push(buf);
+          }
+          this.dataMessage(cb);
+          if (this._state === GET_INFO) this.startLoop(cb);
+        });
+      }
+      /**
+       * Handles a data message.
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      dataMessage(cb) {
+        if (!this._fin) {
+          this._state = GET_INFO;
+          return;
+        }
+        const messageLength = this._messageLength;
+        const fragments = this._fragments;
+        this._totalPayloadLength = 0;
+        this._messageLength = 0;
+        this._fragmented = 0;
+        this._numFragments = 0;
+        this._fragments = [];
+        if (this._opcode === 2) {
+          let data;
+          if (this._binaryType === "nodebuffer") {
+            data = concat(fragments, messageLength);
+          } else if (this._binaryType === "arraybuffer") {
+            data = toArrayBuffer(concat(fragments, messageLength));
+          } else if (this._binaryType === "blob") {
+            data = new Blob(fragments);
+          } else {
+            data = fragments;
+          }
+          if (this._allowSynchronousEvents) {
+            this.emit("message", data, true);
+            this._state = GET_INFO;
+          } else {
+            this._state = DEFER_EVENT;
+            setImmediate(() => {
+              this.emit("message", data, true);
+              this._state = GET_INFO;
+              this.startLoop(cb);
+            });
+          }
+        } else {
+          const buf = concat(fragments, messageLength);
+          if (!this._skipUTF8Validation && !isValidUTF8(buf)) {
+            const error = this.createError(
+              Error,
+              "invalid UTF-8 sequence",
+              true,
+              1007,
+              "WS_ERR_INVALID_UTF8"
+            );
+            cb(error);
+            return;
+          }
+          if (this._state === INFLATING || this._allowSynchronousEvents) {
+            this.emit("message", buf, false);
+            this._state = GET_INFO;
+          } else {
+            this._state = DEFER_EVENT;
+            setImmediate(() => {
+              this.emit("message", buf, false);
+              this._state = GET_INFO;
+              this.startLoop(cb);
+            });
+          }
+        }
+      }
+      /**
+       * Handles a control message.
+       *
+       * @param {Buffer} data Data to handle
+       * @return {(Error|RangeError|undefined)} A possible error
+       * @private
+       */
+      controlMessage(data, cb) {
+        if (this._opcode === 8) {
+          if (data.length === 0) {
+            this._loop = false;
+            this.emit("conclude", 1005, EMPTY_BUFFER);
+            this.end();
+          } else {
+            const code = data.readUInt16BE(0);
+            if (!isValidStatusCode(code)) {
+              const error = this.createError(
+                RangeError,
+                `invalid status code ${code}`,
+                true,
+                1002,
+                "WS_ERR_INVALID_CLOSE_CODE"
+              );
+              cb(error);
+              return;
+            }
+            const buf = new FastBuffer(
+              data.buffer,
+              data.byteOffset + 2,
+              data.length - 2
+            );
+            if (!this._skipUTF8Validation && !isValidUTF8(buf)) {
+              const error = this.createError(
+                Error,
+                "invalid UTF-8 sequence",
+                true,
+                1007,
+                "WS_ERR_INVALID_UTF8"
+              );
+              cb(error);
+              return;
+            }
+            this._loop = false;
+            this.emit("conclude", code, buf);
+            this.end();
+          }
+          this._state = GET_INFO;
+          return;
+        }
+        if (this._allowSynchronousEvents) {
+          this.emit(this._opcode === 9 ? "ping" : "pong", data);
+          this._state = GET_INFO;
+        } else {
+          this._state = DEFER_EVENT;
+          setImmediate(() => {
+            this.emit(this._opcode === 9 ? "ping" : "pong", data);
+            this._state = GET_INFO;
+            this.startLoop(cb);
+          });
+        }
+      }
+      /**
+       * Builds an error object.
+       *
+       * @param {function(new:Error|RangeError)} ErrorCtor The error constructor
+       * @param {String} message The error message
+       * @param {Boolean} prefix Specifies whether or not to add a default prefix to
+       *     `message`
+       * @param {Number} statusCode The status code
+       * @param {String} errorCode The exposed error code
+       * @return {(Error|RangeError)} The error
+       * @private
+       */
+      createError(ErrorCtor, message, prefix, statusCode, errorCode) {
+        this._loop = false;
+        this._errored = true;
+        const err = new ErrorCtor(
+          prefix ? `Invalid WebSocket frame: ${message}` : message
+        );
+        Error.captureStackTrace(err, this.createError);
+        err.code = errorCode;
+        err[kStatusCode] = statusCode;
+        return err;
+      }
+    };
+    module.exports = Receiver2;
+  }
+});
+
+// node_modules/ws/lib/sender.js
+var require_sender = __commonJS({
+  "node_modules/ws/lib/sender.js"(exports, module) {
+    "use strict";
+    var { Duplex } = __require("stream");
+    var { randomFillSync } = __require("crypto");
+    var {
+      types: { isUint8Array }
+    } = __require("util");
+    var PerMessageDeflate2 = require_permessage_deflate();
+    var { EMPTY_BUFFER, kWebSocket, NOOP } = require_constants();
+    var { isBlob, isValidStatusCode } = require_validation();
+    var { mask: applyMask, toBuffer } = require_buffer_util();
+    var kByteLength = /* @__PURE__ */ Symbol("kByteLength");
+    var maskBuffer = Buffer.alloc(4);
+    var RANDOM_POOL_SIZE = 8 * 1024;
+    var randomPool;
+    var randomPoolPointer = RANDOM_POOL_SIZE;
+    var DEFAULT = 0;
+    var DEFLATING = 1;
+    var GET_BLOB_DATA = 2;
+    var Sender2 = class _Sender {
+      /**
+       * Creates a Sender instance.
+       *
+       * @param {Duplex} socket The connection socket
+       * @param {Object} [extensions] An object containing the negotiated extensions
+       * @param {Function} [generateMask] The function used to generate the masking
+       *     key
+       */
+      constructor(socket, extensions, generateMask) {
+        this._extensions = extensions || {};
+        if (generateMask) {
+          this._generateMask = generateMask;
+          this._maskBuffer = Buffer.alloc(4);
+        }
+        this._socket = socket;
+        this._firstFragment = true;
+        this._compress = false;
+        this._bufferedBytes = 0;
+        this._queue = [];
+        this._state = DEFAULT;
+        this.onerror = NOOP;
+        this[kWebSocket] = void 0;
+      }
+      /**
+       * Frames a piece of data according to the HyBi WebSocket protocol.
+       *
+       * @param {(Buffer|String)} data The data to frame
+       * @param {Object} options Options object
+       * @param {Boolean} [options.fin=false] Specifies whether or not to set the
+       *     FIN bit
+       * @param {Function} [options.generateMask] The function used to generate the
+       *     masking key
+       * @param {Boolean} [options.mask=false] Specifies whether or not to mask
+       *     `data`
+       * @param {Buffer} [options.maskBuffer] The buffer used to store the masking
+       *     key
+       * @param {Number} options.opcode The opcode
+       * @param {Boolean} [options.readOnly=false] Specifies whether `data` can be
+       *     modified
+       * @param {Boolean} [options.rsv1=false] Specifies whether or not to set the
+       *     RSV1 bit
+       * @return {(Buffer|String)[]} The framed data
+       * @public
+       */
+      static frame(data, options) {
+        let mask;
+        let merge = false;
+        let offset = 2;
+        let skipMasking = false;
+        if (options.mask) {
+          mask = options.maskBuffer || maskBuffer;
+          if (options.generateMask) {
+            options.generateMask(mask);
+          } else {
+            if (randomPoolPointer === RANDOM_POOL_SIZE) {
+              if (randomPool === void 0) {
+                randomPool = Buffer.alloc(RANDOM_POOL_SIZE);
+              }
+              randomFillSync(randomPool, 0, RANDOM_POOL_SIZE);
+              randomPoolPointer = 0;
+            }
+            mask[0] = randomPool[randomPoolPointer++];
+            mask[1] = randomPool[randomPoolPointer++];
+            mask[2] = randomPool[randomPoolPointer++];
+            mask[3] = randomPool[randomPoolPointer++];
+          }
+          skipMasking = (mask[0] | mask[1] | mask[2] | mask[3]) === 0;
+          offset = 6;
+        }
+        let dataLength;
+        if (typeof data === "string") {
+          if ((!options.mask || skipMasking) && options[kByteLength] !== void 0) {
+            dataLength = options[kByteLength];
+          } else {
+            data = Buffer.from(data);
+            dataLength = data.length;
+          }
+        } else {
+          dataLength = data.length;
+          merge = options.mask && options.readOnly && !skipMasking;
+        }
+        let payloadLength = dataLength;
+        if (dataLength >= 65536) {
+          offset += 8;
+          payloadLength = 127;
+        } else if (dataLength > 125) {
+          offset += 2;
+          payloadLength = 126;
+        }
+        const target = Buffer.allocUnsafe(merge ? dataLength + offset : offset);
+        target[0] = options.fin ? options.opcode | 128 : options.opcode;
+        if (options.rsv1) target[0] |= 64;
+        target[1] = payloadLength;
+        if (payloadLength === 126) {
+          target.writeUInt16BE(dataLength, 2);
+        } else if (payloadLength === 127) {
+          target[2] = target[3] = 0;
+          target.writeUIntBE(dataLength, 4, 6);
+        }
+        if (!options.mask) {
+          return dataLength ? [target, data] : [target];
+        }
+        target[1] |= 128;
+        target[offset - 4] = mask[0];
+        target[offset - 3] = mask[1];
+        target[offset - 2] = mask[2];
+        target[offset - 1] = mask[3];
+        if (!dataLength) return [target];
+        if (skipMasking) return [target, data];
+        if (merge) {
+          applyMask(data, mask, target, offset, dataLength);
+          return [target];
+        }
+        applyMask(data, mask, data, 0, dataLength);
+        return [target, data];
+      }
+      /**
+       * Sends a close message to the other peer.
+       *
+       * @param {Number} [code] The status code component of the body
+       * @param {(String|Buffer)} [data] The message component of the body
+       * @param {Boolean} [mask=false] Specifies whether or not to mask the message
+       * @param {Function} [cb] Callback
+       * @public
+       */
+      close(code, data, mask, cb) {
+        let buf;
+        if (code === void 0) {
+          buf = EMPTY_BUFFER;
+        } else if (typeof code !== "number" || !isValidStatusCode(code)) {
+          throw new TypeError("First argument must be a valid error code number");
+        } else if (data === void 0 || !data.length) {
+          buf = Buffer.allocUnsafe(2);
+          buf.writeUInt16BE(code, 0);
+        } else {
+          const length = Buffer.byteLength(data);
+          if (length > 123) {
+            throw new RangeError("The message must not be greater than 123 bytes");
+          }
+          buf = Buffer.allocUnsafe(2 + length);
+          buf.writeUInt16BE(code, 0);
+          if (typeof data === "string") {
+            buf.write(data, 2);
+          } else if (isUint8Array(data)) {
+            buf.set(data, 2);
+          } else {
+            throw new TypeError("Second argument must be a string or a Uint8Array");
+          }
+        }
+        const options = {
+          [kByteLength]: buf.length,
+          fin: true,
+          generateMask: this._generateMask,
+          mask,
+          maskBuffer: this._maskBuffer,
+          opcode: 8,
+          readOnly: false,
+          rsv1: false
+        };
+        if (this._state !== DEFAULT) {
+          this.enqueue([this.dispatch, buf, false, options, cb]);
+        } else {
+          this.sendFrame(_Sender.frame(buf, options), cb);
+        }
+      }
+      /**
+       * Sends a ping message to the other peer.
+       *
+       * @param {*} data The message to send
+       * @param {Boolean} [mask=false] Specifies whether or not to mask `data`
+       * @param {Function} [cb] Callback
+       * @public
+       */
+      ping(data, mask, cb) {
+        let byteLength;
+        let readOnly;
+        if (typeof data === "string") {
+          byteLength = Buffer.byteLength(data);
+          readOnly = false;
+        } else if (isBlob(data)) {
+          byteLength = data.size;
+          readOnly = false;
+        } else {
+          data = toBuffer(data);
+          byteLength = data.length;
+          readOnly = toBuffer.readOnly;
+        }
+        if (byteLength > 125) {
+          throw new RangeError("The data size must not be greater than 125 bytes");
+        }
+        const options = {
+          [kByteLength]: byteLength,
+          fin: true,
+          generateMask: this._generateMask,
+          mask,
+          maskBuffer: this._maskBuffer,
+          opcode: 9,
+          readOnly,
+          rsv1: false
+        };
+        if (isBlob(data)) {
+          if (this._state !== DEFAULT) {
+            this.enqueue([this.getBlobData, data, false, options, cb]);
+          } else {
+            this.getBlobData(data, false, options, cb);
+          }
+        } else if (this._state !== DEFAULT) {
+          this.enqueue([this.dispatch, data, false, options, cb]);
+        } else {
+          this.sendFrame(_Sender.frame(data, options), cb);
+        }
+      }
+      /**
+       * Sends a pong message to the other peer.
+       *
+       * @param {*} data The message to send
+       * @param {Boolean} [mask=false] Specifies whether or not to mask `data`
+       * @param {Function} [cb] Callback
+       * @public
+       */
+      pong(data, mask, cb) {
+        let byteLength;
+        let readOnly;
+        if (typeof data === "string") {
+          byteLength = Buffer.byteLength(data);
+          readOnly = false;
+        } else if (isBlob(data)) {
+          byteLength = data.size;
+          readOnly = false;
+        } else {
+          data = toBuffer(data);
+          byteLength = data.length;
+          readOnly = toBuffer.readOnly;
+        }
+        if (byteLength > 125) {
+          throw new RangeError("The data size must not be greater than 125 bytes");
+        }
+        const options = {
+          [kByteLength]: byteLength,
+          fin: true,
+          generateMask: this._generateMask,
+          mask,
+          maskBuffer: this._maskBuffer,
+          opcode: 10,
+          readOnly,
+          rsv1: false
+        };
+        if (isBlob(data)) {
+          if (this._state !== DEFAULT) {
+            this.enqueue([this.getBlobData, data, false, options, cb]);
+          } else {
+            this.getBlobData(data, false, options, cb);
+          }
+        } else if (this._state !== DEFAULT) {
+          this.enqueue([this.dispatch, data, false, options, cb]);
+        } else {
+          this.sendFrame(_Sender.frame(data, options), cb);
+        }
+      }
+      /**
+       * Sends a data message to the other peer.
+       *
+       * @param {*} data The message to send
+       * @param {Object} options Options object
+       * @param {Boolean} [options.binary=false] Specifies whether `data` is binary
+       *     or text
+       * @param {Boolean} [options.compress=false] Specifies whether or not to
+       *     compress `data`
+       * @param {Boolean} [options.fin=false] Specifies whether the fragment is the
+       *     last one
+       * @param {Boolean} [options.mask=false] Specifies whether or not to mask
+       *     `data`
+       * @param {Function} [cb] Callback
+       * @public
+       */
+      send(data, options, cb) {
+        const perMessageDeflate = this._extensions[PerMessageDeflate2.extensionName];
+        let opcode = options.binary ? 2 : 1;
+        let rsv1 = options.compress;
+        let byteLength;
+        let readOnly;
+        if (typeof data === "string") {
+          byteLength = Buffer.byteLength(data);
+          readOnly = false;
+        } else if (isBlob(data)) {
+          byteLength = data.size;
+          readOnly = false;
+        } else {
+          data = toBuffer(data);
+          byteLength = data.length;
+          readOnly = toBuffer.readOnly;
+        }
+        if (this._firstFragment) {
+          this._firstFragment = false;
+          if (rsv1 && perMessageDeflate && perMessageDeflate.params[perMessageDeflate._isServer ? "server_no_context_takeover" : "client_no_context_takeover"]) {
+            rsv1 = byteLength >= perMessageDeflate._threshold;
+          }
+          this._compress = rsv1;
+        } else {
+          rsv1 = false;
+          opcode = 0;
+        }
+        if (options.fin) this._firstFragment = true;
+        const opts = {
+          [kByteLength]: byteLength,
+          fin: options.fin,
+          generateMask: this._generateMask,
+          mask: options.mask,
+          maskBuffer: this._maskBuffer,
+          opcode,
+          readOnly,
+          rsv1
+        };
+        if (isBlob(data)) {
+          if (this._state !== DEFAULT) {
+            this.enqueue([this.getBlobData, data, this._compress, opts, cb]);
+          } else {
+            this.getBlobData(data, this._compress, opts, cb);
+          }
+        } else if (this._state !== DEFAULT) {
+          this.enqueue([this.dispatch, data, this._compress, opts, cb]);
+        } else {
+          this.dispatch(data, this._compress, opts, cb);
+        }
+      }
+      /**
+       * Gets the contents of a blob as binary data.
+       *
+       * @param {Blob} blob The blob
+       * @param {Boolean} [compress=false] Specifies whether or not to compress
+       *     the data
+       * @param {Object} options Options object
+       * @param {Boolean} [options.fin=false] Specifies whether or not to set the
+       *     FIN bit
+       * @param {Function} [options.generateMask] The function used to generate the
+       *     masking key
+       * @param {Boolean} [options.mask=false] Specifies whether or not to mask
+       *     `data`
+       * @param {Buffer} [options.maskBuffer] The buffer used to store the masking
+       *     key
+       * @param {Number} options.opcode The opcode
+       * @param {Boolean} [options.readOnly=false] Specifies whether `data` can be
+       *     modified
+       * @param {Boolean} [options.rsv1=false] Specifies whether or not to set the
+       *     RSV1 bit
+       * @param {Function} [cb] Callback
+       * @private
+       */
+      getBlobData(blob, compress, options, cb) {
+        this._bufferedBytes += options[kByteLength];
+        this._state = GET_BLOB_DATA;
+        blob.arrayBuffer().then((arrayBuffer) => {
+          if (this._socket.destroyed) {
+            const err = new Error(
+              "The socket was closed while the blob was being read"
+            );
+            process.nextTick(callCallbacks, this, err, cb);
+            return;
+          }
+          this._bufferedBytes -= options[kByteLength];
+          const data = toBuffer(arrayBuffer);
+          if (!compress) {
+            this._state = DEFAULT;
+            this.sendFrame(_Sender.frame(data, options), cb);
+            this.dequeue();
+          } else {
+            this.dispatch(data, compress, options, cb);
+          }
+        }).catch((err) => {
+          process.nextTick(onError, this, err, cb);
+        });
+      }
+      /**
+       * Dispatches a message.
+       *
+       * @param {(Buffer|String)} data The message to send
+       * @param {Boolean} [compress=false] Specifies whether or not to compress
+       *     `data`
+       * @param {Object} options Options object
+       * @param {Boolean} [options.fin=false] Specifies whether or not to set the
+       *     FIN bit
+       * @param {Function} [options.generateMask] The function used to generate the
+       *     masking key
+       * @param {Boolean} [options.mask=false] Specifies whether or not to mask
+       *     `data`
+       * @param {Buffer} [options.maskBuffer] The buffer used to store the masking
+       *     key
+       * @param {Number} options.opcode The opcode
+       * @param {Boolean} [options.readOnly=false] Specifies whether `data` can be
+       *     modified
+       * @param {Boolean} [options.rsv1=false] Specifies whether or not to set the
+       *     RSV1 bit
+       * @param {Function} [cb] Callback
+       * @private
+       */
+      dispatch(data, compress, options, cb) {
+        if (!compress) {
+          this.sendFrame(_Sender.frame(data, options), cb);
+          return;
+        }
+        const perMessageDeflate = this._extensions[PerMessageDeflate2.extensionName];
+        this._bufferedBytes += options[kByteLength];
+        this._state = DEFLATING;
+        perMessageDeflate.compress(data, options.fin, (_, buf) => {
+          if (this._socket.destroyed) {
+            const err = new Error(
+              "The socket was closed while data was being compressed"
+            );
+            callCallbacks(this, err, cb);
+            return;
+          }
+          this._bufferedBytes -= options[kByteLength];
+          this._state = DEFAULT;
+          options.readOnly = false;
+          this.sendFrame(_Sender.frame(buf, options), cb);
+          this.dequeue();
+        });
+      }
+      /**
+       * Executes queued send operations.
+       *
+       * @private
+       */
+      dequeue() {
+        while (this._state === DEFAULT && this._queue.length) {
+          const params = this._queue.shift();
+          this._bufferedBytes -= params[3][kByteLength];
+          Reflect.apply(params[0], this, params.slice(1));
+        }
+      }
+      /**
+       * Enqueues a send operation.
+       *
+       * @param {Array} params Send operation parameters.
+       * @private
+       */
+      enqueue(params) {
+        this._bufferedBytes += params[3][kByteLength];
+        this._queue.push(params);
+      }
+      /**
+       * Sends a frame.
+       *
+       * @param {(Buffer | String)[]} list The frame to send
+       * @param {Function} [cb] Callback
+       * @private
+       */
+      sendFrame(list, cb) {
+        if (list.length === 2) {
+          this._socket.cork();
+          this._socket.write(list[0]);
+          this._socket.write(list[1], cb);
+          this._socket.uncork();
+        } else {
+          this._socket.write(list[0], cb);
+        }
+      }
+    };
+    module.exports = Sender2;
+    function callCallbacks(sender, err, cb) {
+      if (typeof cb === "function") cb(err);
+      for (let i = 0; i < sender._queue.length; i++) {
+        const params = sender._queue[i];
+        const callback = params[params.length - 1];
+        if (typeof callback === "function") callback(err);
+      }
+    }
+    function onError(sender, err, cb) {
+      callCallbacks(sender, err, cb);
+      sender.onerror(err);
+    }
+  }
+});
+
+// node_modules/ws/lib/event-target.js
+var require_event_target = __commonJS({
+  "node_modules/ws/lib/event-target.js"(exports, module) {
+    "use strict";
+    var { kForOnEventAttribute, kListener } = require_constants();
+    var kCode = /* @__PURE__ */ Symbol("kCode");
+    var kData = /* @__PURE__ */ Symbol("kData");
+    var kError = /* @__PURE__ */ Symbol("kError");
+    var kMessage = /* @__PURE__ */ Symbol("kMessage");
+    var kReason = /* @__PURE__ */ Symbol("kReason");
+    var kTarget = /* @__PURE__ */ Symbol("kTarget");
+    var kType = /* @__PURE__ */ Symbol("kType");
+    var kWasClean = /* @__PURE__ */ Symbol("kWasClean");
+    var Event = class {
+      /**
+       * Create a new `Event`.
+       *
+       * @param {String} type The name of the event
+       * @throws {TypeError} If the `type` argument is not specified
+       */
+      constructor(type) {
+        this[kTarget] = null;
+        this[kType] = type;
+      }
+      /**
+       * @type {*}
+       */
+      get target() {
+        return this[kTarget];
+      }
+      /**
+       * @type {String}
+       */
+      get type() {
+        return this[kType];
+      }
+    };
+    Object.defineProperty(Event.prototype, "target", { enumerable: true });
+    Object.defineProperty(Event.prototype, "type", { enumerable: true });
+    var CloseEvent = class extends Event {
+      /**
+       * Create a new `CloseEvent`.
+       *
+       * @param {String} type The name of the event
+       * @param {Object} [options] A dictionary object that allows for setting
+       *     attributes via object members of the same name
+       * @param {Number} [options.code=0] The status code explaining why the
+       *     connection was closed
+       * @param {String} [options.reason=''] A human-readable string explaining why
+       *     the connection was closed
+       * @param {Boolean} [options.wasClean=false] Indicates whether or not the
+       *     connection was cleanly closed
+       */
+      constructor(type, options = {}) {
+        super(type);
+        this[kCode] = options.code === void 0 ? 0 : options.code;
+        this[kReason] = options.reason === void 0 ? "" : options.reason;
+        this[kWasClean] = options.wasClean === void 0 ? false : options.wasClean;
+      }
+      /**
+       * @type {Number}
+       */
+      get code() {
+        return this[kCode];
+      }
+      /**
+       * @type {String}
+       */
+      get reason() {
+        return this[kReason];
+      }
+      /**
+       * @type {Boolean}
+       */
+      get wasClean() {
+        return this[kWasClean];
+      }
+    };
+    Object.defineProperty(CloseEvent.prototype, "code", { enumerable: true });
+    Object.defineProperty(CloseEvent.prototype, "reason", { enumerable: true });
+    Object.defineProperty(CloseEvent.prototype, "wasClean", { enumerable: true });
+    var ErrorEvent = class extends Event {
+      /**
+       * Create a new `ErrorEvent`.
+       *
+       * @param {String} type The name of the event
+       * @param {Object} [options] A dictionary object that allows for setting
+       *     attributes via object members of the same name
+       * @param {*} [options.error=null] The error that generated this event
+       * @param {String} [options.message=''] The error message
+       */
+      constructor(type, options = {}) {
+        super(type);
+        this[kError] = options.error === void 0 ? null : options.error;
+        this[kMessage] = options.message === void 0 ? "" : options.message;
+      }
+      /**
+       * @type {*}
+       */
+      get error() {
+        return this[kError];
+      }
+      /**
+       * @type {String}
+       */
+      get message() {
+        return this[kMessage];
+      }
+    };
+    Object.defineProperty(ErrorEvent.prototype, "error", { enumerable: true });
+    Object.defineProperty(ErrorEvent.prototype, "message", { enumerable: true });
+    var MessageEvent = class extends Event {
+      /**
+       * Create a new `MessageEvent`.
+       *
+       * @param {String} type The name of the event
+       * @param {Object} [options] A dictionary object that allows for setting
+       *     attributes via object members of the same name
+       * @param {*} [options.data=null] The message content
+       */
+      constructor(type, options = {}) {
+        super(type);
+        this[kData] = options.data === void 0 ? null : options.data;
+      }
+      /**
+       * @type {*}
+       */
+      get data() {
+        return this[kData];
+      }
+    };
+    Object.defineProperty(MessageEvent.prototype, "data", { enumerable: true });
+    var EventTarget = {
+      /**
+       * Register an event listener.
+       *
+       * @param {String} type A string representing the event type to listen for
+       * @param {(Function|Object)} handler The listener to add
+       * @param {Object} [options] An options object specifies characteristics about
+       *     the event listener
+       * @param {Boolean} [options.once=false] A `Boolean` indicating that the
+       *     listener should be invoked at most once after being added. If `true`,
+       *     the listener would be automatically removed when invoked.
+       * @public
+       */
+      addEventListener(type, handler, options = {}) {
+        for (const listener of this.listeners(type)) {
+          if (!options[kForOnEventAttribute] && listener[kListener] === handler && !listener[kForOnEventAttribute]) {
+            return;
+          }
+        }
+        let wrapper;
+        if (type === "message") {
+          wrapper = function onMessage(data, isBinary) {
+            const event = new MessageEvent("message", {
+              data: isBinary ? data : data.toString()
+            });
+            event[kTarget] = this;
+            callListener(handler, this, event);
+          };
+        } else if (type === "close") {
+          wrapper = function onClose(code, message) {
+            const event = new CloseEvent("close", {
+              code,
+              reason: message.toString(),
+              wasClean: this._closeFrameReceived && this._closeFrameSent
+            });
+            event[kTarget] = this;
+            callListener(handler, this, event);
+          };
+        } else if (type === "error") {
+          wrapper = function onError(error) {
+            const event = new ErrorEvent("error", {
+              error,
+              message: error.message
+            });
+            event[kTarget] = this;
+            callListener(handler, this, event);
+          };
+        } else if (type === "open") {
+          wrapper = function onOpen() {
+            const event = new Event("open");
+            event[kTarget] = this;
+            callListener(handler, this, event);
+          };
+        } else {
+          return;
+        }
+        wrapper[kForOnEventAttribute] = !!options[kForOnEventAttribute];
+        wrapper[kListener] = handler;
+        if (options.once) {
+          this.once(type, wrapper);
+        } else {
+          this.on(type, wrapper);
+        }
+      },
+      /**
+       * Remove an event listener.
+       *
+       * @param {String} type A string representing the event type to remove
+       * @param {(Function|Object)} handler The listener to remove
+       * @public
+       */
+      removeEventListener(type, handler) {
+        for (const listener of this.listeners(type)) {
+          if (listener[kListener] === handler && !listener[kForOnEventAttribute]) {
+            this.removeListener(type, listener);
+            break;
+          }
+        }
+      }
+    };
+    module.exports = {
+      CloseEvent,
+      ErrorEvent,
+      Event,
+      EventTarget,
+      MessageEvent
+    };
+    function callListener(listener, thisArg, event) {
+      if (typeof listener === "object" && listener.handleEvent) {
+        listener.handleEvent.call(listener, event);
+      } else {
+        listener.call(thisArg, event);
+      }
+    }
+  }
+});
+
+// node_modules/ws/lib/extension.js
+var require_extension = __commonJS({
+  "node_modules/ws/lib/extension.js"(exports, module) {
+    "use strict";
+    var { tokenChars } = require_validation();
+    function push(dest, name, elem) {
+      if (dest[name] === void 0) dest[name] = [elem];
+      else dest[name].push(elem);
+    }
+    function parse2(header) {
+      const offers = /* @__PURE__ */ Object.create(null);
+      let params = /* @__PURE__ */ Object.create(null);
+      let mustUnescape = false;
+      let isEscaping = false;
+      let inQuotes = false;
+      let extensionName;
+      let paramName;
+      let start = -1;
+      let code = -1;
+      let end = -1;
+      let i = 0;
+      for (; i < header.length; i++) {
+        code = header.charCodeAt(i);
+        if (extensionName === void 0) {
+          if (end === -1 && tokenChars[code] === 1) {
+            if (start === -1) start = i;
+          } else if (i !== 0 && (code === 32 || code === 9)) {
+            if (end === -1 && start !== -1) end = i;
+          } else if (code === 59 || code === 44) {
+            if (start === -1) {
+              throw new SyntaxError(`Unexpected character at index ${i}`);
+            }
+            if (end === -1) end = i;
+            const name = header.slice(start, end);
+            if (code === 44) {
+              push(offers, name, params);
+              params = /* @__PURE__ */ Object.create(null);
+            } else {
+              extensionName = name;
+            }
+            start = end = -1;
+          } else {
+            throw new SyntaxError(`Unexpected character at index ${i}`);
+          }
+        } else if (paramName === void 0) {
+          if (end === -1 && tokenChars[code] === 1) {
+            if (start === -1) start = i;
+          } else if (code === 32 || code === 9) {
+            if (end === -1 && start !== -1) end = i;
+          } else if (code === 59 || code === 44) {
+            if (start === -1) {
+              throw new SyntaxError(`Unexpected character at index ${i}`);
+            }
+            if (end === -1) end = i;
+            push(params, header.slice(start, end), true);
+            if (code === 44) {
+              push(offers, extensionName, params);
+              params = /* @__PURE__ */ Object.create(null);
+              extensionName = void 0;
+            }
+            start = end = -1;
+          } else if (code === 61 && start !== -1 && end === -1) {
+            paramName = header.slice(start, i);
+            start = end = -1;
+          } else {
+            throw new SyntaxError(`Unexpected character at index ${i}`);
+          }
+        } else {
+          if (isEscaping) {
+            if (tokenChars[code] !== 1) {
+              throw new SyntaxError(`Unexpected character at index ${i}`);
+            }
+            if (start === -1) start = i;
+            else if (!mustUnescape) mustUnescape = true;
+            isEscaping = false;
+          } else if (inQuotes) {
+            if (tokenChars[code] === 1) {
+              if (start === -1) start = i;
+            } else if (code === 34 && start !== -1) {
+              inQuotes = false;
+              end = i;
+            } else if (code === 92) {
+              isEscaping = true;
+            } else {
+              throw new SyntaxError(`Unexpected character at index ${i}`);
+            }
+          } else if (code === 34 && header.charCodeAt(i - 1) === 61) {
+            inQuotes = true;
+          } else if (end === -1 && tokenChars[code] === 1) {
+            if (start === -1) start = i;
+          } else if (start !== -1 && (code === 32 || code === 9)) {
+            if (end === -1) end = i;
+          } else if (code === 59 || code === 44) {
+            if (start === -1) {
+              throw new SyntaxError(`Unexpected character at index ${i}`);
+            }
+            if (end === -1) end = i;
+            let value = header.slice(start, end);
+            if (mustUnescape) {
+              value = value.replace(/\\/g, "");
+              mustUnescape = false;
+            }
+            push(params, paramName, value);
+            if (code === 44) {
+              push(offers, extensionName, params);
+              params = /* @__PURE__ */ Object.create(null);
+              extensionName = void 0;
+            }
+            paramName = void 0;
+            start = end = -1;
+          } else {
+            throw new SyntaxError(`Unexpected character at index ${i}`);
+          }
+        }
+      }
+      if (start === -1 || inQuotes || code === 32 || code === 9) {
+        throw new SyntaxError("Unexpected end of input");
+      }
+      if (end === -1) end = i;
+      const token = header.slice(start, end);
+      if (extensionName === void 0) {
+        push(offers, token, params);
+      } else {
+        if (paramName === void 0) {
+          push(params, token, true);
+        } else if (mustUnescape) {
+          push(params, paramName, token.replace(/\\/g, ""));
+        } else {
+          push(params, paramName, token);
+        }
+        push(offers, extensionName, params);
+      }
+      return offers;
+    }
+    function format(extensions) {
+      return Object.keys(extensions).map((extension2) => {
+        let configurations = extensions[extension2];
+        if (!Array.isArray(configurations)) configurations = [configurations];
+        return configurations.map((params) => {
+          return [extension2].concat(
+            Object.keys(params).map((k) => {
+              let values = params[k];
+              if (!Array.isArray(values)) values = [values];
+              return values.map((v) => v === true ? k : `${k}=${v}`).join("; ");
+            })
+          ).join("; ");
+        }).join(", ");
+      }).join(", ");
+    }
+    module.exports = { format, parse: parse2 };
+  }
+});
+
+// node_modules/ws/lib/websocket.js
+var require_websocket = __commonJS({
+  "node_modules/ws/lib/websocket.js"(exports, module) {
+    "use strict";
+    var EventEmitter = __require("events");
+    var https = __require("https");
+    var http = __require("http");
+    var net = __require("net");
+    var querystring = __require("querystring");
+    var tls = __require("tls");
+    var { randomBytes, createHash } = __require("crypto");
+    var { Duplex, Readable } = __require("stream");
+    var { URL: URL2 } = __require("url");
+    var PerMessageDeflate2 = require_permessage_deflate();
+    var Receiver2 = require_receiver();
+    var Sender2 = require_sender();
+    var { isBlob } = require_validation();
+    var {
+      BINARY_TYPES,
+      CLOSE_TIMEOUT,
+      EMPTY_BUFFER,
+      GUID,
+      kForOnEventAttribute,
+      kListener,
+      kStatusCode,
+      kWebSocket,
+      NOOP
+    } = require_constants();
+    var {
+      EventTarget: { addEventListener, removeEventListener }
+    } = require_event_target();
+    var { format, parse: parse2 } = require_extension();
+    var { toBuffer } = require_buffer_util();
+    var kAborted = /* @__PURE__ */ Symbol("kAborted");
+    var protocolVersions = [8, 13];
+    var readyStates = ["CONNECTING", "OPEN", "CLOSING", "CLOSED"];
+    var subprotocolRegex = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
+    var WebSocket3 = class _WebSocket extends EventEmitter {
+      /**
+       * Create a new `WebSocket`.
+       *
+       * @param {(String|URL)} address The URL to which to connect
+       * @param {(String|String[])} [protocols] The subprotocols
+       * @param {Object} [options] Connection options
+       */
+      constructor(address, protocols, options) {
+        super();
+        this._binaryType = BINARY_TYPES[0];
+        this._closeCode = 1006;
+        this._closeFrameReceived = false;
+        this._closeFrameSent = false;
+        this._closeMessage = EMPTY_BUFFER;
+        this._closeTimer = null;
+        this._errorEmitted = false;
+        this._extensions = {};
+        this._paused = false;
+        this._protocol = "";
+        this._readyState = _WebSocket.CONNECTING;
+        this._receiver = null;
+        this._sender = null;
+        this._socket = null;
+        if (address !== null) {
+          this._bufferedAmount = 0;
+          this._isServer = false;
+          this._redirects = 0;
+          if (protocols === void 0) {
+            if (!options || options.protocols === void 0) {
+              protocols = [];
+            } else if (Array.isArray(options.protocols)) {
+              protocols = options.protocols;
+            } else {
+              protocols = [options.protocols];
+            }
+          } else if (!Array.isArray(protocols)) {
+            if (typeof protocols === "object" && protocols !== null) {
+              options = protocols;
+              if (options.protocols === void 0) {
+                protocols = [];
+              } else if (Array.isArray(options.protocols)) {
+                protocols = options.protocols;
+              } else {
+                protocols = [options.protocols];
+              }
+            } else {
+              protocols = [protocols];
+            }
+          }
+          options = initAsClient(this, address, protocols, options);
+        } else {
+          this._isServer = true;
+        }
+        if (options.autoPong) {
+          this._autoPong = true;
+          this._autoPongComplete = () => autoPongComplete(this);
+          this._pendingAutoPongs = 0;
+          this._maxPendingAutoPongs = options.maxPendingAutoPongs | 0;
+        }
+        this._closeTimeout = options.closeTimeout;
+      }
+      /**
+       * For historical reasons, the custom "nodebuffer" type is used by the default
+       * instead of "blob".
+       *
+       * @type {String}
+       */
+      get binaryType() {
+        return this._binaryType;
+      }
+      set binaryType(type) {
+        if (!BINARY_TYPES.includes(type)) return;
+        this._binaryType = type;
+        if (this._receiver) this._receiver._binaryType = type;
+      }
+      /**
+       * @type {Number}
+       */
+      get bufferedAmount() {
+        if (!this._socket) return this._bufferedAmount;
+        return this._socket._writableState.length + this._sender._bufferedBytes;
+      }
+      /**
+       * @type {String}
+       */
+      get extensions() {
+        return Object.keys(this._extensions).join();
+      }
+      /**
+       * @type {Boolean}
+       */
+      get isPaused() {
+        return this._paused;
+      }
+      /**
+       * @type {Function}
+       */
+      /* istanbul ignore next */
+      get onclose() {
+        return null;
+      }
+      /**
+       * @type {Function}
+       */
+      /* istanbul ignore next */
+      get onerror() {
+        return null;
+      }
+      /**
+       * @type {Function}
+       */
+      /* istanbul ignore next */
+      get onopen() {
+        return null;
+      }
+      /**
+       * @type {Function}
+       */
+      /* istanbul ignore next */
+      get onmessage() {
+        return null;
+      }
+      /**
+       * @type {String}
+       */
+      get protocol() {
+        return this._protocol;
+      }
+      /**
+       * @type {Number}
+       */
+      get readyState() {
+        return this._readyState;
+      }
+      /**
+       * @type {String}
+       */
+      get url() {
+        return this._url;
+      }
+      /**
+       * Set up the socket and the internal resources.
+       *
+       * @param {Duplex} socket The network socket between the server and client
+       * @param {Buffer} head The first packet of the upgraded stream
+       * @param {Object} options Options object
+       * @param {Boolean} [options.allowSynchronousEvents=false] Specifies whether
+       *     any of the `'message'`, `'ping'`, and `'pong'` events can be emitted
+       *     multiple times in the same tick
+       * @param {Function} [options.generateMask] The function used to generate the
+       *     masking key
+       * @param {Number} [options.maxBufferedChunks=0] The maximum number of
+       *     buffered data chunks
+       * @param {Number} [options.maxFragments=0] The maximum number of message
+       *     fragments
+       * @param {Number} [options.maxPayload=0] The maximum allowed message size
+       * @param {Boolean} [options.skipUTF8Validation=false] Specifies whether or
+       *     not to skip UTF-8 validation for text and close messages
+       * @private
+       */
+      setSocket(socket, head, options) {
+        const receiver = new Receiver2({
+          allowSynchronousEvents: options.allowSynchronousEvents,
+          binaryType: this.binaryType,
+          extensions: this._extensions,
+          isServer: this._isServer,
+          maxBufferedChunks: options.maxBufferedChunks,
+          maxFragments: options.maxFragments,
+          maxPayload: options.maxPayload,
+          skipUTF8Validation: options.skipUTF8Validation
+        });
+        const sender = new Sender2(socket, this._extensions, options.generateMask);
+        this._receiver = receiver;
+        this._sender = sender;
+        this._socket = socket;
+        receiver[kWebSocket] = this;
+        sender[kWebSocket] = this;
+        socket[kWebSocket] = this;
+        receiver.on("conclude", receiverOnConclude);
+        receiver.on("drain", receiverOnDrain);
+        receiver.on("error", receiverOnError);
+        receiver.on("message", receiverOnMessage);
+        receiver.on("ping", receiverOnPing);
+        receiver.on("pong", receiverOnPong);
+        sender.onerror = senderOnError;
+        if (socket.setTimeout) socket.setTimeout(0);
+        if (socket.setNoDelay) socket.setNoDelay();
+        if (head.length > 0) socket.unshift(head);
+        socket.on("close", socketOnClose);
+        socket.on("data", socketOnData);
+        socket.on("end", socketOnEnd);
+        socket.on("error", socketOnError);
+        this._readyState = _WebSocket.OPEN;
+        this.emit("open");
+      }
+      /**
+       * Emit the `'close'` event.
+       *
+       * @private
+       */
+      emitClose() {
+        if (!this._socket) {
+          this._readyState = _WebSocket.CLOSED;
+          this.emit("close", this._closeCode, this._closeMessage);
+          return;
+        }
+        if (this._extensions[PerMessageDeflate2.extensionName]) {
+          this._extensions[PerMessageDeflate2.extensionName].cleanup();
+        }
+        this._receiver.removeAllListeners();
+        this._readyState = _WebSocket.CLOSED;
+        this.emit("close", this._closeCode, this._closeMessage);
+      }
+      /**
+       * Start a closing handshake.
+       *
+       *          +----------+   +-----------+   +----------+
+       *     - - -|ws.close()|-->|close frame|-->|ws.close()|- - -
+       *    |     +----------+   +-----------+   +----------+     |
+       *          +----------+   +-----------+         |
+       * CLOSING  |ws.close()|<--|close frame|<--+-----+       CLOSING
+       *          +----------+   +-----------+   |
+       *    |           |                        |   +---+        |
+       *                +------------------------+-->|fin| - - - -
+       *    |         +---+                      |   +---+
+       *     - - - - -|fin|<---------------------+
+       *              +---+
+       *
+       * @param {Number} [code] Status code explaining why the connection is closing
+       * @param {(String|Buffer)} [data] The reason why the connection is
+       *     closing
+       * @public
+       */
+      close(code, data) {
+        if (this.readyState === _WebSocket.CLOSED) return;
+        if (this.readyState === _WebSocket.CONNECTING) {
+          const msg = "WebSocket was closed before the connection was established";
+          abortHandshake(this, this._req, msg);
+          return;
+        }
+        if (this.readyState === _WebSocket.CLOSING) {
+          if (this._closeFrameSent && (this._closeFrameReceived || this._receiver._writableState.errorEmitted)) {
+            this._socket.end();
+          }
+          return;
+        }
+        this._sender.close(code, data, !this._isServer, (err) => {
+          if (err) return;
+          this._closeFrameSent = true;
+          if (this._closeFrameReceived || this._receiver._writableState.errorEmitted) {
+            this._socket.end();
+          }
+        });
+        this._readyState = _WebSocket.CLOSING;
+        setCloseTimer(this);
+      }
+      /**
+       * Pause the socket.
+       *
+       * @public
+       */
+      pause() {
+        if (this.readyState === _WebSocket.CONNECTING || this.readyState === _WebSocket.CLOSED) {
+          return;
+        }
+        this._paused = true;
+        this._socket.pause();
+      }
+      /**
+       * Send a ping.
+       *
+       * @param {*} [data] The data to send
+       * @param {Boolean} [mask] Indicates whether or not to mask `data`
+       * @param {Function} [cb] Callback which is executed when the ping is sent
+       * @public
+       */
+      ping(data, mask, cb) {
+        if (this.readyState === _WebSocket.CONNECTING) {
+          throw new Error("WebSocket is not open: readyState 0 (CONNECTING)");
+        }
+        if (typeof data === "function") {
+          cb = data;
+          data = mask = void 0;
+        } else if (typeof mask === "function") {
+          cb = mask;
+          mask = void 0;
+        }
+        if (typeof data === "number") data = data.toString();
+        if (this.readyState !== _WebSocket.OPEN) {
+          sendAfterClose(this, data, cb);
+          return;
+        }
+        if (mask === void 0) mask = !this._isServer;
+        this._sender.ping(data || EMPTY_BUFFER, mask, cb);
+      }
+      /**
+       * Send a pong.
+       *
+       * @param {*} [data] The data to send
+       * @param {Boolean} [mask] Indicates whether or not to mask `data`
+       * @param {Function} [cb] Callback which is executed when the pong is sent
+       * @public
+       */
+      pong(data, mask, cb) {
+        if (this.readyState === _WebSocket.CONNECTING) {
+          throw new Error("WebSocket is not open: readyState 0 (CONNECTING)");
+        }
+        if (typeof data === "function") {
+          cb = data;
+          data = mask = void 0;
+        } else if (typeof mask === "function") {
+          cb = mask;
+          mask = void 0;
+        }
+        if (typeof data === "number") data = data.toString();
+        if (this.readyState !== _WebSocket.OPEN) {
+          sendAfterClose(this, data, cb);
+          return;
+        }
+        if (mask === void 0) mask = !this._isServer;
+        this._sender.pong(data || EMPTY_BUFFER, mask, cb);
+      }
+      /**
+       * Resume the socket.
+       *
+       * @public
+       */
+      resume() {
+        if (this.readyState === _WebSocket.CONNECTING || this.readyState === _WebSocket.CLOSED) {
+          return;
+        }
+        this._paused = false;
+        if (!this._receiver._writableState.needDrain) this._socket.resume();
+      }
+      /**
+       * Send a data message.
+       *
+       * @param {*} data The message to send
+       * @param {Object} [options] Options object
+       * @param {Boolean} [options.binary] Specifies whether `data` is binary or
+       *     text
+       * @param {Boolean} [options.compress] Specifies whether or not to compress
+       *     `data`
+       * @param {Boolean} [options.fin=true] Specifies whether the fragment is the
+       *     last one
+       * @param {Boolean} [options.mask] Specifies whether or not to mask `data`
+       * @param {Function} [cb] Callback which is executed when data is written out
+       * @public
+       */
+      send(data, options, cb) {
+        if (this.readyState === _WebSocket.CONNECTING) {
+          throw new Error("WebSocket is not open: readyState 0 (CONNECTING)");
+        }
+        if (typeof options === "function") {
+          cb = options;
+          options = {};
+        }
+        if (typeof data === "number") data = data.toString();
+        if (this.readyState !== _WebSocket.OPEN) {
+          sendAfterClose(this, data, cb);
+          return;
+        }
+        const opts = {
+          binary: typeof data !== "string",
+          mask: !this._isServer,
+          compress: true,
+          fin: true,
+          ...options
+        };
+        if (!this._extensions[PerMessageDeflate2.extensionName]) {
+          opts.compress = false;
+        }
+        this._sender.send(data || EMPTY_BUFFER, opts, cb);
+      }
+      /**
+       * Forcibly close the connection.
+       *
+       * @public
+       */
+      terminate() {
+        if (this.readyState === _WebSocket.CLOSED) return;
+        if (this.readyState === _WebSocket.CONNECTING) {
+          const msg = "WebSocket was closed before the connection was established";
+          abortHandshake(this, this._req, msg);
+          return;
+        }
+        if (this._socket) {
+          this._readyState = _WebSocket.CLOSING;
+          this._socket.destroy();
+        }
+      }
+    };
+    Object.defineProperty(WebSocket3, "CONNECTING", {
+      enumerable: true,
+      value: readyStates.indexOf("CONNECTING")
+    });
+    Object.defineProperty(WebSocket3.prototype, "CONNECTING", {
+      enumerable: true,
+      value: readyStates.indexOf("CONNECTING")
+    });
+    Object.defineProperty(WebSocket3, "OPEN", {
+      enumerable: true,
+      value: readyStates.indexOf("OPEN")
+    });
+    Object.defineProperty(WebSocket3.prototype, "OPEN", {
+      enumerable: true,
+      value: readyStates.indexOf("OPEN")
+    });
+    Object.defineProperty(WebSocket3, "CLOSING", {
+      enumerable: true,
+      value: readyStates.indexOf("CLOSING")
+    });
+    Object.defineProperty(WebSocket3.prototype, "CLOSING", {
+      enumerable: true,
+      value: readyStates.indexOf("CLOSING")
+    });
+    Object.defineProperty(WebSocket3, "CLOSED", {
+      enumerable: true,
+      value: readyStates.indexOf("CLOSED")
+    });
+    Object.defineProperty(WebSocket3.prototype, "CLOSED", {
+      enumerable: true,
+      value: readyStates.indexOf("CLOSED")
+    });
+    [
+      "binaryType",
+      "bufferedAmount",
+      "extensions",
+      "isPaused",
+      "protocol",
+      "readyState",
+      "url"
+    ].forEach((property) => {
+      Object.defineProperty(WebSocket3.prototype, property, { enumerable: true });
+    });
+    ["open", "error", "close", "message"].forEach((method) => {
+      Object.defineProperty(WebSocket3.prototype, `on${method}`, {
+        enumerable: true,
+        get() {
+          for (const listener of this.listeners(method)) {
+            if (listener[kForOnEventAttribute]) return listener[kListener];
+          }
+          return null;
+        },
+        set(handler) {
+          for (const listener of this.listeners(method)) {
+            if (listener[kForOnEventAttribute]) {
+              this.removeListener(method, listener);
+              break;
+            }
+          }
+          if (typeof handler !== "function") return;
+          this.addEventListener(method, handler, {
+            [kForOnEventAttribute]: true
+          });
+        }
+      });
+    });
+    WebSocket3.prototype.addEventListener = addEventListener;
+    WebSocket3.prototype.removeEventListener = removeEventListener;
+    module.exports = WebSocket3;
+    function initAsClient(websocket, address, protocols, options) {
+      const opts = {
+        allowSynchronousEvents: true,
+        autoPong: true,
+        closeTimeout: CLOSE_TIMEOUT,
+        protocolVersion: protocolVersions[1],
+        maxBufferedChunks: 256 * 1024,
+        maxFragments: 16 * 1024,
+        maxPayload: 100 * 1024 * 1024,
+        maxPendingAutoPongs: 60,
+        skipUTF8Validation: false,
+        perMessageDeflate: true,
+        followRedirects: false,
+        maxRedirects: 10,
+        ...options,
+        socketPath: void 0,
+        hostname: void 0,
+        protocol: void 0,
+        protocols: void 0,
+        timeout: void 0,
+        method: "GET",
+        host: void 0,
+        path: void 0,
+        port: void 0
+      };
+      if (!protocolVersions.includes(opts.protocolVersion)) {
+        throw new RangeError(
+          `Unsupported protocol version: ${opts.protocolVersion} (supported versions: ${protocolVersions.join(", ")})`
+        );
+      }
+      let parsedUrl;
+      if (address instanceof URL2) {
+        parsedUrl = address;
+      } else {
+        try {
+          parsedUrl = new URL2(address);
+        } catch {
+          throw new SyntaxError(`Invalid URL: ${address}`);
+        }
+      }
+      if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
+        parsedUrl = new URL2(parsedUrl);
+        parsedUrl.protocol = parsedUrl.protocol === "http:" ? "ws:" : "wss:";
+      }
+      websocket._url = parsedUrl.href;
+      const isSecure = parsedUrl.protocol === "wss:";
+      const isIpcUrl = parsedUrl.protocol === "ws+unix:";
+      let invalidUrlMessage;
+      if (parsedUrl.protocol !== "ws:" && !isSecure && !isIpcUrl) {
+        invalidUrlMessage = `The URL's protocol must be one of "ws:", "wss:", "http:", "https:", or "ws+unix:"`;
+      } else if (isIpcUrl && !parsedUrl.pathname) {
+        invalidUrlMessage = "The URL's pathname is empty";
+      } else if (parsedUrl.hash) {
+        invalidUrlMessage = "The URL contains a fragment identifier";
+      }
+      if (invalidUrlMessage) {
+        const err = new SyntaxError(invalidUrlMessage);
+        if (websocket._redirects === 0) {
+          throw err;
+        } else {
+          emitErrorAndClose(websocket, err);
+          return;
+        }
+      }
+      const defaultPort = isSecure ? 443 : 80;
+      const key = randomBytes(16).toString("base64");
+      const request = isSecure ? https.request : http.request;
+      const protocolSet = /* @__PURE__ */ new Set();
+      let perMessageDeflate;
+      opts.createConnection = opts.createConnection || (isSecure ? tlsConnect : netConnect);
+      opts.defaultPort = opts.defaultPort || defaultPort;
+      opts.port = parsedUrl.port || defaultPort;
+      opts.host = parsedUrl.hostname.startsWith("[") ? parsedUrl.hostname.slice(1, -1) : parsedUrl.hostname;
+      opts.headers = {
+        ...opts.headers,
+        "Sec-WebSocket-Version": opts.protocolVersion,
+        "Sec-WebSocket-Key": key,
+        Connection: "Upgrade",
+        Upgrade: "websocket"
+      };
+      opts.path = parsedUrl.pathname + parsedUrl.search;
+      opts.timeout = opts.handshakeTimeout;
+      if (opts.perMessageDeflate) {
+        perMessageDeflate = new PerMessageDeflate2({
+          ...opts.perMessageDeflate,
+          isServer: false,
+          maxPayload: opts.maxPayload
+        });
+        opts.headers["Sec-WebSocket-Extensions"] = format({
+          [PerMessageDeflate2.extensionName]: perMessageDeflate.offer()
+        });
+      }
+      if (protocols.length) {
+        for (const protocol of protocols) {
+          if (typeof protocol !== "string" || !subprotocolRegex.test(protocol) || protocolSet.has(protocol)) {
+            throw new SyntaxError(
+              "An invalid or duplicated subprotocol was specified"
+            );
+          }
+          protocolSet.add(protocol);
+        }
+        opts.headers["Sec-WebSocket-Protocol"] = protocols.join(",");
+      }
+      if (opts.origin) {
+        if (opts.protocolVersion < 13) {
+          opts.headers["Sec-WebSocket-Origin"] = opts.origin;
+        } else {
+          opts.headers.Origin = opts.origin;
+        }
+      }
+      if (parsedUrl.username || parsedUrl.password) {
+        const username = querystring.unescape(parsedUrl.username);
+        const password = querystring.unescape(parsedUrl.password);
+        opts.auth = `${username}:${password}`;
+      }
+      if (isIpcUrl) {
+        const i = opts.path.indexOf(":");
+        if (i === -1) {
+          opts.socketPath = opts.path;
+          opts.path = "";
+        } else {
+          opts.socketPath = opts.path.slice(0, i);
+          opts.path = opts.path.slice(i + 1);
+        }
+      }
+      let req;
+      if (opts.followRedirects) {
+        if (websocket._redirects === 0) {
+          websocket._originalIpc = isIpcUrl;
+          websocket._originalSecure = isSecure;
+          websocket._originalHostOrSocketPath = isIpcUrl ? opts.socketPath : parsedUrl.host;
+          const headers = options && options.headers;
+          options = { ...options, headers: {} };
+          if (headers) {
+            for (const [key2, value] of Object.entries(headers)) {
+              options.headers[key2.toLowerCase()] = value;
+            }
+          }
+        } else if (websocket.listenerCount("redirect") === 0) {
+          const isSameHost = isIpcUrl ? websocket._originalIpc ? opts.socketPath === websocket._originalHostOrSocketPath : false : websocket._originalIpc ? false : parsedUrl.host === websocket._originalHostOrSocketPath;
+          if (!isSameHost || websocket._originalSecure && !isSecure) {
+            delete opts.headers.authorization;
+            delete opts.headers.cookie;
+            if (!isSameHost) delete opts.headers.host;
+            opts.auth = void 0;
+          }
+        }
+        if (opts.auth && !options.headers.authorization) {
+          options.headers.authorization = "Basic " + Buffer.from(opts.auth).toString("base64");
+        }
+        try {
+          req = websocket._req = request(opts);
+        } catch (err) {
+          if (websocket._redirects === 0) throw err;
+          emitErrorAndClose(websocket, err);
+          return;
+        }
+        if (websocket._redirects) {
+          websocket.emit("redirect", websocket.url, req);
+        }
+      } else {
+        req = websocket._req = request(opts);
+      }
+      if (opts.timeout) {
+        req.on("timeout", () => {
+          abortHandshake(websocket, req, "Opening handshake has timed out");
+        });
+      }
+      req.on("error", (err) => {
+        if (req === null || req[kAborted]) return;
+        req = websocket._req = null;
+        emitErrorAndClose(websocket, err);
+      });
+      req.on("information", (info) => {
+        if (req[kAborted]) return;
+        abortHandshake(
+          websocket,
+          req,
+          `Unexpected server response: ${info.statusCode}`
+        );
+      });
+      req.on("response", (res) => {
+        if (req[kAborted]) return;
+        const location = res.headers.location;
+        const statusCode = res.statusCode;
+        if (location && opts.followRedirects && statusCode >= 300 && statusCode < 400) {
+          if (++websocket._redirects > opts.maxRedirects) {
+            abortHandshake(websocket, req, "Maximum redirects exceeded");
+            return;
+          }
+          req.abort();
+          let addr;
+          try {
+            addr = new URL2(location, address);
+          } catch (e) {
+            const err = new SyntaxError(`Invalid URL: ${location}`);
+            emitErrorAndClose(websocket, err);
+            return;
+          }
+          initAsClient(websocket, addr, protocols, options);
+        } else if (!websocket.emit("unexpected-response", req, res)) {
+          abortHandshake(
+            websocket,
+            req,
+            `Unexpected server response: ${res.statusCode}`
+          );
+        }
+      });
+      req.on("upgrade", (res, socket, head) => {
+        if (req[kAborted]) return;
+        websocket.emit("upgrade", res);
+        if (websocket.readyState !== WebSocket3.CONNECTING) return;
+        req = websocket._req = null;
+        const upgrade = res.headers.upgrade;
+        if (upgrade === void 0 || upgrade.toLowerCase() !== "websocket") {
+          abortHandshake(websocket, socket, "Invalid Upgrade header");
+          return;
+        }
+        const digest = createHash("sha1").update(key + GUID).digest("base64");
+        if (res.headers["sec-websocket-accept"] !== digest) {
+          abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
+          return;
+        }
+        const serverProt = res.headers["sec-websocket-protocol"];
+        let protError;
+        if (serverProt !== void 0) {
+          if (!protocolSet.size) {
+            protError = "Server sent a subprotocol but none was requested";
+          } else if (!protocolSet.has(serverProt)) {
+            protError = "Server sent an invalid subprotocol";
+          }
+        } else if (protocolSet.size) {
+          protError = "Server sent no subprotocol";
+        }
+        if (protError) {
+          abortHandshake(websocket, socket, protError);
+          return;
+        }
+        if (serverProt) websocket._protocol = serverProt;
+        const secWebSocketExtensions = res.headers["sec-websocket-extensions"];
+        if (secWebSocketExtensions !== void 0) {
+          if (!perMessageDeflate) {
+            const message = "Server sent a Sec-WebSocket-Extensions header but no extension was requested";
+            abortHandshake(websocket, socket, message);
+            return;
+          }
+          let extensions;
+          try {
+            extensions = parse2(secWebSocketExtensions);
+          } catch (err) {
+            const message = "Invalid Sec-WebSocket-Extensions header";
+            abortHandshake(websocket, socket, message);
+            return;
+          }
+          const extensionNames = Object.keys(extensions);
+          if (extensionNames.length !== 1 || extensionNames[0] !== PerMessageDeflate2.extensionName) {
+            const message = "Server indicated an extension that was not requested";
+            abortHandshake(websocket, socket, message);
+            return;
+          }
+          try {
+            perMessageDeflate.accept(extensions[PerMessageDeflate2.extensionName]);
+          } catch (err) {
+            const message = "Invalid Sec-WebSocket-Extensions header";
+            abortHandshake(websocket, socket, message);
+            return;
+          }
+          websocket._extensions[PerMessageDeflate2.extensionName] = perMessageDeflate;
+        }
+        websocket.setSocket(socket, head, {
+          allowSynchronousEvents: opts.allowSynchronousEvents,
+          generateMask: opts.generateMask,
+          maxBufferedChunks: opts.maxBufferedChunks,
+          maxFragments: opts.maxFragments,
+          maxPayload: opts.maxPayload,
+          skipUTF8Validation: opts.skipUTF8Validation
+        });
+      });
+      if (opts.finishRequest) {
+        opts.finishRequest(req, websocket);
+      } else {
+        req.end();
+      }
+      return opts;
+    }
+    function emitErrorAndClose(websocket, err) {
+      websocket._readyState = WebSocket3.CLOSING;
+      websocket._errorEmitted = true;
+      websocket.emit("error", err);
+      websocket.emitClose();
+    }
+    function netConnect(options) {
+      options.path = options.socketPath;
+      return net.connect(options);
+    }
+    function tlsConnect(options) {
+      options.path = void 0;
+      if (!options.servername && options.servername !== "") {
+        options.servername = net.isIP(options.host) ? "" : options.host;
+      }
+      return tls.connect(options);
+    }
+    function abortHandshake(websocket, stream, message) {
+      websocket._readyState = WebSocket3.CLOSING;
+      const err = new Error(message);
+      Error.captureStackTrace(err, abortHandshake);
+      if (stream.setHeader) {
+        stream[kAborted] = true;
+        stream.abort();
+        if (stream.socket && !stream.socket.destroyed) {
+          stream.socket.destroy();
+        }
+        process.nextTick(emitErrorAndClose, websocket, err);
+      } else {
+        stream.destroy(err);
+        stream.once("error", websocket.emit.bind(websocket, "error"));
+        stream.once("close", websocket.emitClose.bind(websocket));
+      }
+    }
+    function sendAfterClose(websocket, data, cb) {
+      if (data) {
+        const length = isBlob(data) ? data.size : toBuffer(data).length;
+        if (websocket._socket) websocket._sender._bufferedBytes += length;
+        else websocket._bufferedAmount += length;
+      }
+      if (cb) {
+        const err = new Error(
+          `WebSocket is not open: readyState ${websocket.readyState} (${readyStates[websocket.readyState]})`
+        );
+        process.nextTick(cb, err);
+      }
+    }
+    function receiverOnConclude(code, reason) {
+      const websocket = this[kWebSocket];
+      websocket._closeFrameReceived = true;
+      websocket._closeCode = code;
+      if (reason.length === 0) {
+        websocket._closeMessage = EMPTY_BUFFER;
+      } else {
+        websocket._closeMessage = Buffer.allocUnsafeSlow(reason.length);
+        websocket._closeMessage.set(reason);
+      }
+      if (websocket._socket[kWebSocket] === void 0) return;
+      websocket._socket.removeListener("data", socketOnData);
+      process.nextTick(resume, websocket._socket);
+      if (code === 1005) websocket.close();
+      else websocket.close(code, reason);
+    }
+    function receiverOnDrain() {
+      const websocket = this[kWebSocket];
+      if (!websocket.isPaused) websocket._socket.resume();
+    }
+    function receiverOnError(err) {
+      const websocket = this[kWebSocket];
+      if (websocket._socket[kWebSocket] !== void 0) {
+        websocket._socket.removeListener("data", socketOnData);
+        process.nextTick(resume, websocket._socket);
+        websocket.close(err[kStatusCode]);
+      }
+      if (!websocket._errorEmitted) {
+        websocket._errorEmitted = true;
+        websocket.emit("error", err);
+      }
+    }
+    function receiverOnFinish() {
+      this[kWebSocket].emitClose();
+    }
+    function receiverOnMessage(data, isBinary) {
+      this[kWebSocket].emit("message", data, isBinary);
+    }
+    function receiverOnPing(data) {
+      const websocket = this[kWebSocket];
+      if (websocket._autoPong && websocket.readyState === WebSocket3.OPEN) {
+        if (websocket._maxPendingAutoPongs > 0 && websocket._pendingAutoPongs >= websocket._maxPendingAutoPongs) {
+          websocket.terminate();
+        } else {
+          websocket._pendingAutoPongs++;
+          websocket.pong(data, !this._isServer, websocket._autoPongComplete);
+        }
+      }
+      websocket.emit("ping", data);
+    }
+    function autoPongComplete(websocket) {
+      websocket._pendingAutoPongs--;
+    }
+    function receiverOnPong(data) {
+      this[kWebSocket].emit("pong", data);
+    }
+    function resume(stream) {
+      stream.resume();
+    }
+    function senderOnError(err) {
+      const websocket = this[kWebSocket];
+      if (websocket.readyState === WebSocket3.CLOSED) return;
+      if (websocket.readyState === WebSocket3.OPEN) {
+        websocket._readyState = WebSocket3.CLOSING;
+        setCloseTimer(websocket);
+      }
+      this._socket.end();
+      if (!websocket._errorEmitted) {
+        websocket._errorEmitted = true;
+        websocket.emit("error", err);
+      }
+    }
+    function setCloseTimer(websocket) {
+      websocket._closeTimer = setTimeout(
+        websocket._socket.destroy.bind(websocket._socket),
+        websocket._closeTimeout
+      );
+    }
+    function socketOnClose() {
+      const websocket = this[kWebSocket];
+      this.removeListener("close", socketOnClose);
+      this.removeListener("data", socketOnData);
+      this.removeListener("end", socketOnEnd);
+      websocket._readyState = WebSocket3.CLOSING;
+      if (!this._readableState.endEmitted && !websocket._closeFrameReceived && !websocket._receiver._writableState.errorEmitted && this._readableState.length !== 0) {
+        const chunk = this.read(this._readableState.length);
+        websocket._receiver.write(chunk);
+      }
+      websocket._receiver.end();
+      this[kWebSocket] = void 0;
+      clearTimeout(websocket._closeTimer);
+      if (websocket._receiver._writableState.finished || websocket._receiver._writableState.errorEmitted) {
+        websocket.emitClose();
+      } else {
+        websocket._receiver.on("error", receiverOnFinish);
+        websocket._receiver.on("finish", receiverOnFinish);
+      }
+    }
+    function socketOnData(chunk) {
+      if (!this[kWebSocket]._receiver.write(chunk)) {
+        this.pause();
+      }
+    }
+    function socketOnEnd() {
+      const websocket = this[kWebSocket];
+      websocket._readyState = WebSocket3.CLOSING;
+      websocket._receiver.end();
+      this.end();
+    }
+    function socketOnError() {
+      const websocket = this[kWebSocket];
+      this.removeListener("error", socketOnError);
+      this.on("error", NOOP);
+      if (websocket) {
+        websocket._readyState = WebSocket3.CLOSING;
+        this.destroy();
+      }
+    }
+  }
+});
+
+// node_modules/ws/lib/stream.js
+var require_stream = __commonJS({
+  "node_modules/ws/lib/stream.js"(exports, module) {
+    "use strict";
+    var WebSocket3 = require_websocket();
+    var { Duplex } = __require("stream");
+    function emitClose(stream) {
+      stream.emit("close");
+    }
+    function duplexOnEnd() {
+      if (!this.destroyed && this._writableState.finished) {
+        this.destroy();
+      }
+    }
+    function duplexOnError(err) {
+      this.removeListener("error", duplexOnError);
+      this.destroy();
+      if (this.listenerCount("error") === 0) {
+        this.emit("error", err);
+      }
+    }
+    function createWebSocketStream2(ws, options) {
+      let terminateOnDestroy = true;
+      const duplex = new Duplex({
+        ...options,
+        autoDestroy: false,
+        emitClose: false,
+        objectMode: false,
+        writableObjectMode: false
+      });
+      ws.on("message", function message(msg, isBinary) {
+        const data = !isBinary && duplex._readableState.objectMode ? msg.toString() : msg;
+        if (!duplex.push(data)) ws.pause();
+      });
+      ws.once("error", function error(err) {
+        if (duplex.destroyed) return;
+        terminateOnDestroy = false;
+        duplex.destroy(err);
+      });
+      ws.once("close", function close() {
+        if (duplex.destroyed) return;
+        duplex.push(null);
+      });
+      duplex._destroy = function(err, callback) {
+        if (ws.readyState === ws.CLOSED) {
+          callback(err);
+          process.nextTick(emitClose, duplex);
+          return;
+        }
+        let called = false;
+        ws.once("error", function error(err2) {
+          called = true;
+          callback(err2);
+        });
+        ws.once("close", function close() {
+          if (!called) callback(err);
+          process.nextTick(emitClose, duplex);
+        });
+        if (terminateOnDestroy) ws.terminate();
+      };
+      duplex._final = function(callback) {
+        if (ws.readyState === ws.CONNECTING) {
+          ws.once("open", function open() {
+            duplex._final(callback);
+          });
+          return;
+        }
+        if (ws._socket === null) return;
+        if (ws._socket._writableState.finished) {
+          callback();
+          if (duplex._readableState.endEmitted) duplex.destroy();
+        } else {
+          ws._socket.once("finish", function finish() {
+            callback();
+          });
+          ws.close();
+        }
+      };
+      duplex._read = function() {
+        if (ws.isPaused) ws.resume();
+      };
+      duplex._write = function(chunk, encoding, callback) {
+        if (ws.readyState === ws.CONNECTING) {
+          ws.once("open", function open() {
+            duplex._write(chunk, encoding, callback);
+          });
+          return;
+        }
+        ws.send(chunk, callback);
+      };
+      duplex.on("end", duplexOnEnd);
+      duplex.on("error", duplexOnError);
+      return duplex;
+    }
+    module.exports = createWebSocketStream2;
+  }
+});
+
+// node_modules/ws/lib/subprotocol.js
+var require_subprotocol = __commonJS({
+  "node_modules/ws/lib/subprotocol.js"(exports, module) {
+    "use strict";
+    var { tokenChars } = require_validation();
+    function parse2(header) {
+      const protocols = /* @__PURE__ */ new Set();
+      let start = -1;
+      let end = -1;
+      let i = 0;
+      for (i; i < header.length; i++) {
+        const code = header.charCodeAt(i);
+        if (end === -1 && tokenChars[code] === 1) {
+          if (start === -1) start = i;
+        } else if (i !== 0 && (code === 32 || code === 9)) {
+          if (end === -1 && start !== -1) end = i;
+        } else if (code === 44) {
+          if (start === -1) {
+            throw new SyntaxError(`Unexpected character at index ${i}`);
+          }
+          if (end === -1) end = i;
+          const protocol2 = header.slice(start, end);
+          if (protocols.has(protocol2)) {
+            throw new SyntaxError(`The "${protocol2}" subprotocol is duplicated`);
+          }
+          protocols.add(protocol2);
+          start = end = -1;
+        } else {
+          throw new SyntaxError(`Unexpected character at index ${i}`);
+        }
+      }
+      if (start === -1 || end !== -1) {
+        throw new SyntaxError("Unexpected end of input");
+      }
+      const protocol = header.slice(start, i);
+      if (protocols.has(protocol)) {
+        throw new SyntaxError(`The "${protocol}" subprotocol is duplicated`);
+      }
+      protocols.add(protocol);
+      return protocols;
+    }
+    module.exports = { parse: parse2 };
+  }
+});
+
+// node_modules/ws/lib/websocket-server.js
+var require_websocket_server = __commonJS({
+  "node_modules/ws/lib/websocket-server.js"(exports, module) {
+    "use strict";
+    var EventEmitter = __require("events");
+    var http = __require("http");
+    var { Duplex } = __require("stream");
+    var { createHash } = __require("crypto");
+    var extension2 = require_extension();
+    var PerMessageDeflate2 = require_permessage_deflate();
+    var subprotocol2 = require_subprotocol();
+    var WebSocket3 = require_websocket();
+    var { CLOSE_TIMEOUT, GUID, kWebSocket } = require_constants();
+    var keyRegex = /^[+/0-9A-Za-z]{22}==$/;
+    var RUNNING = 0;
+    var CLOSING = 1;
+    var CLOSED = 2;
+    var WebSocketServer2 = class extends EventEmitter {
+      /**
+       * Create a `WebSocketServer` instance.
+       *
+       * @param {Object} options Configuration options
+       * @param {Boolean} [options.allowSynchronousEvents=true] Specifies whether
+       *     any of the `'message'`, `'ping'`, and `'pong'` events can be emitted
+       *     multiple times in the same tick
+       * @param {Boolean} [options.autoPong=true] Specifies whether or not to
+       *     automatically send a pong in response to a ping
+       * @param {Number} [options.backlog=511] The maximum length of the queue of
+       *     pending connections
+       * @param {Boolean} [options.clientTracking=true] Specifies whether or not to
+       *     track clients
+       * @param {Number} [options.closeTimeout=30000] Duration in milliseconds to
+       *     wait for the closing handshake to finish after `websocket.close()` is
+       *     called
+       * @param {Function} [options.handleProtocols] A hook to handle protocols
+       * @param {String} [options.host] The hostname where to bind the server
+       * @param {Number} [options.maxBufferedChunks=262144] The maximum number of
+       *     buffered data chunks
+       * @param {Number} [options.maxFragments=16384] The maximum number of message
+       *     fragments
+       * @param {Number} [options.maxPayload=104857600] The maximum allowed message
+       *     size
+       * @param {Number} [options.maxPendingAutoPongs=60] The maximum number of
+       *     pending automatic pongs
+       * @param {Boolean} [options.noServer=false] Enable no server mode
+       * @param {String} [options.path] Accept only connections matching this path
+       * @param {(Boolean|Object)} [options.perMessageDeflate=false] Enable/disable
+       *     permessage-deflate
+       * @param {Number} [options.port] The port where to bind the server
+       * @param {(http.Server|https.Server)} [options.server] A pre-created HTTP/S
+       *     server to use
+       * @param {Boolean} [options.skipUTF8Validation=false] Specifies whether or
+       *     not to skip UTF-8 validation for text and close messages
+       * @param {Function} [options.verifyClient] A hook to reject connections
+       * @param {Function} [options.WebSocket=WebSocket] Specifies the `WebSocket`
+       *     class to use. It must be the `WebSocket` class or class that extends it
+       * @param {Function} [callback] A listener for the `listening` event
+       */
+      constructor(options, callback) {
+        super();
+        options = {
+          allowSynchronousEvents: true,
+          autoPong: true,
+          maxBufferedChunks: 256 * 1024,
+          maxFragments: 16 * 1024,
+          maxPayload: 100 * 1024 * 1024,
+          maxPendingAutoPongs: 60,
+          skipUTF8Validation: false,
+          perMessageDeflate: false,
+          handleProtocols: null,
+          clientTracking: true,
+          closeTimeout: CLOSE_TIMEOUT,
+          verifyClient: null,
+          noServer: false,
+          backlog: null,
+          // use default (511 as implemented in net.js)
+          server: null,
+          host: null,
+          path: null,
+          port: null,
+          WebSocket: WebSocket3,
+          ...options
+        };
+        if (options.port == null && !options.server && !options.noServer || options.port != null && (options.server || options.noServer) || options.server && options.noServer) {
+          throw new TypeError(
+            'One and only one of the "port", "server", or "noServer" options must be specified'
+          );
+        }
+        if (options.port != null) {
+          this._server = http.createServer((req, res) => {
+            const body = http.STATUS_CODES[426];
+            res.writeHead(426, {
+              Connection: "Upgrade",
+              "Content-Length": body.length,
+              "Content-Type": "text/plain",
+              Upgrade: "websocket"
+            });
+            res.end(body);
+          });
+          this._server.listen(
+            options.port,
+            options.host,
+            options.backlog,
+            callback
+          );
+        } else if (options.server) {
+          this._server = options.server;
+        }
+        if (this._server) {
+          const emitConnection = this.emit.bind(this, "connection");
+          this._removeListeners = addListeners(this._server, {
+            listening: this.emit.bind(this, "listening"),
+            error: this.emit.bind(this, "error"),
+            upgrade: (req, socket, head) => {
+              this.handleUpgrade(req, socket, head, emitConnection);
+            }
+          });
+        }
+        if (options.perMessageDeflate === true) options.perMessageDeflate = {};
+        if (options.clientTracking) {
+          this.clients = /* @__PURE__ */ new Set();
+          this._shouldEmitClose = false;
+        }
+        this.options = options;
+        this._state = RUNNING;
+      }
+      /**
+       * Returns the bound address, the address family name, and port of the server
+       * as reported by the operating system if listening on an IP socket.
+       * If the server is listening on a pipe or UNIX domain socket, the name is
+       * returned as a string.
+       *
+       * @return {(Object|String|null)} The address of the server
+       * @public
+       */
+      address() {
+        if (this.options.noServer) {
+          throw new Error('The server is operating in "noServer" mode');
+        }
+        if (!this._server) return null;
+        return this._server.address();
+      }
+      /**
+       * Stop the server from accepting new connections and emit the `'close'` event
+       * when all existing connections are closed.
+       *
+       * @param {Function} [cb] A one-time listener for the `'close'` event
+       * @public
+       */
+      close(cb) {
+        if (this._state === CLOSED) {
+          if (cb) {
+            this.once("close", () => {
+              cb(new Error("The server is not running"));
+            });
+          }
+          process.nextTick(emitClose, this);
+          return;
+        }
+        if (cb) this.once("close", cb);
+        if (this._state === CLOSING) return;
+        this._state = CLOSING;
+        if (this.options.noServer || this.options.server) {
+          if (this._server) {
+            this._removeListeners();
+            this._removeListeners = this._server = null;
+          }
+          if (this.clients) {
+            if (!this.clients.size) {
+              process.nextTick(emitClose, this);
+            } else {
+              this._shouldEmitClose = true;
+            }
+          } else {
+            process.nextTick(emitClose, this);
+          }
+        } else {
+          const server = this._server;
+          this._removeListeners();
+          this._removeListeners = this._server = null;
+          server.close(() => {
+            emitClose(this);
+          });
+        }
+      }
+      /**
+       * See if a given request should be handled by this server instance.
+       *
+       * @param {http.IncomingMessage} req Request object to inspect
+       * @return {Boolean} `true` if the request is valid, else `false`
+       * @public
+       */
+      shouldHandle(req) {
+        if (this.options.path) {
+          const index = req.url.indexOf("?");
+          const pathname = index !== -1 ? req.url.slice(0, index) : req.url;
+          if (pathname !== this.options.path) return false;
+        }
+        return true;
+      }
+      /**
+       * Handle a HTTP Upgrade request.
+       *
+       * @param {http.IncomingMessage} req The request object
+       * @param {Duplex} socket The network socket between the server and client
+       * @param {Buffer} head The first packet of the upgraded stream
+       * @param {Function} cb Callback
+       * @public
+       */
+      handleUpgrade(req, socket, head, cb) {
+        socket.on("error", socketOnError);
+        const key = req.headers["sec-websocket-key"];
+        const upgrade = req.headers.upgrade;
+        const version2 = req.headers["sec-websocket-version"];
+        if (req.method !== "GET") {
+          const message = "Invalid HTTP method";
+          abortHandshakeOrEmitwsClientError(this, req, socket, 405, message, {
+            Allow: "GET"
+          });
+          return;
+        }
+        if (upgrade === void 0 || upgrade.toLowerCase() !== "websocket") {
+          const message = "Invalid Upgrade header";
+          abortHandshakeOrEmitwsClientError(this, req, socket, 400, message);
+          return;
+        }
+        if (key === void 0 || !keyRegex.test(key)) {
+          const message = "Missing or invalid Sec-WebSocket-Key header";
+          abortHandshakeOrEmitwsClientError(this, req, socket, 400, message);
+          return;
+        }
+        if (version2 !== "13" && version2 !== "8") {
+          const message = "Missing or invalid Sec-WebSocket-Version header";
+          abortHandshakeOrEmitwsClientError(this, req, socket, 400, message, {
+            "Sec-WebSocket-Version": "13, 8"
+          });
+          return;
+        }
+        if (!this.shouldHandle(req)) {
+          abortHandshake(socket, 400);
+          return;
+        }
+        const secWebSocketProtocol = req.headers["sec-websocket-protocol"];
+        let protocols = /* @__PURE__ */ new Set();
+        if (secWebSocketProtocol !== void 0) {
+          try {
+            protocols = subprotocol2.parse(secWebSocketProtocol);
+          } catch (err) {
+            const message = "Invalid Sec-WebSocket-Protocol header";
+            abortHandshakeOrEmitwsClientError(this, req, socket, 400, message);
+            return;
+          }
+        }
+        const secWebSocketExtensions = req.headers["sec-websocket-extensions"];
+        const extensions = {};
+        if (this.options.perMessageDeflate && secWebSocketExtensions !== void 0) {
+          const perMessageDeflate = new PerMessageDeflate2({
+            ...this.options.perMessageDeflate,
+            isServer: true,
+            maxPayload: this.options.maxPayload
+          });
+          try {
+            const offers = extension2.parse(secWebSocketExtensions);
+            if (offers[PerMessageDeflate2.extensionName]) {
+              perMessageDeflate.accept(offers[PerMessageDeflate2.extensionName]);
+              extensions[PerMessageDeflate2.extensionName] = perMessageDeflate;
+            }
+          } catch (err) {
+            const message = "Invalid or unacceptable Sec-WebSocket-Extensions header";
+            abortHandshakeOrEmitwsClientError(this, req, socket, 400, message);
+            return;
+          }
+        }
+        if (this.options.verifyClient) {
+          const info = {
+            origin: req.headers[`${version2 === "8" ? "sec-websocket-origin" : "origin"}`],
+            secure: !!(req.socket.authorized || req.socket.encrypted),
+            req
+          };
+          if (this.options.verifyClient.length === 2) {
+            this.options.verifyClient(info, (verified, code, message, headers) => {
+              if (!verified) {
+                return abortHandshake(socket, code || 401, message, headers);
+              }
+              this.completeUpgrade(
+                extensions,
+                key,
+                protocols,
+                req,
+                socket,
+                head,
+                cb
+              );
+            });
+            return;
+          }
+          if (!this.options.verifyClient(info)) return abortHandshake(socket, 401);
+        }
+        this.completeUpgrade(extensions, key, protocols, req, socket, head, cb);
+      }
+      /**
+       * Upgrade the connection to WebSocket.
+       *
+       * @param {Object} extensions The accepted extensions
+       * @param {String} key The value of the `Sec-WebSocket-Key` header
+       * @param {Set} protocols The subprotocols
+       * @param {http.IncomingMessage} req The request object
+       * @param {Duplex} socket The network socket between the server and client
+       * @param {Buffer} head The first packet of the upgraded stream
+       * @param {Function} cb Callback
+       * @throws {Error} If called more than once with the same socket
+       * @private
+       */
+      completeUpgrade(extensions, key, protocols, req, socket, head, cb) {
+        if (!socket.readable || !socket.writable) return socket.destroy();
+        if (socket[kWebSocket]) {
+          throw new Error(
+            "server.handleUpgrade() was called more than once with the same socket, possibly due to a misconfiguration"
+          );
+        }
+        if (this._state > RUNNING) return abortHandshake(socket, 503);
+        const digest = createHash("sha1").update(key + GUID).digest("base64");
+        const headers = [
+          "HTTP/1.1 101 Switching Protocols",
+          "Upgrade: websocket",
+          "Connection: Upgrade",
+          `Sec-WebSocket-Accept: ${digest}`
+        ];
+        const ws = new this.options.WebSocket(null, void 0, this.options);
+        if (protocols.size) {
+          const protocol = this.options.handleProtocols ? this.options.handleProtocols(protocols, req) : protocols.values().next().value;
+          if (protocol) {
+            headers.push(`Sec-WebSocket-Protocol: ${protocol}`);
+            ws._protocol = protocol;
+          }
+        }
+        if (extensions[PerMessageDeflate2.extensionName]) {
+          const params = extensions[PerMessageDeflate2.extensionName].params;
+          const value = extension2.format({
+            [PerMessageDeflate2.extensionName]: [params]
+          });
+          headers.push(`Sec-WebSocket-Extensions: ${value}`);
+          ws._extensions = extensions;
+        }
+        this.emit("headers", headers, req);
+        socket.write(headers.concat("\r\n").join("\r\n"));
+        socket.removeListener("error", socketOnError);
+        ws.setSocket(socket, head, {
+          allowSynchronousEvents: this.options.allowSynchronousEvents,
+          maxBufferedChunks: this.options.maxBufferedChunks,
+          maxFragments: this.options.maxFragments,
+          maxPayload: this.options.maxPayload,
+          skipUTF8Validation: this.options.skipUTF8Validation
+        });
+        if (this.clients) {
+          this.clients.add(ws);
+          ws.on("close", () => {
+            this.clients.delete(ws);
+            if (this._shouldEmitClose && !this.clients.size) {
+              process.nextTick(emitClose, this);
+            }
+          });
+        }
+        cb(ws, req);
+      }
+    };
+    module.exports = WebSocketServer2;
+    function addListeners(server, map) {
+      for (const event of Object.keys(map)) server.on(event, map[event]);
+      return function removeListeners() {
+        for (const event of Object.keys(map)) {
+          server.removeListener(event, map[event]);
+        }
+      };
+    }
+    function emitClose(server) {
+      server._state = CLOSED;
+      server.emit("close");
+    }
+    function socketOnError() {
+      this.destroy();
+    }
+    function abortHandshake(socket, code, message, headers) {
+      message = message || http.STATUS_CODES[code];
+      headers = {
+        Connection: "close",
+        "Content-Type": "text/html",
+        "Content-Length": Buffer.byteLength(message),
+        ...headers
+      };
+      socket.once("finish", socket.destroy);
+      socket.end(
+        `HTTP/1.1 ${code} ${http.STATUS_CODES[code]}\r
+` + Object.keys(headers).map((h) => `${h}: ${headers[h]}`).join("\r\n") + "\r\n\r\n" + message
+      );
+    }
+    function abortHandshakeOrEmitwsClientError(server, req, socket, code, message, headers) {
+      if (server.listenerCount("wsClientError")) {
+        const err = new Error(message);
+        Error.captureStackTrace(err, abortHandshakeOrEmitwsClientError);
+        server.emit("wsClientError", err, socket, req);
+      } else {
+        abortHandshake(socket, code, message, headers);
+      }
+    }
+  }
+});
+
+// node_modules/ws/wrapper.mjs
+var wrapper_exports = {};
+__export(wrapper_exports, {
+  PerMessageDeflate: () => import_permessage_deflate.default,
+  Receiver: () => import_receiver.default,
+  Sender: () => import_sender.default,
+  WebSocket: () => import_websocket.default,
+  WebSocketServer: () => import_websocket_server.default,
+  createWebSocketStream: () => import_stream.default,
+  default: () => wrapper_default,
+  extension: () => import_extension.default,
+  subprotocol: () => import_subprotocol.default
+});
+var import_stream, import_extension, import_permessage_deflate, import_receiver, import_sender, import_subprotocol, import_websocket, import_websocket_server, wrapper_default;
+var init_wrapper = __esm({
+  "node_modules/ws/wrapper.mjs"() {
+    import_stream = __toESM(require_stream(), 1);
+    import_extension = __toESM(require_extension(), 1);
+    import_permessage_deflate = __toESM(require_permessage_deflate(), 1);
+    import_receiver = __toESM(require_receiver(), 1);
+    import_sender = __toESM(require_sender(), 1);
+    import_subprotocol = __toESM(require_subprotocol(), 1);
+    import_websocket = __toESM(require_websocket(), 1);
+    import_websocket_server = __toESM(require_websocket_server(), 1);
+    wrapper_default = import_websocket.default;
+  }
+});
+
 // server.ts
 import express from "express";
 import cors from "cors";
@@ -929,8 +15875,8 @@ import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
-var __defProp = Object.defineProperty;
-var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
+var __defProp2 = Object.defineProperty;
+var __name = (target, value) => __defProp2(target, "name", { value, configurable: true });
 function openResilientDatabase() {
   const candidates = [path.resolve(process.cwd(), "data"), path.resolve(os.tmpdir(), "bft_data")];
   for (const dir of candidates) {
@@ -4608,8 +19554,8 @@ var BackendMarketEngine = class {
 
 // src/server/aiChatService.ts
 import { GoogleGenAI } from "@google/genai";
-var __defProp2 = Object.defineProperty;
-var __name2 = (target, value) => __defProp2(target, "name", { value, configurable: true });
+var __defProp3 = Object.defineProperty;
+var __name2 = (target, value) => __defProp3(target, "name", { value, configurable: true });
 var BFT_SUPPORT_SYSTEM_INSTRUCTION = `
 You are the official 24/7 AI Trader Concierge & Institutional Risk Specialist for Binary Funded Trader (BFT Prime Prop Capital).
 Your duty is to assist binary options prop traders with instant, accurate, highly professional, and encouraging support.
@@ -5043,6 +19989,9 @@ function normalizeDatabaseConnectionString(raw) {
   }
   return value;
 }
+function isSecretStoreBinding(val) {
+  return Boolean(val) && typeof val === "object" && typeof val.get === "function";
+}
 function isBrowserRuntime() {
   return typeof window !== "undefined" && typeof document !== "undefined";
 }
@@ -5095,6 +20044,73 @@ function resolveServerDatabaseUrlSync(env, options) {
     }
   }
   return null;
+}
+async function resolveServerSecret(env, key) {
+  if (env && typeof env === "object") {
+    const val = findEnvValueByKey(env, key);
+    if (typeof val === "string" && val.trim()) return val.trim();
+    if (isSecretStoreBinding(val)) {
+      try {
+        const s = await val.get();
+        if (typeof s === "string" && s.trim()) return s.trim();
+      } catch {
+      }
+    }
+  }
+  const procEnv = readServerProcessEnvRecord();
+  if (procEnv) {
+    const val = findEnvValueByKey(procEnv, key);
+    if (typeof val === "string" && val.trim()) return val.trim();
+  }
+  return null;
+}
+function extractDatabaseNameFromUrl(databaseUrl) {
+  const clean = normalizeDatabaseConnectionString(databaseUrl);
+  if (!clean) return "neondb";
+  try {
+    const parsed = new URL(clean);
+    const rawPath = parsed.pathname.replace(/^\/+/, "").split("/")[0]?.trim() || "";
+    if (!rawPath) return "neondb";
+    return decodeURIComponent(rawPath).slice(0, 63) || "neondb";
+  } catch {
+    return "neondb";
+  }
+}
+function normalizeRealtimeEndpointUrl(raw) {
+  const trimmed = typeof raw === "string" ? raw.trim().replace(/^["']|["']$/g, "") : "";
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const proto = parsed.protocol.toLowerCase();
+    if (proto !== "https:" && proto !== "wss:" && proto !== "http:" && proto !== "ws:") {
+      return null;
+    }
+    const isSecure = proto === "https:" || proto === "wss:";
+    const cleanPath = parsed.pathname.replace(/\/+$/, "");
+    const endpointUrl = `${isSecure ? "https:" : "http:"}//${parsed.host}${cleanPath}/`;
+    const wsUrl = `${isSecure ? "wss:" : "ws:"}//${parsed.host}${cleanPath}`;
+    return { endpointUrl, wsUrl };
+  } catch {
+    return null;
+  }
+}
+async function resolveNeonRealtimeConfig(env, databaseUrl) {
+  const [rawUrl, rawSecret] = await Promise.all([
+    resolveServerSecret(env, "NEON_REALTIME_URL"),
+    resolveServerSecret(env, "NEON_REALTIME_SECRET")
+  ]);
+  const normalizedUrl = normalizeRealtimeEndpointUrl(rawUrl);
+  const secret = rawSecret && rawSecret !== "undefined" && rawSecret !== "null" ? rawSecret.trim() : null;
+  const dbName = extractDatabaseNameFromUrl(databaseUrl);
+  return {
+    endpointUrl: normalizedUrl?.endpointUrl ?? null,
+    wsUrl: normalizedUrl?.wsUrl ?? null,
+    secret,
+    dbName,
+    endpointConfigured: Boolean(normalizedUrl),
+    secretConfigured: Boolean(secret),
+    ready: Boolean(normalizedUrl && secret)
+  };
 }
 function redactDatabaseSecrets(message) {
   return message.replace(
@@ -5805,7 +20821,10 @@ var NEON_UNIFIED_SCHEMA_STATEMENTS = [
   `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS reviewed_by TEXT`,
   `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS auto_verified BOOLEAN NOT NULL DEFAULT FALSE`,
   `ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS storage_provider TEXT`,
-  `CREATE INDEX IF NOT EXISTS idx_kyc_verifications_user_submitted ON kyc_verifications(user_id, submitted_at DESC)`
+  `CREATE INDEX IF NOT EXISTS idx_kyc_verifications_user_submitted ON kyc_verifications(user_id, submitted_at DESC)`,
+  // Unified 2FA verification timestamp columns (idempotent)
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS two_fa_verified_at TIMESTAMPTZ`,
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS two_fa_verified_at TIMESTAMPTZ`
 ];
 async function hashSessionTokenSha256(token) {
   const bytes = new TextEncoder().encode(String(token || ""));
@@ -5886,6 +20905,8 @@ async function testAndInitNeonConnection() {
         ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_type TEXT;
         ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_number TEXT;
         ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_submitted_at TIMESTAMPTZ;
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS two_fa_verified_at TIMESTAMPTZ;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS two_fa_verified_at TIMESTAMPTZ;
 
         ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS front_file_name TEXT;
         ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS back_file_name TEXT;
@@ -7289,7 +22310,7 @@ async function listAdminKycFromNeon(runQuery, statusFilter) {
      ORDER BY COALESCE(up.kyc_submitted_at, k.submitted_at, up.updated_at, up.created_at) DESC NULLS LAST
      LIMIT 250`
   ).catch(() => []);
-  const toIsoOrNull = (val) => {
+  const toIsoOrNull2 = (val) => {
     if (!val) return null;
     const d = new Date(val);
     return Number.isNaN(d.getTime()) ? null : d.toISOString();
@@ -7305,11 +22326,11 @@ async function listAdminKycFromNeon(runQuery, statusFilter) {
     const autoVerified = Boolean(r.profile_auto_verified ?? r.kyc_row_auto_verified ?? false);
     const storageProvider = String(r.profile_storage_provider || r.kyc_row_storage_provider || "");
     const rejectionReason = String(r.profile_rejection_reason || r.kyc_row_rejection_reason || "");
-    const submittedAtIso = toIsoOrNull(r.profile_submitted_at || r.kyc_row_submitted_at);
-    const verifiedAtIso = toIsoOrNull(
+    const submittedAtIso = toIsoOrNull2(r.profile_submitted_at || r.kyc_row_submitted_at);
+    const verifiedAtIso = toIsoOrNull2(
       r.profile_verified_at || (status === "verified" ? r.kyc_row_reviewed_at : null)
     );
-    const reviewedAtIso = toIsoOrNull(r.profile_reviewed_at || r.kyc_row_reviewed_at);
+    const reviewedAtIso = toIsoOrNull2(r.profile_reviewed_at || r.kyc_row_reviewed_at);
     const reviewedBy = String(r.profile_reviewed_by || r.kyc_row_reviewed_by || "");
     const dob = r.profile_dob ? String(r.profile_dob) : r.kyc_dob ? (() => {
       const d = new Date(r.kyc_dob);
@@ -7363,6 +22384,70 @@ async function listAdminKycFromNeon(runQuery, statusFilter) {
     list = list.filter((k) => k.status === clean);
   }
   return list;
+}
+
+// src/utils/accountSync.ts
+var NO_CACHE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+  Pragma: "no-cache",
+  Expires: "0"
+};
+function toTimestampMs(val) {
+  if (!val) return 0;
+  if (val instanceof Date) return Number.isFinite(val.getTime()) ? val.getTime() : 0;
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  const parsed = Date.parse(String(val));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+function toIsoOrNull(val) {
+  if (!val) return null;
+  if (val instanceof Date) return Number.isFinite(val.getTime()) ? val.toISOString() : null;
+  const ms = Date.parse(String(val));
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+function resolveAuthoritativeTwoFaFields(profileRow, canonicalUserRow) {
+  const hasCanonical = Boolean(
+    canonicalUserRow && (canonicalUserRow.two_fa_enabled !== void 0 || canonicalUserRow.two_fa_secret !== void 0 || canonicalUserRow.two_fa_verified_at !== void 0)
+  );
+  const canonicalEnabled = Boolean(canonicalUserRow?.two_fa_enabled);
+  const profileEnabled = Boolean(
+    profileRow?.two_fa_enabled ?? profileRow?.is_2fa_enabled
+  );
+  const canonicalSecret = String(canonicalUserRow?.two_fa_secret || "").trim();
+  const profileSecret = String(profileRow?.totp_secret || "").trim();
+  const hasSecret = Boolean(canonicalSecret || profileSecret);
+  let enabled = profileEnabled;
+  if (hasCanonical) {
+    const hasInlineCanonicalFlag = profileRow?.canonical_two_fa_enabled !== void 0 && profileRow?.canonical_two_fa_enabled !== null;
+    if (canonicalEnabled === profileEnabled) {
+      enabled = canonicalEnabled;
+    } else if (hasInlineCanonicalFlag) {
+      const canonicalTs = toTimestampMs(
+        canonicalUserRow?.updated_at ?? profileRow?.canonical_two_fa_updated_at
+      );
+      const profileTs = toTimestampMs(profileRow?.updated_at);
+      enabled = profileTs > canonicalTs ? profileEnabled : canonicalEnabled;
+    } else {
+      const canonicalTs = toTimestampMs(canonicalUserRow?.updated_at);
+      const profileTs = toTimestampMs(profileRow?.updated_at);
+      if (canonicalTs > 0 && profileTs > 0) {
+        enabled = profileTs > canonicalTs ? profileEnabled : canonicalEnabled;
+      } else {
+        enabled = canonicalEnabled;
+      }
+    }
+  }
+  const verifiedAtRaw = canonicalUserRow?.two_fa_verified_at ?? profileRow?.canonical_two_fa_verified_at ?? profileRow?.two_fa_verified_at ?? null;
+  const verifiedAt = enabled ? toIsoOrNull(verifiedAtRaw) : null;
+  return {
+    two_fa_enabled: enabled,
+    twoFactorEnabled: enabled,
+    is2faEnabled: enabled,
+    two_fa_configured: hasSecret,
+    hasSecret,
+    two_fa_verified_at: verifiedAt,
+    twoFaVerifiedAt: verifiedAt
+  };
 }
 
 // src/utils/neonUnifiedOperations.ts
@@ -8346,9 +23431,18 @@ async function createWithdrawalAtomic(runTx, params) {
     const canonicalUser = await ensureCanonicalNeonUser(q, userProfile);
     const canonicalUserId = String(canonicalUser.id);
     const legacyUserId = String(userProfile.id);
-    const twoFaEnabled = Boolean(canonicalUser.two_fa_enabled || userProfile.is_2fa_enabled);
-    const twoFaSecret = String(canonicalUser.two_fa_secret || userProfile.totp_secret || "").trim();
-    if (twoFaEnabled && twoFaSecret) {
+    const prof2faRows = await q(
+      "SELECT is_2fa_enabled, totp_secret, updated_at FROM user_profiles WHERE id = $1 LIMIT 1",
+      [legacyUserId]
+    ).catch(() => []);
+    const twoFaState = resolveAuthoritativeTwoFaFields(
+      prof2faRows[0] || userProfile,
+      canonicalUser
+    );
+    const twoFaSecret = String(
+      canonicalUser.two_fa_secret || prof2faRows[0]?.totp_secret || userProfile.totp_secret || ""
+    ).trim();
+    if (twoFaState.two_fa_enabled && twoFaSecret) {
       const valid = await verifyTotpCode(String(params.twoFactorCode || ""), twoFaSecret, 1);
       if (!valid) {
         throw new LedgerBusinessError(
@@ -8564,12 +23658,44 @@ async function claimBonusAtomic(runTx, params) {
     return { ok: true, ...result };
   });
 }
+async function readAuthoritativeTwoFaStatus(runQuery, userProfile) {
+  const profileId = String(userProfile?.id || "").trim();
+  const email = String(userProfile?.email || "").trim().toLowerCase();
+  const [profRows, canonicalRows] = await Promise.all([
+    profileId ? runQuery("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1", [profileId]).catch(() => []) : Promise.resolve([]),
+    email ? runQuery("SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1", [email]).catch(() => []) : Promise.resolve([])
+  ]);
+  const prof = profRows[0] || userProfile;
+  const canonical = canonicalRows[0] || null;
+  const resolved = resolveAuthoritativeTwoFaFields(prof, canonical);
+  const canonicalEnabled = Boolean(canonical?.two_fa_enabled);
+  const profileEnabled = Boolean(prof?.is_2fa_enabled);
+  if (canonical?.id && prof?.id && canonicalEnabled !== profileEnabled) {
+    const syncSecret = String(canonical.two_fa_secret || prof.totp_secret || "").trim() || null;
+    await runQuery(
+      "UPDATE users SET two_fa_enabled = $1, two_fa_secret = COALESCE($2, two_fa_secret), updated_at = NOW() WHERE id = $3::uuid",
+      [resolved.two_fa_enabled, syncSecret, canonical.id]
+    ).catch(() => {
+    });
+    await runQuery(
+      "UPDATE user_profiles SET is_2fa_enabled = $1, totp_secret = COALESCE($2, totp_secret), updated_at = NOW() WHERE id = $3",
+      [resolved.two_fa_enabled, syncSecret, prof.id]
+    ).catch(() => {
+    });
+  }
+  return resolved;
+}
 async function setupUser2faAtomic(runTx, userProfile) {
   const secret = generateBase32Secret(32);
   const emailLabel = encodeURIComponent(String(userProfile.email || "trader@bft.io").trim().toLowerCase());
   const otpauthUrl = `otpauth://totp/Binaryfundedtrader:${emailLabel}?secret=${secret}&issuer=Binaryfundedtrader`;
   return runTx(async (q) => {
     const canonicalUser = await ensureCanonicalNeonUser(q, userProfile);
+    const profRows = await q(
+      "SELECT * FROM user_profiles WHERE id = $1 LIMIT 1",
+      [userProfile.id]
+    );
+    const prof = profRows[0] || userProfile;
     await q(
       "UPDATE users SET two_fa_secret = $1, updated_at = NOW() WHERE id = $2::uuid",
       [secret, canonicalUser.id]
@@ -8578,12 +23704,16 @@ async function setupUser2faAtomic(runTx, userProfile) {
       "UPDATE user_profiles SET totp_secret = $1, updated_at = NOW() WHERE id = $2",
       [secret, userProfile.id]
     );
+    const state = resolveAuthoritativeTwoFaFields(
+      { ...prof, totp_secret: secret },
+      { ...canonicalUser, two_fa_secret: secret }
+    );
     return {
       ok: true,
       secret,
       otpauthUrl,
       otpauth_url: otpauthUrl,
-      is2faEnabled: Boolean(canonicalUser.two_fa_enabled || userProfile.is_2fa_enabled)
+      ...state
     };
   });
 }
@@ -8610,41 +23740,88 @@ async function verifyAndEnable2faAtomic(runTx, params) {
         "Invalid 6-digit verification code. Please check your authenticator app."
       );
     }
-    await q(
-      "UPDATE users SET two_fa_enabled = TRUE, two_fa_secret = $1, updated_at = NOW() WHERE id = $2::uuid",
-      [secret, canonicalUser.id]
-    );
-    await q(
-      "UPDATE user_profiles SET is_2fa_enabled = TRUE, totp_secret = $1, updated_at = NOW() WHERE id = $2",
-      [secret, params.userProfile.id]
-    );
-    return { ok: true, is2faEnabled: true, twoFactorEnabled: true };
+    const verifiedAtIso = (/* @__PURE__ */ new Date()).toISOString();
+    try {
+      await q(
+        "UPDATE users SET two_fa_enabled = TRUE, two_fa_secret = $1, two_fa_verified_at = $2::timestamptz, updated_at = NOW() WHERE id = $3::uuid",
+        [secret, verifiedAtIso, canonicalUser.id]
+      );
+    } catch {
+      await q(
+        "UPDATE users SET two_fa_enabled = TRUE, two_fa_secret = $1, updated_at = NOW() WHERE id = $2::uuid",
+        [secret, canonicalUser.id]
+      );
+    }
+    try {
+      await q(
+        "UPDATE user_profiles SET is_2fa_enabled = TRUE, totp_secret = $1, two_fa_verified_at = $2::timestamptz, updated_at = NOW() WHERE id = $3",
+        [secret, verifiedAtIso, params.userProfile.id]
+      );
+    } catch {
+      await q(
+        "UPDATE user_profiles SET is_2fa_enabled = TRUE, totp_secret = $1, updated_at = NOW() WHERE id = $2",
+        [secret, params.userProfile.id]
+      );
+    }
+    return {
+      ok: true,
+      two_fa_enabled: true,
+      is2faEnabled: true,
+      twoFactorEnabled: true,
+      two_fa_configured: true,
+      hasSecret: true,
+      two_fa_verified_at: verifiedAtIso,
+      twoFaVerifiedAt: verifiedAtIso
+    };
   });
 }
 async function disableUser2faAtomic(runTx, params) {
   return runTx(async (q) => {
     const canonicalUser = await ensureCanonicalNeonUser(q, params.userProfile);
     const profRows = await q(
-      "SELECT is_2fa_enabled, totp_secret FROM user_profiles WHERE id = $1 LIMIT 1",
+      "SELECT is_2fa_enabled, totp_secret, updated_at FROM user_profiles WHERE id = $1 LIMIT 1",
       [params.userProfile.id]
     );
-    const enabled = Boolean(canonicalUser.two_fa_enabled || profRows[0]?.is_2fa_enabled);
+    const state = resolveAuthoritativeTwoFaFields(profRows[0] || params.userProfile, canonicalUser);
     const secret = String(canonicalUser.two_fa_secret || profRows[0]?.totp_secret || "").trim();
-    if (enabled && secret && params.code) {
+    if (state.two_fa_enabled && secret && params.code) {
       const valid = await verifyTotpCode(params.code, secret, 1);
       if (!valid) {
         throw new LedgerBusinessError(400, "INVALID_2FA_CODE", "Invalid 2FA code.");
       }
     }
-    await q(
-      "UPDATE users SET two_fa_enabled = FALSE, two_fa_secret = NULL, updated_at = NOW() WHERE id = $1::uuid",
-      [canonicalUser.id]
-    );
-    await q(
-      "UPDATE user_profiles SET is_2fa_enabled = FALSE, totp_secret = NULL, updated_at = NOW() WHERE id = $1",
-      [params.userProfile.id]
-    );
-    return { ok: true, is2faEnabled: false, twoFactorEnabled: false };
+    try {
+      await q(
+        "UPDATE users SET two_fa_enabled = FALSE, two_fa_secret = NULL, two_fa_verified_at = NULL, updated_at = NOW() WHERE id = $1::uuid",
+        [canonicalUser.id]
+      );
+    } catch {
+      await q(
+        "UPDATE users SET two_fa_enabled = FALSE, two_fa_secret = NULL, updated_at = NOW() WHERE id = $1::uuid",
+        [canonicalUser.id]
+      );
+    }
+    try {
+      await q(
+        "UPDATE user_profiles SET is_2fa_enabled = FALSE, totp_secret = NULL, two_fa_verified_at = NULL, updated_at = NOW() WHERE id = $1",
+        [params.userProfile.id]
+      );
+    } catch {
+      await q(
+        "UPDATE user_profiles SET is_2fa_enabled = FALSE, totp_secret = NULL, updated_at = NOW() WHERE id = $1",
+        [params.userProfile.id]
+      );
+    }
+    return {
+      ok: true,
+      two_fa_enabled: false,
+      is2faEnabled: false,
+      twoFactorEnabled: false,
+      two_fa_configured: false,
+      hasSecret: false,
+      two_fa_verified_at: null,
+      twoFaVerifiedAt: null
+    };
   });
 }
 async function listUnifiedPaymentHistoryFromNeon(runQuery, userProfile, filterType) {
@@ -8777,6 +23954,1015 @@ async function isNeonUserSessionRevoked(runQuery, token) {
   }
 }
 
+// src/utils/neonRealtimeSnapshot.ts
+var SSE_REALTIME_HEADERS = {
+  "Content-Type": "text/event-stream; charset=utf-8",
+  ...NO_CACHE_HEADERS,
+  Connection: "keep-alive",
+  "X-Accel-Buffering": "no"
+};
+function sanitizeUserForRealtime(formattedUser, twoFactor) {
+  const selfBalance = Number(
+    formattedUser.self_capital_balance ?? formattedUser.selfBalance ?? 0
+  );
+  return {
+    id: String(formattedUser.id || ""),
+    numericId: String(formattedUser.numericId ?? formattedUser.numeric_id ?? ""),
+    email: String(formattedUser.email || ""),
+    fullName: String(formattedUser.fullName ?? formattedUser.full_name ?? ""),
+    country: String(formattedUser.country || "United States"),
+    role: String(formattedUser.role || "trader"),
+    referralCode: String(formattedUser.referralCode ?? formattedUser.referral_code ?? ""),
+    referredBy: formattedUser.referredBy ?? formattedUser.referred_by ?? null,
+    detailsConfirmed: Boolean(formattedUser.detailsConfirmed ?? formattedUser.details_confirmed),
+    profileLocked: Boolean(formattedUser.profileLocked ?? formattedUser.detailsConfirmed),
+    kycStatus: String(formattedUser.kycStatus ?? formattedUser.kyc_status ?? "unverified"),
+    kycAutoVerified: Boolean(formattedUser.kycAutoVerified ?? formattedUser.kyc_auto_verified),
+    kycSubmittedAt: formattedUser.kycSubmittedAt ?? null,
+    kycVerifiedAt: formattedUser.kycVerifiedAt ?? formattedUser.kyc_verified_at ?? null,
+    kycRejectionReason: formattedUser.kycRejectionReason ?? formattedUser.kyc_rejection_reason ?? null,
+    two_fa_enabled: Boolean(twoFactor.two_fa_enabled),
+    twoFactorEnabled: Boolean(twoFactor.twoFactorEnabled),
+    is2faEnabled: Boolean(twoFactor.is2faEnabled),
+    two_fa_configured: Boolean(twoFactor.two_fa_configured),
+    has2faSecret: Boolean(twoFactor.hasSecret),
+    two_fa_verified_at: twoFactor.two_fa_verified_at ?? null,
+    twoFaVerifiedAt: twoFactor.twoFaVerifiedAt ?? null,
+    demoBalance: Number(formattedUser.demoBalance ?? 1e4),
+    selfBalance,
+    self_capital_balance: selfBalance,
+    fundedBalance: Number(formattedUser.fundedBalance ?? 0),
+    bonusBalance: Number(formattedUser.bonusBalance ?? formattedUser.bonus_balance ?? 0),
+    totalTurnoverRequired: Number(
+      formattedUser.totalTurnoverRequired ?? formattedUser.total_turnover_required ?? 0
+    ),
+    currentTurnover: Number(formattedUser.currentTurnover ?? formattedUser.current_turnover ?? 0),
+    hasUsedBft100: Boolean(formattedUser.hasUsedBft100 ?? formattedUser.has_used_bft100),
+    affiliateBalance: Number(formattedUser.affiliateBalance ?? 0),
+    totalReferralEarnings: Number(formattedUser.totalReferralEarnings ?? 0),
+    affiliateTier: String(formattedUser.affiliateTier || "basic"),
+    activeFundedReferralsCount: Number(formattedUser.activeFundedReferralsCount ?? 0),
+    onboardingCompleted: Boolean(formattedUser.onboardingCompleted),
+    updatedAt: String(formattedUser.updatedAt || (/* @__PURE__ */ new Date()).toISOString())
+  };
+}
+async function computeRealtimeSnapshotVersion(payload) {
+  const canonical = JSON.stringify({
+    u: {
+      id: payload.user.id,
+      kyc: payload.user.kycStatus,
+      kycV: payload.user.kycVerifiedAt,
+      tfa: payload.twoFactor.two_fa_enabled,
+      tfaV: payload.twoFactor.two_fa_verified_at,
+      demo: payload.user.demoBalance,
+      self: payload.user.self_capital_balance,
+      fun: payload.user.fundedBalance,
+      bon: payload.user.bonusBalance,
+      tReq: payload.user.totalTurnoverRequired,
+      tCur: payload.user.currentTurnover,
+      b100: payload.user.hasUsedBft100,
+      aff: payload.user.affiliateBalance,
+      ref: payload.user.totalReferralEarnings,
+      upd: payload.user.updatedAt
+    },
+    a: payload.accounts.map((x) => [
+      x.id,
+      x.tier,
+      x.status,
+      Number(x.currentBalance ?? x.balance ?? 0),
+      Number(x.equity ?? 0),
+      x.updatedAt ?? x.updated_at ?? ""
+    ]),
+    t: payload.trades.slice(0, 25).map((x) => [
+      x.id,
+      x.status,
+      Number(x.pnl ?? x.profit_loss ?? 0)
+    ]),
+    p: payload.payments.slice(0, 25).map((x) => [
+      x.id,
+      x.status,
+      Number(x.amount ?? 0),
+      x.type ?? x.tx_type ?? ""
+    ]),
+    w: payload.withdrawals.slice(0, 25).map((x) => [
+      x.id,
+      x.status,
+      Number(x.gross_amount ?? x.amount ?? 0)
+    ]),
+    b: payload.bonuses.slice(0, 15).map((x) => [x.id, x.status, Number(x.bonus_amount ?? 0)]),
+    c: payload.commissions.slice(0, 25).map((x) => [
+      x.id,
+      x.status,
+      Number(x.commission_amount ?? x.amount ?? 0),
+      Number(x.rate ?? 0)
+    ])
+  });
+  if (globalThis.crypto?.subtle?.digest) {
+    const bytes = new TextEncoder().encode(canonical);
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest)).slice(0, 12).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < canonical.length; i += 1) {
+    hash ^= canonical.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+function formatSseFrame(event, data, retryMs) {
+  const retry = retryMs ? `retry: ${retryMs}
+` : "";
+  return `${retry}event: ${event}
+data: ${JSON.stringify(data)}
+
+`;
+}
+async function buildAuthoritativeRealtimeSnapshot(params) {
+  const userId = String(params.userRow.id || "");
+  const email = String(params.userRow.email || "");
+  const [tradesRaw, paymentsRaw, withdrawalsRaw, bonusesRaw, commissionsRaw] = await Promise.all([
+    listUserTradesFromNeon(params.runQuery, params.userRow).catch(() => []),
+    listUnifiedPaymentHistoryFromNeon(params.runQuery, params.userRow).catch(() => []),
+    params.runQuery(
+      `SELECT id, account_id, account_type, amount, wallet_or_method, tx_hash, status, created_at, processed_at
+       FROM withdrawals
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [userId]
+    ).catch(() => []),
+    params.runQuery(
+      `SELECT bh.id, bh.bonus_code, bh.deposit_amount, bh.bonus_amount, bh.turnover_required, bh.status, bh.created_at
+       FROM bonus_history bh
+       JOIN users u ON u.id = bh.user_id
+       WHERE LOWER(u.email) = LOWER($1)
+       ORDER BY bh.created_at DESC
+       LIMIT 25`,
+      [email]
+    ).catch(() => []),
+    params.runQuery(
+      `SELECT ac.id, ac.tier_level, ac.commission_rate, ac.base_amount, ac.commission_amount, ac.status, ac.created_at
+       FROM affiliate_commissions ac
+       JOIN users eu ON eu.id = ac.earner_user_id
+       WHERE LOWER(eu.email) = LOWER($1)
+       ORDER BY ac.created_at DESC
+       LIMIT 50`,
+      [email]
+    ).catch(() => [])
+  ]);
+  const trades = Array.isArray(tradesRaw) ? tradesRaw.slice(0, 50) : [];
+  const payments = Array.isArray(paymentsRaw) ? paymentsRaw.slice(0, 100) : [];
+  const withdrawals = (Array.isArray(withdrawalsRaw) ? withdrawalsRaw : []).map((r) => {
+    const gross = Number(r.amount ?? 0);
+    const fee = Number((gross * 0.03).toFixed(2));
+    return {
+      id: r.id,
+      account_id: r.account_id,
+      account_type: r.account_type,
+      gross_amount: gross,
+      fee_amount: fee,
+      net_payout: Number((gross - fee).toFixed(2)),
+      payment_method: "crypto_trc20",
+      wallet_address: r.wallet_or_method,
+      tx_hash: r.tx_hash || r.id,
+      status: r.status,
+      requested_at: r.created_at ? new Date(r.created_at).getTime() : Date.now(),
+      processed_at: r.processed_at ? new Date(r.processed_at).getTime() : null
+    };
+  });
+  const bonuses = (Array.isArray(bonusesRaw) ? bonusesRaw : []).map((r) => ({
+    id: r.id,
+    promo_code: r.bonus_code ?? r.promo_code ?? "",
+    bonus_code: r.bonus_code ?? r.promo_code ?? "",
+    deposit_amount: Number(r.deposit_amount ?? 0),
+    bonus_amount: Number(r.bonus_amount ?? 0),
+    turnover_required: Number(r.turnover_required ?? 0),
+    status: r.status,
+    created_at: r.created_at ? new Date(r.created_at).toISOString() : null
+  }));
+  const commissions = (Array.isArray(commissionsRaw) ? commissionsRaw : []).map((r) => {
+    const tierLevel = Number(r.tier_level ?? r.tier ?? 1);
+    const rate = Number(r.commission_rate ?? r.rate ?? 0);
+    return {
+      id: r.id,
+      tier_level: tierLevel,
+      tier: tierLevel,
+      commission_rate: rate,
+      rate,
+      base_amount: Number(r.base_amount ?? 0),
+      commission_amount: Number(r.commission_amount ?? 0),
+      status: r.status,
+      created_at: r.created_at ? new Date(r.created_at).toISOString() : null
+    };
+  });
+  const safeUser = sanitizeUserForRealtime(params.formattedUser, params.twoFactor);
+  const version2 = await computeRealtimeSnapshotVersion({
+    user: safeUser,
+    twoFactor: params.twoFactor,
+    accounts: params.accounts,
+    trades,
+    payments,
+    withdrawals,
+    bonuses,
+    commissions
+  });
+  return {
+    ok: true,
+    transport: "sse_neon_projection",
+    version: version2,
+    serverTime: Date.now(),
+    user: safeUser,
+    twoFactor: params.twoFactor,
+    accounts: params.accounts,
+    trades,
+    payments,
+    withdrawals,
+    bonuses,
+    commissions
+  };
+}
+
+// node_modules/@neon/realtime/dist/server/adapter.js
+function encodeTextParameter(value, typeOid = 0) {
+  return Object.freeze({
+    typeOid,
+    value: value === null ? null : String(value)
+  });
+}
+
+// node_modules/@neon/realtime/dist/server/postgres-type.js
+function postgresTypeOid(sqlType) {
+  const { baseType, isArray } = splitArrayType(sqlType);
+  const type = postgresType(baseType);
+  return type === void 0 ? 0 : isArray ? type.arrayOid : type.oid;
+}
+function postgresArrayTypeOid(elementType) {
+  return postgresType(splitArrayType(elementType).baseType)?.arrayOid ?? 0;
+}
+function postgresArrayDelimiter(elementType) {
+  return postgresType(splitArrayType(elementType).baseType)?.arrayDelimiter ?? ",";
+}
+function normalizePostgresType(sqlType) {
+  return splitArrayType(sqlType).baseType;
+}
+function splitArrayType(sqlType) {
+  const normalized = sqlType.trim().toLowerCase().replace(/\s+/g, " ");
+  const baseType = normalized.replace(/(?:\[\d*\])+$/, "").trim();
+  return {
+    baseType,
+    isArray: baseType !== normalized
+  };
+}
+function postgresType(type) {
+  if (/^(?:bool|boolean)$/.test(type)) return pgType(16, 1e3);
+  if (type === "bytea") return pgType(17, 1001);
+  if (type === "name") return pgType(19, 1003);
+  if (/^(?:smallint|int2|smallserial)$/.test(type)) return pgType(21, 1005);
+  if (type === "int2vector") return pgType(22, 1006);
+  if (/^(?:integer|int|int4|serial)$/.test(type)) return pgType(23, 1007);
+  if (type === "regproc") return pgType(24, 1008);
+  if (/^(?:bigint|int8|bigserial)$/.test(type)) return pgType(20, 1016);
+  if (/^(?:real|float4)$/.test(type)) return pgType(700, 1021);
+  if (/^(?:double precision|float8)$/.test(type)) return pgType(701, 1022);
+  if (/^(?:numeric|decimal)(?:\s*\([^)]*\))?$/.test(type)) return pgType(1700, 1231);
+  if (type === "text") return pgType(25, 1009);
+  if (type === "tid") return pgType(27, 1010);
+  if (type === "xid") return pgType(28, 1011);
+  if (type === "cid") return pgType(29, 1012);
+  if (type === "oidvector") return pgType(30, 1013);
+  if (/^(?:varchar|character varying)(?:\s*\(\d+\))?$/.test(type)) return pgType(1043, 1015);
+  if (/^(?:char|character)(?:\s*\(\d+\))?$/.test(type)) return pgType(1042, 1014);
+  if (type === "uuid") return pgType(2950, 2951);
+  if (type === "json") return pgType(114, 199);
+  if (type === "jsonb") return pgType(3802, 3807);
+  if (type === "date") return pgType(1082, 1182);
+  if (/^timestamp(?:\s*\(\d+\))? with time zone$/.test(type) || type === "timestamptz") return pgType(1184, 1185);
+  if (/^timestamp(?:\s*\(\d+\))?(?: without time zone)?$/.test(type)) return pgType(1114, 1115);
+  if (/^time(?:\s*\(\d+\))? with time zone$/.test(type) || type === "timetz") return pgType(1266, 1270);
+  if (/^time(?:\s*\(\d+\))?(?: without time zone)?$/.test(type)) return pgType(1083, 1183);
+  if (type.startsWith("interval")) return pgType(1186, 1187);
+  if (type === "inet") return pgType(869, 1041);
+  if (type === "cidr") return pgType(650, 651);
+  if (type === "macaddr") return pgType(829, 1040);
+  if (type === "macaddr8") return pgType(774, 775);
+  if (type === "point") return pgType(600, 1017);
+  if (type === "line") return pgType(628, 629);
+  if (type === "lseg") return pgType(601, 1018);
+  if (type === "path") return pgType(602, 1019);
+  if (type === "box") return pgType(603, 1020, ";");
+  if (type === "polygon") return pgType(604, 1027);
+  if (type === "circle") return pgType(718, 719);
+  if (type === "money") return pgType(790, 791);
+  if (type === "oid") return pgType(26, 1028);
+  if (type === "aclitem") return pgType(1033, 1034);
+  if (type === "xml") return pgType(142, 143);
+  if (/^bit(?:\s*\(\d+\))?$/.test(type)) return pgType(1560, 1561);
+  if (/^(?:varbit|bit varying)(?:\s*\(\d+\))?$/.test(type)) return pgType(1562, 1563);
+  if (type === "refcursor") return pgType(1790, 2201);
+  if (type === "regprocedure") return pgType(2202, 2207);
+  if (type === "regoper") return pgType(2203, 2208);
+  if (type === "regoperator") return pgType(2204, 2209);
+  if (type === "regclass") return pgType(2205, 2210);
+  if (type === "regtype") return pgType(2206, 2211);
+  if (type === "txid_snapshot") return pgType(2970, 2949);
+  if (type === "pg_lsn") return pgType(3220, 3221);
+  if (type === "tsvector") return pgType(3614, 3643);
+  if (type === "tsquery") return pgType(3615, 3645);
+  if (type === "regconfig") return pgType(3734, 3735);
+  if (type === "regdictionary") return pgType(3769, 3770);
+  if (type === "int4range") return pgType(3904, 3905);
+  if (type === "numrange") return pgType(3906, 3907);
+  if (type === "tsrange") return pgType(3908, 3909);
+  if (type === "tstzrange") return pgType(3910, 3911);
+  if (type === "daterange") return pgType(3912, 3913);
+  if (type === "int8range") return pgType(3926, 3927);
+  if (type === "jsonpath") return pgType(4072, 4073);
+  if (type === "regnamespace") return pgType(4089, 4090);
+  if (type === "regrole") return pgType(4096, 4097);
+  if (type === "regcollation") return pgType(4191, 4192);
+  if (type === "int4multirange") return pgType(4451, 6150);
+  if (type === "nummultirange") return pgType(4532, 6151);
+  if (type === "tsmultirange") return pgType(4533, 6152);
+  if (type === "tstzmultirange") return pgType(4534, 6153);
+  if (type === "datemultirange") return pgType(4535, 6155);
+  if (type === "int8multirange") return pgType(4536, 6157);
+  if (type === "pg_snapshot") return pgType(5038, 5039);
+  if (type === "xid8") return pgType(5069, 271);
+}
+function pgType(oid, arrayOid, arrayDelimiter) {
+  return Object.freeze({
+    oid,
+    arrayOid,
+    arrayDelimiter
+  });
+}
+
+// node_modules/@neon/realtime/dist/server/raw-parameter.js
+var TYPED_RAW_SQL_PARAMETER = /* @__PURE__ */ Symbol("neon-realtime.typed-raw-sql-parameter");
+var pgParam = Object.freeze({
+  text(sqlType, value) {
+    return typedParameter(postgresTypeOid(sqlType), value === null ? null : String(value));
+  },
+  date(value) {
+    return typedParameter(1082, value instanceof Date ? isoDate(value) : value);
+  },
+  timestamp(value) {
+    return typedParameter(1114, value instanceof Date ? isoTimestamp(value) : value);
+  },
+  timestamptz(value) {
+    return typedParameter(1184, value instanceof Date ? iso(value) : value);
+  },
+  json(value) {
+    return typedParameter(114, encodeJson(value));
+  },
+  jsonb(value) {
+    return typedParameter(3802, encodeJson(value));
+  },
+  bytea(value) {
+    return typedParameter(17, `\\x${encodeHex(value)}`);
+  },
+  array(elementType, values) {
+    return typedParameter(postgresArrayTypeOid(elementType), encodeArray(values, normalizePostgresType(elementType), postgresArrayDelimiter(elementType)));
+  }
+});
+function isTypedRawSqlParameter(value) {
+  return typeof value === "object" && value !== null && TYPED_RAW_SQL_PARAMETER in value && value[TYPED_RAW_SQL_PARAMETER] === true;
+}
+function typedParameter(typeOid, value) {
+  return Object.freeze({
+    [TYPED_RAW_SQL_PARAMETER]: true,
+    typeOid,
+    value
+  });
+}
+function iso(value) {
+  if (!Number.isFinite(value.getTime())) throw new Error("Invalid Date passed to a Realtime PostgreSQL parameter");
+  return value.toISOString();
+}
+function isoDate(value) {
+  return iso(value).slice(0, 10);
+}
+function isoTimestamp(value) {
+  return iso(value).slice(0, -1).replace("T", " ");
+}
+function encodeJson(value) {
+  try {
+    const encoded = JSON.stringify(value);
+    if (encoded === void 0) throw new Error();
+    return encoded;
+  } catch {
+    throw new Error("Value cannot be encoded as a Realtime PostgreSQL JSON parameter");
+  }
+}
+function encodeArray(values, elementType, delimiter) {
+  return `{${values.map((value) => encodeArrayValue(value, elementType, delimiter)).join(delimiter)}}`;
+}
+function encodeArrayValue(value, elementType, delimiter) {
+  if (Array.isArray(value)) return encodeArray(value, elementType, delimiter);
+  if (value === null) return "NULL";
+  let encoded;
+  if (elementType === "json" || elementType === "jsonb") encoded = encodeJson(value);
+  else if (elementType === "bytea" && value instanceof Uint8Array) encoded = `\\x${encodeHex(value)}`;
+  else if (value instanceof Date) encoded = encodeArrayDate(value, elementType);
+  else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") encoded = String(value);
+  else throw new Error(`Value cannot be encoded as a Realtime PostgreSQL ${elementType} array element`);
+  return `"${encoded.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+function encodeArrayDate(value, elementType) {
+  if (elementType === "date") return isoDate(value);
+  if (elementType === "timestamptz" || elementType.includes("with time zone")) return iso(value);
+  if (elementType.startsWith("timestamp")) return isoTimestamp(value);
+  throw new Error(`Date cannot be encoded as a Realtime PostgreSQL ${elementType} array element`);
+}
+function encodeHex(value) {
+  return Array.from(value, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// node_modules/@neon/realtime/dist/server/raw-sql.js
+var RAW_SQL_QUERY = /* @__PURE__ */ Symbol("neon-realtime.raw-sql-query");
+function rawSql(sql, parameters = []) {
+  return Object.freeze({
+    [RAW_SQL_QUERY]: true,
+    sql,
+    parameters: Object.freeze(parameters.map(encodeRawSqlParameter))
+  });
+}
+function prepareRawSqlQuery(query) {
+  return Object.freeze({
+    sql: query.sql,
+    parameters: Object.freeze([...query.parameters])
+  });
+}
+function isRawSqlQuery(query) {
+  return typeof query === "object" && query !== null && RAW_SQL_QUERY in query && query[RAW_SQL_QUERY] === true;
+}
+function encodeRawSqlParameter(parameter) {
+  if (isTypedRawSqlParameter(parameter)) return Object.freeze({
+    typeOid: parameter.typeOid,
+    value: parameter.value
+  });
+  if (parameter === null || typeof parameter === "string" || typeof parameter === "number" || typeof parameter === "boolean" || typeof parameter === "bigint") return encodeTextParameter(parameter);
+  throw new Error("Invalid Realtime raw SQL parameter");
+}
+
+// node_modules/@neon/realtime/dist/server/capability/issuer.js
+init_usage_metadata();
+
+// node_modules/@neon/realtime/dist/server/capability/crypto.js
+function webCrypto() {
+  if (!globalThis.crypto?.subtle) throw new Error("Live-query sealing requires Web Crypto");
+  return globalThis.crypto;
+}
+function utf8(value) {
+  return new TextEncoder().encode(value);
+}
+function concatBytes(...parts2) {
+  const output = new Uint8Array(parts2.reduce((size, part) => size + part.length, 0));
+  let offset = 0;
+  for (const part of parts2) {
+    output.set(part, offset);
+    offset += part.length;
+  }
+  return output;
+}
+function encodeBase64(value) {
+  let binary = "";
+  for (let offset = 0; offset < value.length; offset += 32768) binary += String.fromCharCode(...value.subarray(offset, offset + 32768));
+  return btoa(binary);
+}
+function encodeBase64Url(value) {
+  return encodeBase64(value).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function asBufferSource(value) {
+  return new Uint8Array(value).buffer;
+}
+function encodeHex2(value) {
+  return [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// node_modules/@neon/realtime/dist/server/capability/fingerprint.js
+var FINGERPRINT_DOMAIN = utf8("neon-live-query-fingerprint-v1\0");
+async function queryFingerprint(query) {
+  const canonical = {
+    sql: query.sql,
+    parameters: query.parameters.map((parameter) => ({
+      type_oid: parameter.typeOid,
+      value: parameter.value === null ? null : encodeBase64(utf8(parameter.value))
+    }))
+  };
+  const digest = await webCrypto().subtle.digest("SHA-256", asBufferSource(concatBytes(FINGERPRINT_DOMAIN, utf8(JSON.stringify(canonical)))));
+  return encodeHex2(new Uint8Array(digest));
+}
+
+// node_modules/@neon/realtime/dist/server/capability/issuer.js
+var SEALED_QUERY_LIFETIME_SECONDS = 60;
+var IV_BYTES = 12;
+var TAG_BYTES = 16;
+var MAX_TOKEN_BYTES = 262144;
+function createCapabilityIssuer(secret, database, errorDetails = "safe", clock = Date.now) {
+  const keyPromise = importAesKey(secret.key);
+  return async (query, querySource = "custom") => {
+    const queryFingerprintValue = await queryFingerprint(query);
+    const issuedAt = Math.floor(clock() / 1e3);
+    const expiresAt = issuedAt + SEALED_QUERY_LIFETIME_SECONDS;
+    const claims = {
+      v: 2,
+      aud: "realtime-proxy",
+      database,
+      error_details: errorDetails,
+      issuer: {
+        sdk: REALTIME_SDK,
+        release_line: "0.2",
+        query_source: querySource
+      },
+      query_fingerprint: queryFingerprintValue,
+      sql: query.sql,
+      parameters: query.parameters.map((parameter) => ({
+        type_oid: parameter.typeOid,
+        value: parameter.value === null ? null : encodeBase64(utf8(parameter.value))
+      })),
+      iat: issuedAt,
+      exp: expiresAt
+    };
+    const capability = await encryptCompactJwe(await keyPromise, {
+      alg: "dir",
+      enc: "A256GCM",
+      v: 2
+    }, claims);
+    return Object.freeze({
+      capability,
+      queryFingerprint: queryFingerprintValue,
+      expiresAt: expiresAt * 1e3,
+      issuedAt: issuedAt * 1e3
+    });
+  };
+}
+function createSubsetCapabilityIssuer(secret, database, errorDetails = "safe", clock = Date.now) {
+  const keyPromise = importAesKey(secret.key);
+  return async (parent, subset, querySource = "custom") => {
+    const parentQueryFingerprint = await queryFingerprint(parent);
+    const issuedAt = Math.floor(clock() / 1e3);
+    const expiresAt = issuedAt + SEALED_QUERY_LIFETIME_SECONDS;
+    const claims = {
+      v: 2,
+      aud: "realtime-proxy",
+      purpose: "read_subset",
+      database,
+      error_details: errorDetails,
+      issuer: {
+        sdk: REALTIME_SDK,
+        release_line: "0.2",
+        query_source: querySource
+      },
+      parent: {
+        query_fingerprint: parentQueryFingerprint,
+        sql: parent.sql,
+        parameters: encodeParameters(parent)
+      },
+      sql: subset.sql,
+      parameters: encodeParameters(subset),
+      iat: issuedAt,
+      exp: expiresAt
+    };
+    return Object.freeze({
+      capability: await encryptCompactJwe(await keyPromise, {
+        alg: "dir",
+        enc: "A256GCM",
+        v: 2
+      }, claims),
+      parentQueryFingerprint,
+      expiresAt: expiresAt * 1e3
+    });
+  };
+}
+function encodeParameters(query) {
+  return query.parameters.map((parameter) => ({
+    type_oid: parameter.typeOid,
+    value: parameter.value === null ? null : encodeBase64(utf8(parameter.value))
+  }));
+}
+async function encryptCompactJwe(key, header, claims) {
+  const encodedHeader = encodeBase64Url(utf8(JSON.stringify(header)));
+  const iv = webCrypto().getRandomValues(new Uint8Array(IV_BYTES));
+  const encrypted = new Uint8Array(await webCrypto().subtle.encrypt({
+    name: "AES-GCM",
+    iv: asBufferSource(iv),
+    additionalData: asBufferSource(utf8(encodedHeader)),
+    tagLength: 128
+  }, key, asBufferSource(utf8(JSON.stringify(claims)))));
+  const ciphertext = encrypted.subarray(0, encrypted.length - TAG_BYTES);
+  const tag = encrypted.subarray(encrypted.length - TAG_BYTES);
+  const token = [
+    encodedHeader,
+    "",
+    encodeBase64Url(iv),
+    encodeBase64Url(ciphertext),
+    encodeBase64Url(tag)
+  ].join(".");
+  if (utf8(token).length > MAX_TOKEN_BYTES) throw new Error("Live-query capability exceeds the size limit");
+  return token;
+}
+async function importAesKey(key) {
+  return webCrypto().subtle.importKey("raw", asBufferSource(key), { name: "AES-GCM" }, false, ["encrypt"]);
+}
+
+// node_modules/@neon/realtime/dist/server/capability/secret.js
+var SECRET_PREFIX = "nrt_live_1";
+var KEY_BYTES = 32;
+function parseRealtimeSecret(secret) {
+  try {
+    if (!secret.startsWith(SECRET_PREFIX)) throw new Error();
+    const encodedKey = secret.slice(10);
+    const key = decodeBase64Url(encodedKey);
+    if (key.length !== KEY_BYTES || encodeBase64Url2(key) !== encodedKey) throw new Error();
+    return Object.freeze({ key });
+  } catch {
+    throw new Error("Invalid Realtime secret");
+  }
+}
+function decodeBase64Url(value) {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error();
+  const standard = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(standard + "=".repeat((4 - standard.length % 4) % 4));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+function encodeBase64Url2(value) {
+  let binary = "";
+  for (let offset = 0; offset < value.length; offset += 32768) binary += String.fromCharCode(...value.subarray(offset, offset + 32768));
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+// node_modules/@neon/realtime/dist/server/direct-subscription.js
+function manageDirectSubscription(subscription, removed) {
+  let stopped = false;
+  let detachStateListener = () => void 0;
+  const stopRenewing = subscription.autoRenew();
+  const stopRefresh = () => {
+    if (stopped) return;
+    stopped = true;
+    stopRenewing();
+    detachStateListener();
+    removed();
+  };
+  detachStateListener = subscription.onStateChange((state) => {
+    if (state.status === "error") stopRefresh();
+  });
+  const base = {
+    getState: () => subscription.getState(),
+    getColumns: () => subscription.getColumns(),
+    onUpdate: (listener) => subscription.onUpdate(listener),
+    onStateChange: (listener) => subscription.onStateChange(listener),
+    awaitTxId: (txid, timeout) => subscription.awaitTxId(txid, timeout),
+    renew: (query) => subscription.renew(query),
+    unsubscribe: () => {
+      stopRefresh();
+      subscription.unsubscribe();
+    }
+  };
+  const managed = isMaterialized(subscription) ? {
+    ...base,
+    getSnapshot: () => subscription.getSnapshot(),
+    awaitRows: (matches, timeout) => subscription.awaitRows(matches, timeout),
+    onChange: (listener) => subscription.onChange(listener)
+  } : base;
+  return Object.freeze({
+    subscription: Object.freeze(managed),
+    stopRefresh
+  });
+}
+function isMaterialized(subscription) {
+  return "getSnapshot" in subscription && "onChange" in subscription;
+}
+
+// node_modules/@neon/realtime/dist/server/direct-client.js
+var DirectLiveQueryClient = class {
+  options;
+  subscriptions = /* @__PURE__ */ new Set();
+  client;
+  clientPromise;
+  closed = false;
+  constructor(options) {
+    this.options = options;
+    if (!options.url) throw new Error("Realtime requires a WebSocket URL");
+  }
+  assertOpen() {
+    if (this.closed) throw new Error("Realtime direct client is closed");
+  }
+  async subscribe(query, options, refreshQuery) {
+    this.assertOpen();
+    const subscription = subscribeClient(await this.getClient(), query, refreshQuery, options);
+    let managed;
+    managed = manageDirectSubscription(subscription, () => this.subscriptions.delete(managed));
+    this.subscriptions.add(managed);
+    return managed.subscription;
+  }
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    for (const subscription of [...this.subscriptions]) subscription.stopRefresh();
+    this.subscriptions.clear();
+    this.client?.close();
+  }
+  getClient() {
+    this.assertOpen();
+    this.clientPromise ??= Promise.all([Promise.resolve().then(() => (init_realtime_client(), realtime_client_exports)), loadNodeWebSocket()]).then(([module, NodeWebSocket]) => {
+      this.assertOpen();
+      const webSocketFactory = (url, protocols) => new NodeWebSocket(url, protocols);
+      const client = module.createRealtimeClientInternal({
+        url: this.options.url,
+        wrapper: this.options.wrapper,
+        parsers: this.options.parsers,
+        logLevel: this.options.logLevel,
+        logger: this.options.logger,
+        webSocketFactory
+      });
+      this.client = client;
+      return client;
+    });
+    return this.clientPromise;
+  }
+};
+async function loadNodeWebSocket() {
+  try {
+    return (await Promise.resolve().then(() => (init_wrapper(), wrapper_exports))).default;
+  } catch (cause) {
+    throw new Error('Direct subscriptions require the optional peer dependency "ws". Install it in your application before calling createRealtime().', { cause });
+  }
+}
+function subscribeClient(client, query, refreshQuery, options) {
+  if (options?.materialize === false) return client.subscribe(query, {
+    ...options,
+    sealer: { seal: refreshQuery }
+  });
+  return client.subscribe(query, {
+    ...options,
+    sealer: { seal: refreshQuery }
+  });
+}
+
+// node_modules/@neon/realtime/dist/server/realtime.js
+function createRealtime(options) {
+  const adapter = options.adapter;
+  validateDatabaseName(options.db);
+  const secret = parseRealtimeSecret(options.secret);
+  const issueCapability = createCapabilityIssuer(secret, options.db, options.debugMode === true ? "full" : "safe");
+  const issueSubset = createSubsetCapabilityIssuer(secret, options.db, options.debugMode === true ? "full" : "safe");
+  const prepare = (query2) => {
+    if (isRawSqlQuery(query2)) return {
+      query: snapshotPreparedQuery(prepareRawSqlQuery(query2)),
+      source: "raw_sql"
+    };
+    return {
+      query: snapshotPreparedQuery(prepareWithConfiguredAdapter(query2, adapter)),
+      source: normalizeAdapterSource(adapter?.querySource)
+    };
+  };
+  const sealPrepared = async (prepared) => Object.freeze(await issueCapability(prepared.query, prepared.source));
+  const seal = async (input) => sealPrepared(prepare(input.query));
+  const query = (definition) => {
+    const parent = prepare(definition);
+    const context = isRawSqlQuery(definition) ? void 0 : adapter?.subsets?.create(definition);
+    const handle = {
+      seal: () => sealPrepared(parent),
+      sealSubset: async (definition2) => {
+        let concrete;
+        if (typeof definition2 === "function") {
+          if (context === void 0) throw new Error("This query adapter does not provide subset callback builders");
+          concrete = definition2(context.createQuery(), context.fields);
+        } else concrete = definition2;
+        const subset = prepare(concrete);
+        return Object.freeze(await issueSubset(parent.query, subset.query, subset.source));
+      }
+    };
+    return Object.freeze(context === void 0 ? handle : {
+      ...handle,
+      source: context.source
+    });
+  };
+  if (!("url" in options)) return Object.freeze({
+    seal,
+    query
+  });
+  const directClient = new DirectLiveQueryClient({
+    url: options.url,
+    wrapper: options.wrapper,
+    parsers: options.parsers,
+    logLevel: options.logLevel,
+    logger: options.logger
+  });
+  const subscribe = async (query2, subscriptionOptions) => {
+    directClient.assertOpen();
+    const prepared = prepare(query2);
+    const sealedQuery = await sealPrepared(prepared);
+    return directClient.subscribe(sealedQuery, subscriptionOptions, () => sealPrepared(prepared));
+  };
+  return Object.freeze({
+    seal,
+    query,
+    subscribe,
+    close: () => directClient.close()
+  });
+}
+function normalizeAdapterSource(source) {
+  return source === "drizzle" || source === "kysely" || source === "custom" ? source : "custom";
+}
+function snapshotPreparedQuery(query) {
+  return Object.freeze({
+    sql: query.sql,
+    parameters: Object.freeze(query.parameters.map((parameter) => Object.freeze({ ...parameter })))
+  });
+}
+function validateDatabaseName(database) {
+  const bytes = new TextEncoder().encode(database);
+  if (bytes.length === 0 || bytes.length > 63 || database.includes("\0")) throw new Error("Invalid Realtime database name");
+}
+function prepareWithConfiguredAdapter(query, adapter) {
+  if (adapter === void 0) throw new Error("Realtime requires an adapter for queries not created with rawSql()");
+  return adapter.prepare(query);
+}
+
+// src/utils/neonRealtimeBridge.ts
+function resolveCanonicalUserUuidForRealtime(userRow, canonicalUserId) {
+  if (canonicalUserId && isValidUuid(canonicalUserId)) {
+    return canonicalUserId.toLowerCase();
+  }
+  const rawId = String(userRow?.id || "").trim();
+  if (isValidUuid(rawId)) return rawId.toLowerCase();
+  const email = String(userRow?.email || "").trim().toLowerCase();
+  if (email) return deterministicUuidFromSeed(email);
+  if (rawId) return deterministicUuidFromSeed(rawId);
+  return null;
+}
+function buildScopedRealtimeQueries(params) {
+  const uid = params.canonicalUserId;
+  const legacyId = params.legacyUserId;
+  return {
+    userSecurity: rawSql(
+      `SELECT id, two_fa_enabled, two_fa_verified_at, is_active, updated_at
+       FROM users
+       WHERE id = $1::uuid`,
+      [uid]
+    ),
+    userProfileKyc: rawSql(
+      `SELECT id, kyc_status, kyc_auto_verified, kyc_submitted_at, kyc_verified_at, kyc_rejection_reason, two_fa_enabled, two_fa_verified_at, updated_at
+       FROM user_profiles
+       WHERE id = $1`,
+      [legacyId]
+    ),
+    tradingAccounts: rawSql(
+      `SELECT id, user_id, account_type, account_label, initial_balance, balance, currency, status, breach_reason, min_trade_seconds, allow_martingale, allow_hedging, legacy_account_id, updated_at
+       FROM trading_accounts
+       WHERE user_id = $1::uuid`,
+      [uid]
+    ),
+    trades: rawSql(
+      `SELECT id, account_id, user_id, asset_symbol, direction, stake_amount, payout_rate, entry_price, close_price, duration_seconds, is_pending, status, profit_loss, breach_reason, opened_at, expires_at, settled_at, legacy_trade_id
+       FROM trades
+       WHERE user_id = $1::uuid`,
+      [uid]
+    ),
+    walletTransactions: rawSql(
+      `SELECT id, user_id, account_id, tx_type, network, tx_hash, amount, status, account_type, package_name, created_at, updated_at
+       FROM wallet_transactions
+       WHERE user_id = $1::uuid`,
+      [uid]
+    ),
+    withdrawals: rawSql(
+      `SELECT id, user_id, account_type, account_id, amount, currency, tx_hash, status, created_at, processed_at
+       FROM withdrawals
+       WHERE user_id = $1`,
+      [legacyId]
+    ),
+    bonuses: rawSql(
+      `SELECT id, user_id, bonus_code, deposit_amount, bonus_amount, turnover_required, status, created_at
+       FROM bonus_history
+       WHERE user_id = $1::uuid`,
+      [uid]
+    ),
+    affiliateCommissions: rawSql(
+      `SELECT id, earner_user_id, tier_level, commission_rate, base_amount, commission_amount, status, created_at
+       FROM affiliate_commissions
+       WHERE earner_user_id = $1::uuid`,
+      [uid]
+    )
+  };
+}
+async function mintUserRealtimeCapabilities(params) {
+  const cfg = await resolveNeonRealtimeConfig(params.env, params.databaseUrl);
+  if (!cfg.endpointConfigured) {
+    return {
+      ok: true,
+      enabled: false,
+      transport: "sse_neon_projection",
+      fallbackTransport: "sse_neon_projection",
+      endpointConfigured: false,
+      secretConfigured: cfg.secretConfigured,
+      dbName: cfg.dbName,
+      reason: "NEON_REALTIME_URL is not configured on the server; using authenticated SSE sync.",
+      capabilities: null
+    };
+  }
+  if (!cfg.secretConfigured || !cfg.secret || !cfg.wsUrl) {
+    return {
+      ok: true,
+      enabled: false,
+      transport: "sse_neon_projection",
+      fallbackTransport: "sse_neon_projection",
+      endpointConfigured: true,
+      secretConfigured: false,
+      dbName: cfg.dbName,
+      reason: "NEON_REALTIME_SECRET is not configured in server secrets; using authenticated SSE sync.",
+      capabilities: null
+    };
+  }
+  const canonicalUserId = resolveCanonicalUserUuidForRealtime(
+    params.userRow,
+    params.canonicalUserId
+  );
+  const legacyUserId = String(params.userRow?.id || "").trim();
+  if (!canonicalUserId || !legacyUserId) {
+    return {
+      ok: true,
+      enabled: false,
+      transport: "sse_neon_projection",
+      fallbackTransport: "sse_neon_projection",
+      endpointConfigured: true,
+      secretConfigured: true,
+      dbName: cfg.dbName,
+      reason: "Unable to resolve authenticated user scope for Neon Realtime.",
+      capabilities: null
+    };
+  }
+  try {
+    const realtime = createRealtime({
+      secret: cfg.secret,
+      db: cfg.dbName,
+      debugMode: false
+    });
+    const queries = buildScopedRealtimeQueries({ canonicalUserId, legacyUserId });
+    const [
+      userSecurity,
+      userProfileKyc,
+      tradingAccounts,
+      trades,
+      walletTransactions,
+      withdrawals,
+      bonuses,
+      affiliateCommissions
+    ] = await Promise.all([
+      realtime.seal({ query: queries.userSecurity }),
+      realtime.seal({ query: queries.userProfileKyc }),
+      realtime.seal({ query: queries.tradingAccounts }),
+      realtime.seal({ query: queries.trades }),
+      realtime.seal({ query: queries.walletTransactions }),
+      realtime.seal({ query: queries.withdrawals }),
+      realtime.seal({ query: queries.bonuses }),
+      realtime.seal({ query: queries.affiliateCommissions })
+    ]);
+    const expiresAt = Math.min(
+      userSecurity.expiresAt,
+      userProfileKyc.expiresAt,
+      tradingAccounts.expiresAt,
+      trades.expiresAt,
+      walletTransactions.expiresAt,
+      withdrawals.expiresAt,
+      bonuses.expiresAt,
+      affiliateCommissions.expiresAt
+    );
+    return {
+      ok: true,
+      enabled: true,
+      transport: "neon_realtime_sealed",
+      fallbackTransport: "sse_neon_projection",
+      url: cfg.wsUrl,
+      dbName: cfg.dbName,
+      expiresAt,
+      capabilities: {
+        userSecurity,
+        userProfileKyc,
+        tradingAccounts,
+        trades,
+        walletTransactions,
+        withdrawals,
+        bonuses,
+        affiliateCommissions
+      }
+    };
+  } catch {
+    return {
+      ok: true,
+      enabled: false,
+      transport: "sse_neon_projection",
+      fallbackTransport: "sse_neon_projection",
+      endpointConfigured: true,
+      secretConfigured: true,
+      dbName: cfg.dbName,
+      reason: "NEON_REALTIME_SECRET format could not seal queries; falling back to authenticated SSE sync.",
+      capabilities: null
+    };
+  }
+}
+
 // src/server/neonRepository.ts
 import crypto2 from "node:crypto";
 var ADMIN_EMAILS = /* @__PURE__ */ new Set([
@@ -8826,11 +25012,11 @@ function hashPasswordPbkdf2Node(password) {
 function verifyPasswordScrypt(password, storedHash) {
   if (!storedHash || typeof storedHash !== "string") return false;
   if (storedHash.startsWith("pbkdf2$")) {
-    const parts = storedHash.split("$");
-    if (parts.length !== 4) return false;
-    const iterations = Number(parts[1]);
-    const saltHex = parts[2];
-    const expectedHex = parts[3];
+    const parts2 = storedHash.split("$");
+    if (parts2.length !== 4) return false;
+    const iterations = Number(parts2[1]);
+    const saltHex = parts2[2];
+    const expectedHex = parts2[3];
     if (!Number.isFinite(iterations) || iterations < 1e4 || !saltHex || !expectedHex) {
       return false;
     }
@@ -8841,9 +25027,9 @@ function verifyPasswordScrypt(password, storedHash) {
     return crypto2.timingSafeEqual(derived, expected);
   }
   if (storedHash.startsWith("scrypt$")) {
-    const parts = storedHash.split("$");
-    if (parts.length !== 3) return false;
-    const [, salt, expectedHex] = parts;
+    const parts2 = storedHash.split("$");
+    if (parts2.length !== 3) return false;
+    const [, salt, expectedHex] = parts2;
     const derived = crypto2.scryptSync(password, salt, 64);
     const expected = Buffer.from(expectedHex, "hex");
     if (derived.length !== expected.length) return false;
@@ -8872,9 +25058,9 @@ function revokeNeonSessionToken(token) {
   let expSec = nowSec + 30 * 24 * 60 * 60;
   let jti = "";
   try {
-    const parts = trimmed.split(".");
-    if (parts.length === 3) {
-      const decoded = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    const parts2 = trimmed.split(".");
+    if (parts2.length === 3) {
+      const decoded = JSON.parse(Buffer.from(parts2[1], "base64url").toString("utf8"));
       if (decoded?.exp && Number.isFinite(Number(decoded.exp))) {
         expSec = Number(decoded.exp);
       }
@@ -8915,9 +25101,9 @@ function createNeonSessionToken(userId, email, rememberMe = true) {
 function verifyNeonSessionToken(token) {
   if (!token || typeof token !== "string") return null;
   const trimmed = token.trim();
-  const parts = trimmed.split(".");
-  if (parts.length !== 3) return null;
-  const [header, payload, sig] = parts;
+  const parts2 = trimmed.split(".");
+  if (parts2.length !== 3) return null;
+  const [header, payload, sig] = parts2;
   try {
     const expectedSig = crypto2.createHmac("sha256", getSessionSigningKey()).update(`${header}.${payload}`).digest("base64url");
     const sigBuf = Buffer.from(sig);
@@ -9030,8 +25216,26 @@ function formatNeonUserProfile(row, latestKyc, authoritativeSelfBalance) {
     kycRejectionReason,
     kyc_rejection_reason: kycRejectionReason,
     kycStorageProvider,
-    is2faEnabled: Boolean(row.is_2fa_enabled),
-    twoFactorEnabled: Boolean(row.is_2fa_enabled),
+    ...(() => {
+      const twoFa = resolveAuthoritativeTwoFaFields(
+        row,
+        row.canonical_two_fa_enabled !== void 0 || row.canonical_two_fa_verified_at !== void 0 || row.canonical_two_fa_secret !== void 0 ? {
+          two_fa_enabled: row.canonical_two_fa_enabled,
+          two_fa_secret: row.canonical_two_fa_secret,
+          two_fa_verified_at: row.canonical_two_fa_verified_at,
+          updated_at: row.canonical_two_fa_updated_at
+        } : null
+      );
+      return {
+        two_fa_enabled: twoFa.two_fa_enabled,
+        is2faEnabled: twoFa.is2faEnabled,
+        twoFactorEnabled: twoFa.twoFactorEnabled,
+        two_fa_configured: twoFa.two_fa_configured,
+        has2faSecret: twoFa.hasSecret,
+        two_fa_verified_at: twoFa.two_fa_verified_at,
+        twoFaVerifiedAt: twoFa.twoFaVerifiedAt
+      };
+    })(),
     balance: typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance) ? authoritativeSelfBalance : Number(row.balance ?? 0),
     selfBalance: typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance) ? authoritativeSelfBalance : Number(row.self_balance ?? 0),
     self_capital_balance: typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance) ? authoritativeSelfBalance : Number(row.self_balance ?? 0),
@@ -9161,16 +25365,38 @@ async function findNeonUser(params) {
   await testAndInitNeonConnection();
   const cleanId = params.userId ? String(params.userId).trim() : "";
   const cleanEmail = params.email ? String(params.email).trim().toLowerCase() : "";
+  const hydrateCanonicalTwoFa = async (profileRow) => {
+    if (!profileRow) return null;
+    const email = String(profileRow.email || "").trim().toLowerCase();
+    if (!email) return profileRow;
+    const canonicalRows = await queryNeon(
+      "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+      [email]
+    ).catch(() => []);
+    const canonical = canonicalRows[0];
+    if (!canonical) return profileRow;
+    const resolved = resolveAuthoritativeTwoFaFields(profileRow, canonical);
+    return {
+      ...profileRow,
+      is_2fa_enabled: resolved.two_fa_enabled,
+      two_fa_enabled: resolved.two_fa_enabled,
+      two_fa_verified_at: resolved.two_fa_verified_at,
+      canonical_two_fa_enabled: canonical.two_fa_enabled,
+      canonical_two_fa_secret: canonical.two_fa_secret,
+      canonical_two_fa_verified_at: canonical.two_fa_verified_at ?? null,
+      canonical_two_fa_updated_at: canonical.updated_at ?? null
+    };
+  };
   if (cleanId) {
     const byId = await queryNeon("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1", [cleanId]);
-    if (byId[0]) return byId[0];
+    if (byId[0]) return hydrateCanonicalTwoFa(byId[0]);
   }
   if (cleanEmail) {
     const byEmail = await queryNeon(
       "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1",
       [cleanEmail]
     );
-    if (byEmail[0]) return byEmail[0];
+    if (byEmail[0]) return hydrateCanonicalTwoFa(byEmail[0]);
   }
   return null;
 }
@@ -9833,13 +26059,13 @@ function parseCookiesHeader(req) {
   const rc = req.headers.cookie;
   if (!rc) return list;
   for (const cookie of rc.split(";")) {
-    const parts = cookie.split("=");
-    const key = parts.shift()?.trim();
+    const parts2 = cookie.split("=");
+    const key = parts2.shift()?.trim();
     if (key) {
       try {
-        list[key] = decodeURIComponent(parts.join("="));
+        list[key] = decodeURIComponent(parts2.join("="));
       } catch {
-        list[key] = parts.join("=");
+        list[key] = parts2.join("=");
       }
     }
   }
@@ -9953,9 +26179,9 @@ async function resolveAdminRequest(req) {
 }
 function registerNeonRoutes(app, deps) {
   app.use("/api", (_req, res, next) => {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    res.setHeader("Pragma", "no-cache");
-    res.setHeader("Expires", "0");
+    res.setHeader("Cache-Control", NO_CACHE_HEADERS["Cache-Control"]);
+    res.setHeader("Pragma", NO_CACHE_HEADERS.Pragma);
+    res.setHeader("Expires", NO_CACHE_HEADERS.Expires);
     next();
   });
   app.get(["/api/health", "/healthz"], async (_req, res) => {
@@ -10098,10 +26324,11 @@ function registerNeonRoutes(app, deps) {
         );
       }
       const canonicalCheck = await queryNeon(
-        "SELECT two_fa_enabled, two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
         [String(existing.email)]
       ).catch(() => []);
-      const twoFaEnabled = Boolean(existing.is_2fa_enabled || canonicalCheck[0]?.two_fa_enabled);
+      const loginTwoFa = resolveAuthoritativeTwoFaFields(existing, canonicalCheck[0] || null);
+      const twoFaEnabled = loginTwoFa.two_fa_enabled;
       const twoFaSecret = String(canonicalCheck[0]?.two_fa_secret || existing.totp_secret || "").trim();
       if (twoFaEnabled && twoFaSecret) {
         const suppliedCode = String(
@@ -10145,12 +26372,16 @@ function registerNeonRoutes(app, deps) {
         getLatestNeonKycVerification(String(existing.id)),
         getNeonAccountsForUser(String(existing.id), String(existing.email))
       ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
       return res.json({
         ok: true,
         token,
         is2faRequired: false,
-        user: formatNeonUserProfile(existing, latestKyc),
-        accounts
+        user: formatNeonUserProfile(existing, latestKyc, authoritativeSelfBalance),
+        accounts,
+        twoFactor: loginTwoFa,
+        serverTime: Date.now()
       });
     } catch (err) {
       console.error(
@@ -10216,7 +26447,7 @@ function registerNeonRoutes(app, deps) {
       });
     }
   });
-  app.get("/api/auth/me", async (req, res) => {
+  app.get(["/api/auth/me", "/api/session"], async (req, res) => {
     try {
       const userRow = await resolveAuthenticatedNeonUser(req, {
         allowAutoProvision: false,
@@ -10231,20 +26462,42 @@ function registerNeonRoutes(app, deps) {
           ok: false,
           authenticated: false,
           user: null,
-          accounts: []
+          accounts: [],
+          twoFactor: {
+            two_fa_enabled: false,
+            twoFactorEnabled: false,
+            is2faEnabled: false,
+            two_fa_configured: false,
+            hasSecret: false,
+            two_fa_verified_at: null,
+            twoFaVerifiedAt: null
+          },
+          serverTime: Date.now()
         });
       }
-      const [latestKyc, accounts] = await Promise.all([
+      const [latestKyc, accounts, twoFactor] = await Promise.all([
         getLatestNeonKycVerification(String(userRow.id)),
-        getNeonAccountsForUser(String(userRow.id), String(userRow.email))
+        getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
+        readAuthoritativeTwoFaStatus(queryNeon, userRow)
       ]);
       const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
       const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      const formattedUser = {
+        ...formatNeonUserProfile(userRow, latestKyc, authoritativeSelfBalance),
+        two_fa_enabled: twoFactor.two_fa_enabled,
+        twoFactorEnabled: twoFactor.twoFactorEnabled,
+        is2faEnabled: twoFactor.is2faEnabled,
+        two_fa_configured: twoFactor.two_fa_configured,
+        has2faSecret: twoFactor.hasSecret,
+        two_fa_verified_at: twoFactor.two_fa_verified_at,
+        twoFaVerifiedAt: twoFactor.twoFaVerifiedAt
+      };
       return res.json({
         ok: true,
         authenticated: true,
-        user: formatNeonUserProfile(userRow, latestKyc, authoritativeSelfBalance),
+        user: formattedUser,
         accounts,
+        twoFactor,
         serverTime: Date.now()
       });
     } catch (err) {
@@ -10560,7 +26813,7 @@ function registerNeonRoutes(app, deps) {
       });
     }
   });
-  app.post("/api/accounts/purchase-from-balance", async (req, res) => {
+  app.post(["/api/accounts/purchase-from-balance", "/api/funded/buy"], async (req, res) => {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
@@ -10963,6 +27216,12 @@ function registerNeonRoutes(app, deps) {
         } catch {
         }
       }
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestNeonKycVerification(String(user.id)),
+        getNeonAccountsForUser(String(user.id), String(user.email))
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
       return res.json({
         ok: true,
         payment: {
@@ -10975,6 +27234,8 @@ function registerNeonRoutes(app, deps) {
           pay_address: inv.pay_address || "",
           wallet_tx_id: inv.wallet_tx_id
         },
+        accounts,
+        user: formatNeonUserProfile(user, latestKyc, authoritativeSelfBalance),
         serverTime: Date.now()
       });
     } catch (err) {
@@ -11032,12 +27293,41 @@ function registerNeonRoutes(app, deps) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to load bonus history." });
     }
   });
+  app.get("/api/2fa/status", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true
+      });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const twoFactor = await readAuthoritativeTwoFaStatus(queryNeon, user);
+      return res.json({
+        ok: true,
+        ...twoFactor,
+        twoFactor,
+        serverTime: Date.now()
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to load 2FA status." });
+    }
+  });
   app.post("/api/2fa/generate", async (req, res) => {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
       const result = await setupUser2faAtomic(runNeonTransaction, user);
-      return res.json({ ...result, serverTime: Date.now() });
+      const [freshUser, latestKyc, accounts] = await Promise.all([
+        findNeonUser({ userId: String(user.id), email: String(user.email) }),
+        getLatestNeonKycVerification(String(user.id)),
+        getNeonAccountsForUser(String(user.id), String(user.email))
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      return res.json({
+        ...result,
+        user: formatNeonUserProfile(freshUser || user, latestKyc, authoritativeSelfBalance),
+        serverTime: Date.now()
+      });
     } catch (err) {
       if (err instanceof LedgerBusinessError) {
         return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
@@ -11053,7 +27343,19 @@ function registerNeonRoutes(app, deps) {
         userProfile: user,
         code: String(req.body?.code || req.body?.token || "")
       });
-      return res.json({ ...result, serverTime: Date.now() });
+      const [freshUser, latestKyc, accounts] = await Promise.all([
+        findNeonUser({ userId: String(user.id), email: String(user.email) }),
+        getLatestNeonKycVerification(String(user.id)),
+        getNeonAccountsForUser(String(user.id), String(user.email))
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      return res.json({
+        ...result,
+        user: formatNeonUserProfile(freshUser || user, latestKyc, authoritativeSelfBalance),
+        accounts,
+        serverTime: Date.now()
+      });
     } catch (err) {
       if (err instanceof LedgerBusinessError) {
         return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
@@ -11069,7 +27371,19 @@ function registerNeonRoutes(app, deps) {
         userProfile: user,
         code: req.body?.code ? String(req.body.code) : null
       });
-      return res.json({ ...result, serverTime: Date.now() });
+      const [freshUser, latestKyc, accounts] = await Promise.all([
+        findNeonUser({ userId: String(user.id), email: String(user.email) }),
+        getLatestNeonKycVerification(String(user.id)),
+        getNeonAccountsForUser(String(user.id), String(user.email))
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      return res.json({
+        ...result,
+        user: formatNeonUserProfile(freshUser || user, latestKyc, authoritativeSelfBalance),
+        accounts,
+        serverTime: Date.now()
+      });
     } catch (err) {
       if (err instanceof LedgerBusinessError) {
         return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
@@ -11645,10 +27959,11 @@ function registerNeonRoutes(app, deps) {
         });
       }
       const canonicalRows = await queryNeon(
-        "SELECT two_fa_enabled, two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
         [profile.email]
       ).catch(() => []);
-      const is2faEnabled = Boolean(profile.is_2fa_enabled || canonicalRows[0]?.two_fa_enabled);
+      const deleteTwoFa = resolveAuthoritativeTwoFaFields(profile, canonicalRows[0] || null);
+      const is2faEnabled = deleteTwoFa.two_fa_enabled;
       const twoFaSecret = String(canonicalRows[0]?.two_fa_secret || profile.totp_secret || "").trim();
       if (!is2faEnabled || !twoFaSecret) {
         return res.status(403).json({
@@ -11699,11 +28014,160 @@ function registerNeonRoutes(app, deps) {
   };
   app.delete("/api/account", handleDeleteAccount);
   app.post("/api/account/delete", handleDeleteAccount);
+  const buildUserSnapshotForRequest = async (userRow) => {
+    const [latestKyc, accounts, twoFactor] = await Promise.all([
+      getLatestNeonKycVerification(String(userRow.id)),
+      getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
+      readAuthoritativeTwoFaStatus(queryNeon, userRow)
+    ]);
+    const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+    const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+    const formattedUser = formatNeonUserProfile(userRow, latestKyc, authoritativeSelfBalance);
+    return buildAuthoritativeRealtimeSnapshot({
+      runQuery: queryNeon,
+      userRow,
+      formattedUser,
+      accounts,
+      twoFactor
+    });
+  };
+  app.get("/api/realtime/snapshot", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const userRow = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true
+      });
+      if (!userRow) {
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+      const snapshot = await buildUserSnapshotForRequest(userRow);
+      return res.json(snapshot);
+    } catch (err) {
+      const safeErr = redactDatabaseSecrets(String(err?.message || err || ""));
+      console.error("[GET /api/realtime/snapshot] error:", safeErr);
+      return res.status(500).json({ ok: false, error: "Failed to build live snapshot." });
+    }
+  });
+  app.get("/api/realtime/stream", async (req, res) => {
+    try {
+      const userRow = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true
+      });
+      if (!userRow) {
+        res.set(NO_CACHE_HEADERS);
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+      res.set(SSE_REALTIME_HEADERS);
+      res.flushHeaders?.();
+      let closed = false;
+      let lastVersion = "";
+      let pollInFlight = false;
+      let pollTimer = null;
+      let closeTimer = null;
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+        if (closeTimer) {
+          clearTimeout(closeTimer);
+          closeTimer = null;
+        }
+        try {
+          if (!res.writableEnded) res.end();
+        } catch {
+        }
+      };
+      req.on("close", cleanup);
+      const initial = await buildUserSnapshotForRequest(userRow);
+      if (closed) return;
+      lastVersion = initial.version;
+      res.write(formatSseFrame("snapshot", initial, 3e3));
+      pollTimer = setInterval(async () => {
+        if (closed || pollInFlight) return;
+        pollInFlight = true;
+        try {
+          const freshUser = await resolveAuthenticatedNeonUser(req, {
+            allowAutoProvision: false,
+            requireValidToken: true
+          });
+          if (!freshUser || closed) {
+            cleanup();
+            return;
+          }
+          const snap = await buildUserSnapshotForRequest(freshUser);
+          if (closed) return;
+          if (snap.version !== lastVersion) {
+            lastVersion = snap.version;
+            res.write(formatSseFrame("snapshot", snap));
+          } else {
+            res.write(": keepalive\n\n");
+          }
+        } catch {
+          if (!closed) res.write(": keepalive\n\n");
+        } finally {
+          pollInFlight = false;
+        }
+      }, 3e3);
+      closeTimer = setTimeout(cleanup, 24e3);
+    } catch (err) {
+      if (!res.headersSent) {
+        res.set(NO_CACHE_HEADERS);
+        return res.status(500).json({ ok: false, error: "Failed to open live stream." });
+      }
+      try {
+        res.end();
+      } catch {
+      }
+    }
+  });
+  const handleRealtimeCapabilities = async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const userRow = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true
+      });
+      if (!userRow) {
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+      const canonicalRows = await queryNeon(
+        "SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        [userRow.email]
+      ).catch(() => []);
+      const result = await mintUserRealtimeCapabilities({
+        env: null,
+        databaseUrl: resolveServerDatabaseUrlSync(null),
+        userRow,
+        canonicalUserId: canonicalRows[0]?.id ? String(canonicalRows[0].id) : null
+      });
+      return res.json(result);
+    } catch {
+      res.set(NO_CACHE_HEADERS);
+      return res.json({
+        ok: true,
+        enabled: false,
+        transport: "sse_neon_projection",
+        fallbackTransport: "sse_neon_projection",
+        endpointConfigured: false,
+        secretConfigured: false,
+        dbName: "neondb",
+        reason: "Unable to issue Neon Realtime capabilities; using authenticated SSE sync.",
+        capabilities: null
+      });
+    }
+  };
+  app.get("/api/realtime/capabilities", handleRealtimeCapabilities);
+  app.post("/api/realtime/capabilities", handleRealtimeCapabilities);
 }
 
 // server.ts
-var __defProp3 = Object.defineProperty;
-var __name3 = (target, value) => __defProp3(target, "name", { value, configurable: true });
+var __defProp4 = Object.defineProperty;
+var __name3 = (target, value) => __defProp4(target, "name", { value, configurable: true });
 dotenv2.config();
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path2.dirname(__filename);
@@ -11991,10 +28455,10 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
     const rc = req.headers.cookie;
     if (!rc) return list;
     rc.split(";").forEach((cookie) => {
-      const parts = cookie.split("=");
-      const key = parts.shift()?.trim();
+      const parts2 = cookie.split("=");
+      const key = parts2.shift()?.trim();
       if (key) {
-        list[key] = decodeURIComponent(parts.join("="));
+        list[key] = decodeURIComponent(parts2.join("="));
       }
     });
     return list;

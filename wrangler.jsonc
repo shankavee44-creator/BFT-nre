@@ -8,5 +8,8 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*", "/healthz"]
+  },
+  "vars": {
+    "NEON_REALTIME_URL": "https://ep-icy-leaf-biipx4e1.rt.c-5.ap-southeast-1.aws.neon.tech/"
   }
 }

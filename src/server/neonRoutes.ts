@@ -41,8 +41,15 @@ import {
 import { verifyTotpCode } from "../utils/neonUnifiedEngine.ts";
 import { NO_CACHE_HEADERS, resolveAuthoritativeTwoFaFields } from "../utils/accountSync.ts";
 import {
+  SSE_REALTIME_HEADERS,
+  buildAuthoritativeRealtimeSnapshot,
+  formatSseFrame,
+} from "../utils/neonRealtimeSnapshot.ts";
+import { mintUserRealtimeCapabilities } from "../utils/neonRealtimeBridge.ts";
+import {
   classifyServerDatabaseError,
   redactDatabaseSecrets,
+  resolveServerDatabaseUrlSync,
 } from "../utils/serverDatabaseEnv.ts";
 import {
   hashPasswordPbkdf2Node,
@@ -2243,4 +2250,171 @@ export function registerNeonRoutes(
 
   app.delete("/api/account", handleDeleteAccount);
   app.post("/api/account/delete", handleDeleteAccount);
+
+  // ============================================================================
+  // Authenticated Real-Time Sync Bridge (SSE Projection + Neon Sealed Queries)
+  // Strictly requires valid session token/cookie; never leaks sensitive fields.
+  // ============================================================================
+  const buildUserSnapshotForRequest = async (userRow: Record<string, any>) => {
+    const [latestKyc, accounts, twoFactor] = await Promise.all([
+      getLatestNeonKycVerification(String(userRow.id)),
+      getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
+      readAuthoritativeTwoFaStatus(queryNeon, userRow),
+    ]);
+    const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+    const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+    const formattedUser = formatNeonUserProfile(userRow, latestKyc, authoritativeSelfBalance);
+    return buildAuthoritativeRealtimeSnapshot({
+      runQuery: queryNeon,
+      userRow,
+      formattedUser,
+      accounts,
+      twoFactor,
+    });
+  };
+
+  app.get("/api/realtime/snapshot", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const userRow = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true,
+      });
+      if (!userRow) {
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+      const snapshot = await buildUserSnapshotForRequest(userRow);
+      return res.json(snapshot);
+    } catch (err: any) {
+      const safeErr = redactDatabaseSecrets(String(err?.message || err || ""));
+      console.error("[GET /api/realtime/snapshot] error:", safeErr);
+      return res.status(500).json({ ok: false, error: "Failed to build live snapshot." });
+    }
+  });
+
+  app.get("/api/realtime/stream", async (req, res) => {
+    try {
+      const userRow = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true,
+      });
+      if (!userRow) {
+        res.set(NO_CACHE_HEADERS);
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+
+      res.set(SSE_REALTIME_HEADERS);
+      res.flushHeaders?.();
+
+      let closed = false;
+      let lastVersion = "";
+      let pollInFlight = false;
+      let pollTimer: ReturnType<typeof setInterval> | null = null;
+      let closeTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+        if (closeTimer) {
+          clearTimeout(closeTimer);
+          closeTimer = null;
+        }
+        try {
+          if (!res.writableEnded) res.end();
+        } catch {
+          // ignore stream end error
+        }
+      };
+
+      req.on("close", cleanup);
+
+      const initial = await buildUserSnapshotForRequest(userRow);
+      if (closed) return;
+      lastVersion = initial.version;
+      res.write(formatSseFrame("snapshot", initial, 3000));
+
+      pollTimer = setInterval(async () => {
+        if (closed || pollInFlight) return;
+        pollInFlight = true;
+        try {
+          const freshUser = await resolveAuthenticatedNeonUser(req, {
+            allowAutoProvision: false,
+            requireValidToken: true,
+          });
+          if (!freshUser || closed) {
+            cleanup();
+            return;
+          }
+          const snap = await buildUserSnapshotForRequest(freshUser);
+          if (closed) return;
+          if (snap.version !== lastVersion) {
+            lastVersion = snap.version;
+            res.write(formatSseFrame("snapshot", snap));
+          } else {
+            res.write(": keepalive\n\n");
+          }
+        } catch {
+          if (!closed) res.write(": keepalive\n\n");
+        } finally {
+          pollInFlight = false;
+        }
+      }, 3000);
+
+      closeTimer = setTimeout(cleanup, 24000);
+    } catch (err: any) {
+      if (!res.headersSent) {
+        res.set(NO_CACHE_HEADERS);
+        return res.status(500).json({ ok: false, error: "Failed to open live stream." });
+      }
+      try {
+        res.end();
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  const handleRealtimeCapabilities = async (req: Request, res: Response) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const userRow = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true,
+      });
+      if (!userRow) {
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+      const canonicalRows = await queryNeon(
+        "SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        [userRow.email]
+      ).catch(() => []);
+      const result = await mintUserRealtimeCapabilities({
+        env: null,
+        databaseUrl: resolveServerDatabaseUrlSync(null),
+        userRow,
+        canonicalUserId: canonicalRows[0]?.id ? String(canonicalRows[0].id) : null,
+      });
+      return res.json(result);
+    } catch {
+      res.set(NO_CACHE_HEADERS);
+      return res.json({
+        ok: true,
+        enabled: false,
+        transport: "sse_neon_projection",
+        fallbackTransport: "sse_neon_projection",
+        endpointConfigured: false,
+        secretConfigured: false,
+        dbName: "neondb",
+        reason: "Unable to issue Neon Realtime capabilities; using authenticated SSE sync.",
+        capabilities: null,
+      });
+    }
+  };
+
+  app.get("/api/realtime/capabilities", handleRealtimeCapabilities);
+  app.post("/api/realtime/capabilities", handleRealtimeCapabilities);
 }

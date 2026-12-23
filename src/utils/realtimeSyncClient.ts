@@ -1,0 +1,319 @@
+/**
+ * Authenticated dual-layer real-time Neon DB-to-UI sync client:
+ *
+ * Layer 1 (Primary Live Push when `NEON_REALTIME_SECRET` is configured server-side):
+ *   Fetches short-lived, opaque, user-scoped sealed query capabilities from
+ *   `POST /api/realtime/capabilities` (never exposes secrets or raw SQL to browser),
+ *   opens a `@neon/realtime/client` WebSocket, and triggers an immediate authenticated
+ *   snapshot hydration whenever any user-scoped row changes in Neon PostgreSQL.
+ *
+ * Layer 2 (Always-on Authenticated SSE Stream):
+ *   Uses `fetch` + `ReadableStream` (not EventSource) so bearer tokens stay in the
+ *   `Authorization` header and are never leaked in query strings or server logs.
+ *
+ * Both layers pause cleanly when the tab is hidden and pair with the existing
+ * 4s polling fallback + immediate post-mutation `requestAccountStateSync()`.
+ */
+
+import { getApiBaseUrl, getStoredAuthToken } from "./apiClient";
+
+export interface RealtimeStreamHandlers {
+  onSnapshot: (snapshot: Record<string, any>) => void;
+  onStatusChange?: (connected: boolean) => void;
+}
+
+function buildAuthHeaders(accept: string): Record<string, string> {
+  const token = getStoredAuthToken();
+  const headers: Record<string, string> = {
+    Accept: accept,
+    "Cache-Control": "no-cache, no-store",
+    Pragma: "no-cache",
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+export function startAuthenticatedRealtimeStream(
+  handlers: RealtimeStreamHandlers
+): () => void {
+  if (typeof window === "undefined" || typeof fetch === "undefined") {
+    return () => {};
+  }
+
+  let disposed = false;
+  let activeController: AbortController | null = null;
+  let reconnectTimer: number | null = null;
+  let retryDelayMs = 1500;
+  let lastVersion = "";
+
+  // Neon Realtime sealed-query WebSocket state (only used when backend reports enabled: true)
+  let wsClient: { close: () => void; subscribe: (q: any, opts?: any) => any } | null = null;
+  let wsSubscriptions: Array<{ unsubscribe: () => void }> = [];
+  let wsRenewTimer: number | null = null;
+  let wsHydrateTimer: number | null = null;
+  let wsConnecting = false;
+
+  const clearReconnect = () => {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const clearWsTimers = () => {
+    if (wsRenewTimer !== null) {
+      window.clearTimeout(wsRenewTimer);
+      wsRenewTimer = null;
+    }
+    if (wsHydrateTimer !== null) {
+      window.clearTimeout(wsHydrateTimer);
+      wsHydrateTimer = null;
+    }
+  };
+
+  const teardownNeonRealtimeWs = () => {
+    clearWsTimers();
+    for (const sub of wsSubscriptions) {
+      try {
+        sub.unsubscribe();
+      } catch {
+        // ignore unsubscribe errors
+      }
+    }
+    wsSubscriptions = [];
+    if (wsClient) {
+      try {
+        wsClient.close();
+      } catch {
+        // ignore close errors
+      }
+      wsClient = null;
+    }
+  };
+
+  const fetchSnapshotOnce = async () => {
+    if (disposed || document.visibilityState !== "visible") return;
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/realtime/snapshot`, {
+        method: "GET",
+        headers: buildAuthHeaders("application/json"),
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const parsed = await res.json().catch(() => null);
+      if (parsed?.ok && (!parsed.version || parsed.version !== lastVersion)) {
+        if (parsed.version) lastVersion = String(parsed.version);
+        handlers.onSnapshot(parsed);
+      }
+    } catch {
+      // Transient network error — SSE + polling remain active
+    }
+  };
+
+  const scheduleWsHydration = () => {
+    if (disposed || wsHydrateTimer !== null) return;
+    wsHydrateTimer = window.setTimeout(() => {
+      wsHydrateTimer = null;
+      void fetchSnapshotOnce();
+    }, 120);
+  };
+
+  const connectNeonRealtimeSealed = async () => {
+    if (disposed || wsConnecting || document.visibilityState !== "visible") return;
+    wsConnecting = true;
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/realtime/capabilities`, {
+        method: "POST",
+        headers: {
+          ...buildAuthHeaders("application/json"),
+          "Content-Type": "application/json",
+        },
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!res.ok || disposed) return;
+      const data = await res.json().catch(() => null);
+      if (!data?.enabled || !data?.url || !data?.capabilities || disposed) {
+        // Server does not have NEON_REALTIME_SECRET configured yet — stay cleanly on SSE.
+        return;
+      }
+
+      const { createRealtimeClient } = await import("@neon/realtime/client");
+      if (disposed) return;
+
+      teardownNeonRealtimeWs();
+      const client = createRealtimeClient({
+        url: String(data.url),
+        logLevel: "silent",
+      });
+      wsClient = client;
+
+      const capEntries = Object.values(data.capabilities).filter(
+        (cap: any) => cap && typeof cap.capability === "string"
+      );
+
+      for (const sealedQuery of capEntries) {
+        let initialSeen = false;
+        const sub = client.subscribe(sealedQuery as any, { materialize: false });
+        sub.onUpdate(() => {
+          if (!initialSeen) {
+            initialSeen = true;
+            return;
+          }
+          scheduleWsHydration();
+        });
+        wsSubscriptions.push(sub);
+      }
+
+      // Renew short-lived sealed capabilities safely before expiry
+      const expiresAt = Number(data.expiresAt || 0);
+      if (Number.isFinite(expiresAt) && expiresAt > Date.now() + 20_000) {
+        const renewInMs = Math.max(15_000, expiresAt - Date.now() - 15_000);
+        wsRenewTimer = window.setTimeout(() => {
+          wsRenewTimer = null;
+          void connectNeonRealtimeSealed();
+        }, renewInMs);
+      }
+    } catch {
+      // Gracefully keep SSE + polling running if WS or capabilities are unavailable
+      teardownNeonRealtimeWs();
+    } finally {
+      wsConnecting = false;
+    }
+  };
+
+  const scheduleReconnect = (delayMs: number) => {
+    if (disposed || document.visibilityState !== "visible") return;
+    clearReconnect();
+    reconnectTimer = window.setTimeout(() => {
+      void connectSse();
+    }, delayMs);
+  };
+
+  const processEventBlock = (block: string) => {
+    const lines = block.split(/\r?\n/);
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (!line || line.startsWith(":")) continue;
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) return;
+    if (eventName === "snapshot") {
+      try {
+        const parsed = JSON.parse(dataLines.join("\n"));
+        if (parsed?.ok && (!parsed.version || parsed.version !== lastVersion)) {
+          if (parsed.version) lastVersion = String(parsed.version);
+          handlers.onSnapshot(parsed);
+        }
+      } catch {
+        // Ignore malformed SSE payload chunks
+      }
+    }
+  };
+
+  const connectSse = async () => {
+    if (disposed || document.visibilityState !== "visible") return;
+    activeController?.abort();
+    const controller = new AbortController();
+    activeController = controller;
+
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/realtime/stream`, {
+        method: "GET",
+        headers: buildAuthHeaders("text/event-stream"),
+        credentials: "include",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+
+      if (res.status === 401 || res.status === 403) {
+        handlers.onStatusChange?.(false);
+        teardownNeonRealtimeWs();
+        return;
+      }
+      if (!res.ok || !res.body) {
+        handlers.onStatusChange?.(false);
+        retryDelayMs = Math.min(retryDelayMs * 1.5, 12000);
+        scheduleReconnect(retryDelayMs);
+        return;
+      }
+
+      retryDelayMs = 1500;
+      handlers.onStatusChange?.(true);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (!disposed && !controller.signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let boundaryIdx = buffer.indexOf("\n\n");
+        while (boundaryIdx !== -1) {
+          const block = buffer.slice(0, boundaryIdx);
+          buffer = buffer.slice(boundaryIdx + 2);
+          processEventBlock(block);
+          boundaryIdx = buffer.indexOf("\n\n");
+        }
+      }
+
+      handlers.onStatusChange?.(false);
+      if (!disposed && document.visibilityState === "visible") {
+        // Bounded SSE stream closed normally — reconnect swiftly
+        scheduleReconnect(1200);
+      }
+    } catch {
+      if (disposed || controller.signal.aborted) return;
+      handlers.onStatusChange?.(false);
+      retryDelayMs = Math.min(retryDelayMs * 1.5, 12000);
+      scheduleReconnect(retryDelayMs);
+    }
+  };
+
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === "visible") {
+      void connectSse();
+      void connectNeonRealtimeSealed();
+    } else {
+      clearReconnect();
+      activeController?.abort();
+      teardownNeonRealtimeWs();
+      handlers.onStatusChange?.(false);
+    }
+  };
+
+  const handleFocus = () => {
+    if (document.visibilityState === "visible") {
+      if (!activeController || activeController.signal.aborted) {
+        void connectSse();
+      }
+      if (!wsClient) {
+        void connectNeonRealtimeSealed();
+      }
+    }
+  };
+
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+  window.addEventListener("focus", handleFocus);
+  void connectSse();
+  void connectNeonRealtimeSealed();
+
+  return () => {
+    disposed = true;
+    clearReconnect();
+    activeController?.abort();
+    teardownNeonRealtimeWs();
+    document.removeEventListener("visibilitychange", handleVisibilityChange);
+    window.removeEventListener("focus", handleFocus);
+    handlers.onStatusChange?.(false);
+  };
+}

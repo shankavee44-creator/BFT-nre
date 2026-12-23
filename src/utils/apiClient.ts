@@ -59,7 +59,21 @@ const RAW_API_BASE = (typeof import.meta !== 'undefined' && (import.meta as any)
 const IS_SUPABASE_EDGE_BASE = RAW_API_BASE.includes('.supabase.co/functions');
 const API_BASE = IS_SUPABASE_EDGE_BASE ? '' : RAW_API_BASE.replace(/\/+$/, '');
 
+export const getApiBaseUrl = (): string => API_BASE;
 
+export const getStoredAuthToken = (): string => {
+  try {
+    return (
+      localStorage.getItem('bft_jwt_session') ||
+      sessionStorage.getItem('bft_jwt_session') ||
+      localStorage.getItem('bft_neon_token') ||
+      sessionStorage.getItem('bft_neon_token') ||
+      ''
+    );
+  } catch {
+    return '';
+  }
+};
 
 const hasJwtSession = (): boolean => {
   try {
@@ -72,15 +86,9 @@ const hasJwtSession = (): boolean => {
 };
 
 const getAuthHeaders = (): HeadersInit => {
-  let token = '';
+  const token = getStoredAuthToken();
   let adminKey = '';
   try {
-    token =
-      localStorage.getItem('bft_jwt_session') ||
-      sessionStorage.getItem('bft_jwt_session') ||
-      localStorage.getItem('bft_neon_token') ||
-      sessionStorage.getItem('bft_neon_token') ||
-      '';
     adminKey = localStorage.getItem('bft_admin_key') || sessionStorage.getItem('bft_admin_key') || '';
   } catch {
     // storage not available

@@ -23,6 +23,8 @@ export interface RuntimeDatabaseEnv {
   NEON_URL?: string | SecretStoreBinding;
   HYPERDRIVE?: HyperdriveBinding;
   SESSION_SECRET?: string | SecretStoreBinding;
+  NEON_REALTIME_URL?: string | SecretStoreBinding;
+  NEON_REALTIME_SECRET?: string | SecretStoreBinding;
   [key: string]: unknown;
 }
 
@@ -251,6 +253,86 @@ export async function resolveServerSecret(
     if (typeof val === "string" && val.trim()) return val.trim();
   }
   return null;
+}
+
+export interface ResolvedNeonRealtimeConfig {
+  endpointUrl: string | null;
+  wsUrl: string | null;
+  secret: string | null;
+  dbName: string;
+  endpointConfigured: boolean;
+  secretConfigured: boolean;
+  ready: boolean;
+}
+
+/**
+ * Extracts the PostgreSQL database name from `DATABASE_URL` so Neon Realtime
+ * sealed queries always target the exact same branch/database as SQL writes.
+ */
+export function extractDatabaseNameFromUrl(databaseUrl: string | null | undefined): string {
+  const clean = normalizeDatabaseConnectionString(databaseUrl);
+  if (!clean) return "neondb";
+  try {
+    const parsed = new URL(clean);
+    const rawPath = parsed.pathname.replace(/^\/+/, "").split("/")[0]?.trim() || "";
+    if (!rawPath) return "neondb";
+    return decodeURIComponent(rawPath).slice(0, 63) || "neondb";
+  } catch {
+    return "neondb";
+  }
+}
+
+/**
+ * Validates and normalizes a Neon Realtime endpoint URL (`https://` or `wss://`)
+ * into both HTTP and WebSocket URLs.
+ */
+export function normalizeRealtimeEndpointUrl(
+  raw: string | null | undefined
+): { endpointUrl: string; wsUrl: string } | null {
+  const trimmed = typeof raw === "string" ? raw.trim().replace(/^["']|["']$/g, "") : "";
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const proto = parsed.protocol.toLowerCase();
+    if (proto !== "https:" && proto !== "wss:" && proto !== "http:" && proto !== "ws:") {
+      return null;
+    }
+    const isSecure = proto === "https:" || proto === "wss:";
+    const cleanPath = parsed.pathname.replace(/\/+$/, "");
+    const endpointUrl = `${isSecure ? "https:" : "http:"}//${parsed.host}${cleanPath}/`;
+    const wsUrl = `${isSecure ? "wss:" : "ws:"}//${parsed.host}${cleanPath}`;
+    return { endpointUrl, wsUrl };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves server-only Neon Realtime configuration (`NEON_REALTIME_URL` and
+ * `NEON_REALTIME_SECRET`). Never reads browser env and never leaks the secret.
+ */
+export async function resolveNeonRealtimeConfig(
+  env: RuntimeDatabaseEnv | null | undefined,
+  databaseUrl: string | null | undefined
+): Promise<ResolvedNeonRealtimeConfig> {
+  const [rawUrl, rawSecret] = await Promise.all([
+    resolveServerSecret(env, "NEON_REALTIME_URL"),
+    resolveServerSecret(env, "NEON_REALTIME_SECRET"),
+  ]);
+  const normalizedUrl = normalizeRealtimeEndpointUrl(rawUrl);
+  const secret =
+    rawSecret && rawSecret !== "undefined" && rawSecret !== "null" ? rawSecret.trim() : null;
+  const dbName = extractDatabaseNameFromUrl(databaseUrl);
+
+  return {
+    endpointUrl: normalizedUrl?.endpointUrl ?? null,
+    wsUrl: normalizedUrl?.wsUrl ?? null,
+    secret,
+    dbName,
+    endpointConfigured: Boolean(normalizedUrl),
+    secretConfigured: Boolean(secret),
+    ready: Boolean(normalizedUrl && secret),
+  };
 }
 
 /**

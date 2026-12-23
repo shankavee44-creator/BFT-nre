@@ -48,6 +48,12 @@ import {
   verifyAndEnable2faAtomic,
 } from "./utils/neonUnifiedOperations";
 import { NO_CACHE_HEADERS, resolveAuthoritativeTwoFaFields } from "./utils/accountSync";
+import {
+  SSE_REALTIME_HEADERS,
+  buildAuthoritativeRealtimeSnapshot,
+  formatSseFrame,
+} from "./utils/neonRealtimeSnapshot";
+import { mintUserRealtimeCapabilities } from "./utils/neonRealtimeBridge";
 
 export interface WorkerR2Object {
   arrayBuffer: () => Promise<ArrayBuffer>;
@@ -3233,6 +3239,160 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         200,
         { "Set-Cookie": buildClearSessionCookieHeader(request) }
       );
+    }
+
+    // =========================================================================
+    // Authenticated Real-Time Sync Bridge (SSE Projection + Neon Sealed Queries)
+    // Strictly requires valid session token/cookie; never leaks sensitive fields.
+    // =========================================================================
+    if (
+      (rawPath === "/api/realtime/snapshot" ||
+        rawPath === "/api/realtime/stream" ||
+        rawPath === "/api/realtime/capabilities") &&
+      (method === "GET" || (rawPath === "/api/realtime/capabilities" && method === "POST"))
+    ) {
+      const userRow = await resolveAuthUser(request, env, query, undefined, {
+        requireValidToken: true,
+      });
+      if (!userRow) {
+        return jsonResponse(request, { ok: false, error: "Authentication required." }, 401);
+      }
+
+      if (rawPath === "/api/realtime/capabilities") {
+        const canonicalRows = await query(
+          "SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+          [userRow.email]
+        ).catch(() => []);
+        const result = await mintUserRealtimeCapabilities({
+          env,
+          databaseUrl: dbUrl,
+          userRow,
+          canonicalUserId: canonicalRows[0]?.id ? String(canonicalRows[0].id) : null,
+        });
+        return jsonResponse(request, result, 200);
+      }
+
+      const buildUserSnapshot = async (activeUser: Record<string, any>) => {
+        const [latestKyc, accounts, twoFactor] = await Promise.all([
+          getLatestKyc(query, String(activeUser.id)),
+          getAccountsForUser(query, String(activeUser.id), String(activeUser.email)),
+          readAuthoritativeTwoFaStatus(query, activeUser),
+        ]);
+        const selfAcc = accounts.find(
+          (a) => a.tier === "personal" || a.phase === "personal_live"
+        );
+        const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+        const formattedUser = formatUserProfile(
+          activeUser,
+          latestKyc,
+          authoritativeSelfBalance
+        );
+        return buildAuthoritativeRealtimeSnapshot({
+          runQuery: query,
+          userRow: activeUser,
+          formattedUser,
+          accounts,
+          twoFactor,
+        });
+      };
+
+      if (rawPath === "/api/realtime/snapshot") {
+        const snapshot = await buildUserSnapshot(userRow);
+        return jsonResponse(request, snapshot, 200);
+      }
+
+      // Bounded SSE stream for Cloudflare Workers wall-clock safety (24s max, 3s poll)
+      const initialSnapshot = await buildUserSnapshot(userRow);
+      const sseEncoder = new TextEncoder();
+      let closed = false;
+      let pollInFlight = false;
+      let lastVersion = initialSnapshot.version;
+      let pollTimer: ReturnType<typeof setInterval> | null = null;
+      let closeTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const cleanup = () => {
+        closed = true;
+        if (pollTimer !== null) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+        if (closeTimer !== null) {
+          clearTimeout(closeTimer);
+          closeTimer = null;
+        }
+      };
+
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const safeEnqueue = (chunk: string) => {
+            if (closed) return;
+            try {
+              controller.enqueue(sseEncoder.encode(chunk));
+            } catch {
+              cleanup();
+            }
+          };
+
+          const safeClose = () => {
+            if (closed) return;
+            cleanup();
+            try {
+              controller.close();
+            } catch {
+              // already closed
+            }
+          };
+
+          if (request.signal) {
+            if (request.signal.aborted) {
+              safeClose();
+              return;
+            }
+            request.signal.addEventListener("abort", safeClose, { once: true });
+          }
+
+          safeEnqueue(formatSseFrame("snapshot", initialSnapshot, 3000));
+
+          pollTimer = setInterval(async () => {
+            if (closed || pollInFlight) return;
+            pollInFlight = true;
+            try {
+              const freshUser = await resolveAuthUser(request, env, query, undefined, {
+                requireValidToken: true,
+              });
+              if (!freshUser || closed) {
+                safeClose();
+                return;
+              }
+              const snap = await buildUserSnapshot(freshUser);
+              if (closed) return;
+              if (snap.version !== lastVersion) {
+                lastVersion = snap.version;
+                safeEnqueue(formatSseFrame("snapshot", snap));
+              } else {
+                safeEnqueue(": keepalive\n\n");
+              }
+            } catch {
+              if (!closed) safeEnqueue(": keepalive\n\n");
+            } finally {
+              pollInFlight = false;
+            }
+          }, 3000);
+
+          closeTimer = setTimeout(safeClose, 24000);
+        },
+        cancel() {
+          cleanup();
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          ...SSE_REALTIME_HEADERS,
+          ...buildCorsHeaders(request),
+        },
+      });
     }
 
     return jsonResponse(
