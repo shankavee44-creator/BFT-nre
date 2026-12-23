@@ -241,6 +241,21 @@ export function registerNeonRoutes(
     res.setHeader("Cache-Control", NO_CACHE_HEADERS["Cache-Control"]);
     res.setHeader("Pragma", NO_CACHE_HEADERS.Pragma);
     res.setHeader("Expires", NO_CACHE_HEADERS.Expires);
+    res.vary("Cookie");
+    res.vary("Authorization");
+
+    const origJson = res.json.bind(res);
+    res.json = (body: any) => {
+      if (body && typeof body === "object" && !Array.isArray(body)) {
+        const enriched = {
+          ...body,
+          ...(body.syncedAt ? {} : { syncedAt: new Date().toISOString() }),
+          ...(body.source ? {} : { source: "neon" }),
+        };
+        return origJson(enriched);
+      }
+      return origJson(body);
+    };
     next();
   });
 
@@ -849,7 +864,49 @@ export function registerNeonRoutes(
     }
   });
 
-  // 11. Accounts (Funded, Self-Funded, Demo)
+  // 11. Account & Accounts (Funded, Self-Funded, Demo — direct Neon read)
+  app.get("/api/account", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true,
+      });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const [latestKyc, accounts, twoFactor] = await Promise.all([
+        getLatestNeonKycVerification(String(user.id)),
+        getNeonAccountsForUser(String(user.id), String(user.email)),
+        readAuthoritativeTwoFaStatus(queryNeon, user),
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      const formattedUser = {
+        ...formatNeonUserProfile(user, latestKyc, authoritativeSelfBalance),
+        two_fa_enabled: twoFactor.two_fa_enabled,
+        twoFactorEnabled: twoFactor.twoFactorEnabled,
+        is2faEnabled: twoFactor.is2faEnabled,
+        two_fa_configured: twoFactor.two_fa_configured,
+        has2faSecret: twoFactor.hasSecret,
+        two_fa_verified_at: twoFactor.two_fa_verified_at,
+        twoFaVerifiedAt: twoFactor.twoFaVerifiedAt,
+      };
+      return res.json({
+        ok: true,
+        authenticated: true,
+        user: formattedUser,
+        accounts,
+        twoFactor,
+        syncedAt: new Date().toISOString(),
+        source: "neon",
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load account from Neon PostgreSQL.",
+      });
+    }
+  });
+
   app.get("/api/accounts", async (req, res) => {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
@@ -864,6 +921,8 @@ export function registerNeonRoutes(
         ok: true,
         accounts,
         user: formatNeonUserProfile(user, latestKyc, authoritativeSelfBalance),
+        syncedAt: new Date().toISOString(),
+        source: "neon",
         serverTime: Date.now(),
       });
     } catch (err: any) {

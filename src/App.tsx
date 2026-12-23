@@ -82,7 +82,10 @@ import {
   mergeServerProfileOverLocal,
   requestAccountStateSync,
 } from './utils/accountSync';
-import { startAuthenticatedRealtimeStream } from './utils/realtimeSyncClient';
+import {
+  fetchAuthoritativeRealtimeSnapshot,
+  startAuthenticatedRealtimeStream,
+} from './utils/realtimeSyncClient';
 import {
   loadAffiliateUsers,
   saveAffiliateUsers,
@@ -1538,19 +1541,115 @@ export default function App() {
     broadcastSyncEvent('PROFILE_UPDATED', updated);
   };
 
-  // Unified real-time Neon PostgreSQL syncAccountState() loop:
-  // - Polls every 4s while tab is visible and authenticated (paused when hidden)
-  // - Uses AbortController (6s timeout) and strict non-overlapping in-flight guard
-  // - Re-syncs immediately on focus, visibilitychange, login, register, modal close,
-  //   account switch, funded purchase, trade open/settle, deposit/withdrawal, 2FA toggle, and KYC submit.
-  // - Never lets localStorage overwrite newer server DB values; preserves referential equality when unchanged.
+  // Unified authoritative Neon PostgreSQL forceSyncFromDB() routine:
+  // - Single source of truth covering balances (demo/self_capital/live_funded),
+  //   2FA, KYC, trades, transactions/NowPayments, withdrawals, bonuses, and commissions
+  // - Always overwrites stale localStorage snapshots (even direct SQL edits without bumping updated_at)
+  // - Triggered on mount, focus, visibilitychange, SSE / Neon Realtime push, mutation events,
+  //   and a 3s fallback poll while visible (paused when hidden, AbortController 6s timeout, overlap guard).
   useEffect(() => {
     if (!userProfile.isLoggedIn || (!userProfile.id && !userProfile.email)) return;
     let isMounted = true;
     let isSyncing = false;
     let activeAbort: AbortController | null = null;
+    let lastAppliedVersion = '';
 
-    async function syncAccountState() {
+    const applyAuthoritativeSnapshot = (payload: Record<string, any>) => {
+      if (!isMounted || isLoggingOutRef.current || !userProfileRef.current.isLoggedIn) return;
+      const u = payload.user;
+      if (!u) return;
+
+      if (payload.version && payload.version === lastAppliedVersion) {
+        return;
+      }
+      if (payload.version) {
+        lastAppliedVersion = String(payload.version);
+      }
+
+      const twoFactorPayload =
+        payload.twoFactor && typeof payload.twoFactor === 'object' ? payload.twoFactor : null;
+      const mergedServerUser = twoFactorPayload
+        ? {
+            ...u,
+            two_fa_enabled: twoFactorPayload.two_fa_enabled,
+            twoFactorEnabled: twoFactorPayload.twoFactorEnabled,
+            is2faEnabled: twoFactorPayload.is2faEnabled,
+            two_fa_verified_at: twoFactorPayload.two_fa_verified_at,
+            twoFaVerifiedAt: twoFactorPayload.twoFaVerifiedAt,
+          }
+        : u;
+      const protectedIds = getProtectedAccountIds();
+
+      let freshDemoBal: number | null = null;
+      let freshSelfBal: number | null = null;
+      let freshFundedBal: number | null = null;
+
+      if (Array.isArray(payload.accounts) && payload.accounts.length > 0) {
+        setAccounts((prev) => {
+          const merged = mergeAuthoritativeNeonAccounts(prev, payload.accounts, {
+            ownerId: mergedServerUser.id || userProfileRef.current.id,
+            ownerEmail: mergedServerUser.email || userProfileRef.current.email,
+            protectedAccountIds: protectedIds,
+            trustServerStatus: true,
+            normalize: sanitizeAccountForAntiBreach,
+          });
+          if (merged !== prev) {
+            saveAccounts(merged);
+          }
+          return merged;
+        });
+
+        const demoAcc = payload.accounts.find((a: TradingAccount) => isDemoAccount(a));
+        const personalAcc = payload.accounts.find((a: TradingAccount) => isPersonalLiveAccount(a));
+        const fundedAcc = payload.accounts.find(
+          (a: TradingAccount) => !isDemoAccount(a) && !isPersonalLiveAccount(a) && a.phase === 'funded'
+        );
+        if (demoAcc && !protectedIds.has(demoAcc.id)) freshDemoBal = Number(demoAcc.currentBalance);
+        if (personalAcc && !protectedIds.has(personalAcc.id)) freshSelfBal = Number(personalAcc.currentBalance);
+        if (fundedAcc && !protectedIds.has(fundedAcc.id)) freshFundedBal = Number(fundedAcc.currentBalance);
+      }
+
+      setUserProfile((prev) => {
+        const resolvedKycStatus = resolveDeterministicKycStatus({
+          serverProfileStatus: mergedServerUser.kycStatus,
+          fallbackLocalStatus: prev.kycStatus,
+          userId: mergedServerUser.id || prev.id,
+          email: mergedServerUser.email || prev.email,
+        });
+        const next = mergeServerProfileOverLocal(prev, mergedServerUser, {
+          freshDemoBal,
+          freshSelfBal,
+          freshFundedBal,
+          resolvedKycStatus,
+          ignoreUpdatedAtGuard: true,
+        }) as UserProfile;
+        if (next !== prev) {
+          userProfileRef.current = next;
+          saveProfile(next);
+        }
+        return next;
+      });
+
+      // Notify dependent panels (payments, trades, withdrawals, bonuses, commissions)
+      window.dispatchEvent(new CustomEvent('bft-realtime-snapshot', { detail: payload }));
+      if (Array.isArray(payload.payments)) {
+        window.dispatchEvent(new CustomEvent('bft-payments-updated', { detail: payload.payments }));
+      }
+      if (Array.isArray(payload.trades)) {
+        window.dispatchEvent(new CustomEvent('bft-trades-updated', { detail: payload.trades }));
+      }
+      if (Array.isArray(payload.withdrawals)) {
+        window.dispatchEvent(new CustomEvent('bft-withdrawals-updated', { detail: payload.withdrawals }));
+      }
+      if (Array.isArray(payload.bonuses)) {
+        window.dispatchEvent(new CustomEvent('bft-bonuses-updated', { detail: payload.bonuses }));
+      }
+      if (Array.isArray(payload.commissions)) {
+        window.dispatchEvent(new CustomEvent('bft-commissions-updated', { detail: payload.commissions }));
+      }
+    };
+
+    async function forceSyncFromDB() {
       if (isSyncing || !isMounted || isLoggingOutRef.current || !userProfileRef.current.isLoggedIn) {
         return;
       }
@@ -1560,6 +1659,18 @@ export default function App() {
       activeAbort = controller;
       const timeoutId = window.setTimeout(() => controller.abort(), 6000);
       try {
+        // Primary: single zero-cache snapshot across all 8 Neon domains
+        const snapRes = await fetchAuthoritativeRealtimeSnapshot(controller.signal);
+        if (!isMounted || syncEpoch !== authSessionEpochRef.current || isLoggingOutRef.current) {
+          return;
+        }
+        if (snapRes.aborted) return;
+        if (snapRes.ok && snapRes.data?.user) {
+          applyAuthoritativeSnapshot(snapRes.data);
+          return;
+        }
+
+        // Fallback: /api/auth/me (always direct from Neon, no cache)
         const res = await apiGetMe({ signal: controller.signal });
         if (!isMounted || syncEpoch !== authSessionEpochRef.current || isLoggingOutRef.current) {
           return;
@@ -1571,86 +1682,21 @@ export default function App() {
         }
         if (!res?.ok || !res.user) return;
 
-        const u = res.user;
-        const twoFactorPayload = res.twoFactor && typeof res.twoFactor === 'object' ? res.twoFactor : null;
-        const mergedServerUser = twoFactorPayload
-          ? {
-              ...u,
-              two_fa_enabled: twoFactorPayload.two_fa_enabled,
-              twoFactorEnabled: twoFactorPayload.twoFactorEnabled,
-              is2faEnabled: twoFactorPayload.is2faEnabled,
-              two_fa_verified_at: twoFactorPayload.two_fa_verified_at,
-              twoFaVerifiedAt: twoFactorPayload.twoFaVerifiedAt,
-            }
-          : u;
-        const protectedIds = getProtectedAccountIds();
-
-        let freshDemoBal: number | null = null;
-        let freshSelfBal: number | null = null;
-        let freshFundedBal: number | null = null;
-
-        if (Array.isArray(res.accounts) && res.accounts.length > 0) {
-          setAccounts((prev) => {
-            const merged = mergeAuthoritativeNeonAccounts(prev, res.accounts, {
-              ownerId: mergedServerUser.id || userProfileRef.current.id,
-              ownerEmail: mergedServerUser.email || userProfileRef.current.email,
-              protectedAccountIds: protectedIds,
-              normalize: sanitizeAccountForAntiBreach,
-            });
-            if (merged !== prev) {
-              saveAccounts(merged);
-            }
-            return merged;
-          });
-
-          const demoAcc = res.accounts.find((a: TradingAccount) => isDemoAccount(a));
-          const personalAcc = res.accounts.find((a: TradingAccount) => isPersonalLiveAccount(a));
-          const fundedAcc = res.accounts.find(
-            (a: TradingAccount) => !isDemoAccount(a) && !isPersonalLiveAccount(a) && a.phase === 'funded'
-          );
-          if (demoAcc && !protectedIds.has(demoAcc.id)) freshDemoBal = Number(demoAcc.currentBalance);
-          if (personalAcc && !protectedIds.has(personalAcc.id)) freshSelfBal = Number(personalAcc.currentBalance);
-          if (fundedAcc && !protectedIds.has(fundedAcc.id)) freshFundedBal = Number(fundedAcc.currentBalance);
-        } else {
+        let accountsPayload = Array.isArray(res.accounts) ? res.accounts : [];
+        if (accountsPayload.length === 0) {
           const accRes = await apiGetAccounts({
             userId: userProfileRef.current.id,
             email: userProfileRef.current.email,
             signal: controller.signal,
           }).catch(() => null);
           if (accRes?.ok && Array.isArray(accRes.accounts) && accRes.accounts.length > 0 && isMounted) {
-            setAccounts((prev) => {
-              const merged = mergeAuthoritativeNeonAccounts(prev, accRes.accounts, {
-                ownerId: mergedServerUser.id || userProfileRef.current.id,
-                ownerEmail: mergedServerUser.email || userProfileRef.current.email,
-                protectedAccountIds: protectedIds,
-                normalize: sanitizeAccountForAntiBreach,
-              });
-              if (merged !== prev) {
-                saveAccounts(merged);
-              }
-              return merged;
-            });
+            accountsPayload = accRes.accounts;
           }
         }
 
-        setUserProfile((prev) => {
-          const resolvedKycStatus = resolveDeterministicKycStatus({
-            serverProfileStatus: mergedServerUser.kycStatus,
-            fallbackLocalStatus: prev.kycStatus,
-            userId: mergedServerUser.id || prev.id,
-            email: mergedServerUser.email || prev.email,
-          });
-          const next = mergeServerProfileOverLocal(prev, mergedServerUser, {
-            freshDemoBal,
-            freshSelfBal,
-            freshFundedBal,
-            resolvedKycStatus,
-          }) as UserProfile;
-          if (next !== prev) {
-            userProfileRef.current = next;
-            saveProfile(next);
-          }
-          return next;
+        applyAuthoritativeSnapshot({
+          ...res,
+          accounts: accountsPayload,
         });
       } catch {
         // ignore transient network errors during background sync
@@ -1662,112 +1708,31 @@ export default function App() {
     }
 
     const handleImmediateSync = () => {
-      syncAccountState();
+      void forceSyncFromDB();
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        syncAccountState();
+        void forceSyncFromDB();
       }
     };
 
-    // Immediate sync on mount/login/account identity change
-    syncAccountState();
+    // Immediate authoritative sync on mount/login/account identity change
+    void forceSyncFromDB();
 
     // Dual-layer real-time stream: server-sealed Neon Realtime WS (when configured)
-    // + authenticated SSE stream, keeping 4s polling as a resilient fallback.
+    // + authenticated SSE stream, keeping 3s fallback poll active while visible.
     const stopRealtimeStream = startAuthenticatedRealtimeStream({
       onSnapshot: (snapshot) => {
-        if (!isMounted || isLoggingOutRef.current || !userProfileRef.current.isLoggedIn) return;
-        const u = snapshot.user;
-        if (!u) return;
-        const twoFactorPayload =
-          snapshot.twoFactor && typeof snapshot.twoFactor === 'object' ? snapshot.twoFactor : null;
-        const mergedServerUser = twoFactorPayload
-          ? {
-              ...u,
-              two_fa_enabled: twoFactorPayload.two_fa_enabled,
-              twoFactorEnabled: twoFactorPayload.twoFactorEnabled,
-              is2faEnabled: twoFactorPayload.is2faEnabled,
-              two_fa_verified_at: twoFactorPayload.two_fa_verified_at,
-              twoFaVerifiedAt: twoFactorPayload.twoFaVerifiedAt,
-            }
-          : u;
-        const protectedIds = getProtectedAccountIds();
-
-        let freshDemoBal: number | null = null;
-        let freshSelfBal: number | null = null;
-        let freshFundedBal: number | null = null;
-
-        if (Array.isArray(snapshot.accounts) && snapshot.accounts.length > 0) {
-          setAccounts((prev) => {
-            const merged = mergeAuthoritativeNeonAccounts(prev, snapshot.accounts, {
-              ownerId: mergedServerUser.id || userProfileRef.current.id,
-              ownerEmail: mergedServerUser.email || userProfileRef.current.email,
-              protectedAccountIds: protectedIds,
-              normalize: sanitizeAccountForAntiBreach,
-            });
-            if (merged !== prev) {
-              saveAccounts(merged);
-            }
-            return merged;
-          });
-
-          const demoAcc = snapshot.accounts.find((a: TradingAccount) => isDemoAccount(a));
-          const personalAcc = snapshot.accounts.find((a: TradingAccount) => isPersonalLiveAccount(a));
-          const fundedAcc = snapshot.accounts.find(
-            (a: TradingAccount) => !isDemoAccount(a) && !isPersonalLiveAccount(a) && a.phase === 'funded'
-          );
-          if (demoAcc && !protectedIds.has(demoAcc.id)) freshDemoBal = Number(demoAcc.currentBalance);
-          if (personalAcc && !protectedIds.has(personalAcc.id)) freshSelfBal = Number(personalAcc.currentBalance);
-          if (fundedAcc && !protectedIds.has(fundedAcc.id)) freshFundedBal = Number(fundedAcc.currentBalance);
-        }
-
-        setUserProfile((prev) => {
-          const resolvedKycStatus = resolveDeterministicKycStatus({
-            serverProfileStatus: mergedServerUser.kycStatus,
-            fallbackLocalStatus: prev.kycStatus,
-            userId: mergedServerUser.id || prev.id,
-            email: mergedServerUser.email || prev.email,
-          });
-          const next = mergeServerProfileOverLocal(prev, mergedServerUser, {
-            freshDemoBal,
-            freshSelfBal,
-            freshFundedBal,
-            resolvedKycStatus,
-          }) as UserProfile;
-          if (next !== prev) {
-            userProfileRef.current = next;
-            saveProfile(next);
-          }
-          return next;
-        });
-
-        // Notify dependent panels (payments, trades, withdrawals, bonuses, commissions)
-        window.dispatchEvent(new CustomEvent('bft-realtime-snapshot', { detail: snapshot }));
-        if (Array.isArray(snapshot.payments)) {
-          window.dispatchEvent(new CustomEvent('bft-payments-updated', { detail: snapshot.payments }));
-        }
-        if (Array.isArray(snapshot.trades)) {
-          window.dispatchEvent(new CustomEvent('bft-trades-updated', { detail: snapshot.trades }));
-        }
-        if (Array.isArray(snapshot.withdrawals)) {
-          window.dispatchEvent(new CustomEvent('bft-withdrawals-updated', { detail: snapshot.withdrawals }));
-        }
-        if (Array.isArray(snapshot.bonuses)) {
-          window.dispatchEvent(new CustomEvent('bft-bonuses-updated', { detail: snapshot.bonuses }));
-        }
-        if (Array.isArray(snapshot.commissions)) {
-          window.dispatchEvent(new CustomEvent('bft-commissions-updated', { detail: snapshot.commissions }));
-        }
+        applyAuthoritativeSnapshot(snapshot);
       },
     });
 
     const pollInterval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        syncAccountState();
+        void forceSyncFromDB();
       }
-    }, 4000);
+    }, 3000);
 
     window.addEventListener('focus', handleImmediateSync);
     document.addEventListener('visibilitychange', handleVisibilityChange);

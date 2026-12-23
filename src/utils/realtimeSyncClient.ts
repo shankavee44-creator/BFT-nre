@@ -35,6 +35,43 @@ function buildAuthHeaders(accept: string): Record<string, string> {
   return headers;
 }
 
+/**
+ * Fetches an authoritative zero-cache snapshot directly from Neon PostgreSQL
+ * (`/api/realtime/snapshot`) covering balances, 2FA, KYC, trades, transactions,
+ * withdrawals, bonuses, and affiliate commissions.
+ */
+export async function fetchAuthoritativeRealtimeSnapshot(
+  signal?: AbortSignal
+): Promise<{
+  ok: boolean;
+  status: number;
+  aborted?: boolean;
+  data: Record<string, any> | null;
+}> {
+  if (typeof fetch === "undefined") {
+    return { ok: false, status: 0, data: null };
+  }
+  try {
+    const res = await fetch(`${getApiBaseUrl()}/api/realtime/snapshot`, {
+      method: "GET",
+      headers: buildAuthHeaders("application/json"),
+      credentials: "include",
+      cache: "no-store",
+      signal,
+    });
+    if (!res.ok) {
+      return { ok: false, status: res.status, data: null };
+    }
+    const data = await res.json().catch(() => null);
+    return { ok: Boolean(data?.ok), status: res.status, data };
+  } catch (err: any) {
+    if (err?.name === "AbortError" || signal?.aborted) {
+      return { ok: false, status: 0, aborted: true, data: null };
+    }
+    return { ok: false, status: 0, data: null };
+  }
+}
+
 export function startAuthenticatedRealtimeStream(
   handlers: RealtimeStreamHandlers
 ): () => void {

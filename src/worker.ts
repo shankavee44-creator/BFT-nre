@@ -337,11 +337,12 @@ function buildCorsHeaders(request: Request): Record<string, string> {
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, PATCH, OPTIONS",
     "Access-Control-Allow-Headers":
       "authorization, x-client-info, apikey, content-type, x-admin-key, prefer",
+    Vary: "Cookie, Authorization",
   };
   if (origin) {
     headers["Access-Control-Allow-Origin"] = origin;
     headers["Access-Control-Allow-Credentials"] = "true";
-    headers["Vary"] = "Origin";
+    headers["Vary"] = "Origin, Cookie, Authorization";
   }
   return headers;
 }
@@ -352,13 +353,23 @@ function jsonResponse(
   status: number = 200,
   extraHeaders?: Record<string, string>
 ): Response {
-  return new Response(JSON.stringify(body), {
+  const enrichedBody =
+    body && typeof body === "object" && !Array.isArray(body)
+      ? {
+          ...body,
+          ...(body.syncedAt ? {} : { syncedAt: new Date().toISOString() }),
+          ...(body.source ? {} : { source: "neon" }),
+        }
+      : body;
+  const corsHeaders = buildCorsHeaders(request);
+  return new Response(JSON.stringify(enrichedBody), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       ...NO_CACHE_HEADERS,
-      ...buildCorsHeaders(request),
+      ...corsHeaders,
       ...(extraHeaders || {}),
+      Vary: corsHeaders.Vary,
     },
   });
 }
@@ -831,7 +842,7 @@ async function getAccountsForUser(
   userEmail: string
 ) {
   await ensureDefaultAccounts(query, userId);
-  const [fundedRows, legacySelfRows, demoRows, canonicalSelfRows] = await Promise.all([
+  const [fundedRows, legacySelfRows, legacyDemoRows, canonicalRows] = await Promise.all([
     query("SELECT * FROM funded_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
     query("SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY balance DESC, updated_at DESC", [
       userId,
@@ -841,14 +852,24 @@ async function getAccountsForUser(
       `SELECT ta.*
        FROM trading_accounts ta
        JOIN users u ON u.id = ta.user_id
-       WHERE LOWER(u.email) = LOWER($1) AND ta.account_type = 'self_capital'
-       ORDER BY ta.balance DESC, ta.updated_at DESC`,
+       WHERE LOWER(u.email) = LOWER($1)
+       ORDER BY ta.updated_at DESC, ta.balance DESC`,
       [userEmail]
     ).catch(() => []),
   ]);
 
+  const canonicalSelfRows = canonicalRows
+    .filter((r: any) => String(r.account_type || "").toLowerCase() === "self_capital")
+    .sort((a: any, b: any) => Number(b.balance ?? 0) - Number(a.balance ?? 0));
+  const canonicalDemoRows = canonicalRows.filter(
+    (r: any) => String(r.account_type || "").toLowerCase() === "demo"
+  );
+  const canonicalFundedRows = canonicalRows.filter(
+    (r: any) => String(r.account_type || "").toLowerCase() === "live_funded"
+  );
+
   let selfRows = legacySelfRows;
-  if (Array.isArray(canonicalSelfRows) && canonicalSelfRows.length > 0) {
+  if (canonicalSelfRows.length > 0) {
     const primaryTa = canonicalSelfRows[0];
     const authBal = Number(primaryTa.balance ?? 0);
     const authStatus = String(primaryTa.status || "active").toLowerCase();
@@ -873,8 +894,75 @@ async function getAccountsForUser(
     ];
   }
 
+  let demoRows = legacyDemoRows;
+  if (canonicalDemoRows.length > 0) {
+    const primaryDemo = canonicalDemoRows[0];
+    const demoBal = Number(primaryDemo.balance ?? 10000);
+    demoRows = [
+      {
+        ...(legacyDemoRows[0] || {}),
+        id: primaryDemo.legacy_account_id
+          ? String(primaryDemo.legacy_account_id)
+          : legacyDemoRows[0]?.id
+          ? String(legacyDemoRows[0].id)
+          : String(primaryDemo.id),
+        balance: demoBal,
+        status: String(primaryDemo.status || "active").toLowerCase(),
+        created_at: primaryDemo.created_at || legacyDemoRows[0]?.created_at,
+        updated_at: primaryDemo.updated_at || legacyDemoRows[0]?.updated_at,
+      },
+    ];
+  }
+
+  const canonicalFundedByKey = new Map<string, Record<string, any>>();
+  for (const cf of canonicalFundedRows) {
+    canonicalFundedByKey.set(String(cf.id), cf);
+    if (cf.legacy_account_id) {
+      canonicalFundedByKey.set(String(cf.legacy_account_id), cf);
+    }
+  }
+  const effectiveFundedRows = fundedRows.map((f: any) => {
+    const match =
+      (f.trading_account_uuid && canonicalFundedByKey.get(String(f.trading_account_uuid))) ||
+      canonicalFundedByKey.get(String(f.id));
+    if (!match) return f;
+    const authBal = Number(match.balance ?? f.balance ?? f.account_size ?? 10000);
+    return {
+      ...f,
+      balance: authBal,
+      equity: authBal,
+      status: String(match.status || f.status || "active").toLowerCase(),
+      breach_reason: match.breach_reason ?? f.breach_reason,
+      updated_at: match.updated_at || f.updated_at,
+    };
+  });
+  const seenFundedIds = new Set(
+    effectiveFundedRows.flatMap((f: any) => [String(f.id), f.trading_account_uuid ? String(f.trading_account_uuid) : ""])
+  );
+  for (const cf of canonicalFundedRows) {
+    if (!seenFundedIds.has(String(cf.id)) && (!cf.legacy_account_id || !seenFundedIds.has(String(cf.legacy_account_id)))) {
+      const size = Number(cf.initial_balance ?? cf.balance ?? 10000);
+      const bal = Number(cf.balance ?? size);
+      effectiveFundedRows.push({
+        id: String(cf.legacy_account_id || cf.id),
+        trading_account_uuid: String(cf.id),
+        account_size: size,
+        balance: bal,
+        equity: bal,
+        starting_day_equity: bal,
+        plan_name: cf.account_label || `$${size.toLocaleString()} Direct Live Funded`,
+        tier: "instant",
+        phase: "funded",
+        status: String(cf.status || "active").toLowerCase(),
+        breach_reason: cf.breach_reason || null,
+        created_at: cf.created_at,
+        updated_at: cf.updated_at,
+      });
+    }
+  }
+
   const accounts: Record<string, any>[] = [];
-  for (const f of fundedRows) {
+  for (const f of effectiveFundedRows) {
     const size = Number(f.account_size ?? 10000);
     const bal = Number(f.balance ?? size);
     const eq = Number(f.equity ?? bal);
@@ -1971,7 +2059,41 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       });
     }
 
-    // 11. Accounts
+    // 11. Account & Accounts (Direct Neon PostgreSQL read, zero edge/browser cache)
+    if (rawPath === "/api/account" && method === "GET") {
+      const user = await resolveAuthUser(request, env, query, undefined, {
+        requireValidToken: true,
+      });
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const [latestKyc, accounts, twoFactor] = await Promise.all([
+        getLatestKyc(query, String(user.id)),
+        getAccountsForUser(query, String(user.id), String(user.email)),
+        readAuthoritativeTwoFaStatus(query, user),
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      const formattedUser = {
+        ...formatUserProfile(user, latestKyc, authoritativeSelfBalance),
+        two_fa_enabled: twoFactor.two_fa_enabled,
+        twoFactorEnabled: twoFactor.twoFactorEnabled,
+        is2faEnabled: twoFactor.is2faEnabled,
+        two_fa_configured: twoFactor.two_fa_configured,
+        has2faSecret: twoFactor.hasSecret,
+        two_fa_verified_at: twoFactor.two_fa_verified_at,
+        twoFaVerifiedAt: twoFactor.twoFaVerifiedAt,
+      };
+      return jsonResponse(request, {
+        ok: true,
+        authenticated: true,
+        user: formattedUser,
+        accounts,
+        twoFactor,
+        syncedAt: new Date().toISOString(),
+        source: "neon",
+        serverTime: Date.now(),
+      });
+    }
+
     if (rawPath === "/api/accounts" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
@@ -1985,6 +2107,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         ok: true,
         accounts,
         user: formatUserProfile(user, latestKyc, authoritativeSelfBalance),
+        syncedAt: new Date().toISOString(),
+        source: "neon",
         serverTime: Date.now(),
       });
     }
@@ -3455,6 +3579,7 @@ export default {
         headers.set("Cache-Control", NO_CACHE_HEADERS["Cache-Control"]);
         headers.set("Pragma", NO_CACHE_HEADERS.Pragma);
         headers.set("Expires", NO_CACHE_HEADERS.Expires);
+        headers.set("Vary", NO_CACHE_HEADERS.Vary);
         return new Response(assetRes.body, {
           status: assetRes.status,
           statusText: assetRes.statusText,

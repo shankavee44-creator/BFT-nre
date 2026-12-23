@@ -7,6 +7,7 @@ export const NO_CACHE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
   Pragma: "no-cache",
   Expires: "0",
+  Vary: "Cookie, Authorization",
 } as const;
 
 export const ACCOUNT_STATE_SYNC_EVENT = "bft-balance-sync-requested";
@@ -143,6 +144,14 @@ export function requestAccountStateSync(reason?: string): void {
 }
 
 /**
+ * Forces an authoritative live re-sync from Neon PostgreSQL across balances,
+ * 2FA, KYC, trades, transactions, funded accounts, bonuses, and commissions.
+ */
+export function forceSyncFromDB(reason: string = "manual"): void {
+  requestAccountStateSync(reason);
+}
+
+/**
  * Merges an authoritative server user payload into the local React profile state.
  * Server values always win over stale cached snapshots; returns the exact `prev`
  * reference when no tracked field changed so charts and memos stay stable.
@@ -155,13 +164,17 @@ export function mergeServerProfileOverLocal<T extends Record<string, any>>(
     freshSelfBal?: number | null;
     freshFundedBal?: number | null;
     resolvedKycStatus: string;
+    ignoreUpdatedAtGuard?: boolean;
   }
 ): T {
   const prevUpdatedMs = toTimestampMs(prev.updatedAt ?? prev.updated_at);
   const serverUpdatedMs = toTimestampMs(serverUser.updatedAt ?? serverUser.updated_at);
   // Server DB payload always wins unless both carry timestamps and server is strictly older
   // (protects against an older in-flight poll completing after a newer mutation response).
+  // Bypassed during explicit authoritative forceSyncFromDB() so direct SQL edits without
+  // bumping `updated_at` always reflect immediately in the live UI.
   const isStaleResponse =
+    !opts.ignoreUpdatedAtGuard &&
     prevUpdatedMs > 0 &&
     serverUpdatedMs > 0 &&
     serverUpdatedMs < prevUpdatedMs &&

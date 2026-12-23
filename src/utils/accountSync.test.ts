@@ -11,6 +11,7 @@ test("NO_CACHE_HEADERS enforces strict zero-cache directives", () => {
   assert.equal(NO_CACHE_HEADERS["Cache-Control"], "no-store, no-cache, must-revalidate, max-age=0");
   assert.equal(NO_CACHE_HEADERS.Pragma, "no-cache");
   assert.equal(NO_CACHE_HEADERS.Expires, "0");
+  assert.equal(NO_CACHE_HEADERS.Vary, "Cookie, Authorization");
 });
 
 test("resolveAuthoritativeTwoFaFields trusts canonical enabled state and hides secret", () => {
@@ -146,4 +147,13 @@ test("mergeServerProfileOverLocal overwrites stale local cache and preserves ref
   assert.equal(stale, updated);
   assert.equal(stale.two_fa_enabled, true);
   assert.equal(stale.selfBalance, 500);
+
+  // Authoritative forceSyncFromDB() bypasses updatedAt guard so direct SQL edits reflect immediately
+  const forced = mergeServerProfileOverLocal(
+    updated,
+    { ...server, selfBalance: 777.55, kycStatus: "pending", updatedAt: "2026-12-22T09:59:00.000Z" },
+    { resolvedKycStatus: "pending", ignoreUpdatedAtGuard: true }
+  );
+  assert.equal(forced.selfBalance, 777.55);
+  assert.equal(forced.kycStatus, "pending");
 });

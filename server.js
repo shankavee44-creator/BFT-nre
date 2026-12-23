@@ -22390,7 +22390,8 @@ async function listAdminKycFromNeon(runQuery, statusFilter) {
 var NO_CACHE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
   Pragma: "no-cache",
-  Expires: "0"
+  Expires: "0",
+  Vary: "Cookie, Authorization"
 };
 function toTimestampMs(val) {
   if (!val) return 0;
@@ -24166,11 +24167,14 @@ async function buildAuthoritativeRealtimeSnapshot(params) {
     bonuses,
     commissions
   });
+  const nowMs = Date.now();
   return {
     ok: true,
     transport: "sse_neon_projection",
+    source: "neon",
+    syncedAt: new Date(nowMs).toISOString(),
     version: version2,
-    serverTime: Date.now(),
+    serverTime: nowMs,
     user: safeUser,
     twoFactor: params.twoFactor,
     accounts: params.accounts,
@@ -25763,7 +25767,7 @@ async function ensureDefaultNeonAccounts(userId) {
 }
 async function getNeonAccountsForUser(userId, userEmail) {
   await ensureDefaultNeonAccounts(userId);
-  const [fundedRows, selfRows, demoRows, canonicalSelfRows] = await Promise.all([
+  const [fundedRows, selfRows, demoRows, canonicalRows] = await Promise.all([
     queryNeon("SELECT * FROM funded_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
     queryNeon("SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY balance DESC, updated_at DESC", [userId]),
     queryNeon("SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
@@ -25771,13 +25775,20 @@ async function getNeonAccountsForUser(userId, userEmail) {
       `SELECT ta.*
        FROM trading_accounts ta
        JOIN users u ON u.id = ta.user_id
-       WHERE LOWER(u.email) = LOWER($1) AND ta.account_type = 'self_capital'
-       ORDER BY ta.balance DESC, ta.updated_at DESC`,
+       WHERE LOWER(u.email) = LOWER($1)
+       ORDER BY ta.updated_at DESC, ta.balance DESC`,
       [userEmail]
     ).catch(() => [])
   ]);
+  const canonicalSelfRows = canonicalRows.filter((r) => String(r.account_type || "").toLowerCase() === "self_capital").sort((a, b) => Number(b.balance ?? 0) - Number(a.balance ?? 0));
+  const canonicalDemoRows = canonicalRows.filter(
+    (r) => String(r.account_type || "").toLowerCase() === "demo"
+  );
+  const canonicalFundedRows = canonicalRows.filter(
+    (r) => String(r.account_type || "").toLowerCase() === "live_funded"
+  );
   let effectiveSelfRows = selfRows;
-  if (Array.isArray(canonicalSelfRows) && canonicalSelfRows.length > 0) {
+  if (canonicalSelfRows.length > 0) {
     const primaryTa = canonicalSelfRows[0];
     const authBal = Number(primaryTa.balance ?? 0);
     const authStatus = String(primaryTa.status || "active").toLowerCase();
@@ -25797,12 +25808,71 @@ async function getNeonAccountsForUser(userId, userEmail) {
       }
     ];
   }
+  let effectiveDemoRows = demoRows;
+  if (canonicalDemoRows.length > 0) {
+    const primaryDemo = canonicalDemoRows[0];
+    const demoBal = Number(primaryDemo.balance ?? 1e4);
+    effectiveDemoRows = [
+      {
+        ...demoRows[0] || {},
+        id: primaryDemo.legacy_account_id ? String(primaryDemo.legacy_account_id) : demoRows[0]?.id ? String(demoRows[0].id) : String(primaryDemo.id),
+        balance: demoBal,
+        status: String(primaryDemo.status || "active").toLowerCase(),
+        created_at: primaryDemo.created_at || demoRows[0]?.created_at,
+        updated_at: primaryDemo.updated_at || demoRows[0]?.updated_at
+      }
+    ];
+  }
+  const canonicalFundedByKey = /* @__PURE__ */ new Map();
+  for (const cf of canonicalFundedRows) {
+    canonicalFundedByKey.set(String(cf.id), cf);
+    if (cf.legacy_account_id) {
+      canonicalFundedByKey.set(String(cf.legacy_account_id), cf);
+    }
+  }
+  const effectiveFundedRows = fundedRows.map((f) => {
+    const match = f.trading_account_uuid && canonicalFundedByKey.get(String(f.trading_account_uuid)) || canonicalFundedByKey.get(String(f.id));
+    if (!match) return f;
+    const authBal = Number(match.balance ?? f.balance ?? f.account_size ?? 1e4);
+    return {
+      ...f,
+      balance: authBal,
+      equity: authBal,
+      status: String(match.status || f.status || "active").toLowerCase(),
+      breach_reason: match.breach_reason ?? f.breach_reason,
+      updated_at: match.updated_at || f.updated_at
+    };
+  });
+  const seenFundedIds = new Set(
+    effectiveFundedRows.flatMap((f) => [String(f.id), f.trading_account_uuid ? String(f.trading_account_uuid) : ""])
+  );
+  for (const cf of canonicalFundedRows) {
+    if (!seenFundedIds.has(String(cf.id)) && (!cf.legacy_account_id || !seenFundedIds.has(String(cf.legacy_account_id)))) {
+      const size = Number(cf.initial_balance ?? cf.balance ?? 1e4);
+      const bal = Number(cf.balance ?? size);
+      effectiveFundedRows.push({
+        id: String(cf.legacy_account_id || cf.id),
+        trading_account_uuid: String(cf.id),
+        account_size: size,
+        balance: bal,
+        equity: bal,
+        starting_day_equity: bal,
+        plan_name: cf.account_label || `$${size.toLocaleString()} Direct Live Funded`,
+        tier: "instant",
+        phase: "funded",
+        status: String(cf.status || "active").toLowerCase(),
+        breach_reason: cf.breach_reason || null,
+        created_at: cf.created_at,
+        updated_at: cf.updated_at
+      });
+    }
+  }
   return mapNeonAccountsToTradingAccounts({
     userId,
     userEmail,
-    fundedRows,
+    fundedRows: effectiveFundedRows,
     selfRows: effectiveSelfRows,
-    demoRows
+    demoRows: effectiveDemoRows
   });
 }
 async function updateNeonDemoBalance(userId, newBalance) {
@@ -26182,6 +26252,20 @@ function registerNeonRoutes(app, deps) {
     res.setHeader("Cache-Control", NO_CACHE_HEADERS["Cache-Control"]);
     res.setHeader("Pragma", NO_CACHE_HEADERS.Pragma);
     res.setHeader("Expires", NO_CACHE_HEADERS.Expires);
+    res.vary("Cookie");
+    res.vary("Authorization");
+    const origJson = res.json.bind(res);
+    res.json = (body) => {
+      if (body && typeof body === "object" && !Array.isArray(body)) {
+        const enriched = {
+          ...body,
+          ...body.syncedAt ? {} : { syncedAt: (/* @__PURE__ */ new Date()).toISOString() },
+          ...body.source ? {} : { source: "neon" }
+        };
+        return origJson(enriched);
+      }
+      return origJson(body);
+    };
     next();
   });
   app.get(["/api/health", "/healthz"], async (_req, res) => {
@@ -26708,6 +26792,47 @@ function registerNeonRoutes(app, deps) {
       });
     }
   });
+  app.get("/api/account", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true
+      });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const [latestKyc, accounts, twoFactor] = await Promise.all([
+        getLatestNeonKycVerification(String(user.id)),
+        getNeonAccountsForUser(String(user.id), String(user.email)),
+        readAuthoritativeTwoFaStatus(queryNeon, user)
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      const formattedUser = {
+        ...formatNeonUserProfile(user, latestKyc, authoritativeSelfBalance),
+        two_fa_enabled: twoFactor.two_fa_enabled,
+        twoFactorEnabled: twoFactor.twoFactorEnabled,
+        is2faEnabled: twoFactor.is2faEnabled,
+        two_fa_configured: twoFactor.two_fa_configured,
+        has2faSecret: twoFactor.hasSecret,
+        two_fa_verified_at: twoFactor.two_fa_verified_at,
+        twoFaVerifiedAt: twoFactor.twoFaVerifiedAt
+      };
+      return res.json({
+        ok: true,
+        authenticated: true,
+        user: formattedUser,
+        accounts,
+        twoFactor,
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        source: "neon",
+        serverTime: Date.now()
+      });
+    } catch (err) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load account from Neon PostgreSQL."
+      });
+    }
+  });
   app.get("/api/accounts", async (req, res) => {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
@@ -26722,6 +26847,8 @@ function registerNeonRoutes(app, deps) {
         ok: true,
         accounts,
         user: formatNeonUserProfile(user, latestKyc, authoritativeSelfBalance),
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        source: "neon",
         serverTime: Date.now()
       });
     } catch (err) {

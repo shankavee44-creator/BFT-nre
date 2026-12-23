@@ -1074,7 +1074,7 @@ export async function ensureDefaultNeonAccounts(userId: string): Promise<void> {
 
 export async function getNeonAccountsForUser(userId: string, userEmail: string) {
   await ensureDefaultNeonAccounts(userId);
-  const [fundedRows, selfRows, demoRows, canonicalSelfRows] = await Promise.all([
+  const [fundedRows, selfRows, demoRows, canonicalRows] = await Promise.all([
     queryNeon("SELECT * FROM funded_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
     queryNeon("SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY balance DESC, updated_at DESC", [userId]),
     queryNeon("SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
@@ -1082,15 +1082,25 @@ export async function getNeonAccountsForUser(userId: string, userEmail: string) 
       `SELECT ta.*
        FROM trading_accounts ta
        JOIN users u ON u.id = ta.user_id
-       WHERE LOWER(u.email) = LOWER($1) AND ta.account_type = 'self_capital'
-       ORDER BY ta.balance DESC, ta.updated_at DESC`,
+       WHERE LOWER(u.email) = LOWER($1)
+       ORDER BY ta.updated_at DESC, ta.balance DESC`,
       [userEmail]
     ).catch(() => []),
   ]);
 
-  // Single source of truth: trading_accounts (`self_capital`) overrides legacy self_funded_accounts balances
+  const canonicalSelfRows = canonicalRows
+    .filter((r: any) => String(r.account_type || "").toLowerCase() === "self_capital")
+    .sort((a: any, b: any) => Number(b.balance ?? 0) - Number(a.balance ?? 0));
+  const canonicalDemoRows = canonicalRows.filter(
+    (r: any) => String(r.account_type || "").toLowerCase() === "demo"
+  );
+  const canonicalFundedRows = canonicalRows.filter(
+    (r: any) => String(r.account_type || "").toLowerCase() === "live_funded"
+  );
+
+  // Single source of truth: trading_accounts overrides legacy mirrors for all account types
   let effectiveSelfRows = selfRows;
-  if (Array.isArray(canonicalSelfRows) && canonicalSelfRows.length > 0) {
+  if (canonicalSelfRows.length > 0) {
     const primaryTa = canonicalSelfRows[0];
     const authBal = Number(primaryTa.balance ?? 0);
     const authStatus = String(primaryTa.status || "active").toLowerCase();
@@ -1115,12 +1125,79 @@ export async function getNeonAccountsForUser(userId: string, userEmail: string) 
     ];
   }
 
+  let effectiveDemoRows = demoRows;
+  if (canonicalDemoRows.length > 0) {
+    const primaryDemo = canonicalDemoRows[0];
+    const demoBal = Number(primaryDemo.balance ?? 10000);
+    effectiveDemoRows = [
+      {
+        ...(demoRows[0] || {}),
+        id: primaryDemo.legacy_account_id
+          ? String(primaryDemo.legacy_account_id)
+          : demoRows[0]?.id
+          ? String(demoRows[0].id)
+          : String(primaryDemo.id),
+        balance: demoBal,
+        status: String(primaryDemo.status || "active").toLowerCase(),
+        created_at: primaryDemo.created_at || demoRows[0]?.created_at,
+        updated_at: primaryDemo.updated_at || demoRows[0]?.updated_at,
+      },
+    ];
+  }
+
+  const canonicalFundedByKey = new Map<string, Record<string, any>>();
+  for (const cf of canonicalFundedRows) {
+    canonicalFundedByKey.set(String(cf.id), cf);
+    if (cf.legacy_account_id) {
+      canonicalFundedByKey.set(String(cf.legacy_account_id), cf);
+    }
+  }
+  const effectiveFundedRows = fundedRows.map((f: any) => {
+    const match =
+      (f.trading_account_uuid && canonicalFundedByKey.get(String(f.trading_account_uuid))) ||
+      canonicalFundedByKey.get(String(f.id));
+    if (!match) return f;
+    const authBal = Number(match.balance ?? f.balance ?? f.account_size ?? 10000);
+    return {
+      ...f,
+      balance: authBal,
+      equity: authBal,
+      status: String(match.status || f.status || "active").toLowerCase(),
+      breach_reason: match.breach_reason ?? f.breach_reason,
+      updated_at: match.updated_at || f.updated_at,
+    };
+  });
+  const seenFundedIds = new Set(
+    effectiveFundedRows.flatMap((f: any) => [String(f.id), f.trading_account_uuid ? String(f.trading_account_uuid) : ""])
+  );
+  for (const cf of canonicalFundedRows) {
+    if (!seenFundedIds.has(String(cf.id)) && (!cf.legacy_account_id || !seenFundedIds.has(String(cf.legacy_account_id)))) {
+      const size = Number(cf.initial_balance ?? cf.balance ?? 10000);
+      const bal = Number(cf.balance ?? size);
+      effectiveFundedRows.push({
+        id: String(cf.legacy_account_id || cf.id),
+        trading_account_uuid: String(cf.id),
+        account_size: size,
+        balance: bal,
+        equity: bal,
+        starting_day_equity: bal,
+        plan_name: cf.account_label || `$${size.toLocaleString()} Direct Live Funded`,
+        tier: "instant",
+        phase: "funded",
+        status: String(cf.status || "active").toLowerCase(),
+        breach_reason: cf.breach_reason || null,
+        created_at: cf.created_at,
+        updated_at: cf.updated_at,
+      });
+    }
+  }
+
   return mapNeonAccountsToTradingAccounts({
     userId,
     userEmail,
-    fundedRows,
+    fundedRows: effectiveFundedRows,
     selfRows: effectiveSelfRows,
-    demoRows,
+    demoRows: effectiveDemoRows,
   });
 }
 

@@ -107,6 +107,8 @@ export interface MergeAccountsOptions {
   protectedAccountIds?: Set<string> | string[];
   /** When true (e.g. direct response from a trade/deposit/withdrawal API call), server balance always wins */
   forceAuthoritative?: boolean;
+  /** When true (e.g. forceSyncFromDB), direct Neon DB status edits override cached local status */
+  trustServerStatus?: boolean;
   /** Optional normalizer such as sanitizeAccountForAntiBreach */
   normalize?: (acc: TradingAccount) => TradingAccount;
 }
@@ -160,11 +162,12 @@ export function mergeAuthoritativeNeonAccounts(
     const localIsSoftBreached = isSoftBreachStatus(localAcc.status);
     const localIsPassed = isPassedStatus(localAcc.status);
 
-    const resolvedStatus = serverIsHardBreached
-      ? incoming.status
-      : localIsHardBreached || localIsSoftBreached || localIsPassed
-      ? localAcc.status
-      : incoming.status;
+    const resolvedStatus =
+      options.trustServerStatus || options.forceAuthoritative || serverIsHardBreached
+        ? incoming.status
+        : localIsHardBreached || localIsSoftBreached || localIsPassed
+        ? localAcc.status
+        : incoming.status;
 
     const nextBalance = isProtected
       ? Number(localAcc.currentBalance)

@@ -86,6 +86,8 @@ export interface SafeRealtimeUser {
 export interface AuthoritativeRealtimeSnapshot {
   ok: true;
   transport: "sse_neon_projection";
+  source: "neon";
+  syncedAt: string;
   version: string;
   serverTime: number;
   user: SafeRealtimeUser;
@@ -361,11 +363,14 @@ export async function buildAuthoritativeRealtimeSnapshot(params: {
     commissions,
   });
 
+  const nowMs = Date.now();
   return {
     ok: true,
     transport: "sse_neon_projection",
+    source: "neon",
+    syncedAt: new Date(nowMs).toISOString(),
     version,
-    serverTime: Date.now(),
+    serverTime: nowMs,
     user: safeUser,
     twoFactor: params.twoFactor,
     accounts: params.accounts,
