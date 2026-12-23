@@ -42,12 +42,31 @@ test("verifyNowPaymentsHmacSha512 validates canonical sorted payload and rejects
   assert.equal(await verifyNowPaymentsHmacSha512(payload, "deadbeef", secret), false);
 });
 
-test("normalizeNowPaymentsStatus maps gateway statuses cleanly", () => {
-  assert.equal(normalizeNowPaymentsStatus("finished").walletTxStatus, "completed");
-  assert.equal(normalizeNowPaymentsStatus("finished").isFinished, true);
-  assert.equal(normalizeNowPaymentsStatus("confirming").walletTxStatus, "pending");
-  assert.equal(normalizeNowPaymentsStatus("expired").walletTxStatus, "cancelled");
-  assert.equal(normalizeNowPaymentsStatus("failed").isFailed, true);
+test("normalizeNowPaymentsStatus maps gateway statuses strictly to pending/success/failed", () => {
+  for (const s of ["waiting", "confirming", "confirmed", "sending", "partially_paid"]) {
+    const r = normalizeNowPaymentsStatus(s);
+    assert.equal(r.normalizedStatus, "pending", `expected ${s} -> pending`);
+    assert.equal(r.walletTxStatus, "pending", `expected ${s} walletTxStatus -> pending`);
+    assert.equal(r.isFinished, false);
+    assert.equal(r.isFailed, false);
+    assert.equal(r.providerStatus, s);
+  }
+
+  const finished = normalizeNowPaymentsStatus("finished");
+  assert.equal(finished.normalizedStatus, "success");
+  assert.equal(finished.walletTxStatus, "completed");
+  assert.equal(finished.isFinished, true);
+  assert.equal(finished.isFailed, false);
+  assert.equal(finished.providerStatus, "finished");
+
+  for (const s of ["failed", "expired", "refunded"]) {
+    const r = normalizeNowPaymentsStatus(s);
+    assert.equal(r.normalizedStatus, "failed", `expected ${s} -> failed`);
+    assert.equal(r.walletTxStatus, "failed", `expected ${s} walletTxStatus -> failed`);
+    assert.equal(r.isFinished, false);
+    assert.equal(r.isFailed, true);
+    assert.equal(r.providerStatus, s);
+  }
 });
 
 test("RFC-6238 TOTP generation and verification works with Web Crypto", async () => {
@@ -177,4 +196,51 @@ test("normalizeUnifiedPaymentRow maps wallet_transactions rows for Payment Histo
   assert.equal(row.amount, 100);
   assert.equal(row.status, "approved");
   assert.equal(row.network, "BONUS");
+});
+
+test("normalizeUnifiedPaymentRow maps deposit statuses strictly to pending/success/failed with references", () => {
+  for (const s of ["waiting", "confirming", "confirmed", "sending", "partially_paid"]) {
+    const dep = normalizeUnifiedPaymentRow({
+      id: `dep-${s}`,
+      tx_type: "deposit",
+      amount: "150.00",
+      status: s,
+      provider_status: s,
+      provider_payment_id: "np_55501",
+      order_id: "ORD-DEP-55501",
+      pay_currency: "usdttrc20",
+      pay_amount: "150.12",
+      created_at: "2026-12-22T02:00:00.000Z",
+    });
+    assert.equal(dep.status, "pending", `expected ${s} -> pending`);
+    assert.equal(dep.provider_status, s);
+    assert.equal(dep.provider_payment_id, "np_55501");
+    assert.equal(dep.order_id, "ORD-DEP-55501");
+  }
+
+  const okDep = normalizeUnifiedPaymentRow({
+    id: "dep-ok",
+    tx_type: "deposit",
+    amount: "200.00",
+    status: "finished",
+    provider_status: "finished",
+    provider_payment_id: "np_55502",
+    order_id: "ORD-DEP-55502",
+    created_at: "2026-12-22T03:00:00.000Z",
+  });
+  assert.equal(okDep.status, "success");
+  assert.equal(okDep.provider_status, "finished");
+
+  for (const s of ["failed", "expired", "refunded"]) {
+    const badDep = normalizeUnifiedPaymentRow({
+      id: `dep-${s}`,
+      tx_type: "deposit",
+      amount: "50.00",
+      status: s,
+      provider_status: s,
+      created_at: "2026-12-22T04:00:00.000Z",
+    });
+    assert.equal(badDep.status, "failed", `expected ${s} -> failed`);
+    assert.equal(badDep.provider_status, s);
+  }
 });

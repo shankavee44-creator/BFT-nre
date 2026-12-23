@@ -125,7 +125,7 @@ test("normalizeWalletDepositRow maps wallet_transactions rows for both user hist
   assert.equal(adminView.account_type, "self_capital");
 
   const userView = normalizeWalletDepositRow(row, { forAdmin: false });
-  assert.equal(userView.status, "completed");
+  assert.equal(userView.status, "success");
   assert.equal(userView.network, "USDT (TRC-20)");
   assert.equal(userView.tx_hash, "0xabc123");
 });

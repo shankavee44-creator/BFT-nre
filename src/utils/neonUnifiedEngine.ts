@@ -58,7 +58,19 @@ export function sortObjectKeysRecursively(value: any): any {
   return value;
 }
 
+export type NormalizedDepositStatus = "pending" | "success" | "failed";
+
 export function normalizeNowPaymentsStatus(rawStatus: unknown): {
+  providerStatus:
+    | "waiting"
+    | "confirming"
+    | "confirmed"
+    | "sending"
+    | "partially_paid"
+    | "finished"
+    | "failed"
+    | "refunded"
+    | "expired";
   gatewayStatus:
     | "waiting"
     | "confirming"
@@ -69,45 +81,59 @@ export function normalizeNowPaymentsStatus(rawStatus: unknown): {
     | "failed"
     | "refunded"
     | "expired";
-  walletTxStatus: "pending" | "completed" | "failed" | "cancelled";
+  normalizedStatus: NormalizedDepositStatus;
+  walletTxStatus: "pending" | "completed" | "failed";
   isFinished: boolean;
   isFailed: boolean;
 } {
   const s = String(rawStatus || "waiting").trim().toLowerCase();
-  if (s === "finished" || s === "confirmed" || s === "paid" || s === "completed") {
+  if (s === "finished" || s === "completed" || s === "paid" || s === "success") {
     return {
-      gatewayStatus: s === "confirmed" ? "confirmed" : "finished",
+      providerStatus: s === "completed" || s === "paid" || s === "success" ? "finished" : (s as "finished"),
+      gatewayStatus: "finished",
+      normalizedStatus: "success",
       walletTxStatus: "completed",
       isFinished: true,
       isFailed: false,
     };
   }
-  if (s === "confirming" || s === "sending" || s === "partially_paid") {
+  if (
+    s === "confirming" ||
+    s === "confirmed" ||
+    s === "sending" ||
+    s === "partially_paid" ||
+    s === "waiting" ||
+    s === "pending"
+  ) {
+    const providerStatus = (
+      s === "pending" ? "waiting" : s
+    ) as "waiting" | "confirming" | "confirmed" | "sending" | "partially_paid";
     return {
-      gatewayStatus: s as "confirming" | "sending" | "partially_paid",
+      providerStatus,
+      gatewayStatus: providerStatus,
+      normalizedStatus: "pending",
       walletTxStatus: "pending",
       isFinished: false,
       isFailed: false,
     };
   }
-  if (s === "failed" || s === "refunded") {
+  if (s === "failed" || s === "refunded" || s === "expired" || s === "cancelled" || s === "declined" || s === "rejected") {
+    const providerStatus = (
+      s === "cancelled" ? "expired" : s === "declined" || s === "rejected" ? "failed" : s
+    ) as "failed" | "refunded" | "expired";
     return {
-      gatewayStatus: s as "failed" | "refunded",
+      providerStatus,
+      gatewayStatus: providerStatus,
+      normalizedStatus: "failed",
       walletTxStatus: "failed",
       isFinished: false,
       isFailed: true,
     };
   }
-  if (s === "expired" || s === "cancelled") {
-    return {
-      gatewayStatus: "expired",
-      walletTxStatus: "cancelled",
-      isFinished: false,
-      isFailed: true,
-    };
-  }
   return {
+    providerStatus: "waiting",
     gatewayStatus: "waiting",
+    normalizedStatus: "pending",
     walletTxStatus: "pending",
     isFinished: false,
     isFailed: false,
@@ -498,10 +524,12 @@ export function normalizeUnifiedPaymentRow(row: Record<string, any>) {
   const rawStatus = String(row.status || "completed").toLowerCase();
 
   let displayStatus = rawStatus;
-  if (rawStatus === "completed" || rawStatus === "finished" || rawStatus === "credited") {
-    displayStatus = "approved";
-  } else if (rawStatus === "failed" || rawStatus === "rejected" || rawStatus === "declined") {
-    displayStatus = "rejected";
+  if (rawStatus === "completed" || rawStatus === "finished" || rawStatus === "credited" || rawStatus === "success") {
+    displayStatus = txType === "deposit" ? "success" : "approved";
+  } else if (rawStatus === "failed" || rawStatus === "expired" || rawStatus === "refunded" || rawStatus === "cancelled" || rawStatus === "rejected" || rawStatus === "declined") {
+    displayStatus = txType === "deposit" ? "failed" : "rejected";
+  } else if (rawStatus === "waiting" || rawStatus === "confirming" || rawStatus === "confirmed" || rawStatus === "sending" || rawStatus === "partially_paid") {
+    displayStatus = "pending";
   }
 
   return {
@@ -512,6 +540,13 @@ export function normalizeUnifiedPaymentRow(row: Record<string, any>) {
     currency: String(row.currency || "USD").toUpperCase(),
     network: String(row.network || row.network_or_method || (txType === "bonus" ? "BONUS" : txType === "affiliate_commission" ? "AFFILIATE" : "USD")),
     tx_hash: row.tx_hash || row.reference_id || null,
+    provider_payment_id: row.provider_payment_id || row.payment_id || null,
+    payment_id: row.provider_payment_id || row.payment_id || null,
+    order_id: row.order_id || null,
+    pay_currency: row.pay_currency || null,
+    pay_amount: row.pay_amount !== undefined && row.pay_amount !== null ? Number(row.pay_amount) : null,
+    price_amount: row.price_amount !== undefined && row.price_amount !== null ? Number(row.price_amount) : null,
+    provider_status: row.provider_status || row.payment_status || null,
     wallet_address: row.wallet_address || null,
     account_type: row.account_type || null,
     account_id: row.account_id || null,
@@ -555,6 +590,12 @@ export const NEON_UNIFIED_SCHEMA_STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_user_id ON nowpayments_invoices(user_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_payment_id ON nowpayments_invoices(payment_id)`,
+  `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS provider_payment_id TEXT`,
+  `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS provider_status TEXT`,
+  `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending'`,
+  `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS credited_at TIMESTAMPTZ`,
+  `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_status ON nowpayments_invoices(status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_provider_pid ON nowpayments_invoices(provider_payment_id)`,
   `CREATE TABLE IF NOT EXISTS bonus_history (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,

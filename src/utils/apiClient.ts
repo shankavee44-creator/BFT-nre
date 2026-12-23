@@ -1548,14 +1548,23 @@ export async function apiGetDepositHistory(params?: {
   userId?: string;
   email?: string;
   accountId?: string;
-}) {
+  sync?: boolean;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  deposits: any[];
+  syncedAt?: string | null;
+  source?: string;
+  sync?: any;
+}> {
   try {
     const qs = new URLSearchParams();
     if (params?.userId) qs.set('userId', params.userId);
     if (params?.email) qs.set('email', params.email);
     if (params?.accountId) qs.set('accountId', params.accountId);
+    if (params?.sync === false) qs.set('sync', '0');
     const queryStr = qs.toString();
-    const res = await fetch(`${API_BASE}/api/deposit/history${queryStr ? `?${queryStr}` : ''}`, {
+    const res = await fetch(`${API_BASE}/api/deposits/history${queryStr ? `?${queryStr}` : ''}`, {
       method: 'GET',
       headers: getAuthHeaders(),
       credentials: 'include',
@@ -1567,14 +1576,63 @@ export async function apiGetDepositHistory(params?: {
         ok: false,
         error: parsed?.error || `Failed to fetch deposit history (HTTP ${res.status}).`,
         deposits: [],
+        syncedAt: null,
       };
     }
     return {
       ...parsed,
+      ok: true,
       deposits: Array.isArray(parsed.deposits) ? parsed.deposits : [],
+      syncedAt: parsed.syncedAt || null,
     };
   } catch (err: any) {
-    return { ok: false, error: err?.message || 'Failed to fetch deposit history.', deposits: [] };
+    return {
+      ok: false,
+      error: err?.message || 'Failed to fetch deposit history.',
+      deposits: [],
+      syncedAt: null,
+    };
+  }
+}
+
+export async function apiSyncNowPaymentsDeposits(): Promise<{
+  ok: boolean;
+  error?: string;
+  deposits: any[];
+  accounts?: any[];
+  syncedAt?: string | null;
+  source?: string;
+  sync?: any;
+}> {
+  try {
+    const res = await fetch(`${API_BASE}/api/deposits/sync`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const parsed = await safeJsonResponse(res);
+    if (!res.ok || !parsed?.ok) {
+      return {
+        ok: false,
+        error: parsed?.error || `Failed to sync deposits (HTTP ${res.status}).`,
+        deposits: [],
+        syncedAt: null,
+      };
+    }
+    return {
+      ...parsed,
+      ok: true,
+      deposits: Array.isArray(parsed.deposits) ? parsed.deposits : [],
+      syncedAt: parsed.syncedAt || null,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'Failed to sync deposits.',
+      deposits: [],
+      syncedAt: null,
+    };
   }
 }
 

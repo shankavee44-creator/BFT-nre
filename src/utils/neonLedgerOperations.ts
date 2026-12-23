@@ -989,12 +989,20 @@ export async function listUserDepositsFromNeon(
               COALESCE(up.full_name, u.full_name) AS user_name,
               up.id AS profile_id,
               ta.account_label,
-              ta.account_type AS trading_account_type
+              ta.account_type AS trading_account_type,
+              npi.order_id,
+              COALESCE(npi.provider_payment_id, npi.payment_id) AS provider_payment_id,
+              npi.pay_currency,
+              npi.pay_amount,
+              npi.price_amount,
+              COALESCE(npi.provider_status, npi.payment_status) AS provider_status
        FROM wallet_transactions wt
        LEFT JOIN users u ON u.id = wt.user_id
        LEFT JOIN user_profiles up
          ON (up.id = wt.legacy_user_id OR LOWER(up.email) = LOWER(u.email))
        LEFT JOIN trading_accounts ta ON ta.id = wt.account_id
+       LEFT JOIN nowpayments_invoices npi
+         ON (npi.wallet_tx_id = wt.id OR (wt.tx_hash LIKE 'NOWPAYMENTS:%' AND npi.payment_id = SUBSTRING(wt.tx_hash FROM 13)))
        WHERE wt.tx_type = 'deposit'
          AND (
            wt.legacy_user_id = $1
@@ -1005,7 +1013,31 @@ export async function listUserDepositsFromNeon(
        ORDER BY wt.created_at DESC
        LIMIT 150`,
       [legacyId, email, deterministicUuid]
-    ).catch(() => []),
+    ).catch(() =>
+      runQuery(
+        `SELECT wt.*,
+                COALESCE(up.email, u.email) AS user_email,
+                COALESCE(up.full_name, u.full_name) AS user_name,
+                up.id AS profile_id,
+                ta.account_label,
+                ta.account_type AS trading_account_type
+         FROM wallet_transactions wt
+         LEFT JOIN users u ON u.id = wt.user_id
+         LEFT JOIN user_profiles up
+           ON (up.id = wt.legacy_user_id OR LOWER(up.email) = LOWER(u.email))
+         LEFT JOIN trading_accounts ta ON ta.id = wt.account_id
+         WHERE wt.tx_type = 'deposit'
+           AND (
+             wt.legacy_user_id = $1
+             OR LOWER(COALESCE(u.email, '')) = LOWER($2)
+             OR LOWER(COALESCE(up.email, '')) = LOWER($2)
+             OR wt.user_id = $3::uuid
+           )
+         ORDER BY wt.created_at DESC
+         LIMIT 150`,
+        [legacyId, email, deterministicUuid]
+      ).catch(() => [])
+    ),
     runQuery(
       `SELECT d.*, up.email AS user_email, up.full_name AS user_name
        FROM deposits d

@@ -271,11 +271,11 @@ export function normalizeWalletDepositRow(
       : "pending";
 
   const userStatus =
-    rawStatus === "approved" || rawStatus === "finished"
-      ? "completed"
-      : rawStatus === "declined" || rawStatus === "rejected"
+    rawStatus === "approved" || rawStatus === "finished" || rawStatus === "completed" || rawStatus === "success"
+      ? "success"
+      : rawStatus === "declined" || rawStatus === "rejected" || rawStatus === "expired" || rawStatus === "cancelled" || rawStatus === "refunded" || rawStatus === "failed"
       ? "failed"
-      : rawStatus || "pending";
+      : "pending";
 
   const createdAtDate = row.created_at ? new Date(row.created_at) : new Date();
   const createdAtMs = Number.isNaN(createdAtDate.getTime()) ? Date.now() : createdAtDate.getTime();
@@ -295,7 +295,14 @@ export function normalizeWalletDepositRow(
   const userName = row.user_name || row.full_name || row.profile_full_name || userEmail || "";
   const accountLabel =
     row.account_label ||
-    (isFunded ? "Live Funded Account" : "Live Account (Self-Capital)");
+    (isFunded ? "Funded Account" : "Self Capital");
+
+  const txHashStr = String(row.tx_hash || "");
+  const fallbackPid = txHashStr.startsWith("NOWPAYMENTS:")
+    ? txHashStr.slice("NOWPAYMENTS:".length).trim()
+    : null;
+  const providerPaymentId = row.provider_payment_id || row.payment_id || fallbackPid || null;
+  const providerStatus = row.provider_status || row.payment_status || null;
 
   return {
     id: String(row.id),
@@ -308,17 +315,24 @@ export function normalizeWalletDepositRow(
     account_type: isFunded ? "live_funded" : "self_capital",
     tx_type: String(row.tx_type || "deposit"),
     amount,
+    price_amount: row.price_amount !== undefined && row.price_amount !== null ? roundMoney(Number(row.price_amount)) : amount,
+    pay_amount: row.pay_amount !== undefined && row.pay_amount !== null ? Number(row.pay_amount) : null,
+    pay_currency: row.pay_currency ? String(row.pay_currency).toLowerCase() : null,
     currency: String(row.currency || "USDT"),
     network,
     network_or_method: network,
     payment_method: network,
-    tx_hash: row.tx_hash || "",
+    tx_hash: txHashStr,
+    provider_payment_id: providerPaymentId,
+    payment_id: providerPaymentId,
+    order_id: row.order_id || null,
+    provider_status: providerStatus,
     wallet_address: row.wallet_address || "",
     receipt_url: row.receipt_url || null,
     package_name:
       row.package_name ||
       row.notes ||
-      `${isFunded ? "Live Funded" : "Self-Capital"} Deposit (${network})`,
+      `${isFunded ? "Funded Account" : "Self Capital"} Deposit (${network})`,
     notes: row.notes || "",
     status: options?.forAdmin ? adminStatus : userStatus,
     db_status: rawStatus,

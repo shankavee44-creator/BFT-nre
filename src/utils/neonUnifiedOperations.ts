@@ -442,14 +442,14 @@ export async function createNowPaymentsInvoiceAtomic(
 
     const invRows = await q(
       `INSERT INTO nowpayments_invoices (
-        order_id, payment_id, user_id, legacy_user_id, account_id, wallet_tx_id,
+        order_id, payment_id, provider_payment_id, user_id, legacy_user_id, account_id, wallet_tx_id,
         price_amount, price_currency, pay_currency, pay_amount, pay_address,
-        payment_status, bonus_code, account_type, package_name, is_live_invoice,
+        payment_status, provider_status, status, bonus_code, account_type, package_name, is_live_invoice,
         created_at, updated_at
       ) VALUES (
-        $1, $2, $3::uuid, $4, $5::uuid, $6::uuid,
+        $1, $2, $2, $3::uuid, $4, $5::uuid, $6::uuid,
         $7, 'USD', $8, $9, $10,
-        $11, $12, $13, $14, $15,
+        $11, $12, $13, $14, $15, $16, $17,
         NOW(), NOW()
       ) RETURNING *`,
       [
@@ -464,11 +464,44 @@ export async function createNowPaymentsInvoiceAtomic(
         payAmount,
         payAddress || null,
         statusNorm.gatewayStatus,
+        statusNorm.providerStatus,
+        statusNorm.normalizedStatus,
         cleanBonus,
         accountType,
         pkgName,
         Boolean(livePayment),
       ]
+    ).catch(async () =>
+      q(
+        `INSERT INTO nowpayments_invoices (
+          order_id, payment_id, user_id, legacy_user_id, account_id, wallet_tx_id,
+          price_amount, price_currency, pay_currency, pay_amount, pay_address,
+          payment_status, bonus_code, account_type, package_name, is_live_invoice,
+          created_at, updated_at
+        ) VALUES (
+          $1, $2, $3::uuid, $4, $5::uuid, $6::uuid,
+          $7, 'USD', $8, $9, $10,
+          $11, $12, $13, $14, $15,
+          NOW(), NOW()
+        ) RETURNING *`,
+        [
+          orderId,
+          paymentId,
+          canonicalUserId,
+          String(params.userProfile.id),
+          selfAccount.id,
+          walletTx.id,
+          amount,
+          payCurrency,
+          payAmount,
+          payAddress || null,
+          statusNorm.gatewayStatus,
+          cleanBonus,
+          accountType,
+          pkgName,
+          Boolean(livePayment),
+        ]
+      )
     );
 
     return {
@@ -477,8 +510,11 @@ export async function createNowPaymentsInvoiceAtomic(
       walletTransaction: walletTx,
       payment: {
         payment_id: paymentId,
+        provider_payment_id: paymentId,
         order_id: orderId,
         payment_status: statusNorm.gatewayStatus,
+        provider_status: statusNorm.providerStatus,
+        status: statusNorm.normalizedStatus,
         price_amount: amount,
         price_currency: "usd",
         pay_currency: payCurrency,
@@ -506,19 +542,28 @@ export async function processNowPaymentsWebhookOrStatusAtomic(
   const sigHeader = String(params.signatureHeader || "").trim();
   if (params.requireValidSignature) {
     if (!ipnSecret) {
+      console.error("[NOWPayments IPN] Missing NOWPAYMENTS_IPN_SECRET / NOWPAYMENTS_IPN_SECRET_KEY");
       throw new LedgerBusinessError(
         503,
         "NOWPAYMENTS_IPN_SECRET_MISSING",
         "NOWPayments IPN secret is not configured on the server."
       );
     }
+    if (!sigHeader) {
+      console.error("[NOWPayments IPN] Missing x-nowpayments-sig header");
+      throw new LedgerBusinessError(401, "MISSING_IPN_SIGNATURE", "Missing x-nowpayments-sig header.");
+    }
     const valid = await verifyNowPaymentsHmacSha512(params.payload, sigHeader, ipnSecret);
     if (!valid) {
+      console.error("[NOWPayments IPN] Signature mismatch", {
+        payment_id: params.payload?.payment_id || null,
+        order_id: params.payload?.order_id || null,
+      });
       throw new LedgerBusinessError(401, "INVALID_IPN_SIGNATURE", "Invalid NOWPayments HMAC-SHA512 signature.");
     }
   }
 
-  const paymentId = String(params.payload.payment_id || "").trim();
+  const paymentId = String(params.payload.payment_id || params.payload.provider_payment_id || "").trim();
   const orderId = String(params.payload.order_id || "").trim();
   const statusNorm = normalizeNowPaymentsStatus(params.payload.payment_status);
 
@@ -529,71 +574,144 @@ export async function processNowPaymentsWebhookOrStatusAtomic(
   return runTx(async (q) => {
     const invRows = await q(
       `SELECT * FROM nowpayments_invoices
-       WHERE ($1 <> '' AND payment_id = $1) OR ($2 <> '' AND order_id = $2)
+       WHERE ($1 <> '' AND (payment_id = $1 OR provider_payment_id = $1))
+          OR ($2 <> '' AND order_id = $2)
        LIMIT 1 FOR UPDATE`,
       [paymentId, orderId]
+    ).catch(async () =>
+      q(
+        `SELECT * FROM nowpayments_invoices
+         WHERE ($1 <> '' AND payment_id = $1) OR ($2 <> '' AND order_id = $2)
+         LIMIT 1 FOR UPDATE`,
+        [paymentId, orderId]
+      )
     );
     const inv = invRows[0];
     if (!inv) {
-      return { ok: true, found: false, status: statusNorm.gatewayStatus };
+      console.warn("[NOWPayments IPN] Invoice not found", { paymentId, orderId });
+      return {
+        ok: true,
+        found: false,
+        status: statusNorm.normalizedStatus,
+        providerStatus: statusNorm.providerStatus,
+      };
     }
+
+    const currentStatusNorm = normalizeNowPaymentsStatus(inv.status || inv.payment_status);
+    // Guard terminal states: never downgrade success -> pending/failed, and never promote failed -> success
+    const nextNormalizedStatus =
+      currentStatusNorm.isFinished
+        ? "success"
+        : currentStatusNorm.isFailed
+        ? "failed"
+        : statusNorm.normalizedStatus;
+    const nextGatewayStatus =
+      currentStatusNorm.isFinished
+        ? "finished"
+        : currentStatusNorm.isFailed
+        ? currentStatusNorm.gatewayStatus
+        : statusNorm.gatewayStatus;
+    const nextProviderStatus =
+      currentStatusNorm.isFinished
+        ? "finished"
+        : statusNorm.providerStatus;
 
     await q(
       `UPDATE nowpayments_invoices
        SET payment_status = $1,
-           last_ipn_payload = $2::jsonb,
+           provider_status = $2,
+           status = $3,
+           provider_payment_id = COALESCE(NULLIF($4, ''), provider_payment_id, payment_id),
+           last_ipn_payload = $5::jsonb,
+           credited_at = CASE WHEN $3 = 'success' THEN COALESCE(credited_at, NOW()) ELSE credited_at END,
            updated_at = NOW()
-       WHERE id = $3::uuid`,
-      [statusNorm.gatewayStatus, JSON.stringify(params.payload), inv.id]
+       WHERE id = $6::uuid`,
+      [
+        nextGatewayStatus,
+        nextProviderStatus,
+        nextNormalizedStatus,
+        paymentId,
+        JSON.stringify(params.payload),
+        inv.id,
+      ]
+    ).catch(async () =>
+      q(
+        `UPDATE nowpayments_invoices
+         SET payment_status = $1,
+             last_ipn_payload = $2::jsonb,
+             updated_at = NOW()
+         WHERE id = $3::uuid`,
+        [nextGatewayStatus, JSON.stringify(params.payload), inv.id]
+      )
     );
 
     let credited = false;
     let updatedBalance: number | null = null;
     let bonusCredited: number = 0;
+    let affiliateCommissions: any[] = [];
 
-    if (statusNorm.isFinished && inv.wallet_tx_id) {
-      const transitioned = await q(
-        `UPDATE wallet_transactions
-         SET status = 'completed', updated_at = NOW()
-         WHERE id = $1::uuid AND status = 'pending'
-         RETURNING *`,
-        [inv.wallet_tx_id]
-      );
-      if (transitioned[0]) {
-        credited = true;
-        const creditAmount = roundMoney2(Number(transitioned[0].amount || inv.price_amount));
+    if (statusNorm.isFinished && !currentStatusNorm.isFinished && !currentStatusNorm.isFailed) {
+      let creditAmount = roundMoney2(Number(inv.price_amount ?? 0));
+      let didTransition = false;
 
-        const scRows = await q(
-          `UPDATE trading_accounts
-           SET balance = balance + $1, updated_at = NOW()
-           WHERE user_id = $2::uuid AND account_type = 'self_capital'
-           RETURNING id, balance, legacy_account_id`,
-          [creditAmount, inv.user_id]
+      if (inv.wallet_tx_id) {
+        const transitioned = await q(
+          `UPDATE wallet_transactions
+           SET status = 'completed', updated_at = NOW()
+           WHERE id = $1::uuid
+             AND LOWER(status) NOT IN ('completed', 'success', 'finished', 'failed', 'cancelled')
+           RETURNING *`,
+          [inv.wallet_tx_id]
         );
-        if (scRows[0]) {
-          updatedBalance = roundMoney2(Number(scRows[0].balance));
-          await q(
-            `UPDATE self_funded_accounts
-             SET balance = $1, equity = $1, updated_at = NOW()
-             WHERE user_id = $2`,
-            [updatedBalance, inv.legacy_user_id || String(inv.user_id)]
+        if (transitioned[0]) {
+          didTransition = true;
+          creditAmount = roundMoney2(Number(transitioned[0].amount || inv.price_amount));
+        }
+      } else {
+        didTransition = true;
+      }
+
+      if (didTransition) {
+        credited = true;
+        const isFundedOrder =
+          String(inv.account_type || "").toLowerCase() === "live_funded" ||
+          String(inv.account_type || "").toLowerCase() === "funded";
+
+        if (!isFundedOrder) {
+          const scRows = await q(
+            `UPDATE trading_accounts
+             SET balance = balance + $1, updated_at = NOW()
+             WHERE user_id = $2::uuid AND account_type = 'self_capital'
+             RETURNING id, balance, legacy_account_id`,
+            [creditAmount, inv.user_id]
           );
-          await q(
-            `UPDATE user_profiles
-             SET self_balance = $1, balance = $1, updated_at = NOW()
-             WHERE id = $2`,
-            [updatedBalance, inv.legacy_user_id || String(inv.user_id)]
-          );
+          if (scRows[0]) {
+            updatedBalance = roundMoney2(Number(scRows[0].balance));
+            await q(
+              `UPDATE self_funded_accounts
+               SET balance = $1, equity = $1, updated_at = NOW()
+               WHERE user_id = $2`,
+              [updatedBalance, inv.legacy_user_id || String(inv.user_id)]
+            );
+            await q(
+              `UPDATE user_profiles
+               SET self_balance = $1, balance = $1, updated_at = NOW()
+               WHERE id = $2`,
+              [updatedBalance, inv.legacy_user_id || String(inv.user_id)]
+            );
+          }
         }
 
-        await q(
-          `UPDATE deposits
-           SET status = 'completed', completed_at = NOW()
-           WHERE id = $1`,
-          [String(inv.wallet_tx_id)]
-        ).catch(() => {});
+        if (inv.wallet_tx_id) {
+          await q(
+            `UPDATE deposits
+             SET status = 'completed', completed_at = NOW()
+             WHERE id = $1 AND LOWER(status) NOT IN ('completed', 'success', 'finished')`,
+            [String(inv.wallet_tx_id)]
+          ).catch(() => {});
+        }
 
-        // Apply BFT100 bonus atomically if attached & unused
+        // Apply BFT100 bonus atomically if attached & eligible
         if (
           inv.bonus_code &&
           String(inv.bonus_code).toUpperCase() === "BFT100" &&
@@ -608,19 +726,36 @@ export async function processNowPaymentsWebhookOrStatusAtomic(
           });
           bonusCredited = bRes?.bonusAmount || 0;
         }
+
+        // Trigger 3-tier affiliate commission (10% / 5% / 8%) strictly ONCE on transition to success
+        if (creditAmount > 0) {
+          affiliateCommissions = await creditThreeTierAffiliateCommissionsTx(q, {
+            sourceUserId: String(inv.user_id),
+            sourceLegacyUserId: String(inv.legacy_user_id || ""),
+            sourceTxId: inv.wallet_tx_id ? String(inv.wallet_tx_id) : null,
+            baseAmount: creditAmount,
+            reasonLabel: isFundedOrder ? "funded purchase" : "deposit",
+            referenceId: String(inv.order_id || paymentId),
+          }).catch((err) => {
+            console.error("[NOWPayments IPN] Affiliate commission error:", err?.message || err);
+            return [];
+          });
+        }
       }
-    } else if (statusNorm.isFailed && inv.wallet_tx_id) {
+    } else if (statusNorm.isFailed && !currentStatusNorm.isFinished && inv.wallet_tx_id) {
       await q(
         `UPDATE wallet_transactions
-         SET status = $1, updated_at = NOW()
-         WHERE id = $2::uuid AND status = 'pending'`,
-        [statusNorm.walletTxStatus, inv.wallet_tx_id]
+         SET status = 'failed', updated_at = NOW()
+         WHERE id = $1::uuid
+           AND LOWER(status) NOT IN ('completed', 'success', 'finished')`,
+        [inv.wallet_tx_id]
       );
       await q(
         `UPDATE deposits
-         SET status = $1
-         WHERE id = $2 AND status = 'pending'`,
-        [statusNorm.walletTxStatus, String(inv.wallet_tx_id)]
+         SET status = 'failed'
+         WHERE id = $1
+           AND LOWER(status) NOT IN ('completed', 'success', 'finished')`,
+        [String(inv.wallet_tx_id)]
       ).catch(() => {});
     }
 
@@ -630,11 +765,102 @@ export async function processNowPaymentsWebhookOrStatusAtomic(
       credited,
       updatedBalance,
       bonusCredited,
-      status: statusNorm.gatewayStatus,
+      affiliateCommissionsCount: affiliateCommissions.length,
+      status: nextNormalizedStatus,
+      gatewayStatus: nextGatewayStatus,
+      providerStatus: nextProviderStatus,
       walletTxId: inv.wallet_tx_id ? String(inv.wallet_tx_id) : null,
       orderId: String(inv.order_id),
+      paymentId: String(inv.provider_payment_id || inv.payment_id || paymentId),
     };
   });
+}
+
+/**
+ * Server-side sync fallback for delayed NOWPayments webhooks.
+ * Queries up to 10 recent `pending` live invoices for a user (last 72h),
+ * fetches live status from NOWPayments API with short timeouts, and settles
+ * atomically via `processNowPaymentsWebhookOrStatusAtomic`.
+ */
+export async function syncPendingNowPaymentsDepositsForUser(
+  runQuery: SqlQueryFn,
+  runTx: SqlTransactionRunner,
+  userProfile: Record<string, any>,
+  apiKey?: string | null,
+  apiBaseUrl: string = "https://api.nowpayments.io/v1"
+): Promise<{
+  syncedCount: number;
+  updatedCount: number;
+  creditedCount: number;
+  errors: string[];
+}> {
+  const cleanKey = String(apiKey || "").trim();
+  if (!cleanKey) {
+    return { syncedCount: 0, updatedCount: 0, creditedCount: 0, errors: [] };
+  }
+
+  const pendingRows = await runQuery(
+    `SELECT id, payment_id, provider_payment_id, order_id, payment_status, status
+     FROM nowpayments_invoices
+     WHERE (legacy_user_id = $1 OR user_id IN (SELECT id FROM users WHERE LOWER(email) = LOWER($2)))
+       AND is_live_invoice = TRUE
+       AND LOWER(COALESCE(payment_status, 'waiting')) NOT IN ('finished', 'failed', 'expired', 'refunded')
+       AND payment_id IS NOT NULL
+       AND payment_id NOT LIKE 'PENDING-%'
+       AND created_at >= NOW() - INTERVAL '72 hours'
+     ORDER BY created_at DESC
+     LIMIT 10`,
+    [String(userProfile.id || ""), String(userProfile.email || "")]
+  ).catch(() => []);
+
+  if (pendingRows.length === 0) {
+    return { syncedCount: 0, updatedCount: 0, creditedCount: 0, errors: [] };
+  }
+
+  const baseUrl = apiBaseUrl.replace(/\/+$/, "");
+  let updatedCount = 0;
+  let creditedCount = 0;
+  const errors: string[] = [];
+
+  await Promise.allSettled(
+    pendingRows.map(async (inv) => {
+      const pid = String(inv.provider_payment_id || inv.payment_id || "").trim();
+      if (!pid) return;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch(`${baseUrl}/payment/${encodeURIComponent(pid)}`, {
+          headers: { "x-api-key": cleanKey },
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          errors.push(`${pid}: HTTP ${res.status}`);
+          return;
+        }
+        const npData = await res.json();
+        const prevNorm = normalizeNowPaymentsStatus(inv.status || inv.payment_status).normalizedStatus;
+        const settled = await processNowPaymentsWebhookOrStatusAtomic(runTx, {
+          payload: npData,
+          requireValidSignature: false,
+        });
+        if (settled.credited) creditedCount += 1;
+        if (settled.status !== prevNorm || settled.credited) {
+          updatedCount += 1;
+        }
+      } catch (err: any) {
+        errors.push(`${pid}: ${err?.message || "timeout"}`);
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
+
+  return {
+    syncedCount: pendingRows.length,
+    updatedCount,
+    creditedCount,
+    errors,
+  };
 }
 
 // ============================================================================
@@ -1752,14 +1978,32 @@ export async function listUnifiedPaymentHistoryFromNeon(
 
   const [walletTx, bonusRows, legacyTx] = await Promise.all([
     runQuery(
-      `SELECT wt.*
+      `SELECT wt.*,
+              npi.order_id,
+              COALESCE(npi.provider_payment_id, npi.payment_id) AS provider_payment_id,
+              npi.pay_currency,
+              npi.pay_amount,
+              npi.price_amount,
+              COALESCE(npi.provider_status, npi.payment_status) AS provider_status
        FROM wallet_transactions wt
        LEFT JOIN users u ON u.id = wt.user_id
+       LEFT JOIN nowpayments_invoices npi
+         ON (npi.wallet_tx_id = wt.id OR (wt.tx_hash LIKE 'NOWPAYMENTS:%' AND npi.payment_id = SUBSTRING(wt.tx_hash FROM 13)))
        WHERE wt.legacy_user_id = $1 OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
        ORDER BY wt.created_at DESC
        LIMIT 200`,
       [userId, email]
-    ).catch(() => []),
+    ).catch(() =>
+      runQuery(
+        `SELECT wt.*
+         FROM wallet_transactions wt
+         LEFT JOIN users u ON u.id = wt.user_id
+         WHERE wt.legacy_user_id = $1 OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
+         ORDER BY wt.created_at DESC
+         LIMIT 200`,
+        [userId, email]
+      ).catch(() => [])
+    ),
     runQuery(
       `SELECT bh.*
        FROM bonus_history bh

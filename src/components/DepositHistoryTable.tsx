@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Clock,
   RefreshCw,
@@ -10,7 +10,11 @@ import {
   Loader2,
   FileText,
 } from 'lucide-react';
-import { apiGetDepositHistory, apiGetUnifiedTransactions } from '../utils/apiClient';
+import {
+  apiGetDepositHistory,
+  apiGetUnifiedTransactions,
+  apiSyncNowPaymentsDeposits,
+} from '../utils/apiClient';
 
 interface DepositHistoryTableProps {
   userId?: string;
@@ -44,87 +48,139 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
   const [activeFilter, setActiveFilter] = useState<PaymentFilterKey>('all');
   const [historyItems, setHistoryItems] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const hasPendingDepositRef = useRef<boolean>(false);
 
-  const fetchHistory = useCallback(async () => {
-    setIsLoading(true);
-    setErrorMessage(null);
-    try {
-      const [unifiedRes, depRes] = await Promise.all([
-        apiGetUnifiedTransactions({ type: activeFilter === 'all' ? undefined : activeFilter }),
-        activeFilter === 'all' || activeFilter === 'deposit'
-          ? apiGetDepositHistory({ userId, email, accountId })
-          : Promise.resolve(null),
-      ]);
+  const fetchHistory = useCallback(
+    async (opts?: { forceSync?: boolean; silent?: boolean }) => {
+      if (!opts?.silent) setIsLoading(true);
+      if (opts?.forceSync) setIsSyncing(true);
+      setErrorMessage(null);
+      try {
+        const shouldSync =
+          opts?.forceSync && (activeFilter === 'all' || activeFilter === 'deposit');
+        const [unifiedRes, depRes] = await Promise.all([
+          apiGetUnifiedTransactions({ type: activeFilter === 'all' ? undefined : activeFilter }),
+          activeFilter === 'all' || activeFilter === 'deposit'
+            ? shouldSync
+              ? apiSyncNowPaymentsDeposits()
+              : apiGetDepositHistory({ userId, email, accountId, sync: true })
+            : Promise.resolve(null),
+        ]);
 
-      const mergedMap = new Map<string, any>();
+        const mergedMap = new Map<string, any>();
 
-      const txList: any[] = Array.isArray(unifiedRes?.transactions) ? unifiedRes.transactions : [];
-      for (const item of txList) {
-        const key = String(item.id || item.tx_hash || `${item.tx_type}-${item.created_at}`);
-        mergedMap.set(key, item);
-      }
+        const txList: any[] = Array.isArray(unifiedRes?.transactions) ? unifiedRes.transactions : [];
+        for (const item of txList) {
+          const key = String(item.id || item.tx_hash || `${item.tx_type}-${item.created_at}`);
+          mergedMap.set(key, item);
+        }
 
-      if (depRes && Array.isArray(depRes.deposits)) {
-        for (const dep of depRes.deposits) {
-          const key = String(dep.id || dep.order_id);
-          if (!mergedMap.has(key)) {
-            mergedMap.set(key, {
-              ...dep,
-              tx_type: 'deposit',
-              entry_type: 'deposit',
-            });
+        if (depRes && Array.isArray(depRes.deposits)) {
+          for (const dep of depRes.deposits) {
+            const key = String(dep.id || dep.order_id);
+            const existing = mergedMap.get(key);
+            if (!existing) {
+              mergedMap.set(key, {
+                ...dep,
+                tx_type: 'deposit',
+                entry_type: 'deposit',
+              });
+            } else {
+              // Prefer deposit endpoint's authoritative normalized status and NOWPayments metadata
+              mergedMap.set(key, {
+                ...existing,
+                status: dep.status || existing.status,
+                provider_status: dep.provider_status || existing.provider_status,
+                provider_payment_id: dep.provider_payment_id || existing.provider_payment_id,
+                payment_id: dep.payment_id || existing.payment_id,
+                order_id: dep.order_id || existing.order_id,
+                pay_currency: dep.pay_currency || existing.pay_currency,
+                pay_amount: dep.pay_amount ?? existing.pay_amount,
+              });
+            }
           }
         }
+
+        if (!unifiedRes?.ok && (!depRes || !depRes.ok)) {
+          setErrorMessage(unifiedRes?.error || depRes?.error || 'Failed to load payment history.');
+          setHistoryItems([]);
+          return;
+        }
+
+        const records = Array.from(mergedMap.values()).sort((a, b) => {
+          const timeA = new Date(a.created_at_iso || a.created_at || a.createdAt || 0).getTime();
+          const timeB = new Date(b.created_at_iso || b.created_at || b.createdAt || 0).getTime();
+          return timeB - timeA;
+        });
+
+        hasPendingDepositRef.current = records.some((r) => {
+          const t = String(r.tx_type || r.entry_type || 'deposit').toLowerCase();
+          const s = String(r.status || 'pending').toLowerCase();
+          return t === 'deposit' && s === 'pending';
+        });
+
+        setHistoryItems(records);
+        setLastSyncedAt(
+          depRes?.syncedAt || unifiedRes?.syncedAt || new Date().toISOString()
+        );
+      } catch (err: any) {
+        setErrorMessage(err?.message || 'Failed to load payment history.');
+      } finally {
+        setIsLoading(false);
+        setIsSyncing(false);
       }
-
-      if (!unifiedRes?.ok && (!depRes || !depRes.ok)) {
-        setErrorMessage(unifiedRes?.error || depRes?.error || 'Failed to load payment history.');
-        setHistoryItems([]);
-        return;
-      }
-
-      const records = Array.from(mergedMap.values()).sort((a, b) => {
-        const timeA = new Date(a.created_at_iso || a.created_at || a.createdAt || 0).getTime();
-        const timeB = new Date(b.created_at_iso || b.created_at || b.createdAt || 0).getTime();
-        return timeB - timeA;
-      });
-
-      setHistoryItems(records);
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Failed to load payment history.');
-    } finally {
-      setIsLoading(false);
-    }
-  }, [userId, email, accountId, activeFilter]);
+    },
+    [userId, email, accountId, activeFilter]
+  );
 
   useEffect(() => {
-    fetchHistory();
+    void fetchHistory();
   }, [fetchHistory]);
 
   useEffect(() => {
     const handlePaymentEvent = () => {
-      fetchHistory();
+      void fetchHistory({ silent: true });
     };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchHistory({ silent: true });
+      }
+    };
+
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchHistory({ silent: true });
+      }
+    }, hasPendingDepositRef.current ? 12000 : 25000);
 
     if (typeof window !== 'undefined') {
       window.addEventListener('bft-deposits-updated', handlePaymentEvent);
       window.addEventListener('bft-payments-updated', handlePaymentEvent);
+      window.addEventListener('bft-account-updated', handlePaymentEvent);
+      window.addEventListener('focus', handlePaymentEvent);
+      document.addEventListener('visibilitychange', handleVisibility);
     }
 
     return () => {
+      window.clearInterval(pollId);
       if (typeof window !== 'undefined') {
         window.removeEventListener('bft-deposits-updated', handlePaymentEvent);
         window.removeEventListener('bft-payments-updated', handlePaymentEvent);
+        window.removeEventListener('bft-account-updated', handlePaymentEvent);
+        window.removeEventListener('focus', handlePaymentEvent);
+        document.removeEventListener('visibilitychange', handleVisibility);
       }
     };
   }, [fetchHistory]);
 
   const handleCopy = (text: string, id: string) => {
-    navigator.clipboard.writeText(text).catch(() => {});
+    navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+    setTimeout(() => setCopiedId(null), 1800);
   };
 
   const formatDate = (val: any) => {
@@ -153,9 +209,14 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
     return 'Deposit';
   };
 
-  const renderStatusBadge = (rawStatus: string) => {
+  const renderStatusBadge = (rawStatus: string, providerStatus?: string | null, txType?: string) => {
     const s = String(rawStatus || 'pending').toLowerCase();
+    const p = String(providerStatus || '').trim().toLowerCase();
+    const tooltip = p ? `Provider status: ${p}` : undefined;
+    const isDeposit = String(txType || 'deposit').toLowerCase() === 'deposit';
+
     if (
+      s === 'success' ||
       s === 'completed' ||
       s === 'finished' ||
       s === 'active' ||
@@ -163,32 +224,53 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
       s === 'approved' ||
       s === 'credited'
     ) {
+      const label =
+        s === 'credited'
+          ? 'Credited'
+          : isDeposit
+          ? 'Success'
+          : 'Completed';
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-          <CheckCircle2 className="w-3 h-3" />
-          <span>{s === 'credited' ? 'Credited' : 'Completed'}</span>
+        <span
+          title={tooltip}
+          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+        >
+          <CheckCircle2 className="w-3 h-3 shrink-0" />
+          <span>{label}</span>
         </span>
       );
     }
-    if (s === 'confirming' || s === 'confirmed' || s === 'sending') {
+
+    if (
+      s === 'failed' ||
+      s === 'expired' ||
+      s === 'refunded' ||
+      s === 'cancelled' ||
+      s === 'rejected' ||
+      s === 'declined'
+    ) {
+      const label = isDeposit
+        ? 'Failed'
+        : s === 'declined'
+        ? 'Rejected'
+        : s.charAt(0).toUpperCase() + s.slice(1);
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-500/20 text-sky-400 border border-sky-500/30">
-          <Loader2 className="w-3 h-3 animate-spin" />
-          <span>Confirming</span>
+        <span
+          title={tooltip}
+          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30"
+        >
+          <XCircle className="w-3 h-3 shrink-0" />
+          <span>{label}</span>
         </span>
       );
     }
-    if (s === 'failed' || s === 'expired' || s === 'cancelled' || s === 'rejected' || s === 'declined') {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">
-          <XCircle className="w-3 h-3" />
-          <span className="capitalize">{s === 'declined' ? 'Rejected' : s}</span>
-        </span>
-      );
-    }
+
     return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-        <Clock className="w-3 h-3" />
+      <span
+        title={tooltip || 'Waiting for confirmation'}
+        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30"
+      >
+        <Clock className="w-3 h-3 shrink-0" />
         <span>Pending</span>
       </span>
     );
@@ -200,7 +282,19 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
         <div>
           <h3 className="text-sm font-bold text-white flex items-center gap-2">
             <FileText className="w-4 h-4 text-emerald-400" />
-            <span>Payment & Ledger History</span>
+            <span>Payment &amp; Ledger History</span>
+            {lastSyncedAt && (
+              <span
+                data-testid="deposit-history-synced-at"
+                className="text-[10px] font-mono font-normal text-slate-400"
+              >
+                · Synced{' '}
+                {new Date(lastSyncedAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
+            )}
           </h3>
           <p className="text-xs text-slate-400">
             Real-time deposits, withdrawals, funded plans, bonuses, and commissions.
@@ -210,12 +304,12 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
         <button
           type="button"
           data-testid="refresh-deposit-history-btn"
-          disabled={isLoading}
-          onClick={fetchHistory}
-          className="px-3 py-1.5 rounded bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+          disabled={isLoading || isSyncing}
+          onClick={() => void fetchHistory({ forceSync: true })}
+          className="px-3 py-1.5 rounded bg-[#171B23] hover:bg-[#1C212B] border border-white/[0.08] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
+          <RefreshCw className={`w-3.5 h-3.5 ${isLoading || isSyncing ? 'animate-spin' : ''}`} />
+          <span>{isSyncing ? 'Syncing...' : 'Refresh'}</span>
         </button>
       </div>
 
@@ -265,81 +359,246 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-white/[0.08] bg-[#11141A]">
-          <table className="w-full text-left text-xs text-slate-300">
-            <thead className="bg-[#0B0D10] text-slate-400 font-semibold border-b border-white/[0.08]">
-              <tr>
-                <th className="py-3 px-3">Date / Time</th>
-                <th className="py-3 px-3">Type</th>
-                <th className="py-3 px-3">Reference</th>
-                <th className="py-3 px-3">Details / Network</th>
-                <th className="py-3 px-3">Amount</th>
-                <th className="py-3 px-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.06]">
-              {historyItems.map((item, idx) => {
-                const orderRef = String(item.id || item.order_id || item.tx_hash || `TX-${idx}`);
-                const txType = String(item.tx_type || item.entry_type || 'deposit').toLowerCase();
-                const amountVal = Number(item.amount || item.package_amount || 0);
-                const isOutflow = txType === 'withdrawal' || txType === 'funded_purchase';
-                const detailsLabel =
-                  item.note ||
-                  item.notes ||
-                  item.package_name ||
-                  item.network ||
-                  item.payment_method ||
-                  'USDT (TRC-20)';
+        <div className="rounded-lg border border-white/[0.08] bg-[#11141A] overflow-hidden">
+          {(() => {
+            const formatTicker = (raw: string) => {
+              const c = String(raw || '').toLowerCase().trim();
+              if (c.startsWith('usdt')) return 'USDT';
+              if (c.startsWith('usdc')) return 'USDC';
+              if (c === 'btcusd' || c === 'btc') return 'BTC';
+              if (c === 'ethusd' || c === 'eth') return 'ETH';
+              if (c === 'trxusd' || c === 'trx') return 'TRX';
+              return c.toUpperCase();
+            };
 
-                return (
-                  <tr
-                    key={`${orderRef}-${idx}`}
-                    data-testid={`deposit-history-row-${orderRef}`}
-                    className="hover:bg-[#171B23] transition-colors"
-                  >
-                    <td className="py-2.5 px-3 whitespace-nowrap text-slate-400">
-                      {formatDate(item.created_at || item.createdAt)}
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap font-semibold text-slate-200">
-                      {formatTypeLabel(txType)}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-slate-300">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate max-w-[110px]" title={orderRef}>
-                          {orderRef}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(orderRef, `ref-${orderRef}`)}
-                          className="text-slate-400 hover:text-white p-0.5 cursor-pointer"
-                          title="Copy reference"
-                        >
-                          {copiedId === `ref-${orderRef}` ? (
-                            <Check className="w-3 h-3 text-emerald-400" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                        </button>
+            const getNormalizedDepositState = (statusVal: any) => {
+              const s = String(statusVal || 'pending').toLowerCase().trim();
+              if (['success', 'completed', 'finished', 'credited', 'paid', 'approved'].includes(s)) {
+                return 'success';
+              }
+              if (['failed', 'expired', 'refunded', 'cancelled', 'canceled', 'declined', 'rejected'].includes(s)) {
+                return 'failed';
+              }
+              return 'pending';
+            };
+
+            const getAmountDisplay = (item: any, txType: string, amountVal: number) => {
+              const abs = Math.abs(amountVal).toFixed(2);
+              const isOutflow = txType === 'withdrawal' || txType === 'funded_purchase';
+              if (isOutflow) {
+                return { text: `-$${abs}`, cls: 'text-rose-300' };
+              }
+              if (txType === 'deposit') {
+                const state = getNormalizedDepositState(item.status);
+                if (state === 'failed') {
+                  return { text: `$${abs}`, cls: 'text-slate-400 line-through decoration-slate-600' };
+                }
+                if (state === 'pending') {
+                  return { text: `$${abs}`, cls: 'text-amber-300' };
+                }
+              }
+              return { text: `+$${abs}`, cls: 'text-emerald-400' };
+            };
+
+            return (
+              <>
+                {/* Mobile card list (zero horizontal overflow, Status & Amount immediately visible) */}
+                <div className="md:hidden divide-y divide-white/[0.06]" data-testid="deposit-history-mobile-list">
+                  {historyItems.map((item, idx) => {
+                    const txType = String(item.tx_type || item.entry_type || 'deposit').toLowerCase();
+                    const paymentId = String(item.provider_payment_id || item.payment_id || '').trim();
+                    const orderId = String(item.order_id || '').trim();
+                    const primaryRef = paymentId || orderId || String(item.id || item.tx_hash || `TX-${idx}`);
+                    const amountVal = Number(item.amount || item.package_amount || item.price_amount || 0);
+                    const amt = getAmountDisplay(item, txType, amountVal);
+                    const payMeta =
+                      item.pay_amount && item.pay_currency
+                        ? `${Number(item.pay_amount)} ${formatTicker(item.pay_currency)}`
+                        : '';
+                    const detailsLabel =
+                      item.note ||
+                      item.notes ||
+                      item.package_name ||
+                      item.network ||
+                      item.payment_method ||
+                      'USDT (TRC-20)';
+                    const providerStatus = item.provider_status || null;
+
+                    return (
+                      <div key={`m-${primaryRef}-${idx}`} className="p-3 space-y-2 hover:bg-[#171B23] transition-colors">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-100">{formatTypeLabel(txType)}</div>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {formatDate(item.created_at || item.createdAt)}
+                            </div>
+                          </div>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <span className={`text-xs font-bold font-mono tabular-nums ${amt.cls}`}>{amt.text}</span>
+                            {renderStatusBadge(item.status, providerStatus, txType)}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/[0.05] text-[11px]">
+                          <div className="min-w-0 text-slate-400 truncate">
+                            <span className="text-slate-300">{detailsLabel}</span>
+                            {payMeta && <span className="ml-1.5 font-mono text-slate-500">· {payMeta}</span>}
+                          </div>
+                          <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400">
+                            <span className="inline-flex items-center gap-1">
+                              <span className="truncate max-w-[100px]" title={primaryRef}>
+                                {primaryRef}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Copy ${paymentId ? 'payment ID' : 'reference'}`}
+                                onClick={() => handleCopy(primaryRef, `m-pid-${primaryRef}-${idx}`)}
+                                className="text-slate-400 hover:text-white p-0.5 cursor-pointer shrink-0"
+                              >
+                                {copiedId === `m-pid-${primaryRef}-${idx}` ? (
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            </span>
+                            {orderId && orderId !== primaryRef && (
+                              <span className="inline-flex items-center gap-1 text-slate-500">
+                                <span className="truncate max-w-[92px]" title={orderId}>
+                                  {orderId}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label="Copy order ID"
+                                  onClick={() => handleCopy(orderId, `m-oid-${orderId}-${idx}`)}
+                                  className="text-slate-500 hover:text-slate-300 p-0.5 cursor-pointer shrink-0"
+                                >
+                                  {copiedId === `m-oid-${orderId}-${idx}` ? (
+                                    <Check className="w-2.5 h-2.5 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="w-2.5 h-2.5" />
+                                  )}
+                                </button>
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-300 max-w-[210px] truncate" title={detailsLabel}>
-                      {detailsLabel}
-                    </td>
-                    <td
-                      className={`py-2.5 px-3 font-bold font-mono tabular-nums whitespace-nowrap ${
-                        isOutflow ? 'text-rose-300' : 'text-emerald-400'
-                      }`}
-                    >
-                      {isOutflow ? '-' : '+'}${Math.abs(amountVal).toFixed(2)}
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      {renderStatusBadge(item.status)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-300">
+                    <thead className="bg-[#0B0D10] text-slate-400 font-semibold border-b border-white/[0.08]">
+                      <tr>
+                        <th className="py-3 px-3">Date / Time</th>
+                        <th className="py-3 px-3">Type</th>
+                        <th className="py-3 px-3">Payment / Order ID</th>
+                        <th className="py-3 px-3">Details / Network</th>
+                        <th className="py-3 px-3">Amount</th>
+                        <th className="py-3 px-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.06]">
+                      {historyItems.map((item, idx) => {
+                        const txType = String(item.tx_type || item.entry_type || 'deposit').toLowerCase();
+                        const paymentId = String(item.provider_payment_id || item.payment_id || '').trim();
+                        const orderId = String(item.order_id || '').trim();
+                        const primaryRef = paymentId || orderId || String(item.id || item.tx_hash || `TX-${idx}`);
+                        const amountVal = Number(item.amount || item.package_amount || item.price_amount || 0);
+                        const amt = getAmountDisplay(item, txType, amountVal);
+                        const payMeta =
+                          item.pay_amount && item.pay_currency
+                            ? `${Number(item.pay_amount)} ${formatTicker(item.pay_currency)}`
+                            : '';
+                        const detailsLabel =
+                          item.note ||
+                          item.notes ||
+                          item.package_name ||
+                          item.network ||
+                          item.payment_method ||
+                          'USDT (TRC-20)';
+                        const providerStatus = item.provider_status || null;
+
+                        return (
+                          <tr
+                            key={`${primaryRef}-${idx}`}
+                            data-testid={`deposit-history-row-${primaryRef}`}
+                            className="hover:bg-[#171B23] transition-colors"
+                          >
+                            <td className="py-2.5 px-3 whitespace-nowrap text-slate-400">
+                              {formatDate(item.created_at || item.createdAt)}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap font-semibold text-slate-200">
+                              {formatTypeLabel(txType)}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-slate-300">
+                              <div className="flex flex-col gap-0.5 min-w-[130px]">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate max-w-[120px] text-[11px]" title={primaryRef}>
+                                    {primaryRef}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label={`Copy ${paymentId ? 'payment ID' : 'reference'}`}
+                                    onClick={() => handleCopy(primaryRef, `pid-${primaryRef}-${idx}`)}
+                                    className="text-slate-400 hover:text-white p-0.5 cursor-pointer shrink-0"
+                                    title={paymentId ? 'Copy payment ID' : 'Copy reference'}
+                                  >
+                                    {copiedId === `pid-${primaryRef}-${idx}` ? (
+                                      <Check className="w-3 h-3 text-emerald-400" />
+                                    ) : (
+                                      <Copy className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                </div>
+                                {orderId && orderId !== primaryRef && (
+                                  <div className="flex items-center gap-1 text-[10px] text-slate-500">
+                                    <span className="truncate max-w-[115px]" title={orderId}>
+                                      {orderId}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      aria-label="Copy order ID"
+                                      onClick={() => handleCopy(orderId, `oid-${orderId}-${idx}`)}
+                                      className="text-slate-500 hover:text-slate-300 p-0.5 cursor-pointer shrink-0"
+                                      title="Copy order ID"
+                                    >
+                                      {copiedId === `oid-${orderId}-${idx}` ? (
+                                        <Check className="w-2.5 h-2.5 text-emerald-400" />
+                                      ) : (
+                                        <Copy className="w-2.5 h-2.5" />
+                                      )}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-300 max-w-[220px]">
+                              <div className="truncate" title={detailsLabel}>
+                                {detailsLabel}
+                              </div>
+                              {payMeta && (
+                                <div className="text-[10px] font-mono text-slate-500 truncate">{payMeta}</div>
+                              )}
+                            </td>
+                            <td className={`py-2.5 px-3 font-bold font-mono tabular-nums whitespace-nowrap ${amt.cls}`}>
+                              {amt.text}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              {renderStatusBadge(item.status, providerStatus, txType)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
         </div>
       )}
     </div>

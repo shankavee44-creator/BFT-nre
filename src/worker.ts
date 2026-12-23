@@ -45,6 +45,7 @@ import {
   revokeNeonUserSession,
   settleTradeAtomic,
   setupUser2faAtomic,
+  syncPendingNowPaymentsDepositsForUser,
   verifyAndEnable2faAtomic,
 } from "./utils/neonUnifiedOperations";
 import { NO_CACHE_HEADERS, resolveAuthoritativeTwoFaFields } from "./utils/accountSync";
@@ -2542,11 +2543,53 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
     }
 
     // 13. Deposits, Withdrawals, Transactions, Affiliate
-    if (rawPath === "/api/deposit/history" && method === "GET") {
-      const user = await resolveAuthUser(request, env, query);
+    if ((rawPath === "/api/deposit/history" || rawPath === "/api/deposits/history") && method === "GET") {
+      const user = await resolveAuthUser(request, env, query, undefined, { requireValidToken: true });
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated.", deposits: [] }, 401);
+      const shouldSync = url.searchParams.get("sync") !== "0";
+      let syncSummary = { syncedCount: 0, updatedCount: 0, creditedCount: 0 };
+      if (shouldSync) {
+        const npApiKey = await resolveServerSecret(env, "NOWPAYMENTS_API_KEY");
+        if (npApiKey) {
+          syncSummary = await syncPendingNowPaymentsDepositsForUser(query, runTx, user, npApiKey).catch(() => syncSummary);
+        }
+      }
       const deposits = await listUserDepositsFromNeon(query, user);
-      return jsonResponse(request, { ok: true, deposits, serverTime: Date.now() });
+      return jsonResponse(request, {
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        sync: syncSummary,
+        deposits,
+        serverTime: Date.now(),
+      });
+    }
+
+    if (rawPath === "/api/deposits/sync" && method === "GET") {
+      const user = await resolveAuthUser(request, env, query, undefined, { requireValidToken: true });
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated.", deposits: [] }, 401);
+      const npApiKey = await resolveServerSecret(env, "NOWPAYMENTS_API_KEY");
+      const syncResult = await syncPendingNowPaymentsDepositsForUser(query, runTx, user, npApiKey || null).catch(
+        (err: any) => ({
+          syncedCount: 0,
+          updatedCount: 0,
+          creditedCount: 0,
+          errors: [err?.message || "sync_failed"],
+        })
+      );
+      const [deposits, accounts] = await Promise.all([
+        listUserDepositsFromNeon(query, user),
+        getAccountsForUser(query, String(user.id), String(user.email)),
+      ]);
+      return jsonResponse(request, {
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        sync: syncResult,
+        deposits,
+        accounts,
+        serverTime: Date.now(),
+      });
     }
 
     if (rawPath === "/api/deposit/submit" && method === "POST") {
@@ -2737,14 +2780,15 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
 
     // 13b. NOWPayments Invoice Creation, Status Reconciliation & HMAC-SHA512 IPN Webhook
     if (
-      (rawPath === "/api/nowpayments/create-payment" ||
+      (rawPath === "/api/deposits/nowpayments" ||
+        rawPath === "/api/nowpayments/create-payment" ||
         rawPath === "/api/nowpayments/payment" ||
         rawPath === "/api/nowpayments/create" ||
         rawPath === "/api/payment") &&
       method === "POST"
     ) {
       const body = await readJsonBody(request);
-      const user = await resolveAuthUser(request, env, query, body);
+      const user = await resolveAuthUser(request, env, query, body, { requireValidToken: true });
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
       const amountUsd = Number(body.amount ?? body.price_amount ?? body.amountUsd);
       const payCurrency = String(body.pay_currency ?? body.payCurrency ?? body.currency ?? "usdttrc20");
@@ -2758,10 +2802,19 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         accountId: body.accountId || body.account_id || null,
         packageName: body.order_description || body.packageName || null,
         bonusCode: body.bonusCode || body.bonus_code || null,
-        ipnCallbackUrl: `${String(appUrl).replace(/\/+$/, "")}/api/nowpayments/ipn`,
+        ipnCallbackUrl: `${String(appUrl).replace(/\/+$/, "")}/api/webhooks/nowpayments`,
         apiKey: npApiKey || null,
       });
-      return jsonResponse(request, { ...result, serverTime: Date.now() }, 201);
+      return jsonResponse(
+        request,
+        {
+          ...result,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+          serverTime: Date.now(),
+        },
+        201
+      );
     }
 
     const npStatusMatch = rawPath.match(/^\/api\/nowpayments\/payment-status\/([^/]+)$/);
@@ -2830,17 +2883,29 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       });
     }
 
-    if ((rawPath === "/api/nowpayments/ipn" || rawPath === "/api/ipn") && method === "POST") {
+    if (
+      (rawPath === "/api/webhooks/nowpayments" ||
+        rawPath === "/api/nowpayments/ipn" ||
+        rawPath === "/api/ipn") &&
+      method === "POST"
+    ) {
       const sigHeader = String(request.headers.get("x-nowpayments-sig") || "").trim();
       const payload = await readJsonBody(request);
-      const ipnSecret = await resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET_KEY");
+      const ipnSecret =
+        (await resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET")) ||
+        (await resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET_KEY"));
       const result = await processNowPaymentsWebhookOrStatusAtomic(runTx, {
         payload,
         signatureHeader: sigHeader,
         ipnSecret: ipnSecret || null,
         requireValidSignature: true,
       });
-      return jsonResponse(request, { ...result, serverTime: Date.now() });
+      return jsonResponse(request, {
+        ...result,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        serverTime: Date.now(),
+      });
     }
 
     // 13c. Bonus Credits (`BFT100`)

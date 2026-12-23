@@ -36,6 +36,7 @@ import {
   revokeNeonUserSession,
   settleTradeAtomic,
   setupUser2faAtomic,
+  syncPendingNowPaymentsDepositsForUser,
   verifyAndEnable2faAtomic,
 } from "../utils/neonUnifiedOperations.ts";
 import { verifyTotpCode } from "../utils/neonUnifiedEngine.ts";
@@ -1446,17 +1447,93 @@ export function registerNeonRoutes(
     }
   });
 
-  app.get("/api/deposit/history", async (req, res) => {
+  app.get(["/api/deposit/history", "/api/deposits/history"], async (req, res) => {
+    res.set(NO_CACHE_HEADERS);
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
-      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated", deposits: [] });
+      if (!user) {
+        return res.status(401).json({
+          ok: false,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+          error: "Unauthenticated",
+          deposits: [],
+        });
+      }
+      const shouldSync = String(req.query.sync || "") !== "0";
+      let syncSummary = { syncedCount: 0, updatedCount: 0, creditedCount: 0 };
+      if (shouldSync && process.env.NOWPAYMENTS_API_KEY) {
+        syncSummary = await syncPendingNowPaymentsDepositsForUser(
+          queryNeon,
+          runNeonTransaction,
+          user,
+          process.env.NOWPAYMENTS_API_KEY
+        ).catch(() => syncSummary);
+      }
       const deposits = await listUserDepositsFromNeon(queryNeon, user);
-      return res.json({ ok: true, deposits, serverTime: Date.now() });
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        sync: syncSummary,
+        deposits,
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
-      console.error("[GET /api/deposit/history] Neon error:", err?.message || err);
+      console.error("[GET /api/deposits/history] Neon error:", err?.message || err);
       return res.status(500).json({
         ok: false,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
         error: err?.message || "Failed to load deposit history from Neon PostgreSQL.",
+      });
+    }
+  });
+
+  app.get("/api/deposits/sync", async (req, res) => {
+    res.set(NO_CACHE_HEADERS);
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) {
+        return res.status(401).json({
+          ok: false,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+          error: "Unauthenticated",
+          deposits: [],
+        });
+      }
+      const syncResult = await syncPendingNowPaymentsDepositsForUser(
+        queryNeon,
+        runNeonTransaction,
+        user,
+        process.env.NOWPAYMENTS_API_KEY || null
+      ).catch((err: any) => ({
+        syncedCount: 0,
+        updatedCount: 0,
+        creditedCount: 0,
+        errors: [err?.message || "sync_failed"],
+      }));
+      const [deposits, accounts] = await Promise.all([
+        listUserDepositsFromNeon(queryNeon, user),
+        getNeonAccountsForUser(String(user.id), String(user.email)),
+      ]);
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        sync: syncResult,
+        deposits,
+        accounts,
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      console.error("[GET /api/deposits/sync] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        error: err?.message || "Failed to sync NOWPayments deposits.",
       });
     }
   });
@@ -1479,12 +1556,14 @@ export function registerNeonRoutes(
   // 13b. NOWPayments Invoice Creation, Status Reconciliation & HMAC-SHA512 IPN Webhook
   app.post(
     [
+      "/api/deposits/nowpayments",
       "/api/nowpayments/create-payment",
       "/api/nowpayments/payment",
       "/api/nowpayments/create",
       "/api/payment",
     ],
     async (req, res) => {
+      res.set(NO_CACHE_HEADERS);
       try {
         const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
         if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
@@ -1502,10 +1581,15 @@ export function registerNeonRoutes(
           accountId: body.accountId || body.account_id || null,
           packageName: body.order_description || body.packageName || null,
           bonusCode: body.bonusCode || body.bonus_code || null,
-          ipnCallbackUrl: baseAppUrl ? `${baseAppUrl}/api/nowpayments/ipn` : null,
+          ipnCallbackUrl: baseAppUrl ? `${baseAppUrl}/api/webhooks/nowpayments` : null,
           apiKey: process.env.NOWPAYMENTS_API_KEY || null,
         });
-        return res.status(201).json({ ...result, serverTime: Date.now() });
+        return res.status(201).json({
+          ...result,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+          serverTime: Date.now(),
+        });
       } catch (err: any) {
         if (err instanceof LedgerBusinessError) {
           return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
@@ -1581,21 +1665,30 @@ export function registerNeonRoutes(
     }
   });
 
-  app.post(["/api/nowpayments/ipn", "/api/ipn"], async (req, res) => {
+  app.post(["/api/webhooks/nowpayments", "/api/nowpayments/ipn", "/api/ipn"], async (req, res) => {
+    res.set(NO_CACHE_HEADERS);
     try {
       const sigHeader = String(req.headers["x-nowpayments-sig"] || "").trim();
       const payload = req.body && typeof req.body === "object" ? req.body : {};
+      const ipnSecret =
+        process.env.NOWPAYMENTS_IPN_SECRET || process.env.NOWPAYMENTS_IPN_SECRET_KEY || null;
       const result = await processNowPaymentsWebhookOrStatusAtomic(runNeonTransaction, {
         payload,
         signatureHeader: sigHeader,
-        ipnSecret: process.env.NOWPAYMENTS_IPN_SECRET_KEY || null,
+        ipnSecret,
         requireValidSignature: true,
       });
-      return res.json({ ...result, serverTime: Date.now() });
+      return res.json({
+        ...result,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
       if (err instanceof LedgerBusinessError) {
         return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
       }
+      console.error("[POST /api/webhooks/nowpayments] Error:", err?.message || err);
       return res.status(500).json({ ok: false, error: err?.message || "IPN processing error." });
     }
   });

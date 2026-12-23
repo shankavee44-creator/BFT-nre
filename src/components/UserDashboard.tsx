@@ -697,7 +697,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           apiGetWithdrawals({ userId: targetUserId, email: targetEmail }).catch(() => null),
           apiGetUserTrades({ userId: targetUserId, email: targetEmail }).catch(() => null),
           fetch(
-            `/api/deposit/history?userId=${encodeURIComponent(targetUserId || '')}&email=${encodeURIComponent(targetEmail || '')}`,
+            `/api/deposits/history?userId=${encodeURIComponent(targetUserId || '')}&email=${encodeURIComponent(targetEmail || '')}`,
             {
               credentials: 'include',
               cache: 'no-store',
@@ -3629,13 +3629,21 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       );
                       const depStatus = evalDep.effectiveStatus;
                       const isDepSuccess =
+                        depStatus === 'success' ||
                         depStatus === 'approved' ||
                         depStatus === 'completed' ||
+                        depStatus === 'finished' ||
                         depStatus === 'active';
                       const isDepFailed =
                         depStatus === 'failed' ||
+                        depStatus === 'expired' ||
+                        depStatus === 'refunded' ||
                         depStatus === 'declined' ||
                         depStatus === 'rejected';
+                      const depBadgeLabel = isDepSuccess ? 'Success' : isDepFailed ? 'Failed' : 'Pending';
+                      const depProviderTooltip = dep.provider_status
+                        ? `Provider status: ${dep.provider_status}`
+                        : undefined;
                       return (
                         <div
                           key={dep.id}
@@ -3649,15 +3657,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                               </span>
                               <span
                                 data-testid={`deposit-status-badge-${dep.id}`}
+                                title={depProviderTooltip}
                                 className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase border ${
                                   isDepSuccess
                                     ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
                                     : isDepFailed
                                     ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
-                                    : 'bg-sky-500/20 text-sky-300 border-sky-400/40'
+                                    : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                                 }`}
                               >
-                                {depStatus}
+                                {depBadgeLabel}
                               </span>
                             </div>
                             <div className="text-[10px] text-[#9BA3AF] mt-1 flex flex-wrap items-center gap-2">
