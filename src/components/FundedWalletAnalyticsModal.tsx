@@ -289,15 +289,15 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
               <div className="flex flex-wrap items-center gap-2 mb-1.5">
                 <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/35 font-mono">
                   <BarChart3 className="w-3.5 h-3.5 text-[#00E5FF]" />
-                  {wallet.is_real_funded ? 'REAL FUNDED ANALYTICS' : 'FUNDED WALLET ANALYTICS'}
+                  {wallet.is_real_funded ? 'FUNDED ACCOUNT ANALYTICS' : 'FUNDED WALLET ANALYTICS'}
                 </span>
                 {wallet.is_real_funded ? (
                   <span
                     data-testid="analytics-tier-badge"
                     data-badge-color="purple"
-                    className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/50 font-mono"
+                    className="inline-flex items-center gap-1 text-[10px] font-black tracking-wider px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/50 font-mono"
                   >
-                    REAL FUNDED · 90% PROFIT (PRINCIPAL LOCKED)
+                    Funded Account · 90% Profit (Principal Locked)
                   </span>
                 ) : (
                   <span

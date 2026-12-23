@@ -4055,7 +4055,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   ? 'DEMO'
                   : isSelfCapAcc
                   ? 'SELF-CAPITAL'
-                  : 'LIVE FUNDED';
+                  : 'Funded Account';
                 const labelTone = isDemoAcc
                   ? 'text-amber-300'
                   : isSelfCapAcc
@@ -4067,7 +4067,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     <span
                       data-testid="terminal-active-account-badge"
                       data-badge-color={effBadge.isPassedChallenge ? 'emerald' : effBadge.badge_color}
-                      className={`text-[10px] uppercase font-bold tracking-wide leading-none shrink-0 ${labelTone}`}
+                      className={`text-[10px] ${
+                        isDemoAcc || isSelfCapAcc ? 'uppercase ' : ''
+                      }font-bold tracking-wide leading-none shrink-0 ${labelTone}`}
                     >
                       {labelText}
                     </span>
@@ -4182,7 +4184,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                                 ? 'Demo Practice'
                                 : isAccChallenge
                                 ? 'Direct Live Funded'
-                                : acc.id}
+                                : 'Funded Account'}
                             </div>
                             <div className="text-[10.5px] text-[#1ECB7B] font-mono tabular-nums">
                               ${accBal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
@@ -4191,7 +4193,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                           <span
                             data-testid={`terminal-dropdown-badge-${acc.id}`}
                             data-badge-color={accBadge.isPassedChallenge ? 'emerald' : accBadge.badge_color}
-                            className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase shrink-0 ${rowBadgeClasses}`}
+                            className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
+                              accBadge.account_tier === 'REAL_FUNDED' ? '' : 'uppercase '
+                            }shrink-0 ${rowBadgeClasses}`}
                           >
                             {isAccChallenge ? 'FUNDED' : accBadge.label}
                           </span>

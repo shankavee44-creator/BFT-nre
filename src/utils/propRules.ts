@@ -449,7 +449,7 @@ export function isLiveFundedAccount(account?: TradingAccount | null): boolean {
 export interface AccountBadgeMeta {
   account_tier: 'LIVE' | 'DEMO' | 'CHALLENGE' | 'REAL_FUNDED';
   badge_color: 'green' | 'yellow' | 'red' | 'purple';
-  label: 'LIVE' | 'DEMO' | 'CHALLENGE' | 'REAL FUNDED' | 'PASSED';
+  label: 'LIVE' | 'DEMO' | 'CHALLENGE' | 'Funded Account' | 'PASSED';
   isPassedChallenge: boolean;
 }
 
@@ -459,7 +459,7 @@ export interface AccountBadgeMeta {
  * - Demo -> Yellow ('DEMO')
  * - Active Challenge -> Red ('CHALLENGE')
  * - Passed Challenge -> Marked 'PASSED' (tier 'CHALLENGE', certificate unlocked)
- * - Real Funded -> Purple ('REAL FUNDED')
+ * - Real Funded -> Purple ('Funded Account')
  */
 export function resolveAccountBadgeMeta(account?: TradingAccount | null): AccountBadgeMeta {
   if (isPersonalLiveAccount(account)) {
@@ -482,7 +482,7 @@ export function resolveAccountBadgeMeta(account?: TradingAccount | null): Accoun
     return {
       account_tier: 'REAL_FUNDED',
       badge_color: 'purple',
-      label: 'REAL FUNDED',
+      label: 'Funded Account',
       isPassedChallenge: false,
     };
   }
@@ -497,10 +497,10 @@ export function resolveAccountBadgeMeta(account?: TradingAccount | null): Accoun
 
 export function getAccountStatusBadgeLabel(
   account?: TradingAccount | null
-): 'PERSONAL LIVE' | 'DEMO' | 'REAL FUNDED' | 'PASSED' | 'CHALLENGE' {
+): 'PERSONAL LIVE' | 'DEMO' | 'Funded Account' | 'PASSED' | 'CHALLENGE' {
   if (isPersonalLiveAccount(account)) return 'PERSONAL LIVE';
   if (isDemoAccount(account)) return 'DEMO';
-  if (isRealFundedAccount(account)) return 'REAL FUNDED';
+  if (isRealFundedAccount(account)) return 'Funded Account';
   if (isPassedChallengeAccount(account)) return 'PASSED';
   return 'CHALLENGE';
 }
@@ -512,12 +512,12 @@ export function isChallengeBadgeAccount(account?: TradingAccount | null): boolea
 
 export function getAccountBadgeDisplayText(
   account?: TradingAccount | null
-): 'LIVE' | 'DEMO' | 'Challenge' | 'REAL FUNDED' | 'PASSED' {
+): 'LIVE' | 'DEMO' | 'Challenge' | 'Funded Account' | 'PASSED' {
   const badge = resolveAccountBadgeMeta(account);
   if (badge.account_tier === 'CHALLENGE' && !badge.isPassedChallenge) {
     return 'Challenge';
   }
-  return badge.label as 'LIVE' | 'DEMO' | 'REAL FUNDED' | 'PASSED';
+  return badge.label as 'LIVE' | 'DEMO' | 'Funded Account' | 'PASSED';
 }
 
 export interface RealFundedWithdrawalAllowance {

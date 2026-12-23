@@ -301,13 +301,15 @@ export function computeDashboardSummaryStats(trades: Partial<BinaryTrade>[]): {
   };
 }
 
+export type DashboardSyncMode = "live" | "polling" | "offline";
+
 export function formatRelativeSyncLabel(
   syncedAtIso?: string | null,
   nowMs: number = Date.now()
 ): string {
-  if (!syncedAtIso) return "Updated just now";
+  if (!syncedAtIso) return "Waiting for sync";
   const ts = Date.parse(syncedAtIso);
-  if (!Number.isFinite(ts)) return "Updated just now";
+  if (!Number.isFinite(ts)) return "Waiting for sync";
   const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
   if (diffSec < 45) return "Updated just now";
   if (diffSec < 3600) {
@@ -315,6 +317,102 @@ export function formatRelativeSyncLabel(
   }
   const d = new Date(ts);
   return `Updated ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+export function resolveSyncStatusDisplay(
+  mode: DashboardSyncMode,
+  syncedAtIso?: string | null,
+  nowMs: number = Date.now()
+): {
+  mode: DashboardSyncMode;
+  label: "Live" | "Polling" | "Offline";
+  detail: string;
+} {
+  const detail = formatRelativeSyncLabel(syncedAtIso, nowMs);
+  if (mode === "live") {
+    return { mode: "live", label: "Live", detail };
+  }
+  if (mode === "offline") {
+    return {
+      mode: "offline",
+      label: "Offline",
+      detail: syncedAtIso ? detail : "Reconnecting",
+    };
+  }
+  return { mode: "polling", label: "Polling", detail };
+}
+
+/**
+ * Matches trades to the currently selected account across canonical UUID,
+ * legacy display ID, loginId, and single-demo / single-personal tier aliases
+ * so Neon PostgreSQL trades never disappear due to ID format mismatch.
+ */
+export function filterTradesMatchingAccount<
+  T extends {
+    accountId?: string | null;
+    accountTier?: string | null;
+    supabaseAccountId?: string | null;
+  }
+>(
+  trades: T[],
+  account?: {
+    id?: string | null;
+    supabaseAccountId?: string | null;
+    loginId?: string | null;
+    tier?: string | null;
+    phase?: string | null;
+    accountType?: string | null;
+  } | null,
+  options?: { allowTierFallback?: boolean }
+): T[] {
+  if (!Array.isArray(trades) || trades.length === 0 || !account) return [];
+
+  const candidateIds = new Set<string>(
+    [account.id, account.supabaseAccountId, account.loginId]
+      .map((v) => String(v || "").trim())
+      .filter(Boolean)
+  );
+
+  const accTier = String(account.tier || account.accountType || "").toLowerCase();
+  const accPhase = String(account.phase || "").toLowerCase();
+  const accIdUpper = String(account.id || "").toUpperCase();
+  const isDemo =
+    accTier === "demo" || accPhase === "demo" || accIdUpper.startsWith("BFT-DEMO");
+  const isPersonal =
+    accTier === "personal" ||
+    accTier === "personal_live" ||
+    accTier === "self_funded" ||
+    accPhase === "personal_live" ||
+    accIdUpper.startsWith("BFT-PERS") ||
+    accIdUpper.startsWith("BFT-LIVE");
+
+  return trades.filter((t) => {
+    const tId = String(t.accountId || "").trim();
+    const tSupaId = String(t.supabaseAccountId || "").trim();
+    if ((tId && candidateIds.has(tId)) || (tSupaId && candidateIds.has(tSupaId))) {
+      return true;
+    }
+    if (!options?.allowTierFallback) return false;
+    const tTier = String(t.accountTier || "").toLowerCase();
+    const tUpper = tId.toUpperCase();
+    if (
+      isDemo &&
+      (tTier === "demo" || tUpper.startsWith("BFT-DEMO") || tUpper === "BFT-10000")
+    ) {
+      return true;
+    }
+    if (
+      isPersonal &&
+      (tTier === "personal" ||
+        tTier === "personal_live" ||
+        tTier === "self_funded" ||
+        tUpper.startsWith("BFT-PERS") ||
+        tUpper === "BFT-LIVE-DB")
+    ) {
+      return true;
+    }
+    return false;
+  });
 }
 
 export interface DashboardRecentTradeRow {

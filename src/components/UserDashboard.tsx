@@ -111,6 +111,7 @@ import {
   apiGenerate2fa,
   apiVerify2fa,
   apiDisable2fa,
+  getStoredAuthToken,
   safeJsonResponse,
   generateFallbackBase32Secret,
 } from '../utils/apiClient';
@@ -170,11 +171,13 @@ import {
   computeTodayRealizedPnl,
   computeWinLossBarPercentages,
   computeWinLossTieBarPercentages,
+  filterTradesMatchingAccount,
   formatDashboardProfitShareBadge,
   formatDashboardSignedUsd,
   formatDashboardUsd,
-  formatRelativeSyncLabel,
   resolveNetPnlSublabel,
+  resolveSyncStatusDisplay,
+  type DashboardSyncMode,
   type EquityCurveRange,
 } from '../utils/dashboardMetrics';
 
@@ -208,6 +211,7 @@ interface UserDashboardProps {
   onOpenAdminDashboard?: () => void;
   isProfileLoading?: boolean;
   lastSyncedAt?: string | null;
+  syncStatus?: DashboardSyncMode;
 }
 
 export const UserDashboard: React.FC<UserDashboardProps> = ({
@@ -234,6 +238,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   onOpenAdminDashboard,
   isProfileLoading = false,
   lastSyncedAt = null,
+  syncStatus = 'polling',
 }) => {
   const ADMIN_EMAILS = ['shankavee44@gmail.com', 'admin@bft.io', 'viktor.v@quant-prop.io'];
   const isUserAdmin = Boolean(
@@ -676,6 +681,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         const targetEmail = currentProfile.email;
         if (!targetUserId && !targetEmail) return;
 
+        const storedToken = getStoredAuthToken();
+        const depositHeaders: Record<string, string> = {
+          Accept: 'application/json',
+          'Cache-Control': 'no-cache, no-store',
+          Pragma: 'no-cache',
+        };
+        if (storedToken) {
+          depositHeaders.Authorization = `Bearer ${storedToken}`;
+        }
+
         const [meRes, kycRes, wdsRes, tradesRes, depositsRes] = await Promise.all([
           apiGetMe({ userId: targetUserId, email: targetEmail }).catch(() => null),
           apiGetKycStatus({ userId: targetUserId, email: targetEmail }).catch(() => null),
@@ -683,7 +698,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           apiGetUserTrades({ userId: targetUserId, email: targetEmail }).catch(() => null),
           fetch(
             `/api/deposit/history?userId=${encodeURIComponent(targetUserId || '')}&email=${encodeURIComponent(targetEmail || '')}`,
-            { credentials: 'include' }
+            {
+              credentials: 'include',
+              cache: 'no-store',
+              headers: depositHeaders,
+            }
           )
             .then((r) => safeJsonResponse(r, { ok: false, deposits: [] }))
             .catch(() => ({ ok: false, deposits: [] })),
@@ -822,11 +841,21 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       }
     }
 
+    const handleTradesSnapshot = (ev: Event) => {
+      if (!isMounted) return;
+      const detail = (ev as CustomEvent)?.detail;
+      if (Array.isArray(detail)) {
+        setSupabaseUserTrades(detail);
+      }
+    };
+
     syncNeonDashboardData();
     const interval = setInterval(syncNeonDashboardData, 10000);
+    window.addEventListener('bft-trades-updated', handleTradesSnapshot);
     return () => {
       isMounted = false;
       clearInterval(interval);
+      window.removeEventListener('bft-trades-updated', handleTradesSnapshot);
     };
   }, []);
 
@@ -1456,9 +1485,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     setTimeout(() => setCopiedSecret(false), 2500);
   };
 
-  // Authoritative real user trades merged from Supabase `user_trades` and current session trades
+  // Authoritative Neon PostgreSQL trades (App.tsx hydrates `trades` from `/api/realtime/snapshot` & `/api/dashboard`;
+  // fall back to `supabaseUserTrades` only when `trades` is empty so deleted/edited Neon trades are never resurrected).
   const authoritativeUserTrades = React.useMemo(
-    () => mergeTradesAuthoritatively(trades, supabaseUserTrades),
+    () => (trades.length > 0 ? trades : supabaseUserTrades),
     [trades, supabaseUserTrades]
   );
 
@@ -1483,17 +1513,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     [authoritativeUserTrades, accounts]
   );
 
-  // Filter trades based on the currently selected account for history and analytics consistency.
-  // If the selected live account is unfunded ($0 balance) or has 0 trades, isolate it to prevent other account trades from corrupting it.
+  // Filter trades matching canonical UUID, legacy ID, loginId, and demo/personal aliases
+  // so Neon PostgreSQL trades always render in Dashboard KPIs, Equity Curve, and Recent Trades.
   const effectiveTrades = React.useMemo(() => {
     if (!currentActiveAccount) return [];
-    if (!isSelectedAccountDemo && !isCurrentActiveAccountEligible) {
-      return authoritativeUserTrades.filter((t) => t.accountId === currentActiveAccount.id);
-    }
-    return activeAccountId
-      ? authoritativeUserTrades.filter((t) => t.accountId === activeAccountId)
-      : authoritativeUserTrades;
-  }, [authoritativeUserTrades, currentActiveAccount, isSelectedAccountDemo, isCurrentActiveAccountEligible, activeAccountId]);
+    const allowTierFallback =
+      isSelectedAccountDemo || isPersonalLiveAccount(currentActiveAccount);
+    return filterTradesMatchingAccount(authoritativeUserTrades, currentActiveAccount, {
+      allowTierFallback,
+    });
+  }, [authoritativeUserTrades, currentActiveAccount, isSelectedAccountDemo]);
   const wonTradesCount = effectiveTrades.filter((t) => t.status === 'won').length;
   const lostTradesCount = effectiveTrades.filter((t) => t.status === 'lost').length;
   const totalSettled = wonTradesCount + lostTradesCount;
@@ -1671,13 +1700,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     ? findWalletForAccount(fundedWallets, currentActiveAccount)
     : null;
   const selectedLiveMetrics = currentActiveAccount
-    ? resolveLiveFundedAccountMetrics(currentActiveAccount, selectedFundedWallet)
+    ? resolveLiveFundedAccountMetrics(currentActiveAccount, selectedFundedWallet, {
+        preferAccountValues: true,
+      })
     : null;
 
   const selectedBalance = currentActiveAccount
-    ? isSelectedFunded && selectedLiveMetrics
-      ? selectedLiveMetrics.currentBalance
-      : Number(currentActiveAccount.currentBalance ?? currentActiveAccount.equity ?? 0)
+    ? Number(currentActiveAccount.currentBalance ?? currentActiveAccount.equity ?? 0)
     : 0;
 
   const settledEffectiveTrades = effectiveTrades.filter(
@@ -1762,7 +1791,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       : null;
   const recentTradeRows = buildRecentDashboardTradeRows(effectiveTrades, 5);
   const summaryStats = computeDashboardSummaryStats(effectiveTrades);
-  const syncStatusLabel = formatRelativeSyncLabel(lastSyncedAt);
+  const syncDisplay = resolveSyncStatusDisplay(syncStatus, lastSyncedAt, nowTick);
   const displayWinRate =
     totalSettled > 0
       ? `${winRatePercent.toFixed(1)}%`
@@ -1837,10 +1866,31 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
               <span
                 data-testid="dashboard-sync-status"
-                className="inline-flex items-center gap-1.5 text-[11px] text-[#6E7681] whitespace-nowrap"
+                data-sync-mode={syncDisplay.mode}
+                className="inline-flex items-center gap-1.5 text-[11px] text-[#8B94A3] whitespace-nowrap"
               >
-                <span className="w-1 h-1 rounded-full bg-[#6E7681]/70 shrink-0" />
-                <span>{syncStatusLabel}</span>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    syncDisplay.mode === 'live'
+                      ? 'bg-[#0ecb81]'
+                      : syncDisplay.mode === 'offline'
+                      ? 'bg-[#F43F5E]'
+                      : 'bg-[#7dd3fc]'
+                  }`}
+                />
+                <span
+                  className={
+                    syncDisplay.mode === 'live'
+                      ? 'text-[#0ecb81] font-medium'
+                      : syncDisplay.mode === 'offline'
+                      ? 'text-[#F43F5E] font-medium'
+                      : 'text-[#7dd3fc] font-medium'
+                  }
+                >
+                  {syncDisplay.label}
+                </span>
+                <span className="text-white/20">·</span>
+                <span className="text-[#6E7681]">{syncDisplay.detail}</span>
               </span>
             </div>
 
@@ -3018,13 +3068,15 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                 ? `Demo (${acc.id})`
                                 : isChallengeCard
                                 ? 'Challenge'
+                                : isRealFunded
+                                ? 'Funded Account'
                                 : acc.id}
                             </span>
                             <span
                               data-testid={`account-tier-badge-${acc.id}`}
                               data-badge-color={isPassedChallenge ? 'emerald' : badgeMeta.badge_color}
                               className={`text-[10px] font-black ${
-                                isChallengeCard ? '' : 'uppercase '
+                                isChallengeCard || isRealFunded ? '' : 'uppercase '
                               }px-2 py-0.5 rounded font-mono border ${
                                 isPersonal
                                   ? 'bg-[#22C55E]/15 text-[#22C55E] border-[#22C55E]/45'
@@ -3042,7 +3094,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                 : isDemo
                                 ? 'DEMO'
                                 : isRealFunded
-                                ? 'REAL FUNDED'
+                                ? 'Funded Account'
                                 : isPassedChallenge
                                 ? 'PASSED'
                                 : 'Challenge'}
@@ -3151,7 +3203,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           />
                         </div>
                         <div className="flex items-center justify-between mt-1.5 text-[10px] text-slate-400">
-                          <span>Unlocks Purple REAL FUNDED &amp; Certificate on completion</span>
+                          <span>Unlocks Purple Funded Account &amp; Certificate on completion</span>
                           {challengeTarget.isTargetMet && onPassChallengePhase && (
                             <button
                               type="button"
@@ -3159,7 +3211,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                               onClick={() => onPassChallengePhase(acc)}
                               className="px-2 py-0.5 rounded bg-purple-500 text-white font-black uppercase cursor-pointer"
                             >
-                              Unlock Real Funded →
+                              Unlock Funded Account →
                             </button>
                           )}
                         </div>

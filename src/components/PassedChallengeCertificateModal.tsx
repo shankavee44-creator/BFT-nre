@@ -371,8 +371,8 @@ export const PassedChallengeCertificateModal: React.FC<PassedChallengeCertificat
                   PASSED
                 </span>
                 {record.realFundedAccountId && (
-                  <span className="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-400/50 text-purple-300 text-[10px] font-mono font-black uppercase">
-                    REAL FUNDED ACTIVE
+                  <span className="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-400/50 text-purple-300 text-[10px] font-mono font-black">
+                    Funded Account Active
                   </span>
                 )}
               </div>
@@ -540,7 +540,7 @@ export const PassedChallengeCertificateModal: React.FC<PassedChallengeCertificat
           <div className="flex items-center gap-2 text-xs font-mono text-slate-300">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>
-              Real Funded Account provisioned with <strong className="text-purple-300">90% Profit Split</strong> &amp;{' '}
+              Funded Account provisioned with <strong className="text-purple-300">90% Profit Split</strong> &amp;{' '}
               <strong className="text-white">Principal Locked</strong>
             </span>
           </div>
@@ -569,7 +569,7 @@ export const PassedChallengeCertificateModal: React.FC<PassedChallengeCertificat
                 className="px-4 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-slate-950 font-mono text-xs font-black flex items-center gap-2 cursor-pointer transition-colors"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>Open REAL FUNDED ({record.realFundedAccountId})</span>
+                <span>Open Funded Account</span>
                 <CheckCircle2 className="w-4 h-4" />
               </button>
             )}

@@ -349,7 +349,7 @@ test('advanceChallengeAccountPhase marks challenge PASSED and provisions Real Fu
   assert.equal(res.deployedAccount.currentBalance, 50000);
   assert.equal(res.deployedAccount.maxOverallLossPercent, 12);
   assert.equal(res.deployedAccount.dailyLossLimitPercent, 0);
-  assert.equal(getAccountStatusBadgeLabel(res.deployedAccount), 'REAL FUNDED');
+  assert.equal(getAccountStatusBadgeLabel(res.deployedAccount), 'Funded Account');
 });
 
 test('withdrawal validation requires strict minimum $250 profit threshold and enforces 7-day first withdrawal lock with Weekly standard / Daily +30% cycle', () => {
@@ -1309,7 +1309,7 @@ test('account badge colors resolve Green LIVE, Yellow DEMO, Red CHALLENGE, Emera
   assert.deepEqual(resolveAccountBadgeMeta(rf), {
     account_tier: 'REAL_FUNDED',
     badge_color: 'purple',
-    label: 'REAL FUNDED',
+    label: 'Funded Account',
     isPassedChallenge: false,
   });
 });
@@ -1434,7 +1434,7 @@ test('getAccountBadgeDisplayText shows strictly Challenge without numbers or cod
   assert.equal(getAccountBadgeDisplayText(graduated.lockedAccount), 'PASSED');
 
   assert.equal(isChallengeBadgeAccount(graduated.deployedAccount), false);
-  assert.equal(getAccountBadgeDisplayText(graduated.deployedAccount), 'REAL FUNDED');
+  assert.equal(getAccountBadgeDisplayText(graduated.deployedAccount), 'Funded Account');
 });
 
 test('executeSelfCapitalChallengePurchase blocks purchase with Insufficient Account Balance when Self Capital < package price', async () => {
@@ -1503,7 +1503,7 @@ test('executeSelfCapitalChallengePurchase deducts exact package price from Self 
     assert.equal(res.account.minTradingDaysRequired, 0);
     assert.equal(res.account.profit_split_percent, 90);
     assert.equal(isChallengeBadgeAccount(res.account), false);
-    assert.equal(getAccountBadgeDisplayText(res.account), 'REAL FUNDED');
+    assert.equal(getAccountBadgeDisplayText(res.account), 'Funded Account');
   }
 });
 

@@ -7,11 +7,13 @@ import {
   computeTodayRealizedPnl,
   computeWinLossBarPercentages,
   computeWinLossTieBarPercentages,
+  filterTradesMatchingAccount,
   formatDashboardProfitShareBadge,
   formatDashboardSignedUsd,
   formatDashboardUsd,
   formatRelativeSyncLabel,
   resolveNetPnlSublabel,
+  resolveSyncStatusDisplay,
 } from "./dashboardMetrics";
 
 test("formatDashboardUsd and formatDashboardSignedUsd handle positive, negative, and break-even values", () => {
@@ -116,8 +118,17 @@ test("computeDashboardSummaryStats computes most traded asset, best trade, and w
 
 test("formatRelativeSyncLabel and buildRecentDashboardTradeRows format cleanly", () => {
   const now = 1_700_000_120_000;
+  assert.equal(formatRelativeSyncLabel(null, now), "Waiting for sync");
+  assert.equal(formatRelativeSyncLabel(undefined, now), "Waiting for sync");
   assert.equal(formatRelativeSyncLabel(new Date(now - 5_000).toISOString(), now), "Updated just now");
   assert.equal(formatRelativeSyncLabel(new Date(now - 180_000).toISOString(), now), "Updated 3m ago");
+
+  const live = resolveSyncStatusDisplay("live", new Date(now - 5_000).toISOString(), now);
+  assert.deepEqual(live, { mode: "live", label: "Live", detail: "Updated just now" });
+  const polling = resolveSyncStatusDisplay("polling", null, now);
+  assert.deepEqual(polling, { mode: "polling", label: "Polling", detail: "Waiting for sync" });
+  const offline = resolveSyncStatusDisplay("offline", null, now);
+  assert.deepEqual(offline, { mode: "offline", label: "Offline", detail: "Reconnecting" });
 
   const rows = buildRecentDashboardTradeRows([
     { id: "1", asset: "EUR/USD", direction: "CALL", investment: 50, pnl: 46, status: "won", endTime: now },
@@ -127,4 +138,27 @@ test("formatRelativeSyncLabel and buildRecentDashboardTradeRows format cleanly",
   assert.equal(rows[0].isBuy, true);
   assert.equal(rows[1].typeLabel, "Sell");
   assert.equal(rows[1].isBuy, false);
+});
+
+test("filterTradesMatchingAccount matches canonical UUID, legacy ID, and demo/personal aliases", () => {
+  const trades = [
+    { id: "t1", accountId: "uuid-funded-1", accountTier: "funded" },
+    { id: "t2", accountId: "BFT-LIVE-999", accountTier: "funded" },
+    { id: "t3", accountId: "BFT-DEMO-001", accountTier: "demo" },
+    { id: "t4", accountId: "BFT-10000", accountTier: "demo" },
+  ];
+
+  const fundedMatched = filterTradesMatchingAccount(trades, {
+    id: "BFT-LIVE-999",
+    supabaseAccountId: "uuid-funded-1",
+    tier: "funded",
+  });
+  assert.deepEqual(fundedMatched.map((t) => t.id), ["t1", "t2"]);
+
+  const demoMatched = filterTradesMatchingAccount(
+    trades,
+    { id: "uuid-demo-abc", tier: "demo", phase: "demo" },
+    { allowTierFallback: true }
+  );
+  assert.deepEqual(demoMatched.map((t) => t.id), ["t3", "t4"]);
 });

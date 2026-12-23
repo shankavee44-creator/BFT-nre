@@ -151,13 +151,22 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
     activeBadge.account_tier === 'CHALLENGE' &&
     !activeBadge.isPassedChallenge;
 
+  const isRealFundedActive =
+    isPropActive &&
+    Boolean(activeAccount) &&
+    activeBadge.account_tier === 'REAL_FUNDED';
+  const isPassedActive =
+    isPropActive &&
+    Boolean(activeAccount) &&
+    activeBadge.isPassedChallenge;
+
   const activePillLabel = isDemoActive
     ? 'DEMO ACCOUNT'
     : isPropActive && activeAccount
-    ? activeBadge.account_tier === 'REAL_FUNDED'
-      ? `REAL FUNDED · ${activeAccount.id}`
-      : activeBadge.isPassedChallenge
-      ? `PASSED · ${activeAccount.id}`
+    ? isRealFundedActive
+      ? 'Funded Account'
+      : isPassedActive
+      ? 'Passed Account'
       : 'Challenge'
     : 'LIVE ACCOUNT';
 
@@ -313,7 +322,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
           <div
             data-testid="account-switcher-tier-label"
             className={`text-[9px] font-black tracking-wider ${
-              isChallengeActive ? '' : 'uppercase '
+              isChallengeActive || isRealFundedActive || isPassedActive ? '' : 'uppercase '
             }${
               isDemoActive
                 ? 'text-amber-400'
@@ -608,13 +617,19 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                             <div className="flex-1 min-w-0 font-mono">
                               <div className="flex items-center justify-between gap-1.5">
                                 <span className="text-[11px] font-bold text-white truncate">
-                                  {isChallengeRow ? 'Challenge' : acc.id}
+                                  {isChallengeRow
+                                    ? 'Challenge'
+                                    : isRealFunded
+                                    ? 'Funded Account'
+                                    : isPassed
+                                    ? 'Passed Account'
+                                    : acc.id}
                                 </span>
                                 <span
                                   data-testid={`switcher-account-badge-${acc.id}`}
                                   data-badge-color={isPassed ? 'emerald' : badge.badge_color}
                                   className={`text-[9px] px-1.5 py-0.5 rounded font-black ${
-                                    isChallengeRow ? '' : 'uppercase '
+                                    isChallengeRow || isRealFunded ? '' : 'uppercase '
                                   }border whitespace-nowrap ${
                                     isRealFunded
                                       ? 'bg-purple-500/20 text-purple-300 border-purple-500/50'

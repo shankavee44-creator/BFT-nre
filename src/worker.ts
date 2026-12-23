@@ -348,7 +348,7 @@ function buildCorsHeaders(request: Request): Record<string, string> {
   const headers: Record<string, string> = {
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, PATCH, OPTIONS",
     "Access-Control-Allow-Headers":
-      "authorization, x-client-info, apikey, content-type, x-admin-key, prefer",
+      "authorization, x-client-info, apikey, content-type, x-admin-key, prefer, cache-control, pragma",
     Vary: "Cookie, Authorization",
   };
   if (origin) {

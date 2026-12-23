@@ -227,3 +227,39 @@ test('resolveLiveFundedAccountMetrics derives live balance, equity, profit split
   assert.equal(metrics.completedProfitableDays, 3);
   assert.equal(metrics.qualifyingDayThresholdUsd, 0); // No minimum trading days / qualifying day target on Direct Live Funded
 });
+
+test('resolveLiveFundedAccountMetrics with preferAccountValues prioritizes live Neon account over stale cached wallet', () => {
+  const liveNeonAccount = makeChallengeAccount({
+    id: 'BFT-10K-LIVE',
+    size: 10000,
+    initialBalance: 10000,
+    currentBalance: 11250,
+    equity: 11250,
+    phase: 'funded',
+    isRealFunded: true,
+    is_real_funded: true,
+    maxOverallLossPercent: 12,
+    dailyLossLimitPercent: 0,
+  });
+  const staleCachedWallet = normalizeSupabaseFundedWalletRow({
+    id: 'w-stale-1',
+    account_id: 'BFT-10K-LIVE',
+    user_id: 'u-1',
+    is_real_funded: true,
+    account_status: 'ACTIVE',
+    initial_balance: 10000,
+    current_balance: 10000,
+    current_equity: 10000,
+    max_drawdown_limit_percent: 10,
+    max_drawdown_limit_amount: 1000,
+  });
+
+  const metrics = resolveLiveFundedAccountMetrics(liveNeonAccount, staleCachedWallet, {
+    preferAccountValues: true,
+  });
+  assert.equal(metrics.currentBalance, 11250);
+  assert.equal(metrics.liveEquity, 11250);
+  assert.equal(metrics.netProfit, 1250);
+  assert.equal(metrics.maxDrawdownLimitPercent, 12);
+  assert.equal(metrics.maxDrawdownLimit, 1200);
+});

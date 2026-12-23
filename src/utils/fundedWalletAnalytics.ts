@@ -1662,27 +1662,49 @@ export function formatChallengeTierLabel(account?: Partial<TradingAccount> | nul
 
 export function resolveLiveFundedAccountMetrics(
   account?: TradingAccount | null,
-  wallet?: PurchasedFundedWallet | null
+  wallet?: PurchasedFundedWallet | null,
+  options?: { preferAccountValues?: boolean }
 ): LiveFundedAccountMetrics {
   const r2 = (n: number): number => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
+  const preferAccount = Boolean(options?.preferAccountValues && account);
 
   const initialBalance = r2(
     Math.max(
       0,
       Number(
-        wallet?.initial_balance ??
-          account?.initialBalance ??
-          account?.size ??
-          account?.currentBalance ??
-          0
+        preferAccount
+          ? account?.initialBalance ??
+              account?.size ??
+              wallet?.initial_balance ??
+              account?.currentBalance ??
+              0
+          : wallet?.initial_balance ??
+              account?.initialBalance ??
+              account?.size ??
+              account?.currentBalance ??
+              0
       )
     )
   );
   const currentBalance = r2(
-    Math.max(0, Number(wallet?.current_balance ?? account?.currentBalance ?? initialBalance))
+    Math.max(
+      0,
+      Number(
+        preferAccount
+          ? account?.currentBalance ?? wallet?.current_balance ?? initialBalance
+          : wallet?.current_balance ?? account?.currentBalance ?? initialBalance
+      )
+    )
   );
   const liveEquity = r2(
-    Math.max(0, Number(wallet?.current_equity ?? account?.equity ?? currentBalance))
+    Math.max(
+      0,
+      Number(
+        preferAccount
+          ? account?.equity ?? account?.currentBalance ?? wallet?.current_equity ?? currentBalance
+          : wallet?.current_equity ?? account?.equity ?? currentBalance
+      )
+    )
   );
   const netProfit = r2(currentBalance - initialBalance);
   const netProfitPercent =
@@ -1699,8 +1721,13 @@ export function resolveLiveFundedAccountMetrics(
           isRealFunded: realFunded,
           is_real_funded: realFunded,
           account_tier: realFunded ? 'REAL_FUNDED' : account.account_tier,
-          profit_split_percent:
-            wallet?.profit_split_percent ?? account.profit_split_percent ?? REAL_FUNDED_PROFIT_SPLIT_PERCENT,
+          profit_split_percent: preferAccount
+            ? account.profit_split_percent ??
+              wallet?.profit_split_percent ??
+              REAL_FUNDED_PROFIT_SPLIT_PERCENT
+            : wallet?.profit_split_percent ??
+              account.profit_split_percent ??
+              REAL_FUNDED_PROFIT_SPLIT_PERCENT,
         }
       : null
   );
@@ -1725,23 +1752,36 @@ export function resolveLiveFundedAccountMetrics(
     : 0;
 
   const dailyDrawdownLimitPercent = r2(
-    Number(wallet?.daily_drawdown_limit_percent ?? account?.dailyLossLimitPercent ?? 0)
+    Number(
+      preferAccount
+        ? account?.dailyLossLimitPercent ?? wallet?.daily_drawdown_limit_percent ?? 0
+        : wallet?.daily_drawdown_limit_percent ?? account?.dailyLossLimitPercent ?? 0
+    )
   );
   const dailyDrawdownLimit = r2(
     Number(
-      wallet?.daily_drawdown_limit_amount ??
-        (dailyDrawdownLimitPercent > 0 ? (initialBalance * dailyDrawdownLimitPercent) / 100 : 0)
+      preferAccount
+        ? dailyDrawdownLimitPercent > 0
+          ? (initialBalance * dailyDrawdownLimitPercent) / 100
+          : 0
+        : wallet?.daily_drawdown_limit_amount ??
+            (dailyDrawdownLimitPercent > 0 ? (initialBalance * dailyDrawdownLimitPercent) / 100 : 0)
     )
   );
   const dailyDrawdownUsed = r2(
     Math.max(
       0,
       Number(
-        wallet?.current_daily_drawdown ??
-          Math.max(
-            0,
-            (account?.startingDayEquity || initialBalance) - Math.min(currentBalance, liveEquity)
-          )
+        preferAccount
+          ? Math.max(
+              0,
+              (account?.startingDayEquity || initialBalance) - Math.min(currentBalance, liveEquity)
+            )
+          : wallet?.current_daily_drawdown ??
+              Math.max(
+                0,
+                (account?.startingDayEquity || initialBalance) - Math.min(currentBalance, liveEquity)
+              )
       )
     )
   );
@@ -1751,20 +1791,30 @@ export function resolveLiveFundedAccountMetrics(
       : 0;
 
   const maxDrawdownLimitPercent = r2(
-    Number(wallet?.max_drawdown_limit_percent ?? account?.maxOverallLossPercent ?? 12)
+    Number(
+      preferAccount
+        ? account?.maxOverallLossPercent ?? wallet?.max_drawdown_limit_percent ?? 12
+        : wallet?.max_drawdown_limit_percent ?? account?.maxOverallLossPercent ?? 12
+    )
   );
   const maxDrawdownLimit = r2(
     Number(
-      wallet?.max_drawdown_limit_amount ??
-        (maxDrawdownLimitPercent > 0 ? (initialBalance * maxDrawdownLimitPercent) / 100 : 0)
+      preferAccount
+        ? maxDrawdownLimitPercent > 0
+          ? (initialBalance * maxDrawdownLimitPercent) / 100
+          : 0
+        : wallet?.max_drawdown_limit_amount ??
+            (maxDrawdownLimitPercent > 0 ? (initialBalance * maxDrawdownLimitPercent) / 100 : 0)
     )
   );
   const maxDrawdownUsed = r2(
     Math.max(
       0,
       Number(
-        wallet?.current_max_drawdown ??
-          Math.max(0, initialBalance - Math.min(currentBalance, liveEquity))
+        preferAccount
+          ? Math.max(0, initialBalance - Math.min(currentBalance, liveEquity))
+          : wallet?.current_max_drawdown ??
+              Math.max(0, initialBalance - Math.min(currentBalance, liveEquity))
       )
     )
   );

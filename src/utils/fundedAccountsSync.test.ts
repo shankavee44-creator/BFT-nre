@@ -82,7 +82,7 @@ test('mapFundedAccountRowToTradingAccount maps Real Funded, Passed, and Breached
   assert.equal(liveFundedAcc.minTradingDaysRequired, 0);
   assert.equal(liveFundedAcc.profit_split_percent, 90);
   assert.equal(liveFundedAcc.status, 'active');
-  assert.equal(getAccountBadgeDisplayText(liveFundedAcc), 'REAL FUNDED');
+  assert.equal(getAccountBadgeDisplayText(liveFundedAcc), 'Funded Account');
 
   const passedAcc = mapFundedAccountRowToTradingAccount({
     id: '22222222-2222-4222-8222-222222222222',
@@ -93,7 +93,7 @@ test('mapFundedAccountRowToTradingAccount maps Real Funded, Passed, and Breached
     status: 'Passed',
   });
   assert.equal(passedAcc.status, 'passed');
-  assert.equal(getAccountBadgeDisplayText(passedAcc), 'REAL FUNDED');
+  assert.equal(getAccountBadgeDisplayText(passedAcc), 'Funded Account');
 
   const realFundedAcc = mapFundedAccountRowToTradingAccount({
     id: '33333333-3333-4333-8333-333333333333',
@@ -105,7 +105,7 @@ test('mapFundedAccountRowToTradingAccount maps Real Funded, Passed, and Breached
   });
   assert.equal(realFundedAcc.isRealFunded, true);
   assert.equal(realFundedAcc.phase, 'funded');
-  assert.equal(getAccountBadgeDisplayText(realFundedAcc), 'REAL FUNDED');
+  assert.equal(getAccountBadgeDisplayText(realFundedAcc), 'Funded Account');
 
   const breachedAcc = mapFundedAccountRowToTradingAccount({
     id: '44444444-4444-4444-8444-444444444444',
@@ -159,7 +159,7 @@ test('executeAtomicFundedAccountPurchaseWithAdapter deducts Self Capital then in
   assert.equal(recordedPayload.min_trading_days, 0);
   assert.equal(recordedPayload.profit_split_pct, 90);
   assert.equal(result.account.id, TEST_FUNDED_ROW_UUID);
-  assert.equal(getAccountBadgeDisplayText(result.account), 'REAL FUNDED');
+  assert.equal(getAccountBadgeDisplayText(result.account), 'Funded Account');
 });
 
 test('executeAtomicFundedAccountPurchaseWithAdapter aborts before funded_accounts insert if Self Capital update fails', async () => {
@@ -254,7 +254,7 @@ test('applyFundedAccountRealtimeEvent handles INSERT, UPDATE, and DELETE without
   assert.equal(list.length, 1);
   assert.equal(list[0].currentBalance, 4380);
   assert.equal(list[0].status, 'hard_breached');
-  assert.equal(getAccountBadgeDisplayText(list[0]), 'REAL FUNDED');
+  assert.equal(getAccountBadgeDisplayText(list[0]), 'Funded Account');
 
   // Realtime DELETE removes account
   list = applyFundedAccountRealtimeEvent(list, 'DELETE', updatedAcc);
@@ -306,5 +306,5 @@ test('mergeSupabaseFundedAccounts prioritizes public.funded_accounts and dedupli
   assert.equal(merged.length, 1);
   assert.equal(merged[0].id, TEST_FUNDED_ROW_UUID);
   assert.equal(merged[0].currentBalance, 5180);
-  assert.equal(getAccountBadgeDisplayText(merged[0]), 'REAL FUNDED');
+  assert.equal(getAccountBadgeDisplayText(merged[0]), 'Funded Account');
 });

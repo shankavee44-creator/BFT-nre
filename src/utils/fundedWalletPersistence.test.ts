@@ -192,7 +192,7 @@ test('mapPurchasedFundedWalletToTradingAccount reconstructs Direct Live Funded a
   assert.equal(mapped.account_tier, 'REAL_FUNDED');
   assert.equal(mapped.badge_color, 'purple');
   assert.equal(mapped.isRealFunded, true);
-  assert.equal(getAccountBadgeDisplayText(mapped), 'REAL FUNDED');
+  assert.equal(getAccountBadgeDisplayText(mapped), 'Funded Account');
   assert.equal(mapped.initialBalance, account.initialBalance);
   assert.equal(mapped.currentBalance, account.currentBalance);
   assert.equal(mapped.profitTargetPercent, 0);
@@ -221,7 +221,7 @@ test('mapSupabaseTradingAccountRow maps funded_challenge correctly to Direct Liv
   assert.equal(mapped.accountType, 'funded_challenge');
   assert.equal(mapped.account_tier, 'REAL_FUNDED');
   assert.equal(mapped.badge_color, 'purple');
-  assert.equal(getAccountBadgeDisplayText(mapped), 'REAL FUNDED');
+  assert.equal(getAccountBadgeDisplayText(mapped), 'Funded Account');
   assert.equal(mapped.profitTargetPercent, 0);
   assert.equal(mapped.maxOverallLossPercent, 12);
 });
@@ -263,7 +263,7 @@ test('insertTradingAccountWithAdapter falls back from funded_challenge to one_st
   assert.deepEqual(attemptedTypes, ['funded_challenge', 'one_step']);
   assert.equal(result.account?.supabaseAccountId, '99887766-5544-4332-8110-aabbccddeeff');
   assert.equal(result.account?.id, account.id);
-  assert.equal(getAccountBadgeDisplayText(result.account!), 'REAL FUNDED');
+  assert.equal(getAccountBadgeDisplayText(result.account!), 'Funded Account');
 });
 
 test('mergeSupabaseFundedAccounts deduplicates dual-inserted funded rows while keeping unique rows from either table', () => {
@@ -350,7 +350,7 @@ test('mergeSupabaseFundedAccounts deduplicates dual-inserted funded rows while k
   const first = merged.find((a) => a.id === 'BFT-CH-100001');
   assert.ok(first);
   assert.equal(first!.supabaseAccountId, '33333333-3333-4333-8333-333333333333');
-  assert.equal(getAccountBadgeDisplayText(first!), 'REAL FUNDED');
+  assert.equal(getAccountBadgeDisplayText(first!), 'Funded Account');
 
   const second = merged.find((a) => a.id === 'BFT-CH-100002');
   assert.ok(second);

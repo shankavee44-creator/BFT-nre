@@ -51,30 +51,44 @@ export async function fetchAuthoritativeRealtimeSnapshot(
   ok: boolean;
   status: number;
   aborted?: boolean;
+  endpoint?: string;
   data: Record<string, any> | null;
 }> {
   if (typeof fetch === "undefined") {
     return { ok: false, status: 0, data: null };
   }
-  try {
-    const res = await fetch(`${getApiBaseUrl()}/api/realtime/snapshot`, {
-      method: "GET",
-      headers: buildAuthHeaders("application/json"),
-      credentials: "include",
-      cache: "no-store",
-      signal,
-    });
-    if (!res.ok) {
-      return { ok: false, status: res.status, data: null };
+  const endpoints = ["/api/realtime/snapshot", "/api/dashboard"];
+  let lastStatus = 0;
+
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}${endpoint}`, {
+        method: "GET",
+        headers: buildAuthHeaders("application/json"),
+        credentials: "include",
+        cache: "no-store",
+        signal,
+      });
+      lastStatus = res.status;
+      if (res.status === 401 || res.status === 403) {
+        return { ok: false, status: res.status, endpoint, data: null };
+      }
+      if (!res.ok) {
+        // Fall through to /api/dashboard if snapshot route returns 404 or 5xx
+        continue;
+      }
+      const data = await res.json().catch(() => null);
+      if (data?.ok) {
+        return { ok: true, status: res.status, endpoint, data };
+      }
+    } catch (err: any) {
+      if (err?.name === "AbortError" || signal?.aborted) {
+        return { ok: false, status: 0, aborted: true, endpoint, data: null };
+      }
+      lastStatus = 0;
     }
-    const data = await res.json().catch(() => null);
-    return { ok: Boolean(data?.ok), status: res.status, data };
-  } catch (err: any) {
-    if (err?.name === "AbortError" || signal?.aborted) {
-      return { ok: false, status: 0, aborted: true, data: null };
-    }
-    return { ok: false, status: 0, data: null };
   }
+  return { ok: false, status: lastStatus, data: null };
 }
 
 export function startAuthenticatedRealtimeStream(
@@ -138,15 +152,10 @@ export function startAuthenticatedRealtimeStream(
   const fetchSnapshotOnce = async () => {
     if (disposed || document.visibilityState !== "visible") return;
     try {
-      const res = await fetch(`${getApiBaseUrl()}/api/realtime/snapshot`, {
-        method: "GET",
-        headers: buildAuthHeaders("application/json"),
-        credentials: "include",
-        cache: "no-store",
-      });
-      if (!res.ok) return;
-      const parsed = await res.json().catch(() => null);
-      if (parsed?.ok && (!parsed.version || parsed.version !== lastVersion)) {
+      const snapRes = await fetchAuthoritativeRealtimeSnapshot();
+      if (!snapRes.ok || !snapRes.data) return;
+      const parsed = snapRes.data;
+      if (!parsed.version || parsed.version !== lastVersion) {
         if (parsed.version) lastVersion = String(parsed.version);
         handlers.onSnapshot(parsed);
       }
@@ -159,6 +168,7 @@ export function startAuthenticatedRealtimeStream(
     if (disposed || wsHydrateTimer !== null) return;
     wsHydrateTimer = window.setTimeout(() => {
       wsHydrateTimer = null;
+      lastVersion = "";
       if (handlers.onInvalidate) {
         handlers.onInvalidate("account_updated", {
           type: "account_updated",
@@ -258,6 +268,8 @@ export function startAuthenticatedRealtimeStream(
     if (
       (REALTIME_INVALIDATION_EVENTS as readonly string[]).includes(eventName)
     ) {
+      // Reset local dedup version so the next snapshot frame is guaranteed to apply
+      lastVersion = "";
       try {
         const parsed = JSON.parse(dataLines.join("\n"));
         handlers.onInvalidate?.(eventName as RealtimeInvalidationEvent, parsed);
@@ -316,28 +328,53 @@ export function startAuthenticatedRealtimeStream(
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-
-      while (!disposed && !controller.signal.aborted) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let boundaryIdx = buffer.indexOf("\n\n");
-        while (boundaryIdx !== -1) {
-          const block = buffer.slice(0, boundaryIdx);
-          buffer = buffer.slice(boundaryIdx + 2);
-          processEventBlock(block);
-          boundaryIdx = buffer.indexOf("\n\n");
+      let idleTimer: number | null = null;
+      const clearIdleWatchdog = () => {
+        if (idleTimer !== null) {
+          window.clearTimeout(idleTimer);
+          idleTimer = null;
         }
+      };
+      const resetIdleWatchdog = () => {
+        clearIdleWatchdog();
+        idleTimer = window.setTimeout(() => {
+          // Silently stalled stream (common on edge proxies / Worker limits): abort and fall back to polling
+          if (!controller.signal.aborted) {
+            controller.abort();
+          }
+        }, 18000);
+      };
+
+      try {
+        resetIdleWatchdog();
+        while (!disposed && !controller.signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          resetIdleWatchdog();
+          buffer += decoder.decode(value, { stream: true });
+          let boundaryIdx = buffer.indexOf("\n\n");
+          while (boundaryIdx !== -1) {
+            const block = buffer.slice(0, boundaryIdx);
+            buffer = buffer.slice(boundaryIdx + 2);
+            processEventBlock(block);
+            boundaryIdx = buffer.indexOf("\n\n");
+          }
+        }
+      } finally {
+        clearIdleWatchdog();
       }
 
       handlers.onStatusChange?.(false);
       if (!disposed && document.visibilityState === "visible") {
-        // Bounded SSE stream closed normally — reconnect swiftly
-        scheduleReconnect(1200);
+        // Bounded SSE stream closed normally or timed out — reconnect swiftly while 3s poll continues
+        scheduleReconnect(1500);
       }
     } catch {
-      if (disposed || controller.signal.aborted) return;
+      if (disposed) return;
       handlers.onStatusChange?.(false);
+      if (controller.signal.aborted && document.visibilityState !== "visible") {
+        return;
+      }
       retryDelayMs = Math.min(retryDelayMs * 1.5, 12000);
       scheduleReconnect(retryDelayMs);
     }

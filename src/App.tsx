@@ -294,6 +294,9 @@ export default function App() {
     return Boolean(stored?.isLoggedIn || hasStoredAuthToken());
   });
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<'live' | 'polling' | 'offline'>(() =>
+    typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'polling'
+  );
 
   const authSessionEpochRef = useRef<number>(0);
   const isLoggingOutRef = useRef<boolean>(false);
@@ -1587,19 +1590,39 @@ export default function App() {
     if (!userProfile.isLoggedIn || (!userProfile.id && !userProfile.email)) return;
     let isMounted = true;
     let isSyncing = false;
+    let pendingResync = false;
+    let sseConnected = false;
+    let consecutiveFailures = 0;
     let activeAbort: AbortController | null = null;
     let lastAppliedVersion = '';
+
+    const updateSyncStatus = (nextStatus: 'live' | 'polling' | 'offline') => {
+      if (!isMounted) return;
+      setSyncStatus((prev) => (prev === nextStatus ? prev : nextStatus));
+    };
+
+    const resolveEffectiveStatus = (fetchOk: boolean): 'live' | 'polling' | 'offline' => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return 'offline';
+      }
+      if (!fetchOk && consecutiveFailures >= 2) {
+        return 'offline';
+      }
+      return sseConnected ? 'live' : 'polling';
+    };
 
     const applyAuthoritativeSnapshot = (payload: Record<string, any>) => {
       if (!isMounted || isLoggingOutRef.current || !userProfileRef.current.isLoggedIn) return;
       const u = payload.user;
       if (!u) return;
 
+      consecutiveFailures = 0;
       setLastSyncedAt(
         typeof payload.syncedAt === 'string' && payload.syncedAt
           ? payload.syncedAt
           : new Date().toISOString()
       );
+      updateSyncStatus(resolveEffectiveStatus(true));
 
       if (payload.version && payload.version === lastAppliedVersion) {
         return;
@@ -1728,8 +1751,20 @@ export default function App() {
       }
     };
 
-    async function hydrateAllFromDB() {
-      if (isSyncing || !isMounted || isLoggingOutRef.current || !userProfileRef.current.isLoggedIn) {
+    async function hydrateAllFromDB(force: boolean = false) {
+      if (!isMounted || isLoggingOutRef.current || !userProfileRef.current.isLoggedIn) {
+        return;
+      }
+      if (force) {
+        lastAppliedVersion = '';
+      }
+      if (isSyncing) {
+        // Never silently drop invalidation or mutation events arriving mid-request
+        pendingResync = true;
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        updateSyncStatus('offline');
         return;
       }
       const syncEpoch = authSessionEpochRef.current;
@@ -1737,14 +1772,16 @@ export default function App() {
       const controller = new AbortController();
       activeAbort = controller;
       const timeoutId = window.setTimeout(() => controller.abort(), 6000);
+      let succeeded = false;
       try {
-        // Primary: single zero-cache snapshot across all 8 Neon domains
+        // Primary: single zero-cache snapshot across all 8 Neon domains (/api/realtime/snapshot -> /api/dashboard fallback)
         const snapRes = await fetchAuthoritativeRealtimeSnapshot(controller.signal);
         if (!isMounted || syncEpoch !== authSessionEpochRef.current || isLoggingOutRef.current) {
           return;
         }
         if (snapRes.aborted) return;
         if (snapRes.ok && snapRes.data?.user) {
+          succeeded = true;
           applyAuthoritativeSnapshot(snapRes.data);
           return;
         }
@@ -1773,31 +1810,51 @@ export default function App() {
           }
         }
 
+        succeeded = true;
         applyAuthoritativeSnapshot({
           ...res,
           accounts: accountsPayload,
         });
       } catch {
-        // ignore transient network errors during background sync
+        // Track failure count below to surface Offline status cleanly
       } finally {
         window.clearTimeout(timeoutId);
         if (activeAbort === controller) activeAbort = null;
         isSyncing = false;
+        if (!succeeded && !controller.signal.aborted && isMounted && userProfileRef.current.isLoggedIn) {
+          consecutiveFailures += 1;
+          updateSyncStatus(resolveEffectiveStatus(false));
+        }
+        if (pendingResync && isMounted && !isLoggingOutRef.current && document.visibilityState === 'visible') {
+          pendingResync = false;
+          void hydrateAllFromDB(true);
+        }
       }
     }
 
     const handleImmediateSync = () => {
-      void hydrateAllFromDB();
+      void hydrateAllFromDB(true);
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        void hydrateAllFromDB();
+        void hydrateAllFromDB(true);
       }
     };
 
+    const handleOnline = () => {
+      consecutiveFailures = 0;
+      updateSyncStatus(sseConnected ? 'live' : 'polling');
+      void hydrateAllFromDB(true);
+    };
+
+    const handleOffline = () => {
+      sseConnected = false;
+      updateSyncStatus('offline');
+    };
+
     // Immediate authoritative sync on mount/login/account identity change
-    void hydrateAllFromDB();
+    void hydrateAllFromDB(true);
 
     // Dual-layer real-time stream: server-sealed Neon Realtime WS (when configured)
     // + authenticated SSE stream emitting account_updated / trade_updated / auth_updated / kyc_updated,
@@ -1807,18 +1864,30 @@ export default function App() {
         applyAuthoritativeSnapshot(snapshot);
       },
       onInvalidate: () => {
-        lastAppliedVersion = '';
-        void hydrateAllFromDB();
+        void hydrateAllFromDB(true);
+      },
+      onStatusChange: (connected) => {
+        sseConnected = connected;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          updateSyncStatus('offline');
+        } else if (connected) {
+          consecutiveFailures = 0;
+          updateSyncStatus('live');
+        } else {
+          updateSyncStatus(consecutiveFailures >= 2 ? 'offline' : 'polling');
+        }
       },
     });
 
     const pollInterval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void hydrateAllFromDB();
+        void hydrateAllFromDB(false);
       }
     }, 3000);
 
     window.addEventListener('focus', handleImmediateSync);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('bft-deposit-processed', handleImmediateSync);
     window.addEventListener('bft-deposit-completed', handleImmediateSync);
@@ -1828,10 +1897,13 @@ export default function App() {
 
     return () => {
       isMounted = false;
+      pendingResync = false;
       activeAbort?.abort();
       stopRealtimeStream();
       window.clearInterval(pollInterval);
       window.removeEventListener('focus', handleImmediateSync);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('bft-deposit-processed', handleImmediateSync);
       window.removeEventListener('bft-deposit-completed', handleImmediateSync);
@@ -3143,6 +3215,7 @@ export default function App() {
             onOpenAdminDashboard={() => setIsAdminDashboardOpen(true)}
             isProfileLoading={isProfileHydrating}
             lastSyncedAt={lastSyncedAt}
+            syncStatus={syncStatus}
           />
         )}
       </main>
