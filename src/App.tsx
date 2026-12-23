@@ -566,6 +566,12 @@ export default function App() {
                 : isSameUser
                 ? prev.telegramHandle || ''
                 : '',
+            twoFactorEnabled:
+              res.user.twoFactorEnabled !== undefined || res.user.is2faEnabled !== undefined
+                ? Boolean(res.user.twoFactorEnabled ?? res.user.is2faEnabled)
+                : isSameUser
+                ? Boolean(prev.twoFactorEnabled)
+                : false,
             selfBalance:
               typeof res.user.selfBalance === 'number' ? res.user.selfBalance : prev.selfBalance,
             demoBalance:
@@ -1482,6 +1488,9 @@ export default function App() {
       }
     }
     broadcastSyncEvent('ACCOUNT_SELECTED', nextId);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('bft-balance-sync-requested'));
+    }
   };
 
   const handleUpdateProfile = (updated: UserProfile) => {
@@ -1632,6 +1641,10 @@ export default function App() {
             u.kycRejectionReason !== undefined
               ? u.kycRejectionReason || undefined
               : prev.kycRejectionReason;
+          const nextTwoFactorEnabled =
+            u.twoFactorEnabled !== undefined || u.is2faEnabled !== undefined
+              ? Boolean(u.twoFactorEnabled ?? u.is2faEnabled)
+              : Boolean(prev.twoFactorEnabled);
 
           const isUnchanged =
             prev.id === (u.id || prev.id) &&
@@ -1643,6 +1656,7 @@ export default function App() {
             prev.dateOfBirth === nextDob &&
             prev.avatarUrl === nextAvatar &&
             prev.profileLocked === nextLocked &&
+            Boolean(prev.twoFactorEnabled) === nextTwoFactorEnabled &&
             prev.kycStatus === nextKyc &&
             Boolean(prev.kycAutoVerified ?? prev.kyc_auto_verified) === nextKycAutoVerified &&
             prev.kycVerifiedAt === nextKycVerifiedAt &&
@@ -1670,6 +1684,7 @@ export default function App() {
             dateOfBirth: nextDob,
             avatarUrl: nextAvatar,
             profileLocked: nextLocked,
+            twoFactorEnabled: nextTwoFactorEnabled,
             kycStatus: nextKyc,
             kycAutoVerified: nextKycAutoVerified,
             kyc_auto_verified: nextKycAutoVerified,
@@ -2240,51 +2255,37 @@ export default function App() {
     const unlockDailyFlag = Boolean(unlockDaily);
     setDailyWithdrawalsAddOn(unlockDailyFlag);
 
-    const latestStoredProfile = loadProfile();
-    const latestStoredAccounts = loadAccounts();
     const currentProf = userProfileRef.current;
+    const ownerId = currentProf.id || '';
+    const ownerEmail = currentProf.email || '';
 
-    const storedBalance = resolveAvailableSelfCapitalBalance(
-      latestStoredProfile,
-      latestStoredAccounts
-    );
-    const stateBalance = resolveAvailableSelfCapitalBalance(currentProf, accounts);
-    const availableSelfCapital =
-      latestStoredProfile &&
-      typeof latestStoredProfile.selfBalance === 'number' &&
-      Number.isFinite(latestStoredProfile.selfBalance) &&
-      latestStoredProfile.selfBalance !== currentProf.selfBalance
-        ? Number(latestStoredProfile.selfBalance.toFixed(2))
-        : currentProf.selfBalance !== undefined
-        ? stateBalance
-        : Math.max(stateBalance, storedBalance);
+    const activeSelfAccount = accounts.find((a) => isPersonalLiveAccount(a)) || null;
+    const liveSelfBalance = activeSelfAccount
+      ? Number(activeSelfAccount.currentBalance ?? 0)
+      : Number(currentProf.selfBalance ?? 0);
 
-    const ownerId = currentProf.id || latestStoredProfile?.id || 'usr_bft_001';
-    const ownerEmail =
-      currentProf.email || latestStoredProfile?.email || 'trader@binaryfunded.com';
-
-    const purchaseOutcome = executeSelfCapitalChallengePurchase({
+    // Compute exact package pricing metadata locally for display; server verifies balance atomically in Neon PostgreSQL
+    const quoteOutcome = executeSelfCapitalChallengePurchase({
       pkg,
-      selfCapitalBalance: availableSelfCapital,
+      selfCapitalBalance: Number.MAX_SAFE_INTEGER,
       promoCode: activePromoCode,
       unlockDailyWithdrawals: unlockDailyFlag,
       applyBreachDiscount: false,
-      ownerId,
-      ownerEmail,
+      ownerId: ownerId || 'usr_pending',
+      ownerEmail: ownerEmail || 'trader@binaryfunded.com',
     });
 
-    if (!purchaseOutcome.ok) {
+    if (!quoteOutcome.ok) {
       setSelectedPackageToBuy(pkg);
-      setSelfCapitalPurchaseResult(purchaseOutcome);
+      setSelfCapitalPurchaseResult(quoteOutcome);
       return;
     }
 
     const {
       account: templateChallengeAccount,
-      remainingSelfCapital,
       deductedAmount,
       packageName,
-    } = purchaseOutcome;
+    } = quoteOutcome;
 
     purchaseInFlightRef.current = true;
     setPurchasePersistenceError(null);
@@ -2295,22 +2296,26 @@ export default function App() {
       const effectiveOwnerEmail = ownerEmail;
 
       // Authoritative atomic Neon PostgreSQL transaction:
-      // 1. Deduct purchase price from active `self_capital` account in `trading_accounts`.
-      // 2. Create new `live_funded` account (min 30s, no martingale, no hedging).
-      // 3. Record `funded_purchase` ledger entry in `wallet_transactions` & 10% affiliate commission.
+      // 1. Lock & verify active `self_capital` account in `trading_accounts` (`FOR UPDATE`).
+      // 2. Deduct purchase price, insert new `live_funded` account (min 30s, no martingale, no hedging).
+      // 3. Record `funded_purchase` ledger entry in `wallet_transactions` & 10%/5%/8% affiliate commissions.
       const dbPurchase = await apiPurchaseChallengeFromSelfCapital({
         userId: effectiveOwnerId,
         email: effectiveOwnerEmail,
         fullName: currentProf.fullName,
+        accountId: activeSelfAccount?.id,
         tier: pkg.tier,
         tierName: pkg.name || packageName,
         size: pkg.size,
         price: deductedAmount,
-        selfCapitalBalance: availableSelfCapital,
-        remainingSelfCapital,
         dailyWithdrawalsUnlocked: unlockDailyFlag,
         referralCode: currentProf.referredBy || getStoredReferralCode(),
       });
+
+      const remainingSelfCapital =
+        typeof dbPurchase.remainingSelfBalance === 'number'
+          ? dbPurchase.remainingSelfBalance
+          : Math.max(0, liveSelfBalance - deductedAmount);
 
       if (!dbPurchase.ok) {
         console.error('[BFT Start Now] Neon purchase failed:', {
@@ -2320,8 +2325,14 @@ export default function App() {
           accountSize: pkg.size,
           paidAmount: deductedAmount,
         });
+        // Re-sync live balance immediately from Neon so UI reflects exact server state
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('bft-balance-sync-requested'));
+        }
         if (dbPurchase.code === 'INSUFFICIENT_ACCOUNT_BALANCE') {
-          const srvAvailable = Number(dbPurchase.availableBalance ?? availableSelfCapital);
+          const srvAvailable = Number(
+            dbPurchase.currentBalance ?? dbPurchase.availableBalance ?? liveSelfBalance
+          );
           const srvRequired = Number(dbPurchase.requiredAmount ?? deductedAmount);
           const srvShortfall = Number(
             dbPurchase.shortfallAmount ?? Math.max(0, srvRequired - srvAvailable)
@@ -2446,7 +2457,7 @@ export default function App() {
 
       setSelectedPackageToBuy(pkg);
       setSelfCapitalPurchaseResult({
-        ...purchaseOutcome,
+        ...quoteOutcome,
         remainingSelfCapital: srvSelfBalance,
         account: activatedAccount,
       });
@@ -2624,18 +2635,51 @@ export default function App() {
     }
   };
 
+  const handleAccountDeleted = () => {
+    authSessionEpochRef.current += 1;
+    isLoggingOutRef.current = true;
+    const loggedOut = createLoggedOutProfile();
+    userProfileRef.current = loggedOut;
+    setUserProfile(loggedOut);
+    setAccounts([]);
+    setActiveAccountId('');
+    setWithdrawals([]);
+    setPurchases([]);
+    setTrades([]);
+    setIsProfileHydrating(false);
+    clearAuthSession();
+    try {
+      localStorage.clear();
+      sessionStorage.clear();
+    } catch {
+      // storage unavailable
+    }
+    setProtectedRouteNotice('Your account has been permanently deleted.');
+    setCurrentTab('home');
+    setIsAuthModalOpen(true);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
+    broadcastSyncEvent('PROFILE_UPDATED', loggedOut);
+    isLoggingOutRef.current = false;
+  };
+
   const baseOwnedAccounts = filterAccountsForUser(accounts, userProfile);
   const userAccounts: TradingAccount[] = React.useMemo(() => {
     if (!userProfile?.isLoggedIn) return [];
     
-    // Ensure every authenticated user's Personal Live and Demo accounts reflect profile balances,
-    // while Funded Challenge accounts preserve their own funded_accounts balance & rules.
+    // Keep server trading_accounts (`currentBalance`) authoritative for Personal Live accounts;
+    // only fall back to userProfile.selfBalance when the account row lacks a numeric balance.
     const list = baseOwnedAccounts.map((acc) => {
-      if (isPersonalLiveAccount(acc) && userProfile.selfBalance !== undefined) {
+      if (isPersonalLiveAccount(acc)) {
+        const authSelfBal =
+          typeof acc.currentBalance === 'number' && Number.isFinite(acc.currentBalance)
+            ? acc.currentBalance
+            : userProfile.selfBalance ?? 0;
         return {
           ...acc,
-          currentBalance: userProfile.selfBalance,
-          equity: userProfile.selfBalance,
+          currentBalance: authSelfBal,
+          equity: authSelfBal,
           dailyLossLimitPercent: 0,
           maxOverallLossPercent: 0,
           profitTargetPercent: 0,
@@ -3004,6 +3048,7 @@ export default function App() {
             }}
             initialTab={currentTab === 'affiliate' ? 'affiliate' : dashboardSubTab}
             onLogout={handleLogout}
+            onAccountDeleted={handleAccountDeleted}
             onOpenAdminDashboard={() => setIsAdminDashboardOpen(true)}
             isProfileLoading={isProfileHydrating}
           />

@@ -208,8 +208,60 @@ export async function ensureCanonicalNeonUser(
 }
 
 /**
- * Ensures the user's `self_capital` account exists in `trading_accounts` and is
- * initialized/synced with legacy `self_funded_accounts` / `user_profiles.self_balance`.
+ * Reads the authoritative `self_capital` balance directly from `trading_accounts`
+ * (single source of truth), resolving deterministically by `ORDER BY balance DESC, updated_at DESC LIMIT 1`.
+ */
+export async function readAuthoritativeSelfCapitalAccount(
+  runQuery: SqlQueryFn,
+  params: {
+    canonicalUserId?: string | null;
+    email?: string | null;
+    requestedAccountId?: string | null;
+    forUpdate?: boolean;
+  }
+): Promise<Record<string, any> | null> {
+  let canonicalUserId = params.canonicalUserId ? String(params.canonicalUserId).trim() : "";
+  if (!canonicalUserId && params.email) {
+    const uRows = await runQuery(
+      "SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+      [String(params.email).trim().toLowerCase()]
+    );
+    if (uRows[0]?.id) canonicalUserId = String(uRows[0].id);
+  }
+  if (!canonicalUserId) return null;
+
+  const lockClause = params.forUpdate ? " FOR UPDATE" : "";
+  const reqId = params.requestedAccountId ? String(params.requestedAccountId).trim() : "";
+  if (reqId) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reqId);
+    const byIdRows = await runQuery(
+      isUuid
+        ? `SELECT * FROM trading_accounts
+           WHERE user_id = $1::uuid AND account_type = 'self_capital' AND (id = $2::uuid OR legacy_account_id = $3)
+           LIMIT 1${lockClause}`
+        : `SELECT * FROM trading_accounts
+           WHERE user_id = $1::uuid AND account_type = 'self_capital' AND legacy_account_id = $2
+           LIMIT 1${lockClause}`,
+      isUuid ? [canonicalUserId, reqId, reqId] : [canonicalUserId, reqId]
+    );
+    if (byIdRows[0]) return byIdRows[0];
+  }
+
+  const rows = await runQuery(
+    `SELECT * FROM trading_accounts
+     WHERE user_id = $1::uuid AND account_type = 'self_capital'
+     ORDER BY balance DESC, updated_at DESC
+     LIMIT 1${lockClause}`,
+    [canonicalUserId]
+  );
+  return rows[0] || null;
+}
+
+/**
+ * Ensures the user's `self_capital` account exists in `trading_accounts`.
+ * IMPORTANT: `trading_accounts` is the single source of truth — once a `self_capital`
+ * row exists in `trading_accounts`, its balance is NEVER overwritten by stale
+ * `self_funded_accounts` or `user_profiles.self_balance` values.
  */
 export async function ensureCanonicalSelfCapitalAccount(
   runQuery: SqlQueryFn,
@@ -217,13 +269,25 @@ export async function ensureCanonicalSelfCapitalAccount(
     canonicalUserId: string;
     legacyUserId: string;
     profileSelfBalance?: number;
+    requestedAccountId?: string | null;
     forUpdate?: boolean;
   }
 ): Promise<Record<string, any>> {
   const lockClause = params.forUpdate ? " FOR UPDATE" : "";
 
+  const existing = await readAuthoritativeSelfCapitalAccount(runQuery, {
+    canonicalUserId: params.canonicalUserId,
+    requestedAccountId: params.requestedAccountId,
+    forUpdate: params.forUpdate,
+  });
+
+  if (existing) {
+    return existing;
+  }
+
+  // Only bootstrap from legacy tables when no `trading_accounts` `self_capital` row exists yet
   const legacySelfRows = await runQuery(
-    `SELECT id, balance, status FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1${lockClause}`,
+    `SELECT id, balance, status FROM self_funded_accounts WHERE user_id = $1 ORDER BY balance DESC, updated_at DESC LIMIT 1${lockClause}`,
     [params.legacyUserId]
   );
   let legacySelfRow = legacySelfRows[0] || null;
@@ -241,50 +305,17 @@ export async function ensureCanonicalSelfCapitalAccount(
       insertedLegacy[0] ||
       (
         await runQuery(
-          "SELECT id, balance, status FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1",
+          "SELECT id, balance, status FROM self_funded_accounts WHERE user_id = $1 ORDER BY balance DESC, updated_at DESC LIMIT 1",
           [params.legacyUserId]
         )
       )[0] ||
       null;
   }
 
-  const legacyBal = roundMoney(
-    Math.max(
-      0,
-      Number(legacySelfRow?.balance ?? 0),
-      Number(params.profileSelfBalance ?? 0)
-    )
+  const seedBal = roundMoney(
+    Math.max(0, Number(legacySelfRow?.balance ?? 0), Number(params.profileSelfBalance ?? 0))
   );
-
-  const existingRows = await runQuery(
-    `SELECT * FROM trading_accounts
-     WHERE user_id = $1::uuid AND account_type = 'self_capital'
-     ORDER BY created_at ASC LIMIT 1${lockClause}`,
-    [params.canonicalUserId]
-  );
-
-  if (existingRows[0]) {
-    const current = existingRows[0];
-    const taBal = roundMoney(Number(current.balance ?? 0));
-    // If legacy self_funded_accounts has a balance that was never mirrored to trading_accounts yet
-    // (or was updated via legacy trade settlement), synchronize trading_accounts to the latest legacy balance.
-    const legacyRowBal = legacySelfRow ? roundMoney(Number(legacySelfRow.balance ?? 0)) : taBal;
-    if (Math.abs(taBal - legacyRowBal) > 0.009) {
-      const synced = await runQuery(
-        `UPDATE trading_accounts
-         SET balance = $1,
-             legacy_account_id = COALESCE(legacy_account_id, $2),
-             updated_at = NOW()
-         WHERE id = $3::uuid
-         RETURNING *`,
-        [legacyRowBal, legacySelfRow?.id ? String(legacySelfRow.id) : null, current.id]
-      );
-      return synced[0] || { ...current, balance: legacyRowBal };
-    }
-    return current;
-  }
-
-  const initialBal = legacyBal > 0 ? legacyBal : 0.01;
+  const initialBal = seedBal > 0 ? seedBal : 0.01;
   const legacyStatus = String(legacySelfRow?.status || "active").toLowerCase();
   const normalizedStatus = ["active", "breached", "suspended", "closed"].includes(legacyStatus)
     ? legacyStatus
@@ -304,13 +335,92 @@ export async function ensureCanonicalSelfCapitalAccount(
     [
       params.canonicalUserId,
       initialBal,
-      legacyBal,
+      seedBal,
       normalizedStatus,
       legacySelfRow?.id ? String(legacySelfRow.id) : null,
     ]
   );
 
   return inserted[0];
+}
+
+/**
+ * Permanently deletes a user account and all dependent records inside a single
+ * atomic PostgreSQL transaction. Respects all foreign-key constraints cleanly.
+ */
+export async function deleteUserAccountAtomic(
+  runTx: SqlTransactionRunner,
+  params: {
+    userProfile: Record<string, any>;
+  }
+): Promise<{ deletedProfileId: string; deletedCanonicalUserId: string | null }> {
+  const profileId = String(params.userProfile.id || "").trim();
+  const email = String(params.userProfile.email || "").trim().toLowerCase();
+  if (!profileId || !email) {
+    throw new LedgerBusinessError(400, "INVALID_ACCOUNT", "Invalid user account identity.");
+  }
+
+  return runTx(async (q) => {
+    // 1. Lock user profile row
+    const profileRows = await q(
+      "SELECT id, email FROM user_profiles WHERE id = $1 LIMIT 1 FOR UPDATE",
+      [profileId]
+    );
+    if (!profileRows[0]) {
+      throw new LedgerBusinessError(404, "ACCOUNT_NOT_FOUND", "Account no longer exists.");
+    }
+
+    // 2. Locate canonical users UUID row
+    const canonicalRows = await q(
+      "SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE",
+      [email]
+    );
+    const canonicalUserId = canonicalRows[0]?.id ? String(canonicalRows[0].id) : null;
+
+    // 3. Unlink downline referrals pointing to this user so other users are never broken
+    await q("UPDATE user_profiles SET referred_by = NULL WHERE referred_by = $1", [profileId]);
+    if (canonicalUserId) {
+      await q("UPDATE users SET referred_by_user_id = NULL WHERE referred_by_user_id = $1::uuid", [
+        canonicalUserId,
+      ]);
+
+      // 4. Delete canonical dependent rows explicitly
+      await q(
+        "DELETE FROM affiliate_commissions WHERE source_user_id = $1::uuid OR earner_user_id = $1::uuid",
+        [canonicalUserId]
+      );
+      await q("DELETE FROM affiliate_links WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM bonus_history WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM chart_preferences WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM chat_messages WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM nowpayments_invoices WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM trades WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM wallet_transactions WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM user_sessions WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM trading_accounts WHERE user_id = $1::uuid", [canonicalUserId]);
+    }
+
+    // 5. Delete legacy profile-keyed dependent rows
+    await q("DELETE FROM kyc_verifications WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM trade_history WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM transaction_history WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM deposits WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM withdrawals WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM funded_accounts WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM self_funded_accounts WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM demo_accounts WHERE user_id = $1", [profileId]);
+
+    // 6. Permanently delete user_profiles and canonical users row
+    await q("DELETE FROM user_profiles WHERE id = $1", [profileId]);
+    if (canonicalUserId) {
+      await q("DELETE FROM users WHERE id = $1::uuid", [canonicalUserId]);
+    }
+
+    return {
+      deletedProfileId: profileId,
+      deletedCanonicalUserId: canonicalUserId,
+    };
+  });
 }
 
 async function recordLegacyTransactionHistory(
@@ -374,10 +484,15 @@ export async function purchaseLiveFundedFromSelfCapitalAtomic(
     const canonicalUser = await ensureCanonicalNeonUser(q, userProfile);
     const canonicalUserId = String(canonicalUser.id);
 
+    const requestedAccountId = String(
+      params.body?.accountId || params.body?.sourceAccountId || params.body?.selfAccountId || ""
+    ).trim() || null;
+
     const selfAccount = await ensureCanonicalSelfCapitalAccount(q, {
       canonicalUserId,
       legacyUserId: String(userProfile.id),
       profileSelfBalance: Number(userProfile.self_balance ?? 0),
+      requestedAccountId,
       forUpdate: true,
     });
 
@@ -389,7 +504,7 @@ export async function purchaseLiveFundedFromSelfCapitalAtomic(
         400,
         "SELF_CAPITAL_INACTIVE",
         `Your Self-Capital account status is "${selfStatus}". An active Self-Capital account is required to purchase a Live Funded account.`,
-        { availableBalance, requiredAmount: price, accountStatus: selfStatus }
+        { currentBalance: availableBalance, availableBalance, requiredAmount: price, accountStatus: selfStatus }
       );
     }
 
@@ -400,6 +515,7 @@ export async function purchaseLiveFundedFromSelfCapitalAtomic(
         "INSUFFICIENT_ACCOUNT_BALANCE",
         `Insufficient Self-Capital balance ($${availableBalance.toFixed(2)}). Required: $${price.toFixed(2)}.`,
         {
+          currentBalance: availableBalance,
           availableBalance,
           requiredAmount: price,
           shortfallAmount,
@@ -423,10 +539,11 @@ export async function purchaseLiveFundedFromSelfCapitalAtomic(
     if (!deductedRows[0]) {
       const shortfallAmount = roundMoney(Math.max(0, price - availableBalance));
       throw new LedgerBusinessError(
-        400,
+        409,
         "INSUFFICIENT_ACCOUNT_BALANCE",
         `Insufficient Self-Capital balance ($${availableBalance.toFixed(2)}). Required: $${price.toFixed(2)}.`,
         {
+          currentBalance: availableBalance,
           availableBalance,
           requiredAmount: price,
           shortfallAmount,

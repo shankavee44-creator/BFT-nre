@@ -304,6 +304,45 @@ export async function apiGetAccounts(params?: { userId?: string; email?: string 
   }
 }
 
+export async function apiDeleteAccount(params: {
+  password: string;
+  twoFactorCode: string;
+  confirmation: string;
+}): Promise<Record<string, any>> {
+  try {
+    const res = await fetch(`${API_BASE}/api/account`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({
+        password: params.password,
+        twoFactorCode: params.twoFactorCode,
+        confirmation: params.confirmation,
+      }),
+    });
+    const parsed = await safeJsonResponse(res);
+    if (!res.ok || !parsed?.ok) {
+      return {
+        ...parsed,
+        ok: false,
+        status: res.status,
+        error: parsed?.error || `Failed to delete account (HTTP ${res.status}).`,
+      };
+    }
+    clearClientAuthStorage();
+    clearDocumentSessionCookies();
+    clearKycVerifiedLocks();
+    return parsed;
+  } catch (err: any) {
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error: err?.message || 'Network error while deleting account.',
+    };
+  }
+}
+
 export async function apiLogout(): Promise<Record<string, any>> {
   const authHeaders = getAuthHeaders();
   // Clear client auth storage synchronously before awaiting network so an immediate refresh never restores stale local state

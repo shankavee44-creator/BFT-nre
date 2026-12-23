@@ -181,6 +181,7 @@ interface UserDashboardProps {
     | 'profile'
     | 'admin_users';
   onLogout?: () => void;
+  onAccountDeleted?: () => void;
   onOpenAdminDashboard?: () => void;
   isProfileLoading?: boolean;
 }
@@ -205,6 +206,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   onOpenPassedCertificate,
   initialTab = 'accounts',
   onLogout,
+  onAccountDeleted,
   onOpenAdminDashboard,
   isProfileLoading = false,
 }) => {
@@ -3260,6 +3262,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           }}
           onDismiss2faError={() => setTwoFactorError(null)}
           onDismiss2faSuccess={() => setTwoFactorSuccess(null)}
+          onAccountDeleted={onAccountDeleted}
         />
       )}
 

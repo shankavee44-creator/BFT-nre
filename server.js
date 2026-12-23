@@ -6077,10 +6077,51 @@ async function ensureCanonicalNeonUser(runQuery, userProfile) {
   }
   return finalCheck[0];
 }
+async function readAuthoritativeSelfCapitalAccount(runQuery, params) {
+  let canonicalUserId = params.canonicalUserId ? String(params.canonicalUserId).trim() : "";
+  if (!canonicalUserId && params.email) {
+    const uRows = await runQuery(
+      "SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+      [String(params.email).trim().toLowerCase()]
+    );
+    if (uRows[0]?.id) canonicalUserId = String(uRows[0].id);
+  }
+  if (!canonicalUserId) return null;
+  const lockClause = params.forUpdate ? " FOR UPDATE" : "";
+  const reqId = params.requestedAccountId ? String(params.requestedAccountId).trim() : "";
+  if (reqId) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reqId);
+    const byIdRows = await runQuery(
+      isUuid ? `SELECT * FROM trading_accounts
+           WHERE user_id = $1::uuid AND account_type = 'self_capital' AND (id = $2::uuid OR legacy_account_id = $3)
+           LIMIT 1${lockClause}` : `SELECT * FROM trading_accounts
+           WHERE user_id = $1::uuid AND account_type = 'self_capital' AND legacy_account_id = $2
+           LIMIT 1${lockClause}`,
+      isUuid ? [canonicalUserId, reqId, reqId] : [canonicalUserId, reqId]
+    );
+    if (byIdRows[0]) return byIdRows[0];
+  }
+  const rows = await runQuery(
+    `SELECT * FROM trading_accounts
+     WHERE user_id = $1::uuid AND account_type = 'self_capital'
+     ORDER BY balance DESC, updated_at DESC
+     LIMIT 1${lockClause}`,
+    [canonicalUserId]
+  );
+  return rows[0] || null;
+}
 async function ensureCanonicalSelfCapitalAccount(runQuery, params) {
   const lockClause = params.forUpdate ? " FOR UPDATE" : "";
+  const existing = await readAuthoritativeSelfCapitalAccount(runQuery, {
+    canonicalUserId: params.canonicalUserId,
+    requestedAccountId: params.requestedAccountId,
+    forUpdate: params.forUpdate
+  });
+  if (existing) {
+    return existing;
+  }
   const legacySelfRows = await runQuery(
-    `SELECT id, balance, status FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1${lockClause}`,
+    `SELECT id, balance, status FROM self_funded_accounts WHERE user_id = $1 ORDER BY balance DESC, updated_at DESC LIMIT 1${lockClause}`,
     [params.legacyUserId]
   );
   let legacySelfRow = legacySelfRows[0] || null;
@@ -6095,42 +6136,14 @@ async function ensureCanonicalSelfCapitalAccount(runQuery, params) {
       [selfId, params.legacyUserId, initBal]
     );
     legacySelfRow = insertedLegacy[0] || (await runQuery(
-      "SELECT id, balance, status FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1",
+      "SELECT id, balance, status FROM self_funded_accounts WHERE user_id = $1 ORDER BY balance DESC, updated_at DESC LIMIT 1",
       [params.legacyUserId]
     ))[0] || null;
   }
-  const legacyBal = roundMoney(
-    Math.max(
-      0,
-      Number(legacySelfRow?.balance ?? 0),
-      Number(params.profileSelfBalance ?? 0)
-    )
+  const seedBal = roundMoney(
+    Math.max(0, Number(legacySelfRow?.balance ?? 0), Number(params.profileSelfBalance ?? 0))
   );
-  const existingRows = await runQuery(
-    `SELECT * FROM trading_accounts
-     WHERE user_id = $1::uuid AND account_type = 'self_capital'
-     ORDER BY created_at ASC LIMIT 1${lockClause}`,
-    [params.canonicalUserId]
-  );
-  if (existingRows[0]) {
-    const current = existingRows[0];
-    const taBal = roundMoney(Number(current.balance ?? 0));
-    const legacyRowBal = legacySelfRow ? roundMoney(Number(legacySelfRow.balance ?? 0)) : taBal;
-    if (Math.abs(taBal - legacyRowBal) > 9e-3) {
-      const synced = await runQuery(
-        `UPDATE trading_accounts
-         SET balance = $1,
-             legacy_account_id = COALESCE(legacy_account_id, $2),
-             updated_at = NOW()
-         WHERE id = $3::uuid
-         RETURNING *`,
-        [legacyRowBal, legacySelfRow?.id ? String(legacySelfRow.id) : null, current.id]
-      );
-      return synced[0] || { ...current, balance: legacyRowBal };
-    }
-    return current;
-  }
-  const initialBal = legacyBal > 0 ? legacyBal : 0.01;
+  const initialBal = seedBal > 0 ? seedBal : 0.01;
   const legacyStatus = String(legacySelfRow?.status || "active").toLowerCase();
   const normalizedStatus = ["active", "breached", "suspended", "closed"].includes(legacyStatus) ? legacyStatus : "active";
   const inserted = await runQuery(
@@ -6147,12 +6160,68 @@ async function ensureCanonicalSelfCapitalAccount(runQuery, params) {
     [
       params.canonicalUserId,
       initialBal,
-      legacyBal,
+      seedBal,
       normalizedStatus,
       legacySelfRow?.id ? String(legacySelfRow.id) : null
     ]
   );
   return inserted[0];
+}
+async function deleteUserAccountAtomic(runTx, params) {
+  const profileId = String(params.userProfile.id || "").trim();
+  const email = String(params.userProfile.email || "").trim().toLowerCase();
+  if (!profileId || !email) {
+    throw new LedgerBusinessError(400, "INVALID_ACCOUNT", "Invalid user account identity.");
+  }
+  return runTx(async (q) => {
+    const profileRows = await q(
+      "SELECT id, email FROM user_profiles WHERE id = $1 LIMIT 1 FOR UPDATE",
+      [profileId]
+    );
+    if (!profileRows[0]) {
+      throw new LedgerBusinessError(404, "ACCOUNT_NOT_FOUND", "Account no longer exists.");
+    }
+    const canonicalRows = await q(
+      "SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE",
+      [email]
+    );
+    const canonicalUserId = canonicalRows[0]?.id ? String(canonicalRows[0].id) : null;
+    await q("UPDATE user_profiles SET referred_by = NULL WHERE referred_by = $1", [profileId]);
+    if (canonicalUserId) {
+      await q("UPDATE users SET referred_by_user_id = NULL WHERE referred_by_user_id = $1::uuid", [
+        canonicalUserId
+      ]);
+      await q(
+        "DELETE FROM affiliate_commissions WHERE source_user_id = $1::uuid OR earner_user_id = $1::uuid",
+        [canonicalUserId]
+      );
+      await q("DELETE FROM affiliate_links WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM bonus_history WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM chart_preferences WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM chat_messages WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM nowpayments_invoices WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM trades WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM wallet_transactions WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM user_sessions WHERE user_id = $1::uuid", [canonicalUserId]);
+      await q("DELETE FROM trading_accounts WHERE user_id = $1::uuid", [canonicalUserId]);
+    }
+    await q("DELETE FROM kyc_verifications WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM trade_history WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM transaction_history WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM deposits WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM withdrawals WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM funded_accounts WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM self_funded_accounts WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM demo_accounts WHERE user_id = $1", [profileId]);
+    await q("DELETE FROM user_profiles WHERE id = $1", [profileId]);
+    if (canonicalUserId) {
+      await q("DELETE FROM users WHERE id = $1::uuid", [canonicalUserId]);
+    }
+    return {
+      deletedProfileId: profileId,
+      deletedCanonicalUserId: canonicalUserId
+    };
+  });
 }
 async function recordLegacyTransactionHistory(runQuery, params) {
   const id = `TXN-${Date.now().toString(36).toUpperCase()}-${randomShortHex(6)}`;
@@ -6188,10 +6257,14 @@ async function purchaseLiveFundedFromSelfCapitalAtomic(runTx, params) {
     const userProfile = profileRows[0] || params.userProfile;
     const canonicalUser = await ensureCanonicalNeonUser(q, userProfile);
     const canonicalUserId = String(canonicalUser.id);
+    const requestedAccountId = String(
+      params.body?.accountId || params.body?.sourceAccountId || params.body?.selfAccountId || ""
+    ).trim() || null;
     const selfAccount = await ensureCanonicalSelfCapitalAccount(q, {
       canonicalUserId,
       legacyUserId: String(userProfile.id),
       profileSelfBalance: Number(userProfile.self_balance ?? 0),
+      requestedAccountId,
       forUpdate: true
     });
     const selfStatus = String(selfAccount.status || "active").toLowerCase();
@@ -6201,7 +6274,7 @@ async function purchaseLiveFundedFromSelfCapitalAtomic(runTx, params) {
         400,
         "SELF_CAPITAL_INACTIVE",
         `Your Self-Capital account status is "${selfStatus}". An active Self-Capital account is required to purchase a Live Funded account.`,
-        { availableBalance, requiredAmount: price, accountStatus: selfStatus }
+        { currentBalance: availableBalance, availableBalance, requiredAmount: price, accountStatus: selfStatus }
       );
     }
     if (availableBalance + 1e-6 < price) {
@@ -6211,6 +6284,7 @@ async function purchaseLiveFundedFromSelfCapitalAtomic(runTx, params) {
         "INSUFFICIENT_ACCOUNT_BALANCE",
         `Insufficient Self-Capital balance ($${availableBalance.toFixed(2)}). Required: $${price.toFixed(2)}.`,
         {
+          currentBalance: availableBalance,
           availableBalance,
           requiredAmount: price,
           shortfallAmount
@@ -6231,10 +6305,11 @@ async function purchaseLiveFundedFromSelfCapitalAtomic(runTx, params) {
     if (!deductedRows[0]) {
       const shortfallAmount = roundMoney(Math.max(0, price - availableBalance));
       throw new LedgerBusinessError(
-        400,
+        409,
         "INSUFFICIENT_ACCOUNT_BALANCE",
         `Insufficient Self-Capital balance ($${availableBalance.toFixed(2)}). Required: $${price.toFixed(2)}.`,
         {
+          currentBalance: availableBalance,
           availableBalance,
           requiredAmount: price,
           shortfallAmount
@@ -8881,7 +8956,7 @@ function generateReferralCode(seed) {
   const digest = crypto2.createHash("sha256").update(seed).digest("hex").slice(0, 6).toUpperCase();
   return `BFT-${digest}`;
 }
-function formatNeonUserProfile(row, latestKyc) {
+function formatNeonUserProfile(row, latestKyc, authoritativeSelfBalance) {
   const email = String(row.email || "").trim().toLowerCase();
   const isAdmin = Boolean(row.is_admin) || String(row.role || "").toLowerCase() === "admin" || ADMIN_EMAILS.has(email);
   const kycStatus = String(row.kyc_status || "unverified").toLowerCase();
@@ -8957,8 +9032,9 @@ function formatNeonUserProfile(row, latestKyc) {
     kycStorageProvider,
     is2faEnabled: Boolean(row.is_2fa_enabled),
     twoFactorEnabled: Boolean(row.is_2fa_enabled),
-    balance: Number(row.balance ?? 0),
-    selfBalance: Number(row.self_balance ?? 0),
+    balance: typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance) ? authoritativeSelfBalance : Number(row.balance ?? 0),
+    selfBalance: typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance) ? authoritativeSelfBalance : Number(row.self_balance ?? 0),
+    self_capital_balance: typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance) ? authoritativeSelfBalance : Number(row.self_balance ?? 0),
     demoBalance: Number(row.demo_balance ?? 1e4),
     fundedBalance: Number(row.funded_balance ?? 0),
     bonusBalance: Number(row.bonus_balance ?? 0),
@@ -9461,16 +9537,45 @@ async function ensureDefaultNeonAccounts(userId) {
 }
 async function getNeonAccountsForUser(userId, userEmail) {
   await ensureDefaultNeonAccounts(userId);
-  const [fundedRows, selfRows, demoRows] = await Promise.all([
+  const [fundedRows, selfRows, demoRows, canonicalSelfRows] = await Promise.all([
     queryNeon("SELECT * FROM funded_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
-    queryNeon("SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
-    queryNeon("SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId])
+    queryNeon("SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY balance DESC, updated_at DESC", [userId]),
+    queryNeon("SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
+    queryNeon(
+      `SELECT ta.*
+       FROM trading_accounts ta
+       JOIN users u ON u.id = ta.user_id
+       WHERE LOWER(u.email) = LOWER($1) AND ta.account_type = 'self_capital'
+       ORDER BY ta.balance DESC, ta.updated_at DESC`,
+      [userEmail]
+    ).catch(() => [])
   ]);
+  let effectiveSelfRows = selfRows;
+  if (Array.isArray(canonicalSelfRows) && canonicalSelfRows.length > 0) {
+    const primaryTa = canonicalSelfRows[0];
+    const authBal = Number(primaryTa.balance ?? 0);
+    const authStatus = String(primaryTa.status || "active").toLowerCase();
+    const mappedSelfId = primaryTa.legacy_account_id ? String(primaryTa.legacy_account_id) : selfRows[0]?.id ? String(selfRows[0].id) : String(primaryTa.id);
+    effectiveSelfRows = [
+      {
+        ...selfRows[0] || {},
+        id: mappedSelfId,
+        trading_account_uuid: String(primaryTa.id),
+        user_id: userId,
+        account_label: primaryTa.account_label || selfRows[0]?.account_label || "Live Account (Self-Funded)",
+        balance: authBal,
+        equity: authBal,
+        status: authStatus,
+        created_at: primaryTa.created_at || selfRows[0]?.created_at,
+        updated_at: primaryTa.updated_at || selfRows[0]?.updated_at
+      }
+    ];
+  }
   return mapNeonAccountsToTradingAccounts({
     userId,
     userEmail,
     fundedRows,
-    selfRows,
+    selfRows: effectiveSelfRows,
     demoRows
   });
 }
@@ -10133,10 +10238,12 @@ function registerNeonRoutes(app, deps) {
         getLatestNeonKycVerification(String(userRow.id)),
         getNeonAccountsForUser(String(userRow.id), String(userRow.email))
       ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
       return res.json({
         ok: true,
         authenticated: true,
-        user: formatNeonUserProfile(userRow, latestKyc),
+        user: formatNeonUserProfile(userRow, latestKyc, authoritativeSelfBalance),
         accounts,
         serverTime: Date.now()
       });
@@ -10356,10 +10463,12 @@ function registerNeonRoutes(app, deps) {
         getLatestNeonKycVerification(String(user.id)),
         getNeonAccountsForUser(String(user.id), String(user.email))
       ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
       return res.json({
         ok: true,
         accounts,
-        user: formatNeonUserProfile(user, latestKyc),
+        user: formatNeonUserProfile(user, latestKyc, authoritativeSelfBalance),
         serverTime: Date.now()
       });
     } catch (err) {
@@ -10477,7 +10586,7 @@ function registerNeonRoutes(app, deps) {
         updatedBalance: result.remainingSelfBalance,
         affiliateCommission: result.affiliateCommission,
         affiliateCommissions: result.affiliateCommissions,
-        user: freshUser ? formatNeonUserProfile(freshUser, latestKyc) : void 0,
+        user: freshUser ? formatNeonUserProfile(freshUser, latestKyc, result.remainingSelfBalance) : void 0,
         serverTime: Date.now()
       });
     } catch (err) {
@@ -11485,6 +11594,111 @@ function registerNeonRoutes(app, deps) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch audit logs." });
     }
   });
+  const handleDeleteAccount = async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true
+      });
+      if (!user) {
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+      const body = req.body || {};
+      const password = String(body.password || "");
+      const confirmation = String(body.confirmation || body.confirmText || "").trim();
+      const twoFactorCode = String(body.twoFactorCode || body.totpCode || body.code || "").replace(/\D/g, "").trim();
+      if (confirmation !== "DELETE") {
+        return res.status(400).json({
+          ok: false,
+          code: "CONFIRMATION_REQUIRED",
+          error: 'Please type "DELETE" to confirm permanent account deletion.'
+        });
+      }
+      if (!password) {
+        return res.status(400).json({
+          ok: false,
+          code: "PASSWORD_REQUIRED",
+          error: "Current account password is required."
+        });
+      }
+      const profileRows = await queryNeon(
+        "SELECT id, email, password_hash, is_2fa_enabled, totp_secret FROM user_profiles WHERE id = $1 LIMIT 1",
+        [user.id]
+      );
+      const profile = profileRows[0];
+      if (!profile) {
+        return res.status(404).json({ ok: false, error: "Account not found." });
+      }
+      if (!profile.password_hash) {
+        return res.status(403).json({
+          ok: false,
+          code: "PASSWORD_NOT_SET",
+          error: "No password is configured for this account. Please set a password before deleting."
+        });
+      }
+      const passwordValid = verifyPasswordScrypt(password, String(profile.password_hash));
+      if (!passwordValid) {
+        return res.status(403).json({
+          ok: false,
+          code: "INVALID_PASSWORD",
+          error: "Incorrect password. Account deletion cancelled."
+        });
+      }
+      const canonicalRows = await queryNeon(
+        "SELECT two_fa_enabled, two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        [profile.email]
+      ).catch(() => []);
+      const is2faEnabled = Boolean(profile.is_2fa_enabled || canonicalRows[0]?.two_fa_enabled);
+      const twoFaSecret = String(canonicalRows[0]?.two_fa_secret || profile.totp_secret || "").trim();
+      if (!is2faEnabled || !twoFaSecret) {
+        return res.status(403).json({
+          ok: false,
+          code: "TWO_FACTOR_REQUIRED",
+          error: "Two-Factor Authentication (2FA) must be enabled before deleting your account."
+        });
+      }
+      if (twoFactorCode.length !== 6) {
+        return res.status(400).json({
+          ok: false,
+          code: "INVALID_2FA_CODE",
+          error: "Enter a valid 6-digit authenticator (2FA) code."
+        });
+      }
+      const valid2fa = await verifyTotpCode(twoFactorCode, twoFaSecret, 1);
+      if (!valid2fa) {
+        return res.status(403).json({
+          ok: false,
+          code: "INVALID_2FA_CODE",
+          error: "Invalid 2FA code. Account deletion cancelled."
+        });
+      }
+      const { bearerToken, cookieToken } = extractRequestSessionTokens(req);
+      if (bearerToken) revokeNeonSessionToken(bearerToken);
+      if (cookieToken) revokeNeonSessionToken(cookieToken);
+      await deleteUserAccountAtomic(runNeonTransaction, { userProfile: profile });
+      clearSessionCookie(req, res);
+      return res.json({
+        ok: true,
+        deleted: true,
+        message: "Your account and all associated data have been permanently deleted."
+      });
+    } catch (err) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message
+        });
+      }
+      console.error("[DELETE /api/account] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to delete account. No changes were saved."
+      });
+    }
+  };
+  app.delete("/api/account", handleDeleteAccount);
+  app.post("/api/account/delete", handleDeleteAccount);
 }
 
 // server.ts

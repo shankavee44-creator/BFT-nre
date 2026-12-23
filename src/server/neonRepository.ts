@@ -231,7 +231,11 @@ export function generateReferralCode(seed: string): string {
   return `BFT-${digest}`;
 }
 
-export function formatNeonUserProfile(row: Record<string, any>, latestKyc?: Record<string, any> | null) {
+export function formatNeonUserProfile(
+  row: Record<string, any>,
+  latestKyc?: Record<string, any> | null,
+  authoritativeSelfBalance?: number | null
+) {
   const email = String(row.email || "").trim().toLowerCase();
   const isAdmin =
     Boolean(row.is_admin) ||
@@ -321,8 +325,18 @@ export function formatNeonUserProfile(row: Record<string, any>, latestKyc?: Reco
     kycStorageProvider,
     is2faEnabled: Boolean(row.is_2fa_enabled),
     twoFactorEnabled: Boolean(row.is_2fa_enabled),
-    balance: Number(row.balance ?? 0),
-    selfBalance: Number(row.self_balance ?? 0),
+    balance:
+      typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance)
+        ? authoritativeSelfBalance
+        : Number(row.balance ?? 0),
+    selfBalance:
+      typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance)
+        ? authoritativeSelfBalance
+        : Number(row.self_balance ?? 0),
+    self_capital_balance:
+      typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance)
+        ? authoritativeSelfBalance
+        : Number(row.self_balance ?? 0),
     demoBalance: Number(row.demo_balance ?? 10000),
     fundedBalance: Number(row.funded_balance ?? 0),
     bonusBalance: Number(row.bonus_balance ?? 0),
@@ -1014,17 +1028,52 @@ export async function ensureDefaultNeonAccounts(userId: string): Promise<void> {
 
 export async function getNeonAccountsForUser(userId: string, userEmail: string) {
   await ensureDefaultNeonAccounts(userId);
-  const [fundedRows, selfRows, demoRows] = await Promise.all([
+  const [fundedRows, selfRows, demoRows, canonicalSelfRows] = await Promise.all([
     queryNeon("SELECT * FROM funded_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
-    queryNeon("SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
+    queryNeon("SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY balance DESC, updated_at DESC", [userId]),
     queryNeon("SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
+    queryNeon(
+      `SELECT ta.*
+       FROM trading_accounts ta
+       JOIN users u ON u.id = ta.user_id
+       WHERE LOWER(u.email) = LOWER($1) AND ta.account_type = 'self_capital'
+       ORDER BY ta.balance DESC, ta.updated_at DESC`,
+      [userEmail]
+    ).catch(() => []),
   ]);
+
+  // Single source of truth: trading_accounts (`self_capital`) overrides legacy self_funded_accounts balances
+  let effectiveSelfRows = selfRows;
+  if (Array.isArray(canonicalSelfRows) && canonicalSelfRows.length > 0) {
+    const primaryTa = canonicalSelfRows[0];
+    const authBal = Number(primaryTa.balance ?? 0);
+    const authStatus = String(primaryTa.status || "active").toLowerCase();
+    const mappedSelfId = primaryTa.legacy_account_id
+      ? String(primaryTa.legacy_account_id)
+      : selfRows[0]?.id
+      ? String(selfRows[0].id)
+      : String(primaryTa.id);
+    effectiveSelfRows = [
+      {
+        ...(selfRows[0] || {}),
+        id: mappedSelfId,
+        trading_account_uuid: String(primaryTa.id),
+        user_id: userId,
+        account_label: primaryTa.account_label || selfRows[0]?.account_label || "Live Account (Self-Funded)",
+        balance: authBal,
+        equity: authBal,
+        status: authStatus,
+        created_at: primaryTa.created_at || selfRows[0]?.created_at,
+        updated_at: primaryTa.updated_at || selfRows[0]?.updated_at,
+      },
+    ];
+  }
 
   return mapNeonAccountsToTradingAccounts({
     userId,
     userEmail,
     fundedRows,
-    selfRows,
+    selfRows: effectiveSelfRows,
     demoRows,
   });
 }

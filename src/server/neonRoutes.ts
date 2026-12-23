@@ -11,6 +11,7 @@ import {
   adminApproveDepositAtomic,
   adminDeclineDepositAtomic,
   adminUpdateAccountBalanceAtomic,
+  deleteUserAccountAtomic,
   getAdminMetricsFromNeon,
   listAdminDepositsFromNeon,
   listAdminKycFromNeon,
@@ -556,11 +557,13 @@ export function registerNeonRoutes(
         getLatestNeonKycVerification(String(userRow.id)),
         getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
       ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
 
       return res.json({
         ok: true,
         authenticated: true,
-        user: formatNeonUserProfile(userRow, latestKyc),
+        user: formatNeonUserProfile(userRow, latestKyc, authoritativeSelfBalance),
         accounts,
         serverTime: Date.now(),
       });
@@ -819,10 +822,12 @@ export function registerNeonRoutes(
         getLatestNeonKycVerification(String(user.id)),
         getNeonAccountsForUser(String(user.id), String(user.email)),
       ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
       return res.json({
         ok: true,
         accounts,
-        user: formatNeonUserProfile(user, latestKyc),
+        user: formatNeonUserProfile(user, latestKyc, authoritativeSelfBalance),
         serverTime: Date.now(),
       });
     } catch (err: any) {
@@ -960,7 +965,7 @@ export function registerNeonRoutes(
         updatedBalance: result.remainingSelfBalance,
         affiliateCommission: result.affiliateCommission,
         affiliateCommissions: result.affiliateCommissions,
-        user: freshUser ? formatNeonUserProfile(freshUser, latestKyc) : undefined,
+        user: freshUser ? formatNeonUserProfile(freshUser, latestKyc, result.remainingSelfBalance) : undefined,
         serverTime: Date.now(),
       });
     } catch (err: any) {
@@ -2025,4 +2030,125 @@ export function registerNeonRoutes(
       return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch audit logs." });
     }
   });
+
+  // Permanent Account Deletion (Password + 2FA TOTP + DELETE confirmation required)
+  const handleDeleteAccount = async (req: Request, res: Response) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true,
+      });
+      if (!user) {
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+
+      const body = req.body || {};
+      const password = String(body.password || "");
+      const confirmation = String(body.confirmation || body.confirmText || "").trim();
+      const twoFactorCode = String(body.twoFactorCode || body.totpCode || body.code || "")
+        .replace(/\D/g, "")
+        .trim();
+
+      if (confirmation !== "DELETE") {
+        return res.status(400).json({
+          ok: false,
+          code: "CONFIRMATION_REQUIRED",
+          error: 'Please type "DELETE" to confirm permanent account deletion.',
+        });
+      }
+      if (!password) {
+        return res.status(400).json({
+          ok: false,
+          code: "PASSWORD_REQUIRED",
+          error: "Current account password is required.",
+        });
+      }
+
+      // Fetch fresh credentials from Neon
+      const profileRows = await queryNeon(
+        "SELECT id, email, password_hash, is_2fa_enabled, totp_secret FROM user_profiles WHERE id = $1 LIMIT 1",
+        [user.id]
+      );
+      const profile = profileRows[0];
+      if (!profile) {
+        return res.status(404).json({ ok: false, error: "Account not found." });
+      }
+
+      if (!profile.password_hash) {
+        return res.status(403).json({
+          ok: false,
+          code: "PASSWORD_NOT_SET",
+          error: "No password is configured for this account. Please set a password before deleting.",
+        });
+      }
+      const passwordValid = verifyPasswordScrypt(password, String(profile.password_hash));
+      if (!passwordValid) {
+        return res.status(403).json({
+          ok: false,
+          code: "INVALID_PASSWORD",
+          error: "Incorrect password. Account deletion cancelled.",
+        });
+      }
+
+      const canonicalRows = await queryNeon(
+        "SELECT two_fa_enabled, two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        [profile.email]
+      ).catch(() => []);
+      const is2faEnabled = Boolean(profile.is_2fa_enabled || canonicalRows[0]?.two_fa_enabled);
+      const twoFaSecret = String(canonicalRows[0]?.two_fa_secret || profile.totp_secret || "").trim();
+
+      if (!is2faEnabled || !twoFaSecret) {
+        return res.status(403).json({
+          ok: false,
+          code: "TWO_FACTOR_REQUIRED",
+          error: "Two-Factor Authentication (2FA) must be enabled before deleting your account.",
+        });
+      }
+      if (twoFactorCode.length !== 6) {
+        return res.status(400).json({
+          ok: false,
+          code: "INVALID_2FA_CODE",
+          error: "Enter a valid 6-digit authenticator (2FA) code.",
+        });
+      }
+
+      const valid2fa = await verifyTotpCode(twoFactorCode, twoFaSecret, 1);
+      if (!valid2fa) {
+        return res.status(403).json({
+          ok: false,
+          code: "INVALID_2FA_CODE",
+          error: "Invalid 2FA code. Account deletion cancelled.",
+        });
+      }
+
+      const { bearerToken, cookieToken } = extractRequestSessionTokens(req);
+      if (bearerToken) revokeNeonSessionToken(bearerToken);
+      if (cookieToken) revokeNeonSessionToken(cookieToken);
+
+      await deleteUserAccountAtomic(runNeonTransaction, { userProfile: profile });
+      clearSessionCookie(req, res);
+
+      return res.json({
+        ok: true,
+        deleted: true,
+        message: "Your account and all associated data have been permanently deleted.",
+      });
+    } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message,
+        });
+      }
+      console.error("[DELETE /api/account] Neon error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to delete account. No changes were saved.",
+      });
+    }
+  };
+
+  app.delete("/api/account", handleDeleteAccount);
+  app.post("/api/account/delete", handleDeleteAccount);
 }

@@ -18,6 +18,7 @@ import {
   adminApproveDepositAtomic,
   adminDeclineDepositAtomic,
   adminUpdateAccountBalanceAtomic,
+  deleteUserAccountAtomic,
   getAdminMetricsFromNeon,
   listAdminDepositsFromNeon,
   listAdminKycFromNeon,
@@ -645,7 +646,11 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
   workerSchemaInitForDbUrl = dbUrlKey || "configured";
 }
 
-function formatUserProfile(row: Record<string, any>, latestKyc?: Record<string, any> | null) {
+function formatUserProfile(
+  row: Record<string, any>,
+  latestKyc?: Record<string, any> | null,
+  authoritativeSelfBalance?: number | null
+) {
   const email = String(row.email || "").trim().toLowerCase();
   const isAdmin =
     Boolean(row.is_admin) ||
@@ -739,8 +744,18 @@ function formatUserProfile(row: Record<string, any>, latestKyc?: Record<string, 
     kycStorageProvider,
     is2faEnabled: Boolean(row.is_2fa_enabled),
     twoFactorEnabled: Boolean(row.is_2fa_enabled),
-    balance: Number(row.balance ?? 0),
-    selfBalance: Number(row.self_balance ?? 0),
+    balance:
+      typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance)
+        ? authoritativeSelfBalance
+        : Number(row.balance ?? 0),
+    selfBalance:
+      typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance)
+        ? authoritativeSelfBalance
+        : Number(row.self_balance ?? 0),
+    self_capital_balance:
+      typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance)
+        ? authoritativeSelfBalance
+        : Number(row.self_balance ?? 0),
     demoBalance: Number(row.demo_balance ?? 10000),
     fundedBalance: Number(row.funded_balance ?? 0),
     affiliateBalance: Number(row.affiliate_balance ?? 0),
@@ -788,13 +803,47 @@ async function getAccountsForUser(
   userEmail: string
 ) {
   await ensureDefaultAccounts(query, userId);
-  const [fundedRows, selfRows, demoRows] = await Promise.all([
+  const [fundedRows, legacySelfRows, demoRows, canonicalSelfRows] = await Promise.all([
     query("SELECT * FROM funded_accounts WHERE user_id = $1 ORDER BY created_at DESC", [userId]),
-    query("SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY created_at ASC", [
+    query("SELECT * FROM self_funded_accounts WHERE user_id = $1 ORDER BY balance DESC, updated_at DESC", [
       userId,
     ]),
     query("SELECT * FROM demo_accounts WHERE user_id = $1 ORDER BY created_at ASC", [userId]),
+    query(
+      `SELECT ta.*
+       FROM trading_accounts ta
+       JOIN users u ON u.id = ta.user_id
+       WHERE LOWER(u.email) = LOWER($1) AND ta.account_type = 'self_capital'
+       ORDER BY ta.balance DESC, ta.updated_at DESC`,
+      [userEmail]
+    ).catch(() => []),
   ]);
+
+  let selfRows = legacySelfRows;
+  if (Array.isArray(canonicalSelfRows) && canonicalSelfRows.length > 0) {
+    const primaryTa = canonicalSelfRows[0];
+    const authBal = Number(primaryTa.balance ?? 0);
+    const authStatus = String(primaryTa.status || "active").toLowerCase();
+    const mappedSelfId = primaryTa.legacy_account_id
+      ? String(primaryTa.legacy_account_id)
+      : legacySelfRows[0]?.id
+      ? String(legacySelfRows[0].id)
+      : String(primaryTa.id);
+    selfRows = [
+      {
+        ...(legacySelfRows[0] || {}),
+        id: mappedSelfId,
+        trading_account_uuid: String(primaryTa.id),
+        user_id: userId,
+        account_label: primaryTa.account_label || legacySelfRows[0]?.account_label || "Live Account (Self-Funded)",
+        balance: authBal,
+        equity: authBal,
+        status: authStatus,
+        created_at: primaryTa.created_at || legacySelfRows[0]?.created_at,
+        updated_at: primaryTa.updated_at || legacySelfRows[0]?.updated_at,
+      },
+    ];
+  }
 
   const accounts: Record<string, any>[] = [];
   for (const f of fundedRows) {
@@ -1401,10 +1450,12 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         getLatestKyc(query, String(userRow.id)),
         getAccountsForUser(query, String(userRow.id), String(userRow.email)),
       ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
       return jsonResponse(request, {
         ok: true,
         authenticated: true,
-        user: formatUserProfile(userRow, latestKyc),
+        user: formatUserProfile(userRow, latestKyc, authoritativeSelfBalance),
         accounts,
         serverTime: Date.now(),
       });
@@ -1850,10 +1901,12 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         getLatestKyc(query, String(user.id)),
         getAccountsForUser(query, String(user.id), String(user.email)),
       ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
       return jsonResponse(request, {
         ok: true,
         accounts,
-        user: formatUserProfile(user, latestKyc),
+        user: formatUserProfile(user, latestKyc, authoritativeSelfBalance),
         serverTime: Date.now(),
       });
     }
@@ -1921,7 +1974,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         updatedBalance: result.remainingSelfBalance,
         affiliateCommission: result.affiliateCommission,
         affiliateCommissions: result.affiliateCommissions,
-        user: formatUserProfile(freshUser, latestKyc),
+        user: formatUserProfile(freshUser, latestKyc, result.remainingSelfBalance),
         serverTime: Date.now(),
       });
     }
@@ -2917,6 +2970,139 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         "SELECT * FROM transaction_history ORDER BY created_at DESC LIMIT 100"
       ).catch(() => []);
       return jsonResponse(request, { ok: true, logs: rows, serverTime: Date.now() });
+    }
+
+    // Permanent Account Deletion (Password + 2FA TOTP + DELETE confirmation required)
+    if (
+      (rawPath === "/api/account" && method === "DELETE") ||
+      (rawPath === "/api/account/delete" && method === "POST")
+    ) {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body, {
+        requireValidToken: true,
+      });
+      if (!user) {
+        return jsonResponse(request, { ok: false, error: "Authentication required." }, 401);
+      }
+
+      const password = String(body.password || "");
+      const confirmation = String(body.confirmation || body.confirmText || "").trim();
+      const twoFactorCode = String(body.twoFactorCode || body.totpCode || body.code || "")
+        .replace(/\D/g, "")
+        .trim();
+
+      if (confirmation !== "DELETE") {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "CONFIRMATION_REQUIRED",
+            error: 'Please type "DELETE" to confirm permanent account deletion.',
+          },
+          400
+        );
+      }
+      if (!password) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "PASSWORD_REQUIRED",
+            error: "Current account password is required.",
+          },
+          400
+        );
+      }
+
+      const profileRows = await query(
+        "SELECT id, email, password_hash, is_2fa_enabled, totp_secret FROM user_profiles WHERE id = $1 LIMIT 1",
+        [user.id]
+      );
+      const profile = profileRows[0];
+      if (!profile) {
+        return jsonResponse(request, { ok: false, error: "Account not found." }, 404);
+      }
+
+      if (!profile.password_hash) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "PASSWORD_NOT_SET",
+            error: "No password is configured for this account. Please set a password before deleting.",
+          },
+          403
+        );
+      }
+
+      const passwordValid = await verifyPasswordWeb(password, String(profile.password_hash));
+      if (!passwordValid) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "INVALID_PASSWORD",
+            error: "Incorrect password. Account deletion cancelled.",
+          },
+          403
+        );
+      }
+
+      const canonicalRows = await query(
+        "SELECT two_fa_enabled, two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        [profile.email]
+      ).catch(() => []);
+      const is2faEnabled = Boolean(profile.is_2fa_enabled || canonicalRows[0]?.two_fa_enabled);
+      const twoFaSecret = String(canonicalRows[0]?.two_fa_secret || profile.totp_secret || "").trim();
+
+      if (!is2faEnabled || !twoFaSecret) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "TWO_FACTOR_REQUIRED",
+            error: "Two-Factor Authentication (2FA) must be enabled before deleting your account.",
+          },
+          403
+        );
+      }
+      if (twoFactorCode.length !== 6) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "INVALID_2FA_CODE",
+            error: "Enter a valid 6-digit authenticator (2FA) code.",
+          },
+          400
+        );
+      }
+
+      const valid2fa = await verifyTotpCode(twoFactorCode, twoFaSecret, 1);
+      if (!valid2fa) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "INVALID_2FA_CODE",
+            error: "Invalid 2FA code. Account deletion cancelled.",
+          },
+          403
+        );
+      }
+
+      await deleteUserAccountAtomic(runTx, { userProfile: profile });
+
+      return jsonResponse(
+        request,
+        {
+          ok: true,
+          deleted: true,
+          message: "Your account and all associated data have been permanently deleted.",
+        },
+        200,
+        { "Set-Cookie": buildClearSessionCookieHeader(request) }
+      );
     }
 
     return jsonResponse(

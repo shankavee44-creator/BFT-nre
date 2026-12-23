@@ -32,6 +32,8 @@ import {
   resolveCustomAvatarUrl,
 } from '../utils/profileAvatar';
 import { resolveUserNumericId } from '../utils/p2pTransfer';
+import { apiDeleteAccount } from '../utils/apiClient';
+import { DeleteAccountModal } from './DeleteAccountModal';
 
 export interface ProfileKycViewProps {
   userProfile: UserProfile;
@@ -90,6 +92,7 @@ export interface ProfileKycViewProps {
   onCancel2faSetup?: () => void;
   onDismiss2faError?: () => void;
   onDismiss2faSuccess?: () => void;
+  onAccountDeleted?: () => void;
 }
 
 const SMOOTH_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -150,12 +153,14 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
   onCancel2faSetup,
   onDismiss2faError,
   onDismiss2faSuccess,
+  onAccountDeleted,
 }) => {
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [frontPreviewUrl, setFrontPreviewUrl] = useState<string | null>(null);
   const [backPreviewUrl, setBackPreviewUrl] = useState<string | null>(null);
   const [selfiePreviewUrl, setSelfiePreviewUrl] = useState<string | null>(null);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
 
   const customAvatarUrl =
     resolveCustomAvatarUrl(userProfile.avatarUrl, BUILTIN_AVATARS) ||
@@ -1422,9 +1427,67 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
                 <span>256-bit AES End-to-End Encryption</span>
               </div>
             </motion.section>
+
+            {/* DANGER ZONE: DELETE ACCOUNT */}
+            <motion.section
+              data-testid="danger-zone-card"
+              aria-label="Danger Zone"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.22, delay: 0.12, ease: SMOOTH_EASE }}
+              className="rounded-2xl bg-[#0D1016] border border-rose-500/25 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            >
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2">
+                  <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
+                  <h3 className="text-[14px] font-semibold text-rose-300 tracking-tight">
+                    Delete Account
+                  </h3>
+                </div>
+                <p className="text-[11px] text-[#8E96A4] leading-snug">
+                  Permanently remove your profile, active balances, funded accounts, history, and
+                  referrals. Requires password and 2FA verification.
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="open-delete-account-modal-btn"
+                onClick={() => setIsDeleteModalOpen(true)}
+                className="w-full sm:w-auto px-4 h-9 rounded-lg bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/35 text-rose-300 hover:text-rose-200 text-xs font-semibold cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Account</span>
+              </button>
+            </motion.section>
           </div>
         </div>
       </div>
+
+      <DeleteAccountModal
+        isOpen={isDeleteModalOpen}
+        onClose={() => setIsDeleteModalOpen(false)}
+        userEmail={userProfile.email}
+        twoFactorEnabled={Boolean(twoFactorEnabled)}
+        onGoTo2faSetup={() => {
+          onStart2faSetup?.();
+          document
+            .querySelector('[data-testid="twofactor-card"]')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }}
+        onConfirmDelete={async ({ password, twoFactorCode, confirmation }) => {
+          const res = await apiDeleteAccount({ password, twoFactorCode, confirmation });
+          if (res.ok && res.deleted) {
+            setIsDeleteModalOpen(false);
+            onAccountDeleted?.();
+            return { ok: true };
+          }
+          return {
+            ok: false,
+            code: res.code,
+            error: res.error || 'Failed to delete account.',
+          };
+        }}
+      />
     </div>
   );
 };
