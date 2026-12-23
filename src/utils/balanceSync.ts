@@ -1,4 +1,4 @@
-import { TradingAccount } from '../types';
+import { BinaryTrade, TradingAccount } from '../types';
 
 export const AFFILIATE_COMMISSION_RATES = {
   funded_purchase: 0.1,
@@ -109,6 +109,8 @@ export interface MergeAccountsOptions {
   forceAuthoritative?: boolean;
   /** When true (e.g. forceSyncFromDB), direct Neon DB status edits override cached local status */
   trustServerStatus?: boolean;
+  /** When true, treat the server account list as exhaustive and do not resurrect deleted funded accounts from localStorage */
+  replaceWithServerList?: boolean;
   /** Optional normalizer such as sanitizeAccountForAntiBreach */
   normalize?: (acc: TradingAccount) => TradingAccount;
 }
@@ -190,16 +192,24 @@ export function mergeAuthoritativeNeonAccounts(
       breachType: incoming.breachType || localAcc.breachType,
       breachReason: incoming.breachReason || localAcc.breachReason,
       softBreachResetTime: localAcc.softBreachResetTime || incoming.softBreachResetTime,
-      tradesCount: Math.max(Number(localAcc.tradesCount || 0), Number(incoming.tradesCount || 0)),
-      winRate: Number(incoming.winRate || 0) || Number(localAcc.winRate || 0),
+      tradesCount:
+        options.trustServerStatus || options.forceAuthoritative
+          ? Number(incoming.tradesCount || 0)
+          : Math.max(Number(localAcc.tradesCount || 0), Number(incoming.tradesCount || 0)),
+      winRate:
+        options.trustServerStatus || options.forceAuthoritative
+          ? Number(incoming.winRate || 0)
+          : Number(incoming.winRate || 0) || Number(localAcc.winRate || 0),
     });
   });
 
-  // Preserve any local non-default funded accounts not yet returned if server list is partial
-  for (const prevAcc of localAccounts) {
-    const existsInMerged = findMatchingAccountInList(merged, prevAcc);
-    if (!existsInMerged && !isPersonalLike(prevAcc) && !isDemoLike(prevAcc)) {
-      merged.push(normalize(prevAcc));
+  // Preserve any local non-default funded accounts only when NOT doing an authoritative full replacement
+  if (!options.replaceWithServerList) {
+    for (const prevAcc of localAccounts) {
+      const existsInMerged = findMatchingAccountInList(merged, prevAcc);
+      if (!existsInMerged && !isPersonalLike(prevAcc) && !isDemoLike(prevAcc)) {
+        merged.push(normalize(prevAcc));
+      }
     }
   }
 
@@ -208,6 +218,86 @@ export function mergeAuthoritativeNeonAccounts(
   }
 
   return merged;
+}
+
+function normalizeServerTradeRow(raw: Record<string, any>): BinaryTrade {
+  const rawStatus = String(raw.status || raw.outcome || 'active').toLowerCase();
+  const status = rawStatus === 'open' ? 'active' : rawStatus;
+  const rawPnl = raw.pnl ?? raw.netPnl ?? raw.profit_loss ?? 0;
+  const pnl = Number.isFinite(Number(rawPnl)) ? Number(rawPnl) : 0;
+  const startTime = Number(raw.startTime ?? (raw.opened_at ? Date.parse(String(raw.opened_at)) : 0)) || Date.now();
+  const durationSeconds = Math.max(1, Number(raw.durationSeconds ?? raw.duration_seconds ?? 30));
+  const endTime =
+    Number(
+      raw.endTime ??
+        (raw.closed_at ? Date.parse(String(raw.closed_at)) : 0) ??
+        (raw.expires_at ? Date.parse(String(raw.expires_at)) : 0)
+    ) || startTime + durationSeconds * 1000;
+  return {
+    ...(raw as BinaryTrade),
+    id: String(raw.id || ''),
+    accountId: String(raw.accountId || raw.account_id || ''),
+    asset: String(raw.asset || raw.asset_symbol || raw.symbol || ''),
+    direction: String(raw.direction || 'CALL') as BinaryTrade['direction'],
+    investment: Math.max(0, Number(raw.investment ?? raw.stake_amount ?? 0)),
+    payoutPercentage: Number(raw.payoutPercentage ?? raw.payout_percentage ?? 92),
+    pnl,
+    durationSeconds,
+    startTime,
+    endTime,
+    status: status as BinaryTrade['status'],
+  };
+}
+
+/**
+ * Reconciles authoritative Neon PostgreSQL trades into React state.
+ * - Preserves referential equality when nothing changed (zero chart flicker).
+ * - Always lets Neon settled/edited/deleted rows win over stale localStorage.
+ * - Keeps currently running local active trades (expiry in the future) until Neon returns them.
+ */
+export function mergeAuthoritativeNeonTrades(
+  localTrades: BinaryTrade[],
+  serverTrades: Record<string, any>[],
+  nowMs: number = Date.now()
+): BinaryTrade[] {
+  if (!Array.isArray(serverTrades)) return localTrades;
+
+  const normalizedServer = serverTrades
+    .filter((t) => t && (t.id || t.legacy_trade_id))
+    .map(normalizeServerTradeRow);
+
+  const serverIds = new Set(normalizedServer.map((t) => t.id));
+  const stillRunningLocal = localTrades.filter((t) => {
+    if (serverIds.has(String(t.id))) return false;
+    return String(t.status || '').toLowerCase() === 'active' && Number(t.endTime || 0) > nowMs;
+  });
+
+  const combined = [...stillRunningLocal, ...normalizedServer].sort(
+    (a, b) => Number(b.startTime || 0) - Number(a.startTime || 0)
+  );
+
+  if (combined.length === localTrades.length) {
+    let same = true;
+    for (let i = 0; i < combined.length; i += 1) {
+      const a = combined[i];
+      const b = localTrades[i];
+      if (
+        !b ||
+        a.id !== b.id ||
+        a.status !== b.status ||
+        a.accountId !== b.accountId ||
+        a.asset !== b.asset ||
+        Math.abs(Number(a.investment ?? 0) - Number(b.investment ?? 0)) > 0.001 ||
+        Math.abs(Number(a.pnl ?? 0) - Number(b.pnl ?? 0)) > 0.001
+      ) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return localTrades;
+  }
+
+  return combined;
 }
 
 /**

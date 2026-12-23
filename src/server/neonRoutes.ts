@@ -43,7 +43,9 @@ import { NO_CACHE_HEADERS, resolveAuthoritativeTwoFaFields } from "../utils/acco
 import {
   SSE_REALTIME_HEADERS,
   buildAuthoritativeRealtimeSnapshot,
+  diffRealtimeSnapshotDomains,
   formatSseFrame,
+  type AuthoritativeRealtimeSnapshot,
 } from "../utils/neonRealtimeSnapshot.ts";
 import { mintUserRealtimeCapabilities } from "../utils/neonRealtimeBridge.ts";
 import {
@@ -2386,7 +2388,7 @@ export function registerNeonRoutes(
     });
   };
 
-  app.get("/api/realtime/snapshot", async (req, res) => {
+  app.get(["/api/realtime/snapshot", "/api/dashboard"], async (req, res) => {
     try {
       res.set(NO_CACHE_HEADERS);
       const userRow = await resolveAuthenticatedNeonUser(req, {
@@ -2400,7 +2402,7 @@ export function registerNeonRoutes(
       return res.json(snapshot);
     } catch (err: any) {
       const safeErr = redactDatabaseSecrets(String(err?.message || err || ""));
-      console.error("[GET /api/realtime/snapshot] error:", safeErr);
+      console.error(`[GET ${req.path}] error:`, safeErr);
       return res.status(500).json({ ok: false, error: "Failed to build live snapshot." });
     }
   });
@@ -2421,6 +2423,7 @@ export function registerNeonRoutes(
 
       let closed = false;
       let lastVersion = "";
+      let lastSnapshot: AuthoritativeRealtimeSnapshot | null = null;
       let pollInFlight = false;
       let pollTimer: ReturnType<typeof setInterval> | null = null;
       let closeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2448,6 +2451,7 @@ export function registerNeonRoutes(
       const initial = await buildUserSnapshotForRequest(userRow);
       if (closed) return;
       lastVersion = initial.version;
+      lastSnapshot = initial;
       res.write(formatSseFrame("snapshot", initial, 3000));
 
       pollTimer = setInterval(async () => {
@@ -2465,7 +2469,19 @@ export function registerNeonRoutes(
           const snap = await buildUserSnapshotForRequest(freshUser);
           if (closed) return;
           if (snap.version !== lastVersion) {
+            const changedEvents = diffRealtimeSnapshotDomains(lastSnapshot, snap);
             lastVersion = snap.version;
+            lastSnapshot = snap;
+            for (const ev of changedEvents) {
+              res.write(
+                formatSseFrame(ev, {
+                  type: ev,
+                  version: snap.version,
+                  syncedAt: snap.syncedAt,
+                  source: "neon",
+                })
+              );
+            }
             res.write(formatSseFrame("snapshot", snap));
           } else {
             res.write(": keepalive\n\n");

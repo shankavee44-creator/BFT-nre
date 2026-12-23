@@ -1190,6 +1190,7 @@ export async function listUserTradesFromNeon(
           : r.status === "draw" || r.status === "cancelled"
           ? Number(r.stake_amount ?? 0)
           : 0,
+      pnl: Number(r.profit_loss ?? 0),
       netPnl: Number(r.profit_loss ?? 0),
       durationSeconds: Number(r.duration_seconds ?? 30),
       status: r.status,
@@ -1218,6 +1219,7 @@ export async function listUserTradesFromNeon(
       investment: Number(r.stake_amount ?? 0),
       payoutPercentage: Number(r.payout_percentage ?? 92),
       payoutAmount: Number(r.payout_amount ?? 0),
+      pnl: Number(r.profit_loss ?? 0),
       netPnl: Number(r.profit_loss ?? 0),
       durationSeconds: Number(r.duration_seconds ?? 30),
       status: r.outcome === "active" ? "open" : r.outcome,

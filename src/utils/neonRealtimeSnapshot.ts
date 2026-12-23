@@ -44,6 +44,15 @@ export const SSE_REALTIME_HEADERS = {
   "X-Accel-Buffering": "no",
 } as const;
 
+export const REALTIME_INVALIDATION_EVENTS = [
+  "account_updated",
+  "trade_updated",
+  "auth_updated",
+  "kyc_updated",
+] as const;
+
+export type RealtimeInvalidationEvent = (typeof REALTIME_INVALIDATION_EVENTS)[number];
+
 export interface SafeRealtimeUser {
   id: string;
   numericId: string;
@@ -216,24 +225,26 @@ export async function computeRealtimeSnapshotVersion(payload: {
       Number(x.equity ?? 0),
       x.updatedAt ?? x.updated_at ?? "",
     ]),
-    t: payload.trades.slice(0, 25).map((x) => [
+    t: payload.trades.slice(0, 200).map((x) => [
       x.id,
       x.status,
-      Number(x.pnl ?? x.profit_loss ?? 0),
+      Number(x.pnl ?? x.netPnl ?? x.profit_loss ?? 0),
+      x.asset ?? x.asset_symbol ?? "",
+      Number(x.investment ?? x.stake_amount ?? 0),
     ]),
-    p: payload.payments.slice(0, 25).map((x) => [
+    p: payload.payments.slice(0, 50).map((x) => [
       x.id,
       x.status,
       Number(x.amount ?? 0),
       x.type ?? x.tx_type ?? "",
     ]),
-    w: payload.withdrawals.slice(0, 25).map((x) => [
+    w: payload.withdrawals.slice(0, 50).map((x) => [
       x.id,
       x.status,
       Number(x.gross_amount ?? x.amount ?? 0),
     ]),
-    b: payload.bonuses.slice(0, 15).map((x) => [x.id, x.status, Number(x.bonus_amount ?? 0)]),
-    c: payload.commissions.slice(0, 25).map((x) => [
+    b: payload.bonuses.slice(0, 25).map((x) => [x.id, x.status, Number(x.bonus_amount ?? 0)]),
+    c: payload.commissions.slice(0, 50).map((x) => [
       x.id,
       x.status,
       Number(x.commission_amount ?? x.amount ?? 0),
@@ -262,6 +273,111 @@ export async function computeRealtimeSnapshotVersion(payload: {
 export function formatSseFrame(event: string, data: unknown, retryMs?: number): string {
   const retry = retryMs ? `retry: ${retryMs}\n` : "";
   return `${retry}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+/**
+ * Compares two authoritative snapshots and returns the lightweight domain
+ * invalidation events that changed between them (`account_updated`,
+ * `trade_updated`, `auth_updated`, `kyc_updated`).
+ */
+export function diffRealtimeSnapshotDomains(
+  prev: AuthoritativeRealtimeSnapshot | null | undefined,
+  next: AuthoritativeRealtimeSnapshot
+): RealtimeInvalidationEvent[] {
+  if (!prev) return [...REALTIME_INVALIDATION_EVENTS];
+  const events: RealtimeInvalidationEvent[] = [];
+
+  const prevAccountSig = JSON.stringify({
+    demo: prev.user.demoBalance,
+    self: prev.user.self_capital_balance,
+    fun: prev.user.fundedBalance,
+    bon: prev.user.bonusBalance,
+    tReq: prev.user.totalTurnoverRequired,
+    tCur: prev.user.currentTurnover,
+    b100: prev.user.hasUsedBft100,
+    aff: prev.user.affiliateBalance,
+    ref: prev.user.totalReferralEarnings,
+    a: prev.accounts.map((x) => [
+      x.id,
+      x.status,
+      Number(x.currentBalance ?? x.balance ?? 0),
+      Number(x.equity ?? 0),
+    ]),
+    p: prev.payments.length,
+    ps: prev.payments[0]?.id ?? "",
+    pst: prev.payments[0]?.status ?? "",
+    w: prev.withdrawals.map((x) => [x.id, x.status, Number(x.gross_amount ?? x.amount ?? 0)]),
+    b: prev.bonuses.length,
+    c: prev.commissions.map((x) => [x.id, x.status, Number(x.commission_amount ?? x.amount ?? 0)]),
+  });
+  const nextAccountSig = JSON.stringify({
+    demo: next.user.demoBalance,
+    self: next.user.self_capital_balance,
+    fun: next.user.fundedBalance,
+    bon: next.user.bonusBalance,
+    tReq: next.user.totalTurnoverRequired,
+    tCur: next.user.currentTurnover,
+    b100: next.user.hasUsedBft100,
+    aff: next.user.affiliateBalance,
+    ref: next.user.totalReferralEarnings,
+    a: next.accounts.map((x) => [
+      x.id,
+      x.status,
+      Number(x.currentBalance ?? x.balance ?? 0),
+      Number(x.equity ?? 0),
+    ]),
+    p: next.payments.length,
+    ps: next.payments[0]?.id ?? "",
+    pst: next.payments[0]?.status ?? "",
+    w: next.withdrawals.map((x) => [x.id, x.status, Number(x.gross_amount ?? x.amount ?? 0)]),
+    b: next.bonuses.length,
+    c: next.commissions.map((x) => [x.id, x.status, Number(x.commission_amount ?? x.amount ?? 0)]),
+  });
+  if (prevAccountSig !== nextAccountSig) {
+    events.push("account_updated");
+  }
+
+  const prevTradeSig = JSON.stringify(
+    prev.trades.map((x) => [
+      x.id,
+      x.status,
+      Number(x.pnl ?? x.netPnl ?? x.profit_loss ?? 0),
+      x.asset ?? x.asset_symbol ?? "",
+      Number(x.investment ?? x.stake_amount ?? 0),
+    ])
+  );
+  const nextTradeSig = JSON.stringify(
+    next.trades.map((x) => [
+      x.id,
+      x.status,
+      Number(x.pnl ?? x.netPnl ?? x.profit_loss ?? 0),
+      x.asset ?? x.asset_symbol ?? "",
+      Number(x.investment ?? x.stake_amount ?? 0),
+    ])
+  );
+  if (prevTradeSig !== nextTradeSig) {
+    events.push("trade_updated");
+  }
+
+  const authChanged =
+    Boolean(prev.twoFactor?.two_fa_enabled) !== Boolean(next.twoFactor?.two_fa_enabled) ||
+    (prev.twoFactor?.two_fa_verified_at ?? null) !== (next.twoFactor?.two_fa_verified_at ?? null) ||
+    String(prev.user.role || "") !== String(next.user.role || "") ||
+    Boolean(prev.user.detailsConfirmed) !== Boolean(next.user.detailsConfirmed);
+  if (authChanged) {
+    events.push("auth_updated");
+  }
+
+  const kycChanged =
+    String(prev.user.kycStatus || "") !== String(next.user.kycStatus || "") ||
+    Boolean(prev.user.kycAutoVerified) !== Boolean(next.user.kycAutoVerified) ||
+    (prev.user.kycVerifiedAt ?? null) !== (next.user.kycVerifiedAt ?? null) ||
+    (prev.user.kycRejectionReason ?? null) !== (next.user.kycRejectionReason ?? null);
+  if (kycChanged) {
+    events.push("kyc_updated");
+  }
+
+  return events;
 }
 
 export async function buildAuthoritativeRealtimeSnapshot(params: {

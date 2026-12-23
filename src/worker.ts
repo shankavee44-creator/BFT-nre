@@ -51,7 +51,9 @@ import { NO_CACHE_HEADERS, resolveAuthoritativeTwoFaFields } from "./utils/accou
 import {
   SSE_REALTIME_HEADERS,
   buildAuthoritativeRealtimeSnapshot,
+  diffRealtimeSnapshotDomains,
   formatSseFrame,
+  type AuthoritativeRealtimeSnapshot,
 } from "./utils/neonRealtimeSnapshot";
 import { mintUserRealtimeCapabilities } from "./utils/neonRealtimeBridge";
 import {
@@ -3495,6 +3497,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
     // =========================================================================
     if (
       (rawPath === "/api/realtime/snapshot" ||
+        rawPath === "/api/dashboard" ||
         rawPath === "/api/realtime/stream" ||
         rawPath === "/api/realtime/capabilities") &&
       (method === "GET" || (rawPath === "/api/realtime/capabilities" && method === "POST"))
@@ -3544,7 +3547,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         });
       };
 
-      if (rawPath === "/api/realtime/snapshot") {
+      if (rawPath === "/api/realtime/snapshot" || rawPath === "/api/dashboard") {
         const snapshot = await buildUserSnapshot(userRow);
         return jsonResponse(request, snapshot, 200);
       }
@@ -3555,6 +3558,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       let closed = false;
       let pollInFlight = false;
       let lastVersion = initialSnapshot.version;
+      let lastSnapshot: AuthoritativeRealtimeSnapshot = initialSnapshot;
       let pollTimer: ReturnType<typeof setInterval> | null = null;
       let closeTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -3615,7 +3619,19 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
               const snap = await buildUserSnapshot(freshUser);
               if (closed) return;
               if (snap.version !== lastVersion) {
+                const changedEvents = diffRealtimeSnapshotDomains(lastSnapshot, snap);
                 lastVersion = snap.version;
+                lastSnapshot = snap;
+                for (const ev of changedEvents) {
+                  safeEnqueue(
+                    formatSseFrame(ev, {
+                      type: ev,
+                      version: snap.version,
+                      syncedAt: snap.syncedAt,
+                      source: "neon",
+                    })
+                  );
+                }
                 safeEnqueue(formatSseFrame("snapshot", snap));
               } else {
                 safeEnqueue(": keepalive\n\n");
@@ -3698,7 +3714,12 @@ export default {
       const hasAuth =
         Boolean(request.headers.get("Authorization")) ||
         String(request.headers.get("Cookie") || "").includes("bft_session=");
-      if (contentType.includes("text/html") || hasAuth) {
+      const isAppRoute =
+        url.pathname === "/" ||
+        /^\/(dashboard|terminal|affiliate|profile|kyc|withdrawals|deposit|admin)(\/|$)/i.test(
+          url.pathname
+        );
+      if (contentType.includes("text/html") || hasAuth || isAppRoute) {
         const headers = new Headers(assetRes.headers);
         headers.set("Cache-Control", NO_CACHE_HEADERS["Cache-Control"]);
         headers.set("Pragma", NO_CACHE_HEADERS.Pragma);

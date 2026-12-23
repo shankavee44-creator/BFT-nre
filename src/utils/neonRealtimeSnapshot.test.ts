@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import {
   SSE_REALTIME_HEADERS,
   computeRealtimeSnapshotVersion,
+  diffRealtimeSnapshotDomains,
   findSensitiveRealtimeKeys,
   formatSseFrame,
   sanitizeUserForRealtime,
+  type AuthoritativeRealtimeSnapshot,
 } from "./neonRealtimeSnapshot";
 
 test("sanitizeUserForRealtime strips password hashes, 2FA secrets, and private KYC paths", () => {
@@ -125,4 +127,81 @@ test("SSE headers enforce strict no-store and formatSseFrame formats events clea
   assert.equal(SSE_REALTIME_HEADERS["X-Accel-Buffering"], "no");
   const frame = formatSseFrame("snapshot", { ok: true, version: "abc123" }, 3000);
   assert.equal(frame, 'retry: 3000\nevent: snapshot\ndata: {"ok":true,"version":"abc123"}\n\n');
+});
+
+test("diffRealtimeSnapshotDomains emits exact invalidation events per changed domain", () => {
+  const user = sanitizeUserForRealtime(
+    {
+      id: "usr_1",
+      email: "t@example.com",
+      demoBalance: 10000,
+      selfBalance: 250,
+      fundedBalance: 0,
+      kycStatus: "pending",
+      updatedAt: "2026-12-22T12:00:00.000Z",
+    },
+    {
+      two_fa_enabled: false,
+      twoFactorEnabled: false,
+      is2faEnabled: false,
+      two_fa_configured: false,
+      hasSecret: false,
+      two_fa_verified_at: null,
+      twoFaVerifiedAt: null,
+    }
+  );
+  const base: AuthoritativeRealtimeSnapshot = {
+    ok: true,
+    transport: "sse_neon_projection",
+    source: "neon",
+    syncedAt: "2026-12-22T12:00:00.000Z",
+    version: "v1",
+    serverTime: 1,
+    user,
+    twoFactor: {
+      two_fa_enabled: false,
+      twoFactorEnabled: false,
+      is2faEnabled: false,
+      two_fa_configured: false,
+      hasSecret: false,
+      two_fa_verified_at: null,
+      twoFaVerifiedAt: null,
+    },
+    accounts: [{ id: "acc_1", status: "active", currentBalance: 250, equity: 250 }],
+    trades: [{ id: "t1", status: "won", pnl: 46, asset: "EUR/USD", investment: 50 }],
+    payments: [],
+    withdrawals: [],
+    bonuses: [],
+    commissions: [],
+  };
+
+  assert.deepEqual(diffRealtimeSnapshotDomains(base, base), []);
+  assert.deepEqual(
+    diffRealtimeSnapshotDomains(base, {
+      ...base,
+      accounts: [{ id: "acc_1", status: "active", currentBalance: 500, equity: 500 }],
+    }),
+    ["account_updated"]
+  );
+  assert.deepEqual(
+    diffRealtimeSnapshotDomains(base, {
+      ...base,
+      trades: [{ id: "t1", status: "won", netPnl: 92, asset: "EUR/USD", investment: 100 }],
+    }),
+    ["trade_updated"]
+  );
+  assert.deepEqual(
+    diffRealtimeSnapshotDomains(base, {
+      ...base,
+      twoFactor: { ...base.twoFactor, two_fa_enabled: true, twoFactorEnabled: true, is2faEnabled: true },
+    }),
+    ["auth_updated"]
+  );
+  assert.deepEqual(
+    diffRealtimeSnapshotDomains(base, {
+      ...base,
+      user: { ...base.user, kycStatus: "verified" },
+    }),
+    ["kyc_updated"]
+  );
 });

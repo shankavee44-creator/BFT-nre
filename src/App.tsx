@@ -177,6 +177,7 @@ import {
 } from './utils/apiClient';
 import {
   mergeAuthoritativeNeonAccounts,
+  mergeAuthoritativeNeonTrades,
   applyAuthoritativeAccountPatch,
   dispatchBalanceSyncEvent,
 } from './utils/balanceSync';
@@ -1632,6 +1633,7 @@ export default function App() {
             ownerEmail: mergedServerUser.email || userProfileRef.current.email,
             protectedAccountIds: protectedIds,
             trustServerStatus: true,
+            replaceWithServerList: true,
             normalize: sanitizeAccountForAntiBreach,
           });
           if (merged !== prev) {
@@ -1671,6 +1673,42 @@ export default function App() {
         return next;
       });
 
+      // Hydrate trades authoritatively from Neon PostgreSQL so Dashboard KPIs,
+      // Equity Curve, Recent Trades, and Win Rate always reflect direct DB edits.
+      if (Array.isArray(payload.trades)) {
+        setTrades((prev) => {
+          const merged = mergeAuthoritativeNeonTrades(prev, payload.trades);
+          if (merged !== prev) {
+            tradesRef.current = merged;
+            saveTrades(merged);
+          }
+          return merged;
+        });
+      }
+
+      // Hydrate withdrawals authoritatively from Neon PostgreSQL when present.
+      if (Array.isArray(payload.withdrawals)) {
+        setWithdrawals((prev) => {
+          const incoming = payload.withdrawals as WithdrawalRequest[];
+          if (
+            prev.length === incoming.length &&
+            prev.every((w, idx) => {
+              const inc = incoming[idx];
+              return (
+                inc &&
+                String(w.id) === String(inc.id) &&
+                String(w.status) === String(inc.status) &&
+                Math.abs(Number((w as any).gross_amount ?? w.amount ?? 0) - Number((inc as any).gross_amount ?? inc.amount ?? 0)) < 0.005
+              );
+            })
+          ) {
+            return prev;
+          }
+          saveWithdrawals(incoming);
+          return incoming;
+        });
+      }
+
       // Notify dependent panels (payments, trades, withdrawals, bonuses, commissions)
       window.dispatchEvent(new CustomEvent('bft-realtime-snapshot', { detail: payload }));
       if (Array.isArray(payload.payments)) {
@@ -1690,7 +1728,7 @@ export default function App() {
       }
     };
 
-    async function forceSyncFromDB() {
+    async function hydrateAllFromDB() {
       if (isSyncing || !isMounted || isLoggingOutRef.current || !userProfileRef.current.isLoggedIn) {
         return;
       }
@@ -1749,29 +1787,34 @@ export default function App() {
     }
 
     const handleImmediateSync = () => {
-      void forceSyncFromDB();
+      void hydrateAllFromDB();
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        void forceSyncFromDB();
+        void hydrateAllFromDB();
       }
     };
 
     // Immediate authoritative sync on mount/login/account identity change
-    void forceSyncFromDB();
+    void hydrateAllFromDB();
 
     // Dual-layer real-time stream: server-sealed Neon Realtime WS (when configured)
-    // + authenticated SSE stream, keeping 3s fallback poll active while visible.
+    // + authenticated SSE stream emitting account_updated / trade_updated / auth_updated / kyc_updated,
+    // keeping a safe 3s fallback poll active while visible.
     const stopRealtimeStream = startAuthenticatedRealtimeStream({
       onSnapshot: (snapshot) => {
         applyAuthoritativeSnapshot(snapshot);
+      },
+      onInvalidate: () => {
+        lastAppliedVersion = '';
+        void hydrateAllFromDB();
       },
     });
 
     const pollInterval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void forceSyncFromDB();
+        void hydrateAllFromDB();
       }
     }, 3000);
 

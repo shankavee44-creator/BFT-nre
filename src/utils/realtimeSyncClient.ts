@@ -16,9 +16,14 @@
  */
 
 import { getApiBaseUrl, getStoredAuthToken } from "./apiClient";
+import {
+  REALTIME_INVALIDATION_EVENTS,
+  type RealtimeInvalidationEvent,
+} from "./neonRealtimeSnapshot";
 
 export interface RealtimeStreamHandlers {
   onSnapshot: (snapshot: Record<string, any>) => void;
+  onInvalidate?: (eventName: RealtimeInvalidationEvent, payload: Record<string, any>) => void;
   onStatusChange?: (connected: boolean) => void;
 }
 
@@ -154,8 +159,15 @@ export function startAuthenticatedRealtimeStream(
     if (disposed || wsHydrateTimer !== null) return;
     wsHydrateTimer = window.setTimeout(() => {
       wsHydrateTimer = null;
+      if (handlers.onInvalidate) {
+        handlers.onInvalidate("account_updated", {
+          type: "account_updated",
+          source: "neon_realtime_ws",
+          syncedAt: new Date().toISOString(),
+        });
+      }
       void fetchSnapshotOnce();
-    }, 120);
+    }, 100);
   };
 
   const connectNeonRealtimeSealed = async () => {
@@ -243,6 +255,21 @@ export function startAuthenticatedRealtimeStream(
       }
     }
     if (dataLines.length === 0) return;
+    if (
+      (REALTIME_INVALIDATION_EVENTS as readonly string[]).includes(eventName)
+    ) {
+      try {
+        const parsed = JSON.parse(dataLines.join("\n"));
+        handlers.onInvalidate?.(eventName as RealtimeInvalidationEvent, parsed);
+      } catch {
+        handlers.onInvalidate?.(eventName as RealtimeInvalidationEvent, {
+          type: eventName,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+        });
+      }
+      return;
+    }
     if (eventName === "snapshot") {
       try {
         const parsed = JSON.parse(dataLines.join("\n"));

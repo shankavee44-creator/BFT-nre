@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   mergeAuthoritativeNeonAccounts,
+  mergeAuthoritativeNeonTrades,
   applyAuthoritativeAccountPatch,
   computeAffiliateCommission,
   hasAccountsBalanceChanged,
 } from './balanceSync';
-import type { TradingAccount } from '../types';
+import type { BinaryTrade, TradingAccount } from '../types';
 
 function makeAccount(overrides: Partial<TradingAccount> = {}): TradingAccount {
   return {
@@ -134,4 +135,78 @@ test('computeAffiliateCommission strictly enforces 10% / 5% / 8% rules', () => {
   assert.equal(computeAffiliateCommission('funded_withdrawal', 500), 40);
   assert.equal(computeAffiliateCommission('funded_purchase', 0), 0);
   assert.equal(computeAffiliateCommission('funded_withdrawal', -10), 0);
+});
+
+test('mergeAuthoritativeNeonAccounts removes deleted funded accounts when replaceWithServerList is true', () => {
+  const local = [
+    makeAccount({ id: 'BFT-DEMO-1', currentBalance: 10000 }),
+    makeAccount({ id: 'BFT-FUNDED-DELETED', tier: 'instant', phase: 'funded', currentBalance: 5000 }),
+  ];
+  const server = [makeAccount({ id: 'BFT-DEMO-1', currentBalance: 9800, tradesCount: 0 })];
+
+  const replaced = mergeAuthoritativeNeonAccounts(local, server, {
+    trustServerStatus: true,
+    replaceWithServerList: true,
+  });
+  assert.equal(replaced.length, 1);
+  assert.equal(replaced[0].id, 'BFT-DEMO-1');
+  assert.equal(replaced[0].currentBalance, 9800);
+});
+
+test('mergeAuthoritativeNeonTrades normalizes netPnl, keeps running local trades, and lets Neon settled edits win', () => {
+  const nowMs = Date.now();
+  const local: BinaryTrade[] = [
+    {
+      id: 't_running',
+      accountId: 'BFT-LIVE-1',
+      asset: 'EUR/USD',
+      direction: 'CALL',
+      investment: 50,
+      payoutPercentage: 92,
+      pnl: 0,
+      durationSeconds: 60,
+      startTime: nowMs - 5000,
+      endTime: nowMs + 55000,
+      status: 'active',
+    } as BinaryTrade,
+    {
+      id: 't_old',
+      accountId: 'BFT-LIVE-1',
+      asset: 'EUR/USD',
+      direction: 'CALL',
+      investment: 50,
+      payoutPercentage: 92,
+      pnl: 46,
+      durationSeconds: 60,
+      startTime: nowMs - 120000,
+      endTime: nowMs - 60000,
+      status: 'won',
+    } as BinaryTrade,
+  ];
+  const server = [
+    {
+      id: 't_old',
+      accountId: 'BFT-LIVE-1',
+      asset: 'EUR/USD',
+      direction: 'CALL',
+      investment: 50,
+      payoutPercentage: 92,
+      netPnl: -50,
+      durationSeconds: 60,
+      startTime: nowMs - 120000,
+      endTime: nowMs - 60000,
+      status: 'lost',
+    },
+  ];
+
+  const merged = mergeAuthoritativeNeonTrades(local, server, nowMs);
+  assert.equal(merged.length, 2);
+  assert.equal(merged.find((t) => t.id === 't_running')?.status, 'active');
+  const edited = merged.find((t) => t.id === 't_old');
+  assert.equal(edited?.status, 'lost');
+  assert.equal(edited?.pnl, -50);
+
+  // Referential equality when unchanged
+  const mergedAgain = mergeAuthoritativeNeonTrades(merged, server, nowMs);
+  assert.equal(mergedAgain, merged);
 });

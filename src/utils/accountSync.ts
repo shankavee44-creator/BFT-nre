@@ -152,6 +152,14 @@ export function forceSyncFromDB(reason: string = "manual"): void {
 }
 
 /**
+ * Alias for `forceSyncFromDB()` used across real-time invalidation listeners
+ * and post-mutation hooks to hydrate all Neon domains atomically.
+ */
+export function hydrateAllFromDB(reason: string = "realtime"): void {
+  requestAccountStateSync(reason);
+}
+
+/**
  * Merges an authoritative server user payload into the local React profile state.
  * Server values always win over stale cached snapshots; returns the exact `prev`
  * reference when no tracked field changed so charts and memos stay stable.
