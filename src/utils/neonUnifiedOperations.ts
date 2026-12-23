@@ -35,6 +35,7 @@ import {
   verifyNowPaymentsHmacSha512,
   verifyTotpCode,
 } from "./neonUnifiedEngine";
+import { resolveAuthoritativeTwoFaFields } from "./accountSync";
 
 export async function ensureNeonUnifiedSchema(runQuery: SqlQueryFn): Promise<void> {
   for (const stmt of NEON_UNIFIED_SCHEMA_STATEMENTS) {
@@ -1271,10 +1272,19 @@ export async function createWithdrawalAtomic(
     const canonicalUserId = String(canonicalUser.id);
     const legacyUserId = String(userProfile.id);
 
-    // Enforce server-side 2FA if enabled on `users` or `user_profiles`
-    const twoFaEnabled = Boolean(canonicalUser.two_fa_enabled || userProfile.is_2fa_enabled);
-    const twoFaSecret = String(canonicalUser.two_fa_secret || userProfile.totp_secret || "").trim();
-    if (twoFaEnabled && twoFaSecret) {
+    // Enforce server-side 2FA using unified canonical state (`users` + `user_profiles`)
+    const prof2faRows = await q(
+      "SELECT is_2fa_enabled, totp_secret, updated_at FROM user_profiles WHERE id = $1 LIMIT 1",
+      [legacyUserId]
+    ).catch(() => []);
+    const twoFaState = resolveAuthoritativeTwoFaFields(
+      prof2faRows[0] || userProfile,
+      canonicalUser
+    );
+    const twoFaSecret = String(
+      canonicalUser.two_fa_secret || prof2faRows[0]?.totp_secret || userProfile.totp_secret || ""
+    ).trim();
+    if (twoFaState.two_fa_enabled && twoFaSecret) {
       const valid = await verifyTotpCode(String(params.twoFactorCode || ""), twoFaSecret, 1);
       if (!valid) {
         throw new LedgerBusinessError(
@@ -1535,8 +1545,44 @@ export async function claimBonusAtomic(
 }
 
 // ============================================================================
-// 6. Server-Side 2FA Management (`users.two_fa_enabled`, `users.two_fa_secret`)
+// 6. Server-Side 2FA Management (`users.two_fa_enabled`, `users.two_fa_secret`, `two_fa_verified_at`)
 // ============================================================================
+
+export async function readAuthoritativeTwoFaStatus(
+  runQuery: SqlQueryFn,
+  userProfile: Record<string, any>
+) {
+  const profileId = String(userProfile?.id || "").trim();
+  const email = String(userProfile?.email || "").trim().toLowerCase();
+  const [profRows, canonicalRows] = await Promise.all([
+    profileId
+      ? runQuery("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1", [profileId]).catch(() => [])
+      : Promise.resolve([]),
+    email
+      ? runQuery("SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1", [email]).catch(() => [])
+      : Promise.resolve([]),
+  ]);
+  const prof = profRows[0] || userProfile;
+  const canonical = canonicalRows[0] || null;
+  const resolved = resolveAuthoritativeTwoFaFields(prof, canonical);
+
+  // Opportunistic self-heal when `users` and `user_profiles` drifted
+  const canonicalEnabled = Boolean(canonical?.two_fa_enabled);
+  const profileEnabled = Boolean(prof?.is_2fa_enabled);
+  if (canonical?.id && prof?.id && canonicalEnabled !== profileEnabled) {
+    const syncSecret = String(canonical.two_fa_secret || prof.totp_secret || "").trim() || null;
+    await runQuery(
+      "UPDATE users SET two_fa_enabled = $1, two_fa_secret = COALESCE($2, two_fa_secret), updated_at = NOW() WHERE id = $3::uuid",
+      [resolved.two_fa_enabled, syncSecret, canonical.id]
+    ).catch(() => {});
+    await runQuery(
+      "UPDATE user_profiles SET is_2fa_enabled = $1, totp_secret = COALESCE($2, totp_secret), updated_at = NOW() WHERE id = $3",
+      [resolved.two_fa_enabled, syncSecret, prof.id]
+    ).catch(() => {});
+  }
+
+  return resolved;
+}
 
 export async function setupUser2faAtomic(
   runTx: SqlTransactionRunner,
@@ -1548,6 +1594,11 @@ export async function setupUser2faAtomic(
 
   return runTx(async (q) => {
     const canonicalUser = await ensureCanonicalNeonUser(q, userProfile);
+    const profRows = await q(
+      "SELECT * FROM user_profiles WHERE id = $1 LIMIT 1",
+      [userProfile.id]
+    );
+    const prof = profRows[0] || userProfile;
     await q(
       "UPDATE users SET two_fa_secret = $1, updated_at = NOW() WHERE id = $2::uuid",
       [secret, canonicalUser.id]
@@ -1556,12 +1607,16 @@ export async function setupUser2faAtomic(
       "UPDATE user_profiles SET totp_secret = $1, updated_at = NOW() WHERE id = $2",
       [secret, userProfile.id]
     );
+    const state = resolveAuthoritativeTwoFaFields(
+      { ...prof, totp_secret: secret },
+      { ...canonicalUser, two_fa_secret: secret }
+    );
     return {
       ok: true,
       secret,
       otpauthUrl,
       otpauth_url: otpauthUrl,
-      is2faEnabled: Boolean(canonicalUser.two_fa_enabled || userProfile.is_2fa_enabled),
+      ...state,
     };
   });
 }
@@ -1592,15 +1647,39 @@ export async function verifyAndEnable2faAtomic(
         "Invalid 6-digit verification code. Please check your authenticator app."
       );
     }
-    await q(
-      "UPDATE users SET two_fa_enabled = TRUE, two_fa_secret = $1, updated_at = NOW() WHERE id = $2::uuid",
-      [secret, canonicalUser.id]
-    );
-    await q(
-      "UPDATE user_profiles SET is_2fa_enabled = TRUE, totp_secret = $1, updated_at = NOW() WHERE id = $2",
-      [secret, params.userProfile.id]
-    );
-    return { ok: true, is2faEnabled: true, twoFactorEnabled: true };
+    const verifiedAtIso = new Date().toISOString();
+    try {
+      await q(
+        "UPDATE users SET two_fa_enabled = TRUE, two_fa_secret = $1, two_fa_verified_at = $2::timestamptz, updated_at = NOW() WHERE id = $3::uuid",
+        [secret, verifiedAtIso, canonicalUser.id]
+      );
+    } catch {
+      await q(
+        "UPDATE users SET two_fa_enabled = TRUE, two_fa_secret = $1, updated_at = NOW() WHERE id = $2::uuid",
+        [secret, canonicalUser.id]
+      );
+    }
+    try {
+      await q(
+        "UPDATE user_profiles SET is_2fa_enabled = TRUE, totp_secret = $1, two_fa_verified_at = $2::timestamptz, updated_at = NOW() WHERE id = $3",
+        [secret, verifiedAtIso, params.userProfile.id]
+      );
+    } catch {
+      await q(
+        "UPDATE user_profiles SET is_2fa_enabled = TRUE, totp_secret = $1, updated_at = NOW() WHERE id = $2",
+        [secret, params.userProfile.id]
+      );
+    }
+    return {
+      ok: true,
+      two_fa_enabled: true,
+      is2faEnabled: true,
+      twoFactorEnabled: true,
+      two_fa_configured: true,
+      hasSecret: true,
+      two_fa_verified_at: verifiedAtIso,
+      twoFaVerifiedAt: verifiedAtIso,
+    };
   });
 }
 
@@ -1611,26 +1690,49 @@ export async function disableUser2faAtomic(
   return runTx(async (q) => {
     const canonicalUser = await ensureCanonicalNeonUser(q, params.userProfile);
     const profRows = await q(
-      "SELECT is_2fa_enabled, totp_secret FROM user_profiles WHERE id = $1 LIMIT 1",
+      "SELECT is_2fa_enabled, totp_secret, updated_at FROM user_profiles WHERE id = $1 LIMIT 1",
       [params.userProfile.id]
     );
-    const enabled = Boolean(canonicalUser.two_fa_enabled || profRows[0]?.is_2fa_enabled);
+    const state = resolveAuthoritativeTwoFaFields(profRows[0] || params.userProfile, canonicalUser);
     const secret = String(canonicalUser.two_fa_secret || profRows[0]?.totp_secret || "").trim();
-    if (enabled && secret && params.code) {
+    if (state.two_fa_enabled && secret && params.code) {
       const valid = await verifyTotpCode(params.code, secret, 1);
       if (!valid) {
         throw new LedgerBusinessError(400, "INVALID_2FA_CODE", "Invalid 2FA code.");
       }
     }
-    await q(
-      "UPDATE users SET two_fa_enabled = FALSE, two_fa_secret = NULL, updated_at = NOW() WHERE id = $1::uuid",
-      [canonicalUser.id]
-    );
-    await q(
-      "UPDATE user_profiles SET is_2fa_enabled = FALSE, totp_secret = NULL, updated_at = NOW() WHERE id = $1",
-      [params.userProfile.id]
-    );
-    return { ok: true, is2faEnabled: false, twoFactorEnabled: false };
+    try {
+      await q(
+        "UPDATE users SET two_fa_enabled = FALSE, two_fa_secret = NULL, two_fa_verified_at = NULL, updated_at = NOW() WHERE id = $1::uuid",
+        [canonicalUser.id]
+      );
+    } catch {
+      await q(
+        "UPDATE users SET two_fa_enabled = FALSE, two_fa_secret = NULL, updated_at = NOW() WHERE id = $1::uuid",
+        [canonicalUser.id]
+      );
+    }
+    try {
+      await q(
+        "UPDATE user_profiles SET is_2fa_enabled = FALSE, totp_secret = NULL, two_fa_verified_at = NULL, updated_at = NOW() WHERE id = $1",
+        [params.userProfile.id]
+      );
+    } catch {
+      await q(
+        "UPDATE user_profiles SET is_2fa_enabled = FALSE, totp_secret = NULL, updated_at = NOW() WHERE id = $1",
+        [params.userProfile.id]
+      );
+    }
+    return {
+      ok: true,
+      two_fa_enabled: false,
+      is2faEnabled: false,
+      twoFactorEnabled: false,
+      two_fa_configured: false,
+      hasSecret: false,
+      two_fa_verified_at: null,
+      twoFaVerifiedAt: null,
+    };
   });
 }
 

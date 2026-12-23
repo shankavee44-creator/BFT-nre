@@ -400,6 +400,12 @@ export function loadOrCreateUserProfileByEmail(params: {
   totalTurnoverRequired?: number;
   currentTurnover?: number;
   hasUsedBft100?: boolean;
+  twoFactorEnabled?: boolean;
+  is2faEnabled?: boolean;
+  two_fa_enabled?: boolean;
+  twoFaVerifiedAt?: string | null;
+  two_fa_verified_at?: string | null;
+  updatedAt?: string;
 }): UserProfile {
   const emailKey = params.email.toLowerCase().trim();
   try {
@@ -489,9 +495,36 @@ export function loadOrCreateUserProfileByEmail(params: {
               params.avatarUrl !== undefined
                 ? params.avatarUrl
                 : existing.avatarUrl || BUILTIN_AVATARS[0],
+            twoFactorEnabled:
+              params.two_fa_enabled !== undefined ||
+              params.twoFactorEnabled !== undefined ||
+              params.is2faEnabled !== undefined
+                ? Boolean(params.two_fa_enabled ?? params.twoFactorEnabled ?? params.is2faEnabled)
+                : Boolean(existing.twoFactorEnabled ?? (existing as any).is2faEnabled),
+            is2faEnabled:
+              params.two_fa_enabled !== undefined ||
+              params.twoFactorEnabled !== undefined ||
+              params.is2faEnabled !== undefined
+                ? Boolean(params.two_fa_enabled ?? params.twoFactorEnabled ?? params.is2faEnabled)
+                : Boolean(existing.twoFactorEnabled ?? (existing as any).is2faEnabled),
+            two_fa_enabled:
+              params.two_fa_enabled !== undefined ||
+              params.twoFactorEnabled !== undefined ||
+              params.is2faEnabled !== undefined
+                ? Boolean(params.two_fa_enabled ?? params.twoFactorEnabled ?? params.is2faEnabled)
+                : Boolean(existing.twoFactorEnabled ?? (existing as any).is2faEnabled),
+            twoFaVerifiedAt:
+              params.two_fa_verified_at !== undefined || params.twoFaVerifiedAt !== undefined
+                ? params.two_fa_verified_at ?? params.twoFaVerifiedAt ?? null
+                : (existing as any).two_fa_verified_at ?? (existing as any).twoFaVerifiedAt ?? null,
+            two_fa_verified_at:
+              params.two_fa_verified_at !== undefined || params.twoFaVerifiedAt !== undefined
+                ? params.two_fa_verified_at ?? params.twoFaVerifiedAt ?? null
+                : (existing as any).two_fa_verified_at ?? (existing as any).twoFaVerifiedAt ?? null,
+            ...(params.updatedAt ? { updatedAt: params.updatedAt } : {}),
             isLoggedIn: true,
             rememberMe: params.rememberMe,
-          };
+          } as UserProfile;
           saveProfile(updated);
           return updated;
         }
@@ -548,7 +581,18 @@ export function loadOrCreateUserProfileByEmail(params: {
     kycReviewedBy: params.kycReviewedBy,
     kycRejectionReason: params.kycRejectionReason,
     kycStorageProvider: params.kycStorageProvider,
-    twoFactorEnabled: false,
+    twoFactorEnabled: Boolean(
+      params.two_fa_enabled ?? params.twoFactorEnabled ?? params.is2faEnabled ?? false
+    ),
+    is2faEnabled: Boolean(
+      params.two_fa_enabled ?? params.twoFactorEnabled ?? params.is2faEnabled ?? false
+    ),
+    two_fa_enabled: Boolean(
+      params.two_fa_enabled ?? params.twoFactorEnabled ?? params.is2faEnabled ?? false
+    ),
+    twoFaVerifiedAt: params.two_fa_verified_at ?? params.twoFaVerifiedAt ?? null,
+    two_fa_verified_at: params.two_fa_verified_at ?? params.twoFaVerifiedAt ?? null,
+    ...(params.updatedAt ? { updatedAt: params.updatedAt } : {}),
     onboarding_completed: initialOnboarding,
     onboardingCompleted: initialOnboarding,
     activeAccountId: '',
@@ -556,7 +600,7 @@ export function loadOrCreateUserProfileByEmail(params: {
     referredBy: params.referredBy,
     isLoggedIn: true,
     rememberMe: params.rememberMe,
-  };
+  } as UserProfile;
   saveProfile(freshProfile);
   return freshProfile;
 }

@@ -40,12 +40,14 @@ import {
   listUserTradesFromNeon,
   openTradeAtomic,
   processNowPaymentsWebhookOrStatusAtomic,
+  readAuthoritativeTwoFaStatus,
   recordNeonUserSession,
   revokeNeonUserSession,
   settleTradeAtomic,
   setupUser2faAtomic,
   verifyAndEnable2faAtomic,
 } from "./utils/neonUnifiedOperations";
+import { NO_CACHE_HEADERS, resolveAuthoritativeTwoFaFields } from "./utils/accountSync";
 
 export interface WorkerR2Object {
   arrayBuffer: () => Promise<ArrayBuffer>;
@@ -348,9 +350,7 @@ function jsonResponse(
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store, no-cache, must-revalidate, private",
-      Pragma: "no-cache",
-      Expires: "0",
+      ...NO_CACHE_HEADERS,
       ...buildCorsHeaders(request),
       ...(extraHeaders || {}),
     },
@@ -742,8 +742,30 @@ function formatUserProfile(
     kycRejectionReason,
     kyc_rejection_reason: kycRejectionReason,
     kycStorageProvider,
-    is2faEnabled: Boolean(row.is_2fa_enabled),
-    twoFactorEnabled: Boolean(row.is_2fa_enabled),
+    ...(() => {
+      const twoFa = resolveAuthoritativeTwoFaFields(
+        row,
+        row.canonical_two_fa_enabled !== undefined ||
+          row.canonical_two_fa_verified_at !== undefined ||
+          row.canonical_two_fa_secret !== undefined
+          ? {
+              two_fa_enabled: row.canonical_two_fa_enabled,
+              two_fa_secret: row.canonical_two_fa_secret,
+              two_fa_verified_at: row.canonical_two_fa_verified_at,
+              updated_at: row.canonical_two_fa_updated_at,
+            }
+          : null
+      );
+      return {
+        two_fa_enabled: twoFa.two_fa_enabled,
+        is2faEnabled: twoFa.is2faEnabled,
+        twoFactorEnabled: twoFa.twoFactorEnabled,
+        two_fa_configured: twoFa.two_fa_configured,
+        has2faSecret: twoFa.hasSecret,
+        two_fa_verified_at: twoFa.two_fa_verified_at,
+        twoFaVerifiedAt: twoFa.twoFaVerifiedAt,
+      };
+    })(),
     balance:
       typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance)
         ? authoritativeSelfBalance
@@ -962,16 +984,39 @@ async function findUser(
 ) {
   const cleanId = params.userId ? String(params.userId).trim() : "";
   const cleanEmail = params.email ? String(params.email).trim().toLowerCase() : "";
+  const hydrateCanonicalTwoFa = async (profileRow: Record<string, any> | null) => {
+    if (!profileRow) return null;
+    const email = String(profileRow.email || "").trim().toLowerCase();
+    if (!email) return profileRow;
+    const canonicalRows = await query(
+      "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+      [email]
+    ).catch(() => []);
+    const canonical = canonicalRows[0];
+    if (!canonical) return profileRow;
+    const resolved = resolveAuthoritativeTwoFaFields(profileRow, canonical);
+    return {
+      ...profileRow,
+      is_2fa_enabled: resolved.two_fa_enabled,
+      two_fa_enabled: resolved.two_fa_enabled,
+      two_fa_verified_at: resolved.two_fa_verified_at,
+      canonical_two_fa_enabled: canonical.two_fa_enabled,
+      canonical_two_fa_secret: canonical.two_fa_secret,
+      canonical_two_fa_verified_at: canonical.two_fa_verified_at ?? null,
+      canonical_two_fa_updated_at: canonical.updated_at ?? null,
+    };
+  };
+
   if (cleanId) {
     const byId = await query("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1", [cleanId]);
-    if (byId[0]) return byId[0];
+    if (byId[0]) return hydrateCanonicalTwoFa(byId[0]);
   }
   if (cleanEmail) {
     const byEmail = await query(
       "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1",
       [cleanEmail]
     );
-    if (byEmail[0]) return byEmail[0];
+    if (byEmail[0]) return hydrateCanonicalTwoFa(byEmail[0]);
   }
   return null;
 }
@@ -1307,12 +1352,13 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         );
       }
 
-      // Server-side 2FA enforcement: never issue a session token before TOTP verification when 2FA is enabled
+      // Server-side 2FA enforcement using unified canonical state (`users` + `user_profiles`)
       const canonicalCheck = await query(
-        "SELECT two_fa_enabled, two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
         [String(existing.email)]
       ).catch(() => []);
-      const twoFaEnabled = Boolean(existing.is_2fa_enabled || canonicalCheck[0]?.two_fa_enabled);
+      const loginTwoFa = resolveAuthoritativeTwoFaFields(existing, canonicalCheck[0] || null);
+      const twoFaEnabled = loginTwoFa.two_fa_enabled;
       const twoFaSecret = String(canonicalCheck[0]?.two_fa_secret || existing.totp_secret || "").trim();
       if (twoFaEnabled && twoFaSecret) {
         const suppliedCode = String(body.twoFactorCode || body.totpCode || body.code || "")
@@ -1365,6 +1411,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         getLatestKyc(query, String(existing.id)),
         getAccountsForUser(query, String(existing.id), String(existing.email)),
       ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
 
       return jsonResponse(
         request,
@@ -1372,8 +1420,10 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           ok: true,
           token,
           is2faRequired: false,
-          user: formatUserProfile(existing, latestKyc),
+          user: formatUserProfile(existing, latestKyc, authoritativeSelfBalance),
           accounts,
+          twoFactor: loginTwoFa,
+          serverTime: Date.now(),
         },
         200,
         { "Set-Cookie": buildSessionCookieHeader(request, token, expiresAt) }
@@ -1433,8 +1483,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       );
     }
 
-    // 5. Current authenticated user
-    if (rawPath === "/api/auth/me" && method === "GET") {
+    // 5. Current authenticated user & unified session snapshot (always direct from Neon)
+    if ((rawPath === "/api/auth/me" || rawPath === "/api/session") && method === "GET") {
       const userRow = await resolveAuthUser(request, env, query, undefined, {
         requireValidToken: true,
       });
@@ -1444,19 +1494,41 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           authenticated: false,
           user: null,
           accounts: [],
+          twoFactor: {
+            two_fa_enabled: false,
+            twoFactorEnabled: false,
+            is2faEnabled: false,
+            two_fa_configured: false,
+            hasSecret: false,
+            two_fa_verified_at: null,
+            twoFaVerifiedAt: null,
+          },
+          serverTime: Date.now(),
         });
       }
-      const [latestKyc, accounts] = await Promise.all([
+      const [latestKyc, accounts, twoFactor] = await Promise.all([
         getLatestKyc(query, String(userRow.id)),
         getAccountsForUser(query, String(userRow.id), String(userRow.email)),
+        readAuthoritativeTwoFaStatus(query, userRow),
       ]);
       const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
       const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      const formattedUser = {
+        ...formatUserProfile(userRow, latestKyc, authoritativeSelfBalance),
+        two_fa_enabled: twoFactor.two_fa_enabled,
+        twoFactorEnabled: twoFactor.twoFactorEnabled,
+        is2faEnabled: twoFactor.is2faEnabled,
+        two_fa_configured: twoFactor.two_fa_configured,
+        has2faSecret: twoFactor.hasSecret,
+        two_fa_verified_at: twoFactor.two_fa_verified_at,
+        twoFaVerifiedAt: twoFactor.twoFaVerifiedAt,
+      };
       return jsonResponse(request, {
         ok: true,
         authenticated: true,
-        user: formatUserProfile(userRow, latestKyc, authoritativeSelfBalance),
+        user: formattedUser,
         accounts,
+        twoFactor,
         serverTime: Date.now(),
       });
     }
@@ -1646,7 +1718,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         headers: {
           "Content-Type": safeContentType,
           "X-Content-Type-Options": "nosniff",
-          "Cache-Control": "private, max-age=300",
+          ...NO_CACHE_HEADERS,
         },
       });
     }
@@ -1941,7 +2013,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       });
     }
 
-    if (rawPath === "/api/accounts/purchase-from-balance" && method === "POST") {
+    if ((rawPath === "/api/accounts/purchase-from-balance" || rawPath === "/api/funded/buy") && method === "POST") {
       const body = await readJsonBody(request);
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
@@ -2439,6 +2511,12 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           // Return persisted DB invoice state
         }
       }
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestKyc(query, String(user.id)),
+        getAccountsForUser(query, String(user.id), String(user.email)),
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
       return jsonResponse(request, {
         ok: true,
         payment: {
@@ -2451,6 +2529,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           pay_address: inv.pay_address || "",
           wallet_tx_id: inv.wallet_tx_id,
         },
+        accounts,
+        user: formatUserProfile(user, latestKyc, authoritativeSelfBalance),
         serverTime: Date.now(),
       });
     }
@@ -2495,12 +2575,37 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
     }
 
     // 13d. Server-Side RFC-6238 TOTP 2FA Routes
+    if (rawPath === "/api/2fa/status" && method === "GET") {
+      const user = await resolveAuthUser(request, env, query, undefined, {
+        requireValidToken: true,
+      });
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const twoFactor = await readAuthoritativeTwoFaStatus(query, user);
+      return jsonResponse(request, {
+        ok: true,
+        ...twoFactor,
+        twoFactor,
+        serverTime: Date.now(),
+      });
+    }
+
     if (rawPath === "/api/2fa/generate" && method === "POST") {
       const body = await readJsonBody(request);
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
       const result = await setupUser2faAtomic(runTx, user);
-      return jsonResponse(request, { ...result, serverTime: Date.now() });
+      const [freshUser, latestKyc, accounts] = await Promise.all([
+        findUser(query, { userId: String(user.id), email: String(user.email) }),
+        getLatestKyc(query, String(user.id)),
+        getAccountsForUser(query, String(user.id), String(user.email)),
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      return jsonResponse(request, {
+        ...result,
+        user: formatUserProfile(freshUser || user, latestKyc, authoritativeSelfBalance),
+        serverTime: Date.now(),
+      });
     }
 
     if (rawPath === "/api/2fa/verify" && method === "POST") {
@@ -2511,7 +2616,19 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         userProfile: user,
         code: String(body.code || body.token || ""),
       });
-      return jsonResponse(request, { ...result, serverTime: Date.now() });
+      const [freshUser, latestKyc, accounts] = await Promise.all([
+        findUser(query, { userId: String(user.id), email: String(user.email) }),
+        getLatestKyc(query, String(user.id)),
+        getAccountsForUser(query, String(user.id), String(user.email)),
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      return jsonResponse(request, {
+        ...result,
+        user: formatUserProfile(freshUser || user, latestKyc, authoritativeSelfBalance),
+        accounts,
+        serverTime: Date.now(),
+      });
     }
 
     if (rawPath === "/api/2fa/disable" && method === "POST") {
@@ -2522,7 +2639,19 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         userProfile: user,
         code: body.code ? String(body.code) : null,
       });
-      return jsonResponse(request, { ...result, serverTime: Date.now() });
+      const [freshUser, latestKyc, accounts] = await Promise.all([
+        findUser(query, { userId: String(user.id), email: String(user.email) }),
+        getLatestKyc(query, String(user.id)),
+        getAccountsForUser(query, String(user.id), String(user.email)),
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      return jsonResponse(request, {
+        ...result,
+        user: formatUserProfile(freshUser || user, latestKyc, authoritativeSelfBalance),
+        accounts,
+        serverTime: Date.now(),
+      });
     }
 
     if (rawPath === "/api/2fa/validate" && method === "POST") {
@@ -3049,10 +3178,11 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       }
 
       const canonicalRows = await query(
-        "SELECT two_fa_enabled, two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
         [profile.email]
       ).catch(() => []);
-      const is2faEnabled = Boolean(profile.is_2fa_enabled || canonicalRows[0]?.two_fa_enabled);
+      const deleteTwoFa = resolveAuthoritativeTwoFaFields(profile, canonicalRows[0] || null);
+      const is2faEnabled = deleteTwoFa.two_fa_enabled;
       const twoFaSecret = String(canonicalRows[0]?.two_fa_secret || profile.totp_secret || "").trim();
 
       if (!is2faEnabled || !twoFaSecret) {
@@ -3155,7 +3285,23 @@ export default {
       return handleApiRequest(request, runtimeEnv);
     }
     if (runtimeEnv.ASSETS) {
-      return runtimeEnv.ASSETS.fetch(request);
+      const assetRes = await runtimeEnv.ASSETS.fetch(request);
+      const contentType = String(assetRes.headers.get("content-type") || "").toLowerCase();
+      const hasAuth =
+        Boolean(request.headers.get("Authorization")) ||
+        String(request.headers.get("Cookie") || "").includes("bft_session=");
+      if (contentType.includes("text/html") || hasAuth) {
+        const headers = new Headers(assetRes.headers);
+        headers.set("Cache-Control", NO_CACHE_HEADERS["Cache-Control"]);
+        headers.set("Pragma", NO_CACHE_HEADERS.Pragma);
+        headers.set("Expires", NO_CACHE_HEADERS.Expires);
+        return new Response(assetRes.body, {
+          status: assetRes.status,
+          statusText: assetRes.statusText,
+          headers,
+        });
+      }
+      return assetRes;
     }
     return new Response("Not Found", { status: 404 });
   },

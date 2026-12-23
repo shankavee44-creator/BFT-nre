@@ -274,32 +274,79 @@ export async function apiEmailSessionSync(params: {
   }
 }
 
-export async function apiGetMe(_params?: { userId?: string; email?: string }): Promise<Record<string, any>> {
+export async function apiGetMe(params?: {
+  userId?: string;
+  email?: string;
+  signal?: AbortSignal;
+}): Promise<Record<string, any>> {
   try {
     const res = await fetch(`${API_BASE}/api/auth/me`, {
-      headers: getAuthHeaders(),
+      headers: {
+        ...getAuthHeaders(),
+        'Cache-Control': 'no-cache, no-store',
+        Pragma: 'no-cache',
+      },
       credentials: 'include',
       cache: 'no-store',
+      signal: params?.signal,
     });
     return await safeJsonResponse(res);
   } catch (e: any) {
+    if (e?.name === 'AbortError') {
+      return { ok: false, aborted: true, error: 'Request timed out' };
+    }
     return { ok: false, error: e?.message || 'Unauthenticated' };
   }
 }
 
-export async function apiGetAccounts(params?: { userId?: string; email?: string }): Promise<Record<string, any>> {
+export async function apiGetSession(params?: {
+  signal?: AbortSignal;
+}): Promise<Record<string, any>> {
+  try {
+    const res = await fetch(`${API_BASE}/api/session`, {
+      headers: {
+        ...getAuthHeaders(),
+        'Cache-Control': 'no-cache, no-store',
+        Pragma: 'no-cache',
+      },
+      credentials: 'include',
+      cache: 'no-store',
+      signal: params?.signal,
+    });
+    return await safeJsonResponse(res);
+  } catch (e: any) {
+    if (e?.name === 'AbortError') {
+      return { ok: false, aborted: true, error: 'Request timed out' };
+    }
+    return { ok: false, error: e?.message || 'Failed to load session' };
+  }
+}
+
+export async function apiGetAccounts(params?: {
+  userId?: string;
+  email?: string;
+  signal?: AbortSignal;
+}): Promise<Record<string, any>> {
   try {
     const query = new URLSearchParams();
     if (params?.userId) query.set('userId', params.userId);
     if (params?.email) query.set('email', params.email);
     const qs = query.toString() ? `?${query.toString()}` : '';
     const res = await fetch(`${API_BASE}/api/accounts${qs}`, {
-      headers: getAuthHeaders(),
+      headers: {
+        ...getAuthHeaders(),
+        'Cache-Control': 'no-cache, no-store',
+        Pragma: 'no-cache',
+      },
       credentials: 'include',
       cache: 'no-store',
+      signal: params?.signal,
     });
     return await safeJsonResponse(res);
   } catch (e: any) {
+    if (e?.name === 'AbortError') {
+      return { ok: false, aborted: true, accounts: [], error: 'Request timed out' };
+    }
     return { ok: false, accounts: [], error: e?.message || 'Failed to fetch accounts' };
   }
 }
@@ -2394,6 +2441,30 @@ export async function verifyTotpTokenClientSide(token: string, secret: string): 
     }
   }
   return false;
+}
+
+export async function apiGet2faStatus(params?: {
+  signal?: AbortSignal;
+}): Promise<Record<string, any>> {
+  try {
+    const res = await fetch(`${API_BASE}/api/2fa/status`, {
+      method: 'GET',
+      headers: {
+        ...getAuthHeaders(),
+        'Cache-Control': 'no-cache, no-store',
+        Pragma: 'no-cache',
+      },
+      credentials: 'include',
+      cache: 'no-store',
+      signal: params?.signal,
+    });
+    return await safeJsonResponse(res);
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      return { ok: false, aborted: true, error: 'Request timed out.' };
+    }
+    return { ok: false, error: err?.message || 'Failed to load 2FA status.' };
+  }
 }
 
 export async function apiGenerate2fa(params: { userId?: string; email?: string }): Promise<Record<string, any>> {

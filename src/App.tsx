@@ -77,6 +77,12 @@ import {
   findMatchingAccount,
 } from './utils/accountLoader';
 import {
+  ACCOUNT_STATE_SYNC_EVENT,
+  hasTwoFactorEnabled,
+  mergeServerProfileOverLocal,
+  requestAccountStateSync,
+} from './utils/accountSync';
+import {
   loadAffiliateUsers,
   saveAffiliateUsers,
   loadAffiliateReferrals,
@@ -567,11 +573,42 @@ export default function App() {
                 ? prev.telegramHandle || ''
                 : '',
             twoFactorEnabled:
-              res.user.twoFactorEnabled !== undefined || res.user.is2faEnabled !== undefined
-                ? Boolean(res.user.twoFactorEnabled ?? res.user.is2faEnabled)
+              res.user.two_fa_enabled !== undefined ||
+              res.user.twoFactorEnabled !== undefined ||
+              res.user.is2faEnabled !== undefined
+                ? hasTwoFactorEnabled(res.user)
                 : isSameUser
-                ? Boolean(prev.twoFactorEnabled)
+                ? hasTwoFactorEnabled(prev)
                 : false,
+            is2faEnabled:
+              res.user.two_fa_enabled !== undefined ||
+              res.user.twoFactorEnabled !== undefined ||
+              res.user.is2faEnabled !== undefined
+                ? hasTwoFactorEnabled(res.user)
+                : isSameUser
+                ? hasTwoFactorEnabled(prev)
+                : false,
+            two_fa_enabled:
+              res.user.two_fa_enabled !== undefined ||
+              res.user.twoFactorEnabled !== undefined ||
+              res.user.is2faEnabled !== undefined
+                ? hasTwoFactorEnabled(res.user)
+                : isSameUser
+                ? hasTwoFactorEnabled(prev)
+                : false,
+            twoFaVerifiedAt:
+              res.user.two_fa_verified_at !== undefined || res.user.twoFaVerifiedAt !== undefined
+                ? res.user.two_fa_verified_at ?? res.user.twoFaVerifiedAt ?? null
+                : isSameUser
+                ? (prev as any).two_fa_verified_at ?? (prev as any).twoFaVerifiedAt ?? null
+                : null,
+            two_fa_verified_at:
+              res.user.two_fa_verified_at !== undefined || res.user.twoFaVerifiedAt !== undefined
+                ? res.user.two_fa_verified_at ?? res.user.twoFaVerifiedAt ?? null
+                : isSameUser
+                ? (prev as any).two_fa_verified_at ?? (prev as any).twoFaVerifiedAt ?? null
+                : null,
+            ...(res.user.updatedAt ? { updatedAt: res.user.updatedAt } : {}),
             selfBalance:
               typeof res.user.selfBalance === 'number' ? res.user.selfBalance : prev.selfBalance,
             demoBalance:
@@ -1500,26 +1537,33 @@ export default function App() {
     broadcastSyncEvent('PROFILE_UPDATED', updated);
   };
 
-  // Real-time Neon PostgreSQL profile & account balance synchronization:
-  // Polls periodically while tab is visible, re-syncs on window focus/visibilitychange,
-  // and immediately re-syncs after deposits, withdrawals, trades, or affiliate events.
-  // Preserves referential equality when unchanged so the synchronized candlestick chart is never disturbed.
+  // Unified real-time Neon PostgreSQL syncAccountState() loop:
+  // - Polls every 4s while tab is visible and authenticated (paused when hidden)
+  // - Uses AbortController (6s timeout) and strict non-overlapping in-flight guard
+  // - Re-syncs immediately on focus, visibilitychange, login, register, modal close,
+  //   account switch, funded purchase, trade open/settle, deposit/withdrawal, 2FA toggle, and KYC submit.
+  // - Never lets localStorage overwrite newer server DB values; preserves referential equality when unchanged.
   useEffect(() => {
     if (!userProfile.isLoggedIn || (!userProfile.id && !userProfile.email)) return;
     let isMounted = true;
     let isSyncing = false;
+    let activeAbort: AbortController | null = null;
 
-    async function syncNeonBalancesAndProfile() {
+    async function syncAccountState() {
       if (isSyncing || !isMounted || isLoggingOutRef.current || !userProfileRef.current.isLoggedIn) {
         return;
       }
       const syncEpoch = authSessionEpochRef.current;
       isSyncing = true;
+      const controller = new AbortController();
+      activeAbort = controller;
+      const timeoutId = window.setTimeout(() => controller.abort(), 6000);
       try {
-        const res = await apiGetMe();
+        const res = await apiGetMe({ signal: controller.signal });
         if (!isMounted || syncEpoch !== authSessionEpochRef.current || isLoggingOutRef.current) {
           return;
         }
+        if (res?.aborted) return;
         if (res && res.authenticated === false && !isAutostart) {
           resetClientSessionState(true);
           return;
@@ -1527,6 +1571,17 @@ export default function App() {
         if (!res?.ok || !res.user) return;
 
         const u = res.user;
+        const twoFactorPayload = res.twoFactor && typeof res.twoFactor === 'object' ? res.twoFactor : null;
+        const mergedServerUser = twoFactorPayload
+          ? {
+              ...u,
+              two_fa_enabled: twoFactorPayload.two_fa_enabled,
+              twoFactorEnabled: twoFactorPayload.twoFactorEnabled,
+              is2faEnabled: twoFactorPayload.is2faEnabled,
+              two_fa_verified_at: twoFactorPayload.two_fa_verified_at,
+              twoFaVerifiedAt: twoFactorPayload.twoFaVerifiedAt,
+            }
+          : u;
         const protectedIds = getProtectedAccountIds();
 
         let freshDemoBal: number | null = null;
@@ -1536,8 +1591,8 @@ export default function App() {
         if (Array.isArray(res.accounts) && res.accounts.length > 0) {
           setAccounts((prev) => {
             const merged = mergeAuthoritativeNeonAccounts(prev, res.accounts, {
-              ownerId: u.id || userProfileRef.current.id,
-              ownerEmail: u.email || userProfileRef.current.email,
+              ownerId: mergedServerUser.id || userProfileRef.current.id,
+              ownerEmail: mergedServerUser.email || userProfileRef.current.email,
               protectedAccountIds: protectedIds,
               normalize: sanitizeAccountForAntiBreach,
             });
@@ -1556,16 +1611,16 @@ export default function App() {
           if (personalAcc && !protectedIds.has(personalAcc.id)) freshSelfBal = Number(personalAcc.currentBalance);
           if (fundedAcc && !protectedIds.has(fundedAcc.id)) freshFundedBal = Number(fundedAcc.currentBalance);
         } else {
-          // Fallback to /api/accounts if /api/auth/me did not include accounts
           const accRes = await apiGetAccounts({
             userId: userProfileRef.current.id,
             email: userProfileRef.current.email,
+            signal: controller.signal,
           }).catch(() => null);
           if (accRes?.ok && Array.isArray(accRes.accounts) && accRes.accounts.length > 0 && isMounted) {
             setAccounts((prev) => {
               const merged = mergeAuthoritativeNeonAccounts(prev, accRes.accounts, {
-                ownerId: u.id || userProfileRef.current.id,
-                ownerEmail: u.email || userProfileRef.current.email,
+                ownerId: mergedServerUser.id || userProfileRef.current.id,
+                ownerEmail: mergedServerUser.email || userProfileRef.current.email,
                 protectedAccountIds: protectedIds,
                 normalize: sanitizeAccountForAntiBreach,
               });
@@ -1578,158 +1633,51 @@ export default function App() {
         }
 
         setUserProfile((prev) => {
-          const nextDemo =
-            freshDemoBal !== null
-              ? freshDemoBal
-              : typeof u.demoBalance === 'number'
-              ? u.demoBalance
-              : prev.demoBalance;
-          const nextSelf =
-            freshSelfBal !== null
-              ? freshSelfBal
-              : typeof u.selfBalance === 'number'
-              ? u.selfBalance
-              : prev.selfBalance;
-          const nextFunded =
-            freshFundedBal !== null
-              ? freshFundedBal
-              : typeof u.fundedBalance === 'number'
-              ? u.fundedBalance
-              : prev.fundedBalance;
-          const nextAffiliate =
-            typeof u.affiliateBalance === 'number'
-              ? u.affiliateBalance
-              : (prev as any).affiliateBalance;
-          const nextTotalRef =
-            typeof u.totalReferralEarnings === 'number'
-              ? u.totalReferralEarnings
-              : (prev as any).totalReferralEarnings;
-
-          const nextPhone = u.phone !== undefined && u.phone !== null ? String(u.phone) : prev.phone;
-          const nextCountry = u.country || prev.country;
-          const nextAddress = u.address !== undefined && u.address !== null ? String(u.address) : prev.address;
-          const nextDob =
-            u.dateOfBirth !== undefined && u.dateOfBirth !== null ? String(u.dateOfBirth) : prev.dateOfBirth;
-          const nextAvatar =
-            u.avatarUrl !== undefined && u.avatarUrl !== null ? String(u.avatarUrl) : prev.avatarUrl;
-          const nextLocked = Boolean(u.detailsConfirmed || u.profileLocked);
-          const nextKyc = resolveDeterministicKycStatus({
-            serverProfileStatus: u.kycStatus,
+          const resolvedKycStatus = resolveDeterministicKycStatus({
+            serverProfileStatus: mergedServerUser.kycStatus,
             fallbackLocalStatus: prev.kycStatus,
-            userId: u.id || prev.id,
-            email: u.email || prev.email,
+            userId: mergedServerUser.id || prev.id,
+            email: mergedServerUser.email || prev.email,
           });
-          const nextFullName = u.fullName || prev.fullName;
-
-          const nextBonus =
-            typeof u.bonusBalance === 'number' ? u.bonusBalance : prev.bonusBalance;
-          const nextTurnoverReq =
-            typeof u.totalTurnoverRequired === 'number'
-              ? u.totalTurnoverRequired
-              : prev.totalTurnoverRequired;
-          const nextTurnoverCur =
-            typeof u.currentTurnover === 'number' ? u.currentTurnover : prev.currentTurnover;
-          const nextHasUsedBft100 =
-            u.hasUsedBft100 !== undefined ? Boolean(u.hasUsedBft100) : prev.hasUsedBft100;
-          const nextKycAutoVerified =
-            u.kycAutoVerified !== undefined || u.kyc_auto_verified !== undefined
-              ? Boolean(u.kycAutoVerified ?? u.kyc_auto_verified)
-              : Boolean(prev.kycAutoVerified ?? prev.kyc_auto_verified);
-          const nextKycVerifiedAt =
-            u.kycVerifiedAt !== undefined ? u.kycVerifiedAt || undefined : prev.kycVerifiedAt;
-          const nextKycRejectionReason =
-            u.kycRejectionReason !== undefined
-              ? u.kycRejectionReason || undefined
-              : prev.kycRejectionReason;
-          const nextTwoFactorEnabled =
-            u.twoFactorEnabled !== undefined || u.is2faEnabled !== undefined
-              ? Boolean(u.twoFactorEnabled ?? u.is2faEnabled)
-              : Boolean(prev.twoFactorEnabled);
-
-          const isUnchanged =
-            prev.id === (u.id || prev.id) &&
-            prev.email === (u.email || prev.email) &&
-            prev.fullName === nextFullName &&
-            prev.phone === nextPhone &&
-            prev.country === nextCountry &&
-            prev.address === nextAddress &&
-            prev.dateOfBirth === nextDob &&
-            prev.avatarUrl === nextAvatar &&
-            prev.profileLocked === nextLocked &&
-            Boolean(prev.twoFactorEnabled) === nextTwoFactorEnabled &&
-            prev.kycStatus === nextKyc &&
-            Boolean(prev.kycAutoVerified ?? prev.kyc_auto_verified) === nextKycAutoVerified &&
-            prev.kycVerifiedAt === nextKycVerifiedAt &&
-            prev.kycRejectionReason === nextKycRejectionReason &&
-            prev.selfBalance === nextSelf &&
-            prev.demoBalance === nextDemo &&
-            prev.fundedBalance === nextFunded &&
-            prev.bonusBalance === nextBonus &&
-            prev.totalTurnoverRequired === nextTurnoverReq &&
-            prev.currentTurnover === nextTurnoverCur &&
-            prev.hasUsedBft100 === nextHasUsedBft100 &&
-            (prev as any).affiliateBalance === nextAffiliate &&
-            (prev as any).totalReferralEarnings === nextTotalRef;
-
-          if (isUnchanged) return prev;
-
-          const next: UserProfile = {
-            ...prev,
-            id: u.id || prev.id,
-            email: u.email || prev.email,
-            fullName: nextFullName,
-            phone: nextPhone,
-            country: nextCountry,
-            address: nextAddress,
-            dateOfBirth: nextDob,
-            avatarUrl: nextAvatar,
-            profileLocked: nextLocked,
-            twoFactorEnabled: nextTwoFactorEnabled,
-            kycStatus: nextKyc,
-            kycAutoVerified: nextKycAutoVerified,
-            kyc_auto_verified: nextKycAutoVerified,
-            kycVerifiedAt: nextKycVerifiedAt,
-            kycRejectionReason: nextKycRejectionReason,
-            selfBalance: nextSelf,
-            demoBalance: nextDemo,
-            fundedBalance: nextFunded,
-            bonusBalance: nextBonus,
-            bonus_balance: nextBonus,
-            totalTurnoverRequired: nextTurnoverReq,
-            total_turnover_required: nextTurnoverReq,
-            currentTurnover: nextTurnoverCur,
-            current_turnover: nextTurnoverCur,
-            hasUsedBft100: nextHasUsedBft100,
-            has_used_bft100: nextHasUsedBft100,
-            ...(nextAffiliate !== undefined ? { affiliateBalance: nextAffiliate } : {}),
-            ...(nextTotalRef !== undefined ? { totalReferralEarnings: nextTotalRef } : {}),
-          } as UserProfile;
-          userProfileRef.current = next;
-          saveProfile(next);
+          const next = mergeServerProfileOverLocal(prev, mergedServerUser, {
+            freshDemoBal,
+            freshSelfBal,
+            freshFundedBal,
+            resolvedKycStatus,
+          }) as UserProfile;
+          if (next !== prev) {
+            userProfileRef.current = next;
+            saveProfile(next);
+          }
           return next;
         });
       } catch {
         // ignore transient network errors during background sync
       } finally {
+        window.clearTimeout(timeoutId);
+        if (activeAbort === controller) activeAbort = null;
         isSyncing = false;
       }
     }
 
     const handleImmediateSync = () => {
-      syncNeonBalancesAndProfile();
+      syncAccountState();
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        syncNeonBalancesAndProfile();
+        syncAccountState();
       }
     };
 
+    // Immediate sync on mount/login/account identity change
+    syncAccountState();
+
     const pollInterval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        syncNeonBalancesAndProfile();
+        syncAccountState();
       }
-    }, 8000);
+    }, 4000);
 
     window.addEventListener('focus', handleImmediateSync);
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -1737,10 +1685,11 @@ export default function App() {
     window.addEventListener('bft-deposit-completed', handleImmediateSync);
     window.addEventListener('bft-realtime-profile-update', handleImmediateSync);
     window.addEventListener('bft-user-notification-received', handleImmediateSync);
-    window.addEventListener('bft-balance-sync-requested', handleImmediateSync);
+    window.addEventListener(ACCOUNT_STATE_SYNC_EVENT, handleImmediateSync);
 
     return () => {
       isMounted = false;
+      activeAbort?.abort();
       window.clearInterval(pollInterval);
       window.removeEventListener('focus', handleImmediateSync);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -1748,7 +1697,7 @@ export default function App() {
       window.removeEventListener('bft-deposit-completed', handleImmediateSync);
       window.removeEventListener('bft-realtime-profile-update', handleImmediateSync);
       window.removeEventListener('bft-user-notification-received', handleImmediateSync);
-      window.removeEventListener('bft-balance-sync-requested', handleImmediateSync);
+      window.removeEventListener(ACCOUNT_STATE_SYNC_EVENT, handleImmediateSync);
     };
   }, [
     userProfile.isLoggedIn,
@@ -1777,6 +1726,7 @@ export default function App() {
       broadcastSyncEvent('WITHDRAWALS_UPDATED', updated);
       return updated;
     });
+    requestAccountStateSync('withdrawal_created');
   };
 
   const handleUpdateWithdrawal = (req: WithdrawalRequest) => {
@@ -3186,7 +3136,12 @@ export default function App() {
         initialMode={authModalMode}
         initialReferralCode={activeReferralNotification}
         affiliateUsers={affiliateUsers}
-        onClose={() => setIsAuthModalOpen(false)}
+        onClose={() => {
+          setIsAuthModalOpen(false);
+          if (userProfileRef.current.isLoggedIn) {
+            requestAccountStateSync('auth_modal_close');
+          }
+        }}
         onAuthSuccess={({
           userId,
           email,
@@ -3253,9 +3208,18 @@ export default function App() {
               serverUser?.totalTurnoverRequired ?? serverUser?.total_turnover_required,
             currentTurnover: serverUser?.currentTurnover ?? serverUser?.current_turnover,
             hasUsedBft100: serverUser?.hasUsedBft100 ?? serverUser?.has_used_bft100,
+            twoFactorEnabled: serverUser ? hasTwoFactorEnabled(serverUser) : undefined,
+            is2faEnabled: serverUser ? hasTwoFactorEnabled(serverUser) : undefined,
+            two_fa_enabled: serverUser ? hasTwoFactorEnabled(serverUser) : undefined,
+            twoFaVerifiedAt:
+              serverUser?.two_fa_verified_at ?? serverUser?.twoFaVerifiedAt ?? null,
+            two_fa_verified_at:
+              serverUser?.two_fa_verified_at ?? serverUser?.twoFaVerifiedAt ?? null,
+            updatedAt: serverUser?.updatedAt,
           });
           userProfileRef.current = loadedOrCreatedProfile;
           setUserProfile(loadedOrCreatedProfile);
+          requestAccountStateSync(isNewRegistration ? 'register' : 'login');
 
           if (Array.isArray(serverAccounts)) {
             const mappedServerAccounts = serverAccounts.map((a) => ({

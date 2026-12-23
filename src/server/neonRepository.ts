@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { queryNeon, runNeonTransaction, testAndInitNeonConnection } from "./neonDb.ts";
+import { resolveAuthoritativeTwoFaFields } from "../utils/accountSync.ts";
 
 const ADMIN_EMAILS = new Set([
   "shankavee44@gmail.com",
@@ -323,8 +324,30 @@ export function formatNeonUserProfile(
     kycRejectionReason,
     kyc_rejection_reason: kycRejectionReason,
     kycStorageProvider,
-    is2faEnabled: Boolean(row.is_2fa_enabled),
-    twoFactorEnabled: Boolean(row.is_2fa_enabled),
+    ...(() => {
+      const twoFa = resolveAuthoritativeTwoFaFields(
+        row,
+        row.canonical_two_fa_enabled !== undefined ||
+          row.canonical_two_fa_verified_at !== undefined ||
+          row.canonical_two_fa_secret !== undefined
+          ? {
+              two_fa_enabled: row.canonical_two_fa_enabled,
+              two_fa_secret: row.canonical_two_fa_secret,
+              two_fa_verified_at: row.canonical_two_fa_verified_at,
+              updated_at: row.canonical_two_fa_updated_at,
+            }
+          : null
+      );
+      return {
+        two_fa_enabled: twoFa.two_fa_enabled,
+        is2faEnabled: twoFa.is2faEnabled,
+        twoFactorEnabled: twoFa.twoFactorEnabled,
+        two_fa_configured: twoFa.two_fa_configured,
+        has2faSecret: twoFa.hasSecret,
+        two_fa_verified_at: twoFa.two_fa_verified_at,
+        twoFaVerifiedAt: twoFa.twoFaVerifiedAt,
+      };
+    })(),
     balance:
       typeof authoritativeSelfBalance === "number" && Number.isFinite(authoritativeSelfBalance)
         ? authoritativeSelfBalance
@@ -489,16 +512,39 @@ export async function findNeonUser(params: {
   const cleanId = params.userId ? String(params.userId).trim() : "";
   const cleanEmail = params.email ? String(params.email).trim().toLowerCase() : "";
 
+  const hydrateCanonicalTwoFa = async (profileRow: Record<string, any> | null) => {
+    if (!profileRow) return null;
+    const email = String(profileRow.email || "").trim().toLowerCase();
+    if (!email) return profileRow;
+    const canonicalRows = await queryNeon(
+      "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+      [email]
+    ).catch(() => []);
+    const canonical = canonicalRows[0];
+    if (!canonical) return profileRow;
+    const resolved = resolveAuthoritativeTwoFaFields(profileRow, canonical);
+    return {
+      ...profileRow,
+      is_2fa_enabled: resolved.two_fa_enabled,
+      two_fa_enabled: resolved.two_fa_enabled,
+      two_fa_verified_at: resolved.two_fa_verified_at,
+      canonical_two_fa_enabled: canonical.two_fa_enabled,
+      canonical_two_fa_secret: canonical.two_fa_secret,
+      canonical_two_fa_verified_at: canonical.two_fa_verified_at ?? null,
+      canonical_two_fa_updated_at: canonical.updated_at ?? null,
+    };
+  };
+
   if (cleanId) {
     const byId = await queryNeon("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1", [cleanId]);
-    if (byId[0]) return byId[0];
+    if (byId[0]) return hydrateCanonicalTwoFa(byId[0]);
   }
   if (cleanEmail) {
     const byEmail = await queryNeon(
       "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1",
       [cleanEmail]
     );
-    if (byEmail[0]) return byEmail[0];
+    if (byEmail[0]) return hydrateCanonicalTwoFa(byEmail[0]);
   }
   return null;
 }

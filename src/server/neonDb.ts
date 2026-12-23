@@ -117,6 +117,8 @@ export async function testAndInitNeonConnection(): Promise<{
         ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_type TEXT;
         ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_number TEXT;
         ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_submitted_at TIMESTAMPTZ;
+        ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS two_fa_verified_at TIMESTAMPTZ;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS two_fa_verified_at TIMESTAMPTZ;
 
         ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS front_file_name TEXT;
         ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS back_file_name TEXT;

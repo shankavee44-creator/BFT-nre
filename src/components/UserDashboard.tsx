@@ -138,6 +138,7 @@ import {
   extractProfileSelfCapitalBalance,
 } from '../utils/p2pTransfer';
 import { mapPurchaseOrdersToAccounts } from '../utils/accountLoader';
+import { hasTwoFactorEnabled, requestAccountStateSync } from '../utils/accountSync';
 import { FundedWalletAnalyticsModal } from './FundedWalletAnalyticsModal';
 import {
   clearExpiredSoftBreachInFundedWallet,
@@ -234,13 +235,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [country, setCountry] = useState(userProfile.country || 'United States');
   const [phone, setPhone] = useState(userProfile.phone || '');
   const [telegramHandle, setTelegramHandle] = useState(userProfile.telegramHandle || '');
-  const [twoFactor, setTwoFactor] = useState(
-    Boolean(
-      userProfile.twoFactorEnabled ||
-      (userProfile as any).is2faEnabled ||
-      (userProfile as any).is_2fa_enabled
-    )
-  );
+  const [twoFactor, setTwoFactor] = useState(hasTwoFactorEnabled(userProfile));
   const [twoFactorSetupState, setTwoFactorSetupState] = useState<'idle' | 'generating' | 'verifying'>('idle');
   const [totpSecret, setTotpSecret] = useState('');
   const [otpUrl, setOtpUrl] = useState('');
@@ -313,17 +308,12 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   }, [userProfile]);
 
   useEffect(() => {
-    setTwoFactor(
-      Boolean(
-        userProfile.twoFactorEnabled ||
-          (userProfile as any).is2faEnabled ||
-          (userProfile as any).is_2fa_enabled
-      )
-    );
+    setTwoFactor(hasTwoFactorEnabled(userProfile));
   }, [
     userProfile.twoFactorEnabled,
     (userProfile as any).is2faEnabled,
     (userProfile as any).is_2fa_enabled,
+    (userProfile as any).two_fa_enabled,
   ]);
 
   const prevProfileLockedRef = useRef<boolean>(Boolean(userProfile.profileLocked));
@@ -818,7 +808,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     if (userProfile.country) setCountry(userProfile.country);
     if (userProfile.phone !== undefined) setPhone(userProfile.phone || '');
     if (userProfile.telegramHandle) setTelegramHandle(userProfile.telegramHandle);
-    setTwoFactor(userProfile.twoFactorEnabled);
+    setTwoFactor(hasTwoFactorEnabled(userProfile));
     if (userProfile.fullName) {
       setExtractedDocName(userProfile.kycExtractedName || userProfile.fullName);
     }
@@ -1215,6 +1205,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
       userProfileRef.current = submittedProfile;
       onUpdateProfile(submittedProfile);
+      requestAccountStateSync('kyc_submitted');
       setKycMobileStep(2);
       setKycFeedbackSuccess(
         persistedKycStatus === 'verified'
@@ -1329,16 +1320,27 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       });
 
       if (data.ok) {
+        const freshUser = data.user && typeof data.user === 'object' ? data.user : {};
+        const verifiedAt =
+          data.two_fa_verified_at ??
+          data.twoFaVerifiedAt ??
+          freshUser.two_fa_verified_at ??
+          new Date().toISOString();
         setTwoFactor(true);
         setTwoFactorSetupState('idle');
         setVerificationCode('');
         setTwoFactorSuccess('Google Authenticator 2FA successfully linked and verified!');
         onUpdateProfile({
-          ...userProfile,
+          ...userProfileRef.current,
+          ...freshUser,
           twoFactorEnabled: true,
           is2faEnabled: true,
-          totpSecret,
-        });
+          two_fa_enabled: true,
+          two_fa_verified_at: verifiedAt,
+          twoFaVerifiedAt: verifiedAt,
+          updatedAt: freshUser.updatedAt || new Date().toISOString(),
+        } as UserProfile);
+        requestAccountStateSync('2fa_enabled');
         soundEngine.playTradeWin();
       } else {
         setTwoFactorError(data.error || 'Invalid 6-digit verification code. Please check Google Authenticator.');
@@ -1362,6 +1364,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       });
 
       if (data.ok) {
+        const freshUser = data.user && typeof data.user === 'object' ? data.user : {};
         setTwoFactor(false);
         setTwoFactorSetupState('idle');
         setTotpSecret('');
@@ -1369,10 +1372,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         setQrCodeDataUrl('');
         setTwoFactorSuccess('2FA has been disabled. You can re-enable it anytime.');
         onUpdateProfile({
-          ...userProfile,
+          ...userProfileRef.current,
+          ...freshUser,
           twoFactorEnabled: false,
           is2faEnabled: false,
-        });
+          two_fa_enabled: false,
+          two_fa_verified_at: null,
+          twoFaVerifiedAt: null,
+          updatedAt: freshUser.updatedAt || new Date().toISOString(),
+        } as UserProfile);
+        requestAccountStateSync('2fa_disabled');
       } else {
         setTwoFactorError(data.error || 'Failed to disable 2FA.');
       }

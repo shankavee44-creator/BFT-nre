@@ -31,6 +31,7 @@ import {
   listUserTradesFromNeon,
   openTradeAtomic,
   processNowPaymentsWebhookOrStatusAtomic,
+  readAuthoritativeTwoFaStatus,
   recordNeonUserSession,
   revokeNeonUserSession,
   settleTradeAtomic,
@@ -38,6 +39,7 @@ import {
   verifyAndEnable2faAtomic,
 } from "../utils/neonUnifiedOperations.ts";
 import { verifyTotpCode } from "../utils/neonUnifiedEngine.ts";
+import { NO_CACHE_HEADERS, resolveAuthoritativeTwoFaFields } from "../utils/accountSync.ts";
 import {
   classifyServerDatabaseError,
   redactDatabaseSecrets,
@@ -227,11 +229,11 @@ export function registerNeonRoutes(
   app: Express,
   deps: { marketEngine: { getPrice: (symbol: string) => number } }
 ) {
-  // Prevent browser, proxy, and CDN caching of dynamic account/balance/auth API responses
+  // Prevent browser, proxy, and CDN caching of dynamic account/balance/auth/2FA/KYC/admin API responses
   app.use("/api", (_req, res, next) => {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    res.setHeader("Pragma", "no-cache");
-    res.setHeader("Expires", "0");
+    res.setHeader("Cache-Control", NO_CACHE_HEADERS["Cache-Control"]);
+    res.setHeader("Pragma", NO_CACHE_HEADERS.Pragma);
+    res.setHeader("Expires", NO_CACHE_HEADERS.Expires);
     next();
   });
 
@@ -400,12 +402,13 @@ export function registerNeonRoutes(
         );
       }
 
-      // Server-side 2FA enforcement: never issue a session token before TOTP verification when 2FA is enabled
+      // Server-side 2FA enforcement using unified canonical state (`users` + `user_profiles`)
       const canonicalCheck = await queryNeon(
-        "SELECT two_fa_enabled, two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
         [String(existing.email)]
       ).catch(() => []);
-      const twoFaEnabled = Boolean(existing.is_2fa_enabled || canonicalCheck[0]?.two_fa_enabled);
+      const loginTwoFa = resolveAuthoritativeTwoFaFields(existing, canonicalCheck[0] || null);
+      const twoFaEnabled = loginTwoFa.two_fa_enabled;
       const twoFaSecret = String(canonicalCheck[0]?.two_fa_secret || existing.totp_secret || "").trim();
       if (twoFaEnabled && twoFaSecret) {
         const suppliedCode = String(
@@ -453,13 +456,17 @@ export function registerNeonRoutes(
         getLatestNeonKycVerification(String(existing.id)),
         getNeonAccountsForUser(String(existing.id), String(existing.email)),
       ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
 
       return res.json({
         ok: true,
         token,
         is2faRequired: false,
-        user: formatNeonUserProfile(existing, latestKyc),
+        user: formatNeonUserProfile(existing, latestKyc, authoritativeSelfBalance),
         accounts,
+        twoFactor: loginTwoFa,
+        serverTime: Date.now(),
       });
     } catch (err: any) {
       console.error(
@@ -534,7 +541,7 @@ export function registerNeonRoutes(
   });
 
   // 5. Current Authenticated User & Accounts (Reads directly from Neon PostgreSQL)
-  app.get("/api/auth/me", async (req, res) => {
+  app.get(["/api/auth/me", "/api/session"], async (req, res) => {
     try {
       const userRow = await resolveAuthenticatedNeonUser(req, {
         allowAutoProvision: false,
@@ -550,21 +557,43 @@ export function registerNeonRoutes(
           authenticated: false,
           user: null,
           accounts: [],
+          twoFactor: {
+            two_fa_enabled: false,
+            twoFactorEnabled: false,
+            is2faEnabled: false,
+            two_fa_configured: false,
+            hasSecret: false,
+            two_fa_verified_at: null,
+            twoFaVerifiedAt: null,
+          },
+          serverTime: Date.now(),
         });
       }
 
-      const [latestKyc, accounts] = await Promise.all([
+      const [latestKyc, accounts, twoFactor] = await Promise.all([
         getLatestNeonKycVerification(String(userRow.id)),
         getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
+        readAuthoritativeTwoFaStatus(queryNeon, userRow),
       ]);
       const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
       const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      const formattedUser = {
+        ...formatNeonUserProfile(userRow, latestKyc, authoritativeSelfBalance),
+        two_fa_enabled: twoFactor.two_fa_enabled,
+        twoFactorEnabled: twoFactor.twoFactorEnabled,
+        is2faEnabled: twoFactor.is2faEnabled,
+        two_fa_configured: twoFactor.two_fa_configured,
+        has2faSecret: twoFactor.hasSecret,
+        two_fa_verified_at: twoFactor.two_fa_verified_at,
+        twoFaVerifiedAt: twoFactor.twoFaVerifiedAt,
+      };
 
       return res.json({
         ok: true,
         authenticated: true,
-        user: formatNeonUserProfile(userRow, latestKyc, authoritativeSelfBalance),
+        user: formattedUser,
         accounts,
+        twoFactor,
         serverTime: Date.now(),
       });
     } catch (err: any) {
@@ -931,7 +960,7 @@ export function registerNeonRoutes(
     }
   });
 
-  app.post("/api/accounts/purchase-from-balance", async (req, res) => {
+  app.post(["/api/accounts/purchase-from-balance", "/api/funded/buy"], async (req, res) => {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
@@ -1373,6 +1402,12 @@ export function registerNeonRoutes(
           // Return persisted DB invoice state on transient gateway errors
         }
       }
+      const [latestKyc, accounts] = await Promise.all([
+        getLatestNeonKycVerification(String(user.id)),
+        getNeonAccountsForUser(String(user.id), String(user.email)),
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
       return res.json({
         ok: true,
         payment: {
@@ -1385,6 +1420,8 @@ export function registerNeonRoutes(
           pay_address: inv.pay_address || "",
           wallet_tx_id: inv.wallet_tx_id,
         },
+        accounts,
+        user: formatNeonUserProfile(user, latestKyc, authoritativeSelfBalance),
         serverTime: Date.now(),
       });
     } catch (err: any) {
@@ -1448,12 +1485,42 @@ export function registerNeonRoutes(
   });
 
   // 13d. Server-Side RFC-6238 TOTP 2FA Routes
+  app.get("/api/2fa/status", async (req, res) => {
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true,
+      });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const twoFactor = await readAuthoritativeTwoFaStatus(queryNeon, user);
+      return res.json({
+        ok: true,
+        ...twoFactor,
+        twoFactor,
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to load 2FA status." });
+    }
+  });
+
   app.post("/api/2fa/generate", async (req, res) => {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
       const result = await setupUser2faAtomic(runNeonTransaction, user);
-      return res.json({ ...result, serverTime: Date.now() });
+      const [freshUser, latestKyc, accounts] = await Promise.all([
+        findNeonUser({ userId: String(user.id), email: String(user.email) }),
+        getLatestNeonKycVerification(String(user.id)),
+        getNeonAccountsForUser(String(user.id), String(user.email)),
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      return res.json({
+        ...result,
+        user: formatNeonUserProfile(freshUser || user, latestKyc, authoritativeSelfBalance),
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
       if (err instanceof LedgerBusinessError) {
         return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
@@ -1470,7 +1537,19 @@ export function registerNeonRoutes(
         userProfile: user,
         code: String(req.body?.code || req.body?.token || ""),
       });
-      return res.json({ ...result, serverTime: Date.now() });
+      const [freshUser, latestKyc, accounts] = await Promise.all([
+        findNeonUser({ userId: String(user.id), email: String(user.email) }),
+        getLatestNeonKycVerification(String(user.id)),
+        getNeonAccountsForUser(String(user.id), String(user.email)),
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      return res.json({
+        ...result,
+        user: formatNeonUserProfile(freshUser || user, latestKyc, authoritativeSelfBalance),
+        accounts,
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
       if (err instanceof LedgerBusinessError) {
         return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
@@ -1487,7 +1566,19 @@ export function registerNeonRoutes(
         userProfile: user,
         code: req.body?.code ? String(req.body.code) : null,
       });
-      return res.json({ ...result, serverTime: Date.now() });
+      const [freshUser, latestKyc, accounts] = await Promise.all([
+        findNeonUser({ userId: String(user.id), email: String(user.email) }),
+        getLatestNeonKycVerification(String(user.id)),
+        getNeonAccountsForUser(String(user.id), String(user.email)),
+      ]);
+      const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
+      const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      return res.json({
+        ...result,
+        user: formatNeonUserProfile(freshUser || user, latestKyc, authoritativeSelfBalance),
+        accounts,
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
       if (err instanceof LedgerBusinessError) {
         return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
@@ -2091,10 +2182,11 @@ export function registerNeonRoutes(
       }
 
       const canonicalRows = await queryNeon(
-        "SELECT two_fa_enabled, two_fa_secret FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
         [profile.email]
       ).catch(() => []);
-      const is2faEnabled = Boolean(profile.is_2fa_enabled || canonicalRows[0]?.two_fa_enabled);
+      const deleteTwoFa = resolveAuthoritativeTwoFaFields(profile, canonicalRows[0] || null);
+      const is2faEnabled = deleteTwoFa.two_fa_enabled;
       const twoFaSecret = String(canonicalRows[0]?.two_fa_secret || profile.totp_secret || "").trim();
 
       if (!is2faEnabled || !twoFaSecret) {
