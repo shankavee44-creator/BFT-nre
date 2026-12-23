@@ -225,10 +225,8 @@ import {
   resolveBreachReasonText,
 } from './BreachStatusBadge';
 import { QuotexAssetModal } from './QuotexAssetModal';
-import { QuotexSignalsDrawer } from './QuotexSignalsDrawer';
 import { QuotexMobileDock } from './QuotexMobileDock';
 import { QuotexMobileNav } from './QuotexMobileNav';
-import { TerminalLiveChatDrawer } from './TerminalLiveChatDrawer';
 import { PriceAlertModal, PriceAlert } from './PriceAlertModal';
 import { LightweightTradingChart } from './LightweightTradingChart';
 import { AssetFlagIcon } from './CountryFlagIcon';
@@ -458,7 +456,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
   // Mobile Responsiveness, Practice Fallback Account & Canvas Resize State
   const [isMobileMoreMenuOpen, setIsMobileMoreMenuOpen] = useState<boolean>(false);
-  const [mobileNavTab, setMobileNavTab] = useState<'chart' | 'signals' | 'chat' | 'hub'>('chart');
+  const [mobileNavTab, setMobileNavTab] = useState<'chart' | 'hub'>('chart');
   const [isMobileQuickToolsOpen, setIsMobileQuickToolsOpen] = useState<boolean>(false);
   const [candleCountdown, setCandleCountdown] = useState(() =>
     calculateCandleCountdown(Date.now(), TIMEFRAME_SECONDS['1m'])
@@ -766,9 +764,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const [tradeError, setTradeError] = useState<string | null>(null);
   const [tradeSuccess, setTradeSuccess] = useState<string | null>(null);
   const [isAssetModalOpen, setIsAssetModalOpen] = useState(false);
-  const [isSignalsDrawerOpen, setIsSignalsDrawerOpen] = useState(false);
-  const [isLiveChatDrawerOpen, setIsLiveChatDrawerOpen] = useState(false);
-  const [unreadLiveChatCount, setUnreadLiveChatCount] = useState(0);
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [isBreachModalOpen, setIsBreachModalOpen] = useState(false);
   const [isIndicatorModalOpen, setIsIndicatorModalOpen] = useState(false);
@@ -4297,28 +4292,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               <span className="text-[8px] font-bold uppercase tracking-tighter mt-0.5">Trade</span>
             </button>
 
-            {/* Dedicated "BFT Trading Signals" Panel Button */}
-            <button
-              type="button"
-              data-testid="desktop-signals-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
-                setIsDrawingDrawerOpen(false);
-                setIsLiveChatDrawerOpen(false);
-                setIsSignalsDrawerOpen(!isSignalsDrawerOpen);
-              }}
-              className={`w-10 h-10 rounded-lg flex flex-col items-center justify-center transition-all cursor-pointer relative ${
-                isSignalsDrawerOpen
-                  ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/40'
-                  : 'hover:bg-[#11141A] text-[#9BA3AF] hover:text-white'
-              }`}
-              title="BFT Trading Signals"
-            >
-              <Radio className="w-4 h-4 text-[#22C55E]" />
-              <span className="text-[8px] font-bold uppercase tracking-tighter mt-0.5">Signals</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] absolute top-1.5 right-1.5" />
-            </button>
-
           </div>
         </div>
 
@@ -4804,7 +4777,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 )}
               </div>
 
-              {/* 3. Indicators / Signals Overlay Button */}
+              {/* 3. Technical Indicators Overlay Button */}
               <button
                 type="button"
                 data-testid="mobile-chart-indicators-btn"
@@ -5559,35 +5532,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           </div>
         </div>
 
-        {/* Dedicated BFT Trading Signals Side-Over Panel (Docked beside Left Toolbar on Desktop) */}
-        <QuotexSignalsDrawer
-          isOpen={isSignalsDrawerOpen}
-          onClose={() => {
-            setIsSignalsDrawerOpen(false);
-            setMobileNavTab('chart');
-          }}
-          onApplySignal={(asset, dir, dur) => {
-            handleSelectTabAsset(asset);
-            handleSelectDuration(dur);
-            executeTradeAction(dir, asset, dur);
-          }}
-        />
-
-        {/* In-Terminal Live Chat Group Room (Docked beside Left Toolbar on Desktop) */}
-        <TerminalLiveChatDrawer
-          isOpen={isLiveChatDrawerOpen}
-          onClose={() => {
-            setIsLiveChatDrawerOpen(false);
-            setMobileNavTab('chart');
-          }}
-          userProfile={userProfile}
-          accounts={accounts}
-          onOpenDepositModal={onOpenDepositModal}
-          onUnreadIncrement={() => setUnreadLiveChatCount((c) => c + 1)}
-        />
       </div>
 
-      {/* MOBILE COMPACT ORDER EXECUTION DOCK & 5-ITEM BOTTOM NAVIGATION (Reference Minimalist Layout) */}
+      {/* MOBILE COMPACT ORDER EXECUTION DOCK & 3-ITEM BOTTOM NAVIGATION */}
       <QuotexMobileDock
         selectedAsset={selectedAsset}
         currentPrice={currentPrice}
@@ -5647,15 +5594,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         onChangeTab={(tab) => {
           setMobileNavTab(tab);
           if (tab === 'chart') {
-            setIsSignalsDrawerOpen(false);
-            setIsLiveChatDrawerOpen(false);
             setIsTradesDrawerOpen(false);
           }
-        }}
-        onOpenSignalsDrawer={() => {
-          setIsDrawingDrawerOpen(false);
-          setIsLiveChatDrawerOpen(false);
-          setIsSignalsDrawerOpen((prev) => !prev);
         }}
         onNavigateToHub={() => onNavigateTab?.('profile')}
         onNavigateTab={onNavigateTab}
@@ -5666,14 +5606,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           setSoundEnabled(next);
           soundEngine.setEnabled(next);
         }}
-        onOpenLiveChat={() => {
-          setIsDrawingDrawerOpen(false);
-          setIsSignalsDrawerOpen(false);
-          setUnreadLiveChatCount(0);
-          setIsLiveChatDrawerOpen((prev) => !prev);
-        }}
-        unreadChatCount={unreadLiveChatCount}
-        signalsCount={3}
       />
 
       {/* Mobile Slide-Up Trades & History Sheet */}

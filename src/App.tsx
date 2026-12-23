@@ -22,7 +22,6 @@ import {
   type PassedCertificateRecord,
 } from './components/PassedChallengeCertificateModal';
 import { GitHubSyncModal } from './components/GitHubSyncModal';
-import { LiveChatWidget } from './components/LiveChatWidget';
 import { FAQSection } from './components/FAQSection';
 import { Footer } from './components/Footer';
 import {
@@ -411,6 +410,40 @@ export default function App() {
     return () => {
       window.removeEventListener('bft-open-onboarding-tour', handleOpenTour);
     };
+  }, []);
+
+  // One-time cleanup of stale Live Chat / Signals browser storage keys
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const legacyKeyPattern = /^bft_.*(?:live_?chat|signals?)/i;
+    const explicitLegacyKeys = [
+      'bft_trader_live_chat_v1',
+      'bft_trader_live_chat_sync_v1',
+      'bft_signals_v1',
+      'bft_signals',
+      'bft_live_chat',
+    ];
+    const cleanStore = (store: Storage) => {
+      try {
+        for (const key of explicitLegacyKeys) {
+          store.removeItem(key);
+        }
+        const toRemove: string[] = [];
+        for (let i = 0; i < store.length; i += 1) {
+          const key = store.key(i);
+          if (key && legacyKeyPattern.test(key)) {
+            toRemove.push(key);
+          }
+        }
+        for (const key of toRemove) {
+          store.removeItem(key);
+        }
+      } catch {
+        // Ignore storage access errors in restricted browsing contexts
+      }
+    };
+    cleanStore(window.localStorage);
+    cleanStore(window.sessionStorage);
   }, []);
 
   // Initial load & Direct Referral URL Detection -> Auto-Open Registration Modal
@@ -3390,9 +3423,6 @@ export default function App() {
         isOpen={isGitHubSyncOpen}
         onClose={() => setIsGitHubSyncOpen(false)}
       />
-
-      {/* Interactive Live Support Chat Widget (Rendered ONLY on the Landing Page `/` route) */}
-      {currentTab === 'home' && <LiveChatWidget />}
 
       {/* Institutional Footer */}
       {currentTab !== 'terminal' && (

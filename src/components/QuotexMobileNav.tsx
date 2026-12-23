@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import {
   LineChart,
-  Zap,
-  MessageSquare,
   User,
   MoreHorizontal,
   LayoutDashboard,
@@ -19,9 +17,8 @@ import { soundEngine } from '../utils/soundEffects';
 import { BftLogo } from './BftLogo';
 
 interface QuotexMobileNavProps {
-  activeTab: 'chart' | 'signals' | 'chat' | 'hub';
-  onChangeTab: (tab: 'chart' | 'signals' | 'chat' | 'hub') => void;
-  onOpenSignalsDrawer: () => void;
+  activeTab: 'chart' | 'hub';
+  onChangeTab: (tab: 'chart' | 'hub') => void;
   onOpenRules?: () => void;
   onNavigateToHub: () => void;
   onNavigateTab?: (tab: string) => void;
@@ -29,34 +26,27 @@ interface QuotexMobileNavProps {
   onResetChartPan?: () => void;
   isSoundMuted: boolean;
   onToggleSound: () => void;
-  onOpenLiveChat?: () => void;
-  unreadChatCount?: number;
-  signalsCount?: number;
 }
 
 export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
   ({
     activeTab,
     onChangeTab,
-    onOpenSignalsDrawer,
     onNavigateToHub,
     onNavigateTab,
     onOpenDepositModal,
     isSoundMuted,
     onToggleSound,
-    onOpenLiveChat,
-    unreadChatCount = 0,
-    signalsCount = 3,
   }) => {
     const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
 
     return (
       <>
-        {/* Sleek 5-Item Mobile Bottom Navigation Bar */}
+        {/* Clean Balanced 3-Item Mobile Bottom Navigation Bar */}
         <nav
           data-testid="quotex-mobile-nav"
           aria-label="Mobile Terminal Navigation"
-          className="md:hidden h-[54px] shrink-0 z-40 bg-[#090b0f] border-t border-white/10 px-1 grid grid-cols-5 items-center select-none safe-area-pb max-w-[100vw] overflow-x-hidden w-full mobile-trading-controls"
+          className="md:hidden h-[54px] shrink-0 z-40 bg-[#090b0f] border-t border-white/10 px-2 grid grid-cols-3 items-center select-none safe-area-pb max-w-[100vw] overflow-x-hidden w-full mobile-trading-controls"
         >
           {/* 1. Chart */}
           <button
@@ -76,35 +66,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
             <span className="text-[10px] font-medium tracking-tight leading-none">Chart</span>
           </button>
 
-          {/* 2. Live Chat */}
-          <button
-            type="button"
-            data-testid="mobile-nav-chat"
-            onClick={() => {
-              onChangeTab('chat');
-              onOpenLiveChat?.();
-              soundEngine.playUiClick();
-            }}
-            className={`flex flex-col items-center justify-center h-full relative transition-colors cursor-pointer ${
-              activeTab === 'chat'
-                ? 'text-[#0ECB81]'
-                : 'text-[#8B94A3] hover:text-white'
-            }`}
-          >
-            <div className="relative">
-              <MessageSquare className="w-[19px] h-[19px] mb-0.5 stroke-[1.9]" />
-              {unreadChatCount > 0 && (
-                <span className="absolute -top-1 -right-2 bg-[#0ECB81] text-[#070A0D] text-[8.5px] font-bold px-1 rounded-full min-w-[14px] h-[14px] flex items-center justify-center leading-none tabular-nums">
-                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
-                </span>
-              )}
-            </div>
-            <span className="text-[10px] font-medium tracking-tight leading-none whitespace-nowrap">
-              Live Chat
-            </span>
-          </button>
-
-          {/* 3. Profile / KYC */}
+          {/* 2. Profile / KYC */}
           <button
             type="button"
             data-testid="mobile-nav-hub"
@@ -125,33 +87,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
             </span>
           </button>
 
-          {/* 4. Signals */}
-          <button
-            type="button"
-            data-testid="mobile-nav-signals"
-            onClick={() => {
-              onChangeTab('signals');
-              onOpenSignalsDrawer();
-              soundEngine.playUiClick();
-            }}
-            className={`flex flex-col items-center justify-center h-full relative transition-colors cursor-pointer ${
-              activeTab === 'signals'
-                ? 'text-[#0ECB81]'
-                : 'text-[#8B94A3] hover:text-white'
-            }`}
-          >
-            <div className="relative">
-              <Zap className="w-[19px] h-[19px] mb-0.5 stroke-[1.9]" />
-              {signalsCount > 0 && (
-                <span className="absolute -top-1.5 -right-2.5 bg-[#0ECB81] text-[#05100A] text-[9px] font-bold px-1 rounded-full min-w-[15px] h-[15px] flex items-center justify-center leading-none tabular-nums">
-                  {signalsCount}
-                </span>
-              )}
-            </div>
-            <span className="text-[10px] font-medium tracking-tight leading-none">Signals</span>
-          </button>
-
-          {/* 5. More */}
+          {/* 3. More */}
           <button
             type="button"
             data-testid="mobile-nav-more"

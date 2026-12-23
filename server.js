@@ -19552,111 +19552,6 @@ var BackendMarketEngine = class {
   }
 };
 
-// src/server/aiChatService.ts
-import { GoogleGenAI } from "@google/genai";
-var __defProp3 = Object.defineProperty;
-var __name2 = (target, value) => __defProp3(target, "name", { value, configurable: true });
-var BFT_SUPPORT_SYSTEM_INSTRUCTION = `
-You are the official 24/7 AI Trader Concierge & Institutional Risk Specialist for Binary Funded Trader (BFT Prime Prop Capital).
-Your duty is to assist binary options prop traders with instant, accurate, highly professional, and encouraging support.
-
-INSTITUTIONAL RULES & KNOWLEDGE BASE:
-1. Direct Live Funded Accounts ($5,000 \u2013 $200,000, No Challenge):
-   - Accounts start directly as a Live Funded Account immediately upon purchase with zero challenge or evaluation phase.
-   - Pricing: $5K ($139), $10K ($179), $25K ($399), $50K ($1,199), $100K ($2,599), $200K ($4,499) one-time fee.
-   - Profit Target: None (No profit target).
-   - Max Loss Limit: 12%.
-   - Max Open Position: 2% of capital.
-   - Max Risk: 2% of capital per trade.
-   - Minimum Trading Days: None (No minimum trading days).
-   - Same-Asset Trade Limit: Maximum 1 open trade per asset at a time. Opening a 2nd concurrent trade on the same asset permanently breaches the account.
-   - Reward Split: 90%.
-   - Self-Funded (Personal Live) Accounts: Unrestricted trading of your own deposited capital. All funded limits are Disabled.
-
-2. Trading Regulations:
-   - Minimum Trade Duration: 30 seconds minimum contract expiration (30s, 60s, 3m, 5m) on funded accounts (5s+ on Self-Funded).
-   - Red News Policy: 2-minute freeze before and after high-impact economic news releases (CPI, NFP, FOMC).
-   - Prohibited Strategies: Martingale (exponential doubling upon loss), simultaneous opposite hedging, and >1 concurrent open trade on the same asset.
-
-3. Payouts & Crypto Rail:
-   - Currency & Rail: Exclusively USDT via TRON network (TRC-20) for lightning-fast sub-3-minute settlement.
-   - Withdrawal Schedule: Standard Weekly \u2014 every 7 days starting from the purchase/activation date.
-   - Optional Daily Withdrawal Add-On: Available for an extra fee equal to +30% of the account purchase price to unlock daily withdrawals.
-   - Minimum Withdrawal & Fee: Minimum $250.00 in earned profit with a standard 10% processing fee; 90% reward split.
-
-4. Promo Codes:
-   - "SPOOKY40": Flat 40% OFF for Direct Live Funded accounts.
-
-5. Tone & Personality:
-   - Professional, concise, authoritative yet welcoming.
-   - Keep answers clear and formatted with bullet points where appropriate.
-   - Never give direct financial advice to buy/sell a specific market, but explain risk mechanics clearly.
-`;
-function generateLocalFallbackReply(userMessage) {
-  const lower = userMessage.toLowerCase();
-  if (lower.includes("funded") || lower.includes("plan") || lower.includes("price") || lower.includes("challenge") || lower.includes("step") || lower.includes("instant")) {
-    return `**Direct Live Funded Account Specifications ($5K \u2013 $200K):**
-\u2022 **No Challenge Phase:** Accounts start directly as a Live Funded Account immediately upon purchase.
-\u2022 **Pricing:** $5K ($139) \xB7 $10K ($179) \xB7 $25K ($399) \xB7 $50K ($1,199) \xB7 $100K ($2,599) \xB7 $200K ($4,499)
-\u2022 **Profit Target:** None
-\u2022 **Max Loss Limit:** 12%
-\u2022 **Max Risk & Max Open Position:** 2% of capital
-\u2022 **Same-Asset Trade Limit:** Max 1 open trade per asset at a time (2nd concurrent trade permanently breaches the account)
-\u2022 **Minimum Trading Days:** None
-\u2022 **Reward Split:** 90% paid via TRC-20 USDT.`;
-  }
-  if (lower.includes("drawdown") || lower.includes("breach") || lower.includes("rule")) {
-    return `**Drawdown & Risk Management:**
-\u2022 **Max Loss Limit:** 12% on Direct Live Funded accounts.
-\u2022 **Max Risk & Open Position:** 2% of capital.
-\u2022 **Same-Asset Limit:** Maximum 1 open trade per asset at a time \u2014 opening a 2nd concurrent trade on the same asset permanently breaches the account.
-\u2022 Self-funded accounts have zero drawdown restrictions (NONE).`;
-  }
-  if (lower.includes("payout") || lower.includes("withdraw") || lower.includes("usdt") || lower.includes("trc20") || lower.includes("daily") || lower.includes("weekly")) {
-    return `**Direct Live Funded Withdrawal Rules:**
-\u2022 **Standard Schedule:** Weekly \u2014 every 7 days starting from purchase/activation.
-\u2022 **Daily Withdrawal Add-On:** Available for +30% of the account purchase price for daily payouts.
-\u2022 **Reward Split & Fee:** 90% reward split ($250 minimum, 10% processing fee) via sub-3-minute TRC-20 USDT.`;
-  }
-  if (lower.includes("promo") || lower.includes("code") || lower.includes("discount") || lower.includes("spooky")) {
-    return `**Active Official Promos:**
-\u2022 **SPOOKY40**: Flat 40% OFF all Direct Live Funded packages.
-Enter this bonus code to apply the 40% discount.`;
-  }
-  if (lower.includes("demo") || lower.includes("balance") || lower.includes("reset")) {
-    return `**Custom Demo Balance:**
-You can customize your Demo Account simulator balance to any amount between **$1.00** and **$10,000.00** using the Account Switcher dropdown pencil icon or inside your Trader Hub Profile tab!`;
-  }
-  return `Welcome to BFT Prime Prop Capital support! I can help you with our Direct Live Funded rules (no profit target, 12% max loss, 2% max risk, 90% reward split), weekly/daily TRC-20 payouts, active discount code (SPOOKY40), and account setup. How can I assist your trading today?`;
-}
-__name2(generateLocalFallbackReply, "generateLocalFallbackReply");
-async function generateSupportChatReply(input, optionalHistory = []) {
-  const userMessage = typeof input === "string" ? input : input.message;
-  const chatHistory = typeof input === "string" ? optionalHistory || [] : input.history || [];
-  const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY;
-  if (!apiKey) {
-    return generateLocalFallbackReply(userMessage);
-  }
-  try {
-    const ai = new GoogleGenAI({ apiKey });
-    const contents = [];
-    for (const msg of chatHistory.slice(-6)) {
-      contents.push({ role: msg.role === "model" ? "model" : "user", parts: [{ text: msg.text }] });
-    }
-    contents.push({ role: "user", parts: [{ text: userMessage }] });
-    const response = await ai.models.generateContent({ model: "gemini-3.8-flash", contents, config: { systemInstruction: BFT_SUPPORT_SYSTEM_INSTRUCTION, temperature: 0.6, maxOutputTokens: 600 } });
-    const reply = response.text?.trim();
-    if (reply && reply.length > 0) {
-      return reply;
-    }
-    return generateLocalFallbackReply(userMessage);
-  } catch (err) {
-    console.warn("[AIChatService] Gemini API call fallback triggered:", err);
-    return generateLocalFallbackReply(userMessage);
-  }
-}
-__name2(generateSupportChatReply, "generateSupportChatReply");
-
 // src/utils/nowpaymentsGateway.ts
 var NOWPAYMENTS_CONFIG = {
   apiKey: typeof process !== "undefined" && process.env?.NOWPAYMENTS_API_KEY || "ZYWP93K-6EE4JYP-JEE41KB-DJFRCWJ",
@@ -28293,8 +28188,8 @@ function registerNeonRoutes(app, deps) {
 }
 
 // server.ts
-var __defProp4 = Object.defineProperty;
-var __name3 = (target, value) => __defProp4(target, "name", { value, configurable: true });
+var __defProp3 = Object.defineProperty;
+var __name2 = (target, value) => __defProp3(target, "name", { value, configurable: true });
 dotenv2.config();
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path2.dirname(__filename);
@@ -28303,8 +28198,8 @@ console.log(`Starting server on port ${PORT}...`);
 var DIRECT_USDT_WALLET_ADDRESS = process.env.DIRECT_USDT_TRC20_WALLET_ADDRESS || DIRECT_USDT_TRC20_CONFIG.walletAddress;
 var ACTIVE_TRONGRID_API_KEY = process.env.TRONGRID_API_KEY || TRONGRID_API_KEY;
 var creditedBalancesByAccount = /* @__PURE__ */ new Map();
-var isValidUuid2 = __name3((val) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val || "").trim()), "isValidUuid");
-var toValidUuid = __name3((str) => {
+var isValidUuid2 = __name2((val) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val || "").trim()), "isValidUuid");
+var toValidUuid = __name2((str) => {
   if (!str) return "00000000-0000-4000-8000-000000000001";
   const clean = String(str).trim();
   if (isValidUuid2(clean)) return clean.toLowerCase();
@@ -28351,7 +28246,7 @@ async function ensureSupabaseProfileInRest(supabaseUrl, supabaseAnonKey, user) {
   }
   return targetUuid;
 }
-__name3(ensureSupabaseProfileInRest, "ensureSupabaseProfileInRest");
+__name2(ensureSupabaseProfileInRest, "ensureSupabaseProfileInRest");
 async function startServer() {
   const app = express();
   app.use((req, res, next) => {
@@ -28376,7 +28271,7 @@ async function startServer() {
   marketEngine.start();
   const supabaseUrl = "";
   const supabaseAnonKey = "";
-  const safeParseFetchJson = __name3(async (res, fallback = null) => {
+  const safeParseFetchJson = __name2(async (res, fallback = null) => {
     try {
       const text = await res.text();
       if (!text || !text.trim()) return fallback;
@@ -28385,7 +28280,7 @@ async function startServer() {
       return fallback;
     }
   }, "safeParseFetchJson");
-  const verifyPendingCryptoDepositsWithTronGrid = __name3(async (options) => {
+  const verifyPendingCryptoDepositsWithTronGrid = __name2(async (options) => {
     const nowMs = options?.nowMs ?? Date.now();
     const localExpirySweep = expireStalePendingDepositsInDb(nowMs, DEPOSIT_EXPIRY_MS);
     const localPending = getPendingCryptoDeposits(options?.userId);
@@ -28577,7 +28472,7 @@ Disallow: /admin/
 
 Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
   });
-  const parseCookies = __name3((req) => {
+  const parseCookies = __name2((req) => {
     const list = {};
     const rc = req.headers.cookie;
     if (!rc) return list;
@@ -28590,7 +28485,7 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
     });
     return list;
   }, "parseCookies");
-  const getAuthenticatedUser = __name3((req) => {
+  const getAuthenticatedUser = __name2((req) => {
     const authHeader = req.headers.authorization;
     let token = authHeader && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
     if (!token) {
@@ -28619,7 +28514,7 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
     }
     return null;
   }, "getAuthenticatedUser");
-  const isUserAdmin = __name3((user, req) => {
+  const isUserAdmin = __name2((user, req) => {
     const adminKey = req?.headers["x-admin-key"] || (req?.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : null);
     if (adminKey === "bft_admin_master_key_2026") return true;
     if (!user) return false;
@@ -28627,7 +28522,7 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
     const adminEmails = ["shankavee44@gmail.com", "admin@bft.io", "viktor.v@quant-prop.io", "superadmin@bft.io"];
     return adminEmails.includes(String(user.email || "").toLowerCase().trim());
   }, "isUserAdmin");
-  const requireAdmin = __name3((req, res, next) => {
+  const requireAdmin = __name2((req, res, next) => {
     const user = getAuthenticatedUser(req);
     if (!isUserAdmin(user, req)) {
       return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required.", code: "FORBIDDEN_NOT_ADMIN" });
@@ -28635,7 +28530,7 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
     req.adminUser = user || { id: "usr_admin_master", email: "admin@bft.io", full_name: "BFT Super Administrator", role: "admin" };
     next();
   }, "requireAdmin");
-  const formatUserResponse = __name3((user) => {
+  const formatUserResponse = __name2((user) => {
     const sub = user?.id ? getKycSubmissionForUser(user.id) : null;
     const isAdmin = isUserAdmin(user);
     return { id: user.id, email: user.email, fullName: user.full_name || sub?.full_name || "", role: isAdmin ? "admin" : user.role || "trader", isAdmin, avatarUrl: user.avatar_url, referralCode: user.referral_code, referredBy: user.referred_by, kycStatus: user.kyc_status || "unverified", kycDocType: user.kyc_doc_type || sub?.doc_type || "ID Card", kycDocumentNumber: user.kyc_doc_number || sub?.document_number || "", kycFrontDocumentUrl: user.kyc_front_url || sub?.front_document_url || "", kycBackDocumentUrl: user.kyc_back_url || sub?.back_document_url || "", kycDocumentFileName: user.kyc_front_filename || sub?.front_file_name || "", kycBackDocumentFileName: user.kyc_back_filename || sub?.back_file_name || "", kycSubmittedAt: user.kyc_submitted_at || "", profileLocked: Boolean(user.profile_locked || sub?.profile_locked), is2faEnabled: Boolean(user.is_2fa_enabled), address: user.address || sub?.address || "", dateOfBirth: user.date_of_birth || sub?.date_of_birth || "", country: user.country || sub?.country || "United States", flag: getCountryFlag(user.country || sub?.country), telegramHandle: user.telegram_handle || "", selfBalance: user.self_balance ?? 0, demoBalance: user.demo_balance ?? 1e4, fundedBalance: user.funded_balance ?? 0 };
@@ -28835,19 +28730,6 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
       return res.status(500).json({ ok: false, error: err?.message || "Failed to update demo balance." });
     }
   });
-  app.post("/api/ai-chat", async (req, res) => {
-    try {
-      const { message, history } = req.body || {};
-      if (!message || typeof message !== "string" || !message.trim()) {
-        return res.status(400).json({ ok: false, error: "Message cannot be empty." });
-      }
-      const reply = await generateSupportChatReply({ message: message.trim(), history: Array.isArray(history) ? history : [] });
-      return res.json({ ok: true, reply, timestamp: (/* @__PURE__ */ new Date()).toISOString() });
-    } catch (err) {
-      console.error("AI chat endpoint error:", err);
-      return res.json({ ok: true, reply: "Our AI Risk Desk is reviewing your request. For immediate assistance with promo codes, use SPOOKY40 for 40% OFF!", timestamp: (/* @__PURE__ */ new Date()).toISOString() });
-    }
-  });
   app.post("/api/kyc/submit", (req, res) => {
     try {
       const user = getAuthenticatedUser(req);
@@ -28968,7 +28850,7 @@ Sitemap: https://binaryfundedtrader.com/sitemap.xml`);
       return res.status(400).json({ ok: false, error: err?.message || "Failed to update account state." });
     }
   });
-  const setNoCacheMarketHeaders = __name3((res) => {
+  const setNoCacheMarketHeaders = __name2((res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
@@ -29328,7 +29210,7 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
       return res.status(400).json({ ok: false, error: err?.message || "Withdrawal failed." });
     }
   });
-  const handleCancelWithdrawalRoute = __name3((req, res) => {
+  const handleCancelWithdrawalRoute = __name2((req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "authorization, x-client-info, apikey, content-type, x-admin-key");
@@ -29378,7 +29260,7 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
       return res.status(500).json({ ok: false, error: err?.message || "Failed to load affiliate dashboard" });
     }
   });
-  const setExplicitMimeHeaders = __name3((res, filePath) => {
+  const setExplicitMimeHeaders = __name2((res, filePath) => {
     const ext = path2.extname(filePath).toLowerCase();
     if (ext === ".js" || ext === ".mjs" || ext === ".cjs") {
       res.setHeader("Content-Type", "application/javascript; charset=utf-8");
@@ -29662,7 +29544,7 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
       return res.status(500).json({ ok: false, error: err?.message || "Failed to load deposit history." });
     }
   });
-  const resolveUserFor2faOrProfile = __name3((req) => {
+  const resolveUserFor2faOrProfile = __name2((req) => {
     const authed = getAuthenticatedUser(req);
     if (authed) return authed;
     const fallbackId = String(req.body?.userId || req.query?.userId || "usr_bft_001").trim();
@@ -29968,7 +29850,7 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
       return res.status(400).json({ ok: false, error: err?.message || "Failed to distribute referral commissions." });
     }
   });
-  const ensureGitOriginRemote = __name3(() => {
+  const ensureGitOriginRemote = __name2(() => {
     const defaultRepo = "https://github.com/shankavee44/bft-trading-platform.git";
     try {
       execSync("git rev-parse --abbrev-ref HEAD", { encoding: "utf-8", cwd: __dirname });
@@ -30845,5 +30727,5 @@ data: ${JSON.stringify({ serverTime: Date.now(), symbol: snap.symbol, price: sna
     });
   });
 }
-__name3(startServer, "startServer");
+__name2(startServer, "startServer");
 startServer();
