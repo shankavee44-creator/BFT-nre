@@ -47,6 +47,12 @@ import {
 } from "../utils/neonRealtimeSnapshot.ts";
 import { mintUserRealtimeCapabilities } from "../utils/neonRealtimeBridge.ts";
 import {
+  checkLandingAiRateLimit,
+  extractLandingClientKey,
+  sanitizeLandingAiInput,
+} from "../utils/landingAiFaq.ts";
+import { generateNodeLandingAiReply } from "./landingAiGemini.ts";
+import {
   classifyServerDatabaseError,
   redactDatabaseSecrets,
   resolveServerDatabaseUrlSync,
@@ -287,6 +293,54 @@ export function registerNeonRoutes(
         timestamp: Date.now(),
       });
     }
+  });
+
+  // 1b. Stateless Landing Page AI FAQ endpoint (zero DB access, no PII, rate-limited)
+  app.options(["/api/landing-ai-chat", "/api/landing-ai-chat/"], (_req, res) => {
+    res.setHeader("Allow", "POST, OPTIONS");
+    return res.status(204).end();
+  });
+  app.post(["/api/landing-ai-chat", "/api/landing-ai-chat/"], async (req: Request, res: Response) => {
+    res.set(NO_CACHE_HEADERS);
+    const clientKey = extractLandingClientKey({
+      get: (name: string) => {
+        const val = req.headers[name.toLowerCase()];
+        return Array.isArray(val) ? val[0] : val;
+      },
+    });
+    const rate = checkLandingAiRateLimit(clientKey);
+    if (!rate.allowed) {
+      res.setHeader("Retry-After", String(rate.retryAfterSec));
+      return res.status(429).json({
+        ok: false,
+        error: `Too many requests. Please try again in ${rate.retryAfterSec}s.`,
+        retryAfterSec: rate.retryAfterSec,
+      });
+    }
+
+    const validated = sanitizeLandingAiInput(req.body);
+    if (!validated.ok) {
+      return res.status(validated.status).json({
+        ok: false,
+        error: validated.error,
+      });
+    }
+
+    const result = await generateNodeLandingAiReply(validated.data);
+    return res.status(200).json({
+      ok: true,
+      reply: result.reply,
+      source: result.source,
+      timestamp: new Date().toISOString(),
+    });
+  });
+  app.all(["/api/landing-ai-chat", "/api/landing-ai-chat/"], (req: Request, res: Response) => {
+    res.set(NO_CACHE_HEADERS);
+    res.setHeader("Allow", "POST, OPTIONS");
+    return res.status(405).json({
+      ok: false,
+      error: `Method ${req.method} not allowed on /api/landing-ai-chat. Use POST.`,
+    });
   });
 
   // 2. Register with Email & Password (Neon user_profiles + default demo/self accounts)

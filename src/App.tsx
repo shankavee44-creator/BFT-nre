@@ -24,6 +24,7 @@ import {
 import { GitHubSyncModal } from './components/GitHubSyncModal';
 import { FAQSection } from './components/FAQSection';
 import { Footer } from './components/Footer';
+import { LandingAiChatWidget } from './components/LandingAiChatWidget';
 import {
   TradingAccount,
   UserProfile,
@@ -2987,6 +2988,7 @@ export default function App() {
             <RegulatedBrokerBanner />
             <TradingRules />
             <FAQSection />
+            <LandingAiChatWidget />
           </div>
         )}
 

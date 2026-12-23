@@ -54,6 +54,15 @@ import {
   formatSseFrame,
 } from "./utils/neonRealtimeSnapshot";
 import { mintUserRealtimeCapabilities } from "./utils/neonRealtimeBridge";
+import {
+  LANDING_AI_SYSTEM_INSTRUCTION,
+  answerLandingFaqDeterministically,
+  checkLandingAiRateLimit,
+  extractLandingClientKey,
+  isExactLandingQuickChip,
+  isSensitiveLandingAiQuery,
+  sanitizeLandingAiInput,
+} from "./utils/landingAiFaq";
 
 export interface WorkerR2Object {
   arrayBuffer: () => Promise<ArrayBuffer>;
@@ -74,6 +83,7 @@ export interface WorkerEnv extends RuntimeDatabaseEnv {
     fetch: (request: Request) => Promise<Response>;
   };
   KYC_BUCKET?: WorkerR2Bucket;
+  GEMINI_API_KEY?: string;
 }
 
 const ADMIN_EMAILS = new Set([
@@ -1279,6 +1289,120 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
   );
   if (marketResponse) {
     return marketResponse;
+  }
+
+  // Stateless Landing Page AI FAQ route (/api/landing-ai-chat) — zero DB access, no PII, rate-limited.
+  if (rawPath === "/api/landing-ai-chat") {
+    if (method !== "POST") {
+      return jsonResponse(
+        request,
+        { ok: false, error: `Method ${method} not allowed on /api/landing-ai-chat. Use POST.` },
+        405,
+        { ...NO_CACHE_HEADERS, Allow: "POST, OPTIONS" }
+      );
+    }
+
+    const clientKey = extractLandingClientKey(request.headers);
+    const rate = checkLandingAiRateLimit(clientKey);
+    if (!rate.allowed) {
+      return jsonResponse(
+        request,
+        {
+          ok: false,
+          error: `Too many requests. Please try again in ${rate.retryAfterSec}s.`,
+          retryAfterSec: rate.retryAfterSec,
+        },
+        429,
+        { ...NO_CACHE_HEADERS, "Retry-After": String(rate.retryAfterSec) }
+      );
+    }
+
+    const rawBody = await readJsonBody(request);
+    const validated = sanitizeLandingAiInput(rawBody);
+    if (!validated.ok) {
+      return jsonResponse(
+        request,
+        { ok: false, error: validated.error },
+        validated.status,
+        { ...NO_CACHE_HEADERS }
+      );
+    }
+
+    const { message, history } = validated.data;
+    const workerGeminiKey = String(env.GEMINI_API_KEY || "").trim();
+
+    if (
+      !isSensitiveLandingAiQuery(message) &&
+      !isExactLandingQuickChip(message) &&
+      workerGeminiKey
+    ) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 4500);
+      try {
+        const formattedHistory = history
+          .map((item) => `${item.role === "assistant" ? "Assistant" : "User"}: ${item.text}`)
+          .join("\n");
+        const promptInput = formattedHistory
+          ? `Recent conversation:\n${formattedHistory}\n\nUser question: ${message}`
+          : message;
+
+        const apiRes = await fetch(
+          "https://generativelanguage.googleapis.com/v1beta/interactions",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": workerGeminiKey,
+              "User-Agent": "aistudio-build",
+            },
+            body: JSON.stringify({
+              model: "gemini-helium",
+              input: promptInput,
+              system_instruction: LANDING_AI_SYSTEM_INSTRUCTION,
+              generation_config: { thinking_level: "minimal" },
+              store: false,
+            }),
+            signal: controller.signal,
+          }
+        );
+
+        if (apiRes.ok) {
+          const payload = (await apiRes.json().catch(() => null)) as
+            | { output_text?: string }
+            | null;
+          const aiText = typeof payload?.output_text === "string" ? payload.output_text.trim() : "";
+          if (aiText) {
+            return jsonResponse(
+              request,
+              {
+                ok: true,
+                reply: aiText.slice(0, 600),
+                source: "gemini",
+                timestamp: new Date().toISOString(),
+              },
+              200,
+              { ...NO_CACHE_HEADERS }
+            );
+          }
+        }
+      } catch {
+        // Fall through cleanly to deterministic verified FAQ response
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    return jsonResponse(
+      request,
+      {
+        ok: true,
+        reply: answerLandingFaqDeterministically(message),
+        source: "faq",
+        timestamp: new Date().toISOString(),
+      },
+      200,
+      { ...NO_CACHE_HEADERS }
+    );
   }
 
   let databaseConfigured = false;
