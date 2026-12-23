@@ -2189,6 +2189,29 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               </div>
             </div>
           </section>
+
+          {/* Compact Seamless Discipline Banner */}
+          <figure
+            data-testid="dashboard-discipline-banner"
+            className="group relative w-full rounded-[14px] border border-white/[0.08] bg-[#000000] overflow-hidden"
+          >
+            <img
+              src="/assets/aistudio/Gemini_Generated_Image__5__f9502490.jpeg"
+              alt="One clean setup beats ten rushed entries"
+              loading="lazy"
+              decoding="async"
+              className="block w-full h-auto max-h-[96px] sm:max-h-[120px] object-contain object-center mx-auto select-none opacity-95 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:opacity-100 group-hover:scale-[1.015] will-change-[transform,opacity]"
+            />
+            {/* Subtle #090b0f edge vignette so the banner integrates seamlessly into the matte-dark dashboard */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 rounded-[14px]"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(9,11,15,0.92) 0%, rgba(9,11,15,0.32) 16%, rgba(9,11,15,0) 32%, rgba(9,11,15,0) 68%, rgba(9,11,15,0.32) 84%, rgba(9,11,15,0.92) 100%), linear-gradient(180deg, rgba(9,11,15,0.55) 0%, rgba(9,11,15,0) 18%, rgba(9,11,15,0) 82%, rgba(9,11,15,0.55) 100%)',
+              }}
+            />
+          </figure>
         </div>
       </div>
     );
