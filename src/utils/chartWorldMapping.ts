@@ -409,12 +409,22 @@ export interface LivePriceAnchorInput {
   priceToY: (price: number) => number | null;
   logicalToX: (logical: number) => number | null;
   timeToX: (timeSec: number) => number | null;
+  /** Optional visible top/bottom price range used as fallback if priceToY transiently returns null on zoom/resize. */
+  topPrice?: number | null;
+  botPrice?: number | null;
 }
+
+export type LivePriceEdgeState = 'in' | 'above' | 'below';
 
 export interface LivePriceAnchorLayout {
   visibleLine: boolean;
   visibleCandleAnchor: boolean;
+  edgeState: LivePriceEdgeState;
+  isOffscreenVertical: boolean;
+  /** True unrounded Y coordinate on the active price scale. */
   priceY: number;
+  /** Axis-clamped Y coordinate so the price line and right-axis pill stay visible when scrolled above/below bounds. */
+  clampedY: number;
   candleX: number;
   plotWidth: number;
   rightScaleWidth: number;
@@ -424,11 +434,17 @@ export interface LivePriceAnchorLayout {
   countdownX: number;
 }
 
+const EDGE_CLAMP_PADDING_PX = 14;
+
 /**
  * Computes exact unrounded world-to-screen coordinates for the live horizontal
  * price line, right-axis live price badge, diamond candle anchor, timer pill,
  * and Trade start / Trade end vertical guides so zero drift occurs across
  * zoom, pan, vertical price-scale drag, or sub-pane resizing.
+ *
+ * When `price` sits above or below the visible vertical bounds, `visibleLine`
+ * stays `true` with `edgeState: 'above' | 'below'` and `clampedY` pinned to the
+ * top/bottom axis edge so the trader never loses sight of the live price.
  */
 export function computeLivePriceAnchor(
   input: LivePriceAnchorInput
@@ -459,6 +475,29 @@ export function computeLivePriceAnchor(
     }
   }
 
+  let fallbackEdge: LivePriceEdgeState | null = null;
+  if (
+    rawY === null &&
+    Number.isFinite(input.price) &&
+    input.price > 0 &&
+    typeof input.topPrice === 'number' &&
+    typeof input.botPrice === 'number' &&
+    Number.isFinite(input.topPrice) &&
+    Number.isFinite(input.botPrice) &&
+    input.topPrice > input.botPrice
+  ) {
+    if (input.price >= input.topPrice) {
+      rawY = -20;
+      fallbackEdge = 'above';
+    } else if (input.price <= input.botPrice) {
+      rawY = safePane0H + 20;
+      fallbackEdge = 'below';
+    } else {
+      rawY = ((input.topPrice - input.price) / (input.topPrice - input.botPrice)) * safePane0H;
+      fallbackEdge = 'in';
+    }
+  }
+
   let rawX: number | null = null;
   if (input.lastBarIndex >= 0) {
     const lx = input.logicalToX(input.lastBarIndex);
@@ -475,12 +514,32 @@ export function computeLivePriceAnchor(
 
   const hasValidY = rawY !== null;
   const priceY = rawY ?? 0;
-  // Keep line & badge strictly tied to exact priceToY; only render when within Pane 0 bounds
-  const visibleLine = hasValidY && priceY >= -2 && priceY <= safePane0H + 2;
+  let edgeState: LivePriceEdgeState = 'in';
+  if (fallbackEdge !== null) {
+    edgeState = fallbackEdge;
+  } else if (hasValidY) {
+    if (priceY < -2) edgeState = 'above';
+    else if (priceY > safePane0H + 2) edgeState = 'below';
+  }
+
+  const isOffscreenVertical = hasValidY && edgeState !== 'in';
+  const minEdgeY = Math.min(EDGE_CLAMP_PADDING_PX, safePane0H * 0.25);
+  const maxEdgeY = Math.max(minEdgeY, safePane0H - minEdgeY);
+  const clampedY = !hasValidY
+    ? 0
+    : edgeState === 'above'
+    ? minEdgeY
+    : edgeState === 'below'
+    ? maxEdgeY
+    : priceY;
+
+  // NEVER hide the live price line or right-axis pill just because vertical scroll/zoom moved it out of range
+  const visibleLine = hasValidY;
 
   const candleX = rawX ?? 0;
   const visibleCandleAnchor =
-    visibleLine &&
+    hasValidY &&
+    !isOffscreenVertical &&
     rawX !== null &&
     candleX >= 8 &&
     candleX <= plotWidth - 2;
@@ -499,7 +558,10 @@ export function computeLivePriceAnchor(
   return {
     visibleLine,
     visibleCandleAnchor,
+    edgeState,
+    isOffscreenVertical,
     priceY,
+    clampedY,
     candleX,
     plotWidth,
     rightScaleWidth: safeRightScaleW,
@@ -509,4 +571,3 @@ export function computeLivePriceAnchor(
     countdownX,
   };
 }
-

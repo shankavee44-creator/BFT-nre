@@ -209,6 +209,9 @@ test('computeLivePriceAnchor stays sub-pixel exact across zoom, horizontal pan, 
 
   assert.equal(layoutLive.visibleLine, true);
   assert.equal(layoutLive.visibleCandleAnchor, true);
+  assert.equal(layoutLive.edgeState, 'in');
+  assert.equal(layoutLive.isOffscreenVertical, false);
+  assert.equal(layoutLive.clampedY, 213.45);
   assert.equal(layoutLive.priceY, 213.45);
   assert.equal(layoutLive.candleX, 684.25);
   assert.equal(layoutLive.plotWidth, 924);
@@ -235,10 +238,11 @@ test('computeLivePriceAnchor stays sub-pixel exact across zoom, horizontal pan, 
 
   assert.equal(layoutPannedLeft.visibleLine, true);
   assert.equal(layoutPannedLeft.visibleCandleAnchor, false);
-  assert.equal(layoutPannedLeft.priceY, 188.75);
+  assert.equal(layoutPannedLeft.edgeState, 'in');
+  assert.equal(layoutPannedLeft.clampedY, 188.75);
 
-  // Vertical price-scale drag moving current price off-pane below bottom: hides line instead of clamping to fake price
-  const layoutOffPane = computeLivePriceAnchor({
+  // Vertical price-scale drag moving current price BELOW pane: line & pill STAY visible clamped to bottom edge
+  const layoutBelowPane = computeLivePriceAnchor({
     price: 1.08463,
     lastBarTimeSec: 1700003540,
     lastBarIndex: 59,
@@ -254,7 +258,55 @@ test('computeLivePriceAnchor stays sub-pixel exact across zoom, horizontal pan, 
     timeToX: () => null,
   });
 
-  assert.equal(layoutOffPane.visibleLine, false);
-  assert.equal(layoutOffPane.visibleCandleAnchor, false);
-});
+  assert.equal(layoutBelowPane.visibleLine, true);
+  assert.equal(layoutBelowPane.visibleCandleAnchor, false);
+  assert.equal(layoutBelowPane.edgeState, 'below');
+  assert.equal(layoutBelowPane.isOffscreenVertical, true);
+  assert.equal(layoutBelowPane.clampedY, 406);
 
+  // Vertical price-scale drag moving current price ABOVE pane: line & pill STAY visible clamped to top edge
+  const layoutAbovePane = computeLivePriceAnchor({
+    price: 1.08463,
+    lastBarTimeSec: 1700003540,
+    lastBarIndex: 59,
+    containerWidth: 1000,
+    pane0Width: 924,
+    pane0Height: 420,
+    rightScaleWidth: 76,
+    barSpacingPx: 14,
+    tfSec: 60,
+    tradeDurationSeconds: 60,
+    priceToY: () => -60,
+    logicalToX: () => 684.25,
+    timeToX: () => null,
+  });
+
+  assert.equal(layoutAbovePane.visibleLine, true);
+  assert.equal(layoutAbovePane.visibleCandleAnchor, false);
+  assert.equal(layoutAbovePane.edgeState, 'above');
+  assert.equal(layoutAbovePane.isOffscreenVertical, true);
+  assert.equal(layoutAbovePane.clampedY, 14);
+
+  // Transient null priceToY during aggressive zoom/resize falls back cleanly using visible topPrice/botPrice range
+  const layoutFallbackAbove = computeLivePriceAnchor({
+    price: 1.0900,
+    lastBarTimeSec: 1700003540,
+    lastBarIndex: 59,
+    containerWidth: 1000,
+    pane0Width: 924,
+    pane0Height: 420,
+    rightScaleWidth: 76,
+    barSpacingPx: 14,
+    tfSec: 60,
+    tradeDurationSeconds: 60,
+    priceToY: () => null,
+    logicalToX: () => 684.25,
+    timeToX: () => null,
+    topPrice: 1.0860,
+    botPrice: 1.0820,
+  });
+
+  assert.equal(layoutFallbackAbove.visibleLine, true);
+  assert.equal(layoutFallbackAbove.edgeState, 'above');
+  assert.equal(layoutFallbackAbove.clampedY, 14);
+});

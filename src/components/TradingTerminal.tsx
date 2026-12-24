@@ -985,6 +985,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     () => trades.filter((t) => isTradeActiveOrOpen(t) && terminalTick < t.endTime),
     [trades, terminalTick]
   );
+  // Avoid re-mapping & re-sorting the entire closed trades list on every price tick unless a trade just hit expiry
+  const hasExpiredOpenTrade = React.useMemo(
+    () => trades.some((t) => isTradeActiveOrOpen(t) && terminalTick >= t.endTime),
+    [trades, terminalTick]
+  );
   const closedTrades = React.useMemo(() => {
     return trades
       .filter((t) => !isTradeActiveOrOpen(t) || terminalTick >= t.endTime)
@@ -993,7 +998,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           const livePriceFromFeed = liveMarketFeed.getLatestPrice(t.asset);
           const tradeMarket = getAssetMarketState(t.asset);
           const finalPrice =
-            (t.asset === selectedAsset.symbol ? currentPrice : undefined) ??
+            (t.asset === selectedAsset.symbol ? currentPriceRef.current : undefined) ??
             livePriceFromFeed ??
             tradeMarket?.lastPrice ??
             (t.closePrice && t.closePrice !== t.strikePrice ? t.closePrice : undefined) ??
@@ -1003,7 +1008,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         return t;
       })
       .sort((a, b) => (b.endTime || b.startTime) - (a.endTime || a.startTime));
-  }, [trades, terminalTick, currentPrice, selectedAsset.symbol]);
+  }, [trades, hasExpiredOpenTrade, terminalTick, selectedAsset.symbol]);
 
   // Ensure any asset with a running/active trade is automatically present in the top asset tabs bar
   useEffect(() => {
@@ -4716,7 +4721,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             return (
               <div
                 data-testid="chart-ohlc-bar"
-                className="absolute top-[42px] left-2 md:top-[48px] md:left-3 z-20 px-1.5 py-0.5 md:px-2.5 md:py-1 rounded-md bg-transparent md:bg-[#0B0D10]/72 md:backdrop-blur-sm md:border md:border-white/[0.06] flex flex-col gap-1 font-mono text-[10px] md:text-[10.5px] select-none"
+                style={{ contain: 'layout paint' }}
+                className="absolute top-[42px] left-2 md:top-[48px] md:left-3 z-20 px-1.5 py-0.5 md:px-2.5 md:py-1 rounded-md bg-transparent md:bg-[#0B0D10]/88 md:border md:border-white/[0.06] flex flex-col gap-1 font-mono text-[10px] md:text-[10.5px] select-none"
               >
                 <div className="flex items-center gap-1.5 md:gap-2.5">
                   <button
@@ -4839,6 +4845,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   : []
               }
               currentPrice={currentPrice}
+              liveTargetPriceRef={targetPriceRef}
               timeframe={timeframe}
               chartType={chartType}
               activeTrades={activeTrades}
@@ -4889,10 +4896,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     soundEngine.playUiClick();
                     setMobileToolbarPopover((prev) => (prev === 'timeframe' ? 'none' : 'timeframe'));
                   }}
-                  className={`w-8 h-8 sm:w-9 sm:h-8 rounded-lg backdrop-blur-md border font-mono text-[11px] font-bold flex items-center justify-center transition-colors cursor-pointer ${
+                  className={`w-8 h-8 sm:w-9 sm:h-8 rounded-lg border font-mono text-[11px] font-bold flex items-center justify-center transition-colors cursor-pointer ${
                     mobileToolbarPopover === 'timeframe'
-                      ? 'bg-[#262B34]/95 border-white/25 text-white'
-                      : 'bg-[#1D2026]/75 hover:bg-[#262A32]/90 border-white/[0.08] text-[#E5E7EB]'
+                      ? 'bg-[#262B34] border-white/25 text-white'
+                      : 'bg-[#13161C]/92 hover:bg-[#1E222A] border-white/[0.09] text-[#E5E7EB]'
                   }`}
                   title={`Timeframe: ${timeframe}`}
                 >
@@ -4901,7 +4908,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 {mobileToolbarPopover === 'timeframe' && (
                   <div
                     data-testid="chart-timeframe-popover"
-                    className="absolute left-full bottom-0 ml-2 p-1.5 rounded-lg bg-[#14171D]/95 backdrop-blur-md border border-white/[0.1] shadow-2xl flex items-center gap-1 z-40"
+                    style={{ contain: 'layout paint' }}
+                    className="absolute left-full bottom-0 ml-2 p-1.5 rounded-lg bg-[#11141A] border border-white/[0.12] shadow-lg flex items-center gap-1 z-40"
                   >
                     {(['5s', '15s', '30s', '1m', '5m', '15m'] as Timeframe[]).map((tf) => (
                       <button
@@ -4935,10 +4943,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     soundEngine.playUiClick();
                     setMobileToolbarPopover((prev) => (prev === 'chartType' ? 'none' : 'chartType'));
                   }}
-                  className={`w-8 h-8 sm:w-9 sm:h-8 rounded-lg backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
+                  className={`w-8 h-8 sm:w-9 sm:h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
                     mobileToolbarPopover === 'chartType'
-                      ? 'bg-[#262B34]/95 border-white/25 text-white'
-                      : 'bg-[#1D2026]/75 hover:bg-[#262A32]/90 border-white/[0.08] text-[#D1D5DB] hover:text-white'
+                      ? 'bg-[#262B34] border-white/25 text-white'
+                      : 'bg-[#13161C]/92 hover:bg-[#1E222A] border-white/[0.09] text-[#D1D5DB] hover:text-white'
                   }`}
                   title={`Chart Type: ${chartType}`}
                 >
@@ -4956,7 +4964,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 {mobileToolbarPopover === 'chartType' && (
                   <div
                     data-testid="chart-type-floating-popover"
-                    className="absolute left-full bottom-0 ml-2 w-36 p-1.5 rounded-lg bg-[#14171D]/95 backdrop-blur-md border border-white/[0.1] shadow-2xl space-y-1 z-40 font-mono"
+                    style={{ contain: 'layout paint' }}
+                    className="absolute left-full bottom-0 ml-2 w-36 p-1.5 rounded-lg bg-[#11141A] border border-white/[0.12] shadow-lg space-y-1 z-40 font-mono"
                   >
                     {(
                       [
@@ -4996,7 +5005,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   setMobileToolbarPopover('none');
                   setIsIndicatorModalOpen(true);
                 }}
-                className="relative w-8 h-8 sm:w-9 sm:h-8 rounded-lg bg-[#1D2026]/75 hover:bg-[#262A32]/90 backdrop-blur-md border border-white/[0.08] flex items-center justify-center text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
+                className="relative w-8 h-8 sm:w-9 sm:h-8 rounded-lg bg-[#13161C]/92 hover:bg-[#1E222A] border border-white/[0.09] flex items-center justify-center text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
                 title="Technical Indicators"
               >
                 <Radio className="w-4 h-4" />
@@ -5014,10 +5023,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   setMobileToolbarPopover('none');
                   setIsDrawingDrawerOpen((prev) => !prev);
                 }}
-                className={`relative w-8 h-8 sm:w-9 sm:h-8 rounded-lg backdrop-blur-md border flex items-center justify-center transition-colors cursor-pointer ${
+                className={`relative w-8 h-8 sm:w-9 sm:h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
                   isDrawingDrawerOpen || activeDrawingTool !== 'none'
                     ? 'bg-[#1ECB7B]/20 border-[#1ECB7B]/50 text-[#1ECB7B]'
-                    : 'bg-[#1D2026]/75 hover:bg-[#262A32]/90 border-white/[0.08] text-[#D1D5DB] hover:text-white'
+                    : 'bg-[#13161C]/92 hover:bg-[#1E222A] border-white/[0.09] text-[#D1D5DB] hover:text-white'
                 }`}
                 title="Drawing Tools"
               >
@@ -5054,8 +5063,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 style={{
                   left: `${Math.max(16, Math.min(520, activeInspectedMarker.x - 130))}px`,
                   top: `${Math.max(58, Math.min(340, activeInspectedMarker.y + 16))}px`,
+                  contain: 'layout paint',
                 }}
-                className="absolute z-30 w-72 rounded-xl bg-[#11141A]/95 border border-white/15 shadow-2xl p-3 font-mono text-xs text-[#F5F7FA] backdrop-blur-md"
+                className="absolute z-30 w-72 rounded-xl bg-[#11141A] border border-white/15 shadow-lg p-3 font-mono text-xs text-[#F5F7FA]"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/[0.08]">

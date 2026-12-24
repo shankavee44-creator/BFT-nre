@@ -95,6 +95,8 @@ export interface LightweightTradingChartProps {
   onZoomIn?: () => void;
   onZoomOut?: () => void;
   onResetView?: () => void;
+  /** Optional ref fed directly by incoming ticks/stream so rAF never waits on React state commits. */
+  liveTargetPriceRef?: React.MutableRefObject<number | null>;
 }
 
 interface FormattedBar {
@@ -215,6 +217,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   onZoomIn,
   onZoomOut,
   onResetView,
+  liveTargetPriceRef,
 }) => {
   const { timezone: userTimezone } = useUserTimezone();
   const userTimezoneRef = useRef<string>(userTimezone);
@@ -265,6 +268,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   onLoadMoreHistoryRef.current = onLoadMoreHistory;
 
   // Direct DOM refs for 0-frame-lag, sub-pixel exact GPU positioning of live price line, badge & timer
+  const tradeGuidesOverlayRef = useRef<HTMLDivElement | null>(null);
+  const liveOverlayContainerRef = useRef<HTMLDivElement | null>(null);
   const tradeStartGuideRef = useRef<HTMLDivElement | null>(null);
   const tradeEndGuideRef = useRef<HTMLDivElement | null>(null);
   const liveHairlineRef = useRef<HTMLDivElement | null>(null);
@@ -272,9 +277,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   const liveDiamondRef = useRef<HTMLDivElement | null>(null);
   const liveCountdownRef = useRef<HTMLDivElement | null>(null);
   const liveCountdownValueRef = useRef<HTMLSpanElement | null>(null);
-  const livePriceBadgeRef = useRef<HTMLDivElement | null>(null);
+  const livePriceBadgeRef = useRef<HTMLButtonElement | null>(null);
   const liveSyncRafRef = useRef<number | null>(null);
   const liveSyncUntilMsRef = useRef<number>(0);
+  const liveTargetPricePropRef = useRef(liveTargetPriceRef);
+  liveTargetPricePropRef.current = liveTargetPriceRef;
 
   // Unified single-state frame-paced rAF visual interpolation refs (visual-only; zero impact on shared feed or settlement)
   const displayedBarRef = useRef<InterpolatableCandleBar | null>(null);
@@ -285,6 +292,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   const candleAnimRafRef = useRef<number | null>(null);
   const candleAnimLastTsRef = useRef<number>(0);
   const drawingCanvasHasContentRef = useRef<boolean>(false);
+  const lastPriceOffscreenRef = useRef<boolean>(false);
+  const [isPriceOffscreen, setIsPriceOffscreen] = useState<boolean>(false);
 
   const latestLiveStateRef = useRef({
     asset,
@@ -311,7 +320,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     rsiTop: number | null;
     macdTop: number | null;
   }>({
-    pane0Height: 500,
+    pane0Height: 0,
     rsiTop: null,
     macdTop: null,
   });
@@ -470,6 +479,17 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     const lastBar = displayedBarRef.current || lastFormattedBarRef.current;
     const lastBarIdx = Math.max(0, barsCountRef.current - 1);
 
+    let topPrice: number | null = null;
+    let botPrice: number | null = null;
+    try {
+      const tp = series.coordinateToPrice(0);
+      const bp = series.coordinateToPrice(p0H);
+      if (typeof tp === 'number' && Number.isFinite(tp)) topPrice = tp;
+      if (typeof bp === 'number' && Number.isFinite(bp)) botPrice = bp;
+    } catch {
+      // ignore
+    }
+
     const layout = computeLivePriceAnchor({
       price: visualPrice,
       lastBarTimeSec: lastBar ? Number(lastBar.time) : 0,
@@ -481,6 +501,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       barSpacingPx: spacing,
       tfSec: parseTimeframeSeconds(state.timeframe),
       tradeDurationSeconds: state.tradeDurationSeconds,
+      topPrice,
+      botPrice,
       priceToY: (p) => {
         try {
           const y = series.priceToCoordinate(p);
@@ -508,17 +530,36 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     });
 
     lastPriceXRef.current = layout.candleX;
-    lastPriceYRef.current = layout.priceY;
+    lastPriceYRef.current = layout.clampedY;
 
-    const yStr = layout.priceY.toFixed(2);
+    if (lastPriceOffscreenRef.current !== layout.isOffscreenVertical) {
+      lastPriceOffscreenRef.current = layout.isOffscreenVertical;
+      setIsPriceOffscreen(layout.isOffscreenVertical);
+    }
+
+    const yStr = layout.clampedY.toFixed(2);
     const xStr = layout.candleX.toFixed(2);
+    const paneHStr = `${Math.max(40, Math.round(p0H))}px`;
+    if (liveOverlayContainerRef.current && liveOverlayContainerRef.current.style.height !== paneHStr) {
+      liveOverlayContainerRef.current.style.height = paneHStr;
+    }
+    if (tradeGuidesOverlayRef.current && tradeGuidesOverlayRef.current.style.height !== paneHStr) {
+      tradeGuidesOverlayRef.current.style.height = paneHStr;
+    }
     const showLine = state.hasValidCandles && layout.visibleLine;
     const showCandle = state.hasValidCandles && layout.visibleCandleAnchor;
 
     if (liveHairlineRef.current) {
-      liveHairlineRef.current.style.opacity = showLine ? '1' : '0';
+      liveHairlineRef.current.style.opacity = showLine
+        ? layout.isOffscreenVertical
+          ? '0.7'
+          : '1'
+        : '0';
       liveHairlineRef.current.style.width = `${layout.plotWidth.toFixed(2)}px`;
       liveHairlineRef.current.style.transform = `translate3d(0, ${yStr}px, 0)`;
+      liveHairlineRef.current.style.borderTop = layout.isOffscreenVertical
+        ? '1px dashed rgba(125, 211, 252, 0.55)'
+        : '1px solid rgba(255, 255, 255, 0.1)';
     }
     if (liveBrightRayRef.current) {
       const rayWidth = Math.max(0, layout.plotWidth - layout.candleX);
@@ -553,9 +594,30 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       livePriceBadgeRef.current.style.opacity = showLine ? '1' : '0';
       livePriceBadgeRef.current.style.transform = `translate3d(0, ${yStr}px, 0) translateY(-50%)`;
       livePriceBadgeRef.current.dataset.priceY = yStr;
+      livePriceBadgeRef.current.dataset.rawPriceY = layout.priceY.toFixed(2);
+      livePriceBadgeRef.current.dataset.edgeState = layout.edgeState;
       livePriceBadgeRef.current.dataset.candleX = xStr;
       livePriceBadgeRef.current.dataset.plotWidth = layout.plotWidth.toFixed(2);
-      const formattedText = Number(visualPrice || 0).toFixed(state.asset.pipDecimals);
+      livePriceBadgeRef.current.style.pointerEvents = layout.isOffscreenVertical ? 'auto' : 'none';
+      livePriceBadgeRef.current.style.cursor = layout.isOffscreenVertical ? 'pointer' : 'default';
+      if (layout.isOffscreenVertical) {
+        livePriceBadgeRef.current.style.backgroundColor = '#090b0f';
+        livePriceBadgeRef.current.style.color = '#7dd3fc';
+        livePriceBadgeRef.current.style.borderColor = 'rgba(125, 211, 252, 0.55)';
+        livePriceBadgeRef.current.title = 'Click to center on live price';
+      } else {
+        livePriceBadgeRef.current.style.backgroundColor = '#F5F7FA';
+        livePriceBadgeRef.current.style.color = '#090B0E';
+        livePriceBadgeRef.current.style.borderColor = 'rgba(0, 0, 0, 0.15)';
+        livePriceBadgeRef.current.title = '';
+      }
+      const priceText = Number(visualPrice || 0).toFixed(state.asset.pipDecimals);
+      const formattedText =
+        layout.edgeState === 'above'
+          ? `↑ ${priceText}`
+          : layout.edgeState === 'below'
+          ? `↓ ${priceText}`
+          : priceText;
       if (livePriceBadgeRef.current.textContent !== formattedText) {
         livePriceBadgeRef.current.textContent = formattedText;
       }
@@ -896,8 +958,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       }
 
       const decimals = state.asset.pipDecimals ?? 5;
+      const streamedPrice = liveTargetPricePropRef.current?.current;
       const desiredPrice =
-        targetPriceRef.current !== null && isValidPriceForAsset(state.asset, targetPriceRef.current)
+        typeof streamedPrice === 'number' && isValidPriceForAsset(state.asset, streamedPrice)
+          ? streamedPrice
+          : targetPriceRef.current !== null && isValidPriceForAsset(state.asset, targetPriceRef.current)
           ? targetPriceRef.current
           : targetBar.close;
 
@@ -1211,6 +1276,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           chartRef.current.timeScale().resetTimeScale();
           chartRef.current.timeScale().scrollToRealTime();
           setIsScrolledFromLive(false);
+          lastPriceOffscreenRef.current = false;
+          setIsPriceOffscreen(false);
           updateCoordinatesRef.current(true);
           pumpLiveSyncRef.current(260);
         } catch {
@@ -1219,6 +1286,45 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       }
     };
     window.addEventListener('bft-center-chart', handleCenterChartEvent);
+
+    // Passive drag / wheel / pinch listeners so vertical price-scale scroll & zoom re-project
+    // the live price line, clamped edge badge, and trade markers on the exact same rAF frame.
+    let interactionSyncRaf = 0;
+    const scheduleInteractionSync = () => {
+      if (interactionSyncRaf) return;
+      interactionSyncRaf = requestAnimationFrame(() => {
+        interactionSyncRaf = 0;
+        syncLiveOverlayDOMRef.current();
+        redrawDrawingsRef.current();
+      });
+    };
+    let isPointerDownOnChart = false;
+    const onPointerDown = () => {
+      isPointerDownOnChart = true;
+    };
+    const onPointerMove = () => {
+      if (!isPointerDownOnChart) return;
+      scheduleInteractionSync();
+    };
+    const onPointerUp = () => {
+      if (!isPointerDownOnChart) return;
+      isPointerDownOnChart = false;
+      scheduleInteractionSync();
+      pumpLiveSyncRef.current(160);
+    };
+    const onWheel = () => {
+      scheduleInteractionSync();
+      pumpLiveSyncRef.current(160);
+    };
+    const onTouchMove = () => {
+      scheduleInteractionSync();
+    };
+    container.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
+    window.addEventListener('pointercancel', onPointerUp, { passive: true });
+    container.addEventListener('wheel', onWheel, { passive: true });
+    container.addEventListener('touchmove', onTouchMove, { passive: true });
 
     let resizeRaf = 0;
     const resizeObserver = new ResizeObserver((entries) => {
@@ -1238,6 +1344,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
                 prev.width === w && prev.height === h ? prev : { width: w, height: h }
               );
               updateCoordinatesRef.current(true);
+              redrawDrawingsRef.current();
               pumpLiveSyncRef.current(180);
             } catch {
               // ignore
@@ -1248,8 +1355,54 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     });
     resizeObserver.observe(container);
 
+    // Re-sync DPR canvas backing buffer & overlay projection on browser zoom / display DPR changes
+    let dprMql: MediaQueryList | null = null;
+    const handleDprChange = () => {
+      try {
+        if (chartRef.current && container.clientWidth > 0 && container.clientHeight > 0) {
+          chartRef.current.resize(container.clientWidth, container.clientHeight, true);
+        }
+      } catch {
+        // ignore
+      }
+      scheduleInteractionSync();
+      attachDprListener();
+    };
+    const attachDprListener = () => {
+      if (dprMql) {
+        try {
+          dprMql.removeEventListener('change', handleDprChange);
+        } catch {
+          // ignore
+        }
+      }
+      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        dprMql = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+        try {
+          dprMql.addEventListener('change', handleDprChange);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    attachDprListener();
+
     return () => {
       window.removeEventListener('bft-center-chart', handleCenterChartEvent);
+      container.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      container.removeEventListener('wheel', onWheel);
+      container.removeEventListener('touchmove', onTouchMove);
+      if (dprMql) {
+        try {
+          dprMql.removeEventListener('change', handleDprChange);
+        } catch {
+          // ignore
+        }
+      }
+      if (interactionSyncRaf) cancelAnimationFrame(interactionSyncRaf);
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
       stopLiveCandleAnimationRef.current();
       if (liveSyncRafRef.current !== null) {
@@ -1897,9 +2050,9 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     if (!hasAnyIndicatorEnabled) {
       lastIndicatorConfigRef.current = '';
       setPaneLayout((prev) =>
-        prev.rsiTop === null && prev.macdTop === null
+        prev.rsiTop === null && prev.macdTop === null && prev.pane0Height === 0
           ? prev
-          : { pane0Height: containerSize.height, rsiTop: null, macdTop: null }
+          : { pane0Height: 0, rsiTop: null, macdTop: null }
       );
       return;
     }
@@ -1908,9 +2061,9 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       lastIndicatorConfigRef.current = '';
       if (!indicators.showRsi && !indicators.showMacd) {
         setPaneLayout((prev) =>
-          prev.rsiTop === null && prev.macdTop === null
+          prev.rsiTop === null && prev.macdTop === null && prev.pane0Height === 0
             ? prev
-            : { pane0Height: containerSize.height, rsiTop: null, macdTop: null }
+            : { pane0Height: 0, rsiTop: null, macdTop: null }
         );
       }
       return;
@@ -2434,8 +2587,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   const isDataValidAndReady =
     candles && candles.length > 0 && validateCandlesForAsset(asset, candles);
 
+  const hasSubPane = Boolean(indicators.showRsi || indicators.showMacd);
   const effectivePane0H =
-    paneLayout.pane0Height > 40 ? paneLayout.pane0Height : Math.max(120, containerSize.height - 28);
+    hasSubPane && paneLayout.pane0Height > 40
+      ? paneLayout.pane0Height
+      : Math.max(120, containerSize.height - 28);
   const plotRightEdge = Math.max(160, containerSize.width - rightScaleWidth);
 
   latestLiveStateRef.current = {
@@ -2599,14 +2755,17 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
 
     const w = Math.max(1, containerSize.width);
     const h = Math.max(1, containerSize.height);
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
+    const dpr = typeof window !== 'undefined' ? Math.max(1, Math.min(2, window.devicePixelRatio || 1)) : 1;
+    const pixelW = Math.round(w * dpr);
+    const pixelH = Math.round(h * dpr);
+    if (canvas.width !== pixelW || canvas.height !== pixelH) {
+      canvas.width = pixelW;
+      canvas.height = pixelH;
     }
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     ctx.clearRect(0, 0, w, h);
@@ -3224,9 +3383,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
 
       {/* Subtle Vertical "Trade start" & "Trade end" Timing Guides (Pane 0 clipped, GPU transform synced) */}
       <div
+        ref={tradeGuidesOverlayRef}
         aria-hidden="true"
         className="pointer-events-none select-none absolute inset-x-0 top-0 z-[3] overflow-hidden"
-        style={{ height: `${effectivePane0H}px` }}
+        style={{ height: `${effectivePane0H}px`, contain: 'layout paint' }}
       >
         {/* Trade start vertical dotted guide aligned to active live candle */}
         <div
@@ -3266,15 +3426,17 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
 
       {/* Crisp Live Price Ray, Diamond Anchor Dot, Countdown Pill & Sharp White Right-Axis Price Badge */}
       <div
+        ref={liveOverlayContainerRef}
         className="pointer-events-none select-none absolute inset-x-0 top-0 z-[15] overflow-hidden"
-        style={{ height: `${effectivePane0H}px` }}
+        style={{ height: `${effectivePane0H}px`, contain: 'layout paint' }}
       >
-        {/* Faint full-width horizontal reference hairline */}
+        {/* Full-width horizontal reference hairline (switches to dashed edge indicator when scrolled off-scale) */}
         <div
           ref={liveHairlineRef}
-          className="absolute top-0 left-0 h-px bg-white/[0.08]"
+          className="absolute top-0 left-0 h-0"
           style={{
             opacity: 0,
+            borderTop: '1px solid rgba(255, 255, 255, 0.08)',
             willChange: 'transform, opacity',
           }}
         />
@@ -3321,11 +3483,17 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           </span>
         </div>
 
-        {/* Sharp high-contrast white live price badge pinned on the right price axis */}
-        <div
+        {/* Sharp high-contrast live price badge pinned on the right price axis (edge-clamped & clickable to Center when off-scale) */}
+        <button
           ref={livePriceBadgeRef}
+          type="button"
+          onClick={() => {
+            if (lastPriceOffscreenRef.current) handleGoToLive();
+          }}
           data-testid="chart-live-price-tag"
           data-price-y="0.00"
+          data-raw-price-y="0.00"
+          data-edge-state="in"
           data-candle-x="0.00"
           data-plot-width={plotRightEdge.toFixed(2)}
           className="absolute top-0 right-[4px] z-[26] px-2 py-[3px] rounded-full bg-[#F5F7FA] text-[#090B0E] font-mono text-[10.5px] font-bold tabular-nums leading-none border border-black/15"
@@ -3382,7 +3550,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           <div
             data-testid="active-trades-overlay"
             className="pointer-events-none select-none absolute inset-x-0 top-0 z-[22] overflow-hidden"
-            style={{ height: `${effectivePane0H}px` }}
+            style={{ height: `${effectivePane0H}px`, contain: 'layout paint' }}
           >
             {/* Ultra-clean 1px orthogonal elbow connectors linking stacked floating cards to their exact entry dots */}
             <svg
@@ -3637,11 +3805,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           data-testid="chart-reset-view-btn"
           onClick={handleGoToLive}
           className={`w-7 h-7 sm:w-8 sm:h-7 rounded-lg flex items-center justify-center border active:scale-95 transition-colors cursor-pointer ${
-            isScrolledFromLive
+            isScrolledFromLive || isPriceOffscreen
               ? 'bg-[#1ECB7B]/20 border-[#1ECB7B]/45 text-[#1ECB7B] hover:bg-[#1ECB7B]/30'
               : 'bg-[#181B21]/95 border-white/[0.08] text-[#D1D5DB] hover:text-white hover:bg-white/[0.08]'
           }`}
-          title="Reset Zoom & Snap to Live"
+          title="Center & Reset Zoom to Live"
           aria-label="Reset Zoom and Snap to Live"
         >
           <svg className="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -3650,8 +3818,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         </button>
       </div>
 
-      {/* Floating 'Go to Live' Quick Pill when user pans far back into history */}
-      {isScrolledFromLive && (
+      {/* Floating 'Go to Live' / 'Center' Quick Pill when user pans horizontally OR scrolls price vertically off-screen */}
+      {(isScrolledFromLive || isPriceOffscreen) && (
         <button
           onClick={handleGoToLive}
           data-testid="go-to-live-button"
