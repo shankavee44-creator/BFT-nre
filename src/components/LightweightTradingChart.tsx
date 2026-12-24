@@ -61,6 +61,11 @@ import { isPageVisible } from '../utils/marketFeedResilience';
 import { TradeBadge } from './TradeBadge';
 import { useUserTimezone } from '../hooks/useUserTimezone';
 import { formatDateTimePartsInTimezone, formatTimeHHMMInTimezone } from '../utils/timezonePreference';
+import {
+  stepInterpolatedCandleBar,
+  stepInterpolatedLivePrice,
+  type InterpolatableCandleBar,
+} from '../utils/candleInterpolation';
 
 export interface LightweightTradingChartProps {
   asset: AssetInfo;
@@ -269,10 +274,21 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   const livePriceBadgeRef = useRef<HTMLDivElement | null>(null);
   const liveSyncRafRef = useRef<number | null>(null);
   const liveSyncUntilMsRef = useRef<number>(0);
+
+  // Smooth frame-paced rAF visual interpolation refs (visual-only; zero impact on shared feed or settlement)
+  const displayedBarRef = useRef<InterpolatableCandleBar | null>(null);
+  const targetBarRef = useRef<InterpolatableCandleBar | null>(null);
+  const interpolatedPriceRef = useRef<number | null>(null);
+  const targetPriceRef = useRef<number | null>(null);
+  const candleAnimRafRef = useRef<number | null>(null);
+  const candleAnimLastTsRef = useRef<number>(0);
+  const drawingCanvasHasContentRef = useRef<boolean>(false);
+
   const latestLiveStateRef = useRef({
     asset,
     currentPrice,
     timeframe,
+    chartType,
     tradeDurationSeconds,
     containerSize: { width: 800, height: 500 },
     pane0Height: 500,
@@ -298,10 +314,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     macdTop: null,
   });
   const [resultBadgeCoords, setResultBadgeCoords] = useState<{ y: number; x: number } | null>(null);
-  const [currentPriceY, setCurrentPriceY] = useState<number>(0);
-  const [currentPriceX, setCurrentPriceX] = useState<number>(0);
   const [rightScaleWidth, setRightScaleWidth] = useState<number>(70);
-  const [barSpacingPx, setBarSpacingPx] = useState<number>(10);
   const [candleCountdown, setCandleCountdown] = useState<string>('00:30');
   const [now, setNow] = useState<number>(() => getSynchronizedNowMs());
   const [isScrolledFromLive, setIsScrolledFromLive] = useState<boolean>(false);
@@ -402,7 +415,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     return () => clearInterval(timer);
   }, [candles.length, timeframe, asset.symbol]);
 
-  const syncLiveOverlayDOM = useCallback(() => {
+  const syncLiveOverlayDOM = useCallback((overrideDisplayPrice?: number) => {
     const chart = chartRef.current;
     const series = seriesRef.current;
     const state = latestLiveStateRef.current;
@@ -438,16 +451,26 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       // ignore
     }
 
-    const rawPrice = isValidPriceForAsset(state.asset, Number(state.currentPrice))
+    const authoritativePrice = isValidPriceForAsset(state.asset, Number(state.currentPrice))
       ? Number(state.currentPrice)
       : state.lastCandleClose;
-    const exactDisplayPrice = Number(Number(rawPrice || 0).toFixed(state.asset.pipDecimals));
-    const lastBar = lastFormattedBarRef.current;
+    const candidateVisualPrice =
+      typeof overrideDisplayPrice === 'number' && Number.isFinite(overrideDisplayPrice) && overrideDisplayPrice > 0
+        ? overrideDisplayPrice
+        : interpolatedPriceRef.current !== null &&
+          Number.isFinite(interpolatedPriceRef.current) &&
+          interpolatedPriceRef.current > 0
+        ? interpolatedPriceRef.current
+        : authoritativePrice;
+    const visualPrice = isValidPriceForAsset(state.asset, candidateVisualPrice)
+      ? candidateVisualPrice
+      : authoritativePrice;
+    const lastBar = displayedBarRef.current || lastFormattedBarRef.current;
     const lastBarIdx = Math.max(0, barsCountRef.current - 1);
 
     const layout = computeLivePriceAnchor({
-      price: exactDisplayPrice > 0 ? exactDisplayPrice : rawPrice,
-      lastBarTimeSec: lastBar ? (lastBar.time as number) : 0,
+      price: visualPrice,
+      lastBarTimeSec: lastBar ? Number(lastBar.time) : 0,
       lastBarIndex: barsCountRef.current > 0 ? lastBarIdx : -1,
       containerWidth: cw,
       pane0Width: p0W,
@@ -482,6 +505,9 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       },
     });
 
+    lastPriceXRef.current = layout.candleX;
+    lastPriceYRef.current = layout.priceY;
+
     const yStr = layout.priceY.toFixed(2);
     const xStr = layout.candleX.toFixed(2);
     const showLine = state.hasValidCandles && layout.visibleLine;
@@ -514,6 +540,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       livePriceBadgeRef.current.dataset.priceY = yStr;
       livePriceBadgeRef.current.dataset.candleX = xStr;
       livePriceBadgeRef.current.dataset.plotWidth = layout.plotWidth.toFixed(2);
+      const formattedText = Number(visualPrice || 0).toFixed(state.asset.pipDecimals);
+      if (livePriceBadgeRef.current.textContent !== formattedText) {
+        livePriceBadgeRef.current.textContent = formattedText;
+      }
     }
     if (tradeStartGuideRef.current) {
       tradeStartGuideRef.current.style.opacity = showCandle ? '1' : '0';
@@ -686,7 +716,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     const timeScale = chartRef.current.timeScale();
     const lastBar = lastFormattedBarRef.current;
 
-    let defaultX = 180;
+    let defaultX = lastPriceXRef.current || 180;
     if (barsCountRef.current > 0) {
       try {
         const lx = timeScale.logicalToCoordinate((barsCountRef.current - 1) as Logical);
@@ -697,7 +727,6 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           if (typeof cx === 'number' && Number.isFinite(cx)) defaultX = cx;
         }
         lastPriceXRef.current = defaultX;
-        setCurrentPriceX((prev) => (Math.abs(prev - defaultX) < 0.05 ? prev : defaultX));
       } catch {
         // ignore
       }
@@ -706,26 +735,25 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     try {
       const rsw = chartRef.current.priceScale('right').width();
       if (Number.isFinite(rsw) && rsw > 24 && rsw < 160) {
-        setRightScaleWidth((prev) => (Math.abs(prev - rsw) < 0.1 ? prev : rsw));
+        setRightScaleWidth((prev) => (Math.abs(prev - rsw) < 0.5 ? prev : rsw));
       }
-      const tsOpts = timeScale.options();
-      const spacing = Number(tsOpts.barSpacing) || 10;
-      setBarSpacingPx((prev) => (Math.abs(prev - spacing) < 0.05 ? prev : spacing));
     } catch {
       // ignore
     }
 
     try {
+      const liveState = latestLiveStateRef.current;
       const rawP =
-        isValidPriceForAsset(asset, Number(currentPrice))
-          ? Number(currentPrice)
+        interpolatedPriceRef.current !== null &&
+        isValidPriceForAsset(asset, interpolatedPriceRef.current)
+          ? interpolatedPriceRef.current
+          : isValidPriceForAsset(asset, Number(liveState.currentPrice))
+          ? Number(liveState.currentPrice)
           : lastBar?.close || 0;
-      const priceToUse = Number(Number(rawP).toFixed(asset.pipDecimals));
-      if (priceToUse > 0) {
-        const py = series.priceToCoordinate(priceToUse);
+      if (rawP > 0) {
+        const py = series.priceToCoordinate(rawP);
         if (typeof py === 'number' && Number.isFinite(py)) {
           lastPriceYRef.current = py;
-          setCurrentPriceY((prev) => (Math.abs(prev - py) < 0.05 ? prev : py));
         }
       }
     } catch {
@@ -783,9 +811,9 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         for (const k of nextKeys) {
           if (
             !prev[k] ||
-            Math.abs(prev[k].x - nextCoords[k].x) > 0.05 ||
-            Math.abs(prev[k].y - nextCoords[k].y) > 0.05 ||
-            Math.abs(prev[k].entryX - nextCoords[k].entryX) > 0.05
+            Math.abs(prev[k].x - nextCoords[k].x) > 0.5 ||
+            Math.abs(prev[k].y - nextCoords[k].y) > 0.5 ||
+            Math.abs(prev[k].entryX - nextCoords[k].entryX) > 0.5
           ) {
             return nextCoords;
           }
@@ -824,10 +852,128 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
 
     // Re-project world-anchored drawings whenever coordinates sync
     redrawDrawingsRef.current();
-  }, [asset, assetActiveTrades, currentPrice, timeframe, tradeResultOverlay]);
+  }, [asset, assetActiveTrades, timeframe, tradeResultOverlay]);
 
   const updateCoordinatesRef = useRef(updateCoordinates);
   updateCoordinatesRef.current = updateCoordinates;
+
+  const stopLiveCandleAnimation = useCallback(() => {
+    if (candleAnimRafRef.current !== null) {
+      cancelAnimationFrame(candleAnimRafRef.current);
+      candleAnimRafRef.current = null;
+    }
+    candleAnimLastTsRef.current = 0;
+  }, []);
+
+  const startLiveCandleAnimation = useCallback(() => {
+    if (candleAnimRafRef.current !== null) return;
+    candleAnimLastTsRef.current = 0;
+
+    const animateFrame = (ts: number) => {
+      candleAnimRafRef.current = null;
+      const series = seriesRef.current;
+      const targetBar = targetBarRef.current;
+      const state = latestLiveStateRef.current;
+
+      if (!series || !chartRef.current || !targetBar || lastLoadedSymbolRef.current !== state.asset.symbol) {
+        candleAnimLastTsRef.current = 0;
+        return;
+      }
+
+      const decimals = state.asset.pipDecimals ?? 5;
+      const desiredPrice =
+        targetPriceRef.current !== null && isValidPriceForAsset(state.asset, targetPriceRef.current)
+          ? targetPriceRef.current
+          : targetBar.close;
+
+      // Pause smooth interpolation when tab is hidden and commit exact authoritative state
+      if (!isPageVisible()) {
+        displayedBarRef.current = targetBar;
+        interpolatedPriceRef.current = desiredPrice;
+        try {
+          if (state.chartType === 'line') {
+            series.update({ time: targetBar.time as UTCTimestamp, value: targetBar.close });
+          } else {
+            series.update({
+              time: targetBar.time as UTCTimestamp,
+              open: targetBar.open,
+              high: targetBar.high,
+              low: targetBar.low,
+              close: targetBar.close,
+            });
+          }
+        } catch {
+          // ignore
+        }
+        syncLiveOverlayDOMRef.current(desiredPrice);
+        candleAnimLastTsRef.current = 0;
+        return;
+      }
+
+      const dtMs = candleAnimLastTsRef.current > 0 ? ts - candleAnimLastTsRef.current : 16.67;
+      candleAnimLastTsRef.current = ts;
+
+      const barStep = stepInterpolatedCandleBar(displayedBarRef.current, targetBar, dtMs, {
+        halfLifeMs: 75,
+        maxDtMs: 50,
+        pipDecimals: decimals,
+      });
+
+      const priceStep = stepInterpolatedLivePrice(
+        interpolatedPriceRef.current,
+        desiredPrice,
+        dtMs,
+        {
+          halfLifeMs: 75,
+          maxDtMs: 50,
+          pipDecimals: decimals,
+        }
+      );
+
+      if (barStep.changed) {
+        displayedBarRef.current = barStep.bar;
+        try {
+          if (state.chartType === 'line') {
+            series.update({
+              time: barStep.bar.time as UTCTimestamp,
+              value: barStep.bar.close,
+            });
+          } else {
+            series.update({
+              time: barStep.bar.time as UTCTimestamp,
+              open: barStep.bar.open,
+              high: barStep.bar.high,
+              low: barStep.bar.low,
+              close: barStep.bar.close,
+            });
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (priceStep.changed || barStep.changed) {
+        interpolatedPriceRef.current = priceStep.price;
+        syncLiveOverlayDOMRef.current(priceStep.price);
+      }
+
+      if (!barStep.settled || !priceStep.settled) {
+        candleAnimRafRef.current = requestAnimationFrame(animateFrame);
+      } else {
+        displayedBarRef.current = targetBar;
+        interpolatedPriceRef.current = desiredPrice;
+        syncLiveOverlayDOMRef.current(desiredPrice);
+        candleAnimLastTsRef.current = 0;
+      }
+    };
+
+    candleAnimRafRef.current = requestAnimationFrame(animateFrame);
+  }, []);
+
+  const startLiveCandleAnimationRef = useRef(startLiveCandleAnimation);
+  startLiveCandleAnimationRef.current = startLiveCandleAnimation;
+  const stopLiveCandleAnimationRef = useRef(stopLiveCandleAnimation);
+  stopLiveCandleAnimationRef.current = stopLiveCandleAnimation;
 
   const pumpLiveSync = useCallback((durationMs: number = 320) => {
     syncLiveOverlayDOMRef.current();
@@ -952,9 +1098,25 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
 
     const bars = prepareLightweightBars(candles, chartType, asset.pipDecimals, asset);
     barsCountRef.current = bars.length;
+    barTimesSecRef.current = bars.map((b) => b.time as number);
     if (bars.length > 0) {
       firstFormattedBarTimeRef.current = bars[0].time as number;
-      lastFormattedBarRef.current = bars[bars.length - 1];
+      const initialLast = bars[bars.length - 1];
+      lastFormattedBarRef.current = initialLast;
+      const initialBar: InterpolatableCandleBar = {
+        time: initialLast.time as number,
+        open: initialLast.open,
+        high: initialLast.high,
+        low: initialLast.low,
+        close: initialLast.close,
+      };
+      displayedBarRef.current = initialBar;
+      targetBarRef.current = initialBar;
+      const initialPrice = isValidPriceForAsset(asset, Number(currentPrice))
+        ? Number(currentPrice)
+        : initialLast.close;
+      interpolatedPriceRef.current = initialPrice;
+      targetPriceRef.current = initialPrice;
       if (chartType === 'line') {
         series.setData(bars.map((b: FormattedBar) => ({ time: b.time, value: b.close })));
       } else {
@@ -1010,14 +1172,12 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       }
 
       syncLiveOverlayDOMRef.current();
-      updateCoordinatesRef.current(true);
       redrawDrawingsRef.current();
       pumpLiveSyncRef.current(180);
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleLogicalRangeChange);
     chart.timeScale().subscribeVisibleTimeRangeChange(() => {
       syncLiveOverlayDOMRef.current();
-      updateCoordinatesRef.current(true);
       redrawDrawingsRef.current();
     });
 
@@ -1068,6 +1228,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     return () => {
       window.removeEventListener('bft-center-chart', handleCenterChartEvent);
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      stopLiveCandleAnimationRef.current();
       if (liveSyncRafRef.current !== null) {
         cancelAnimationFrame(liveSyncRafRef.current);
         liveSyncRafRef.current = null;
@@ -1193,6 +1354,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       } catch {
         // ignore
       }
+      stopLiveCandleAnimationRef.current();
+      displayedBarRef.current = null;
+      targetBarRef.current = null;
+      interpolatedPriceRef.current = null;
+      targetPriceRef.current = null;
       barTimesSecRef.current = [];
       lastFormattedBarRef.current = null;
       firstFormattedBarTimeRef.current = 0;
@@ -1200,8 +1366,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       barsCountRef.current = 0;
       lastPriceYRef.current = 0;
       lastPriceXRef.current = 0;
-      setCurrentPriceY(0);
-      setCurrentPriceX(0);
+      syncLiveOverlayDOMRef.current();
     }
 
     // Validate incoming candles against active asset price scale to prevent cross-contamination
@@ -1242,12 +1407,28 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       barsCountRef.current === 0 ||
       !lastFormattedBarRef.current
     ) {
+      stopLiveCandleAnimationRef.current();
       const bars = prepareLightweightBars(candles, chartType, asset.pipDecimals, asset);
       barsCountRef.current = bars.length;
       barTimesSecRef.current = bars.map((b) => b.time as number);
       if (bars.length === 0) return;
       firstFormattedBarTimeRef.current = bars[0].time as number;
-      lastFormattedBarRef.current = bars[bars.length - 1];
+      const rebuiltLast = bars[bars.length - 1];
+      lastFormattedBarRef.current = rebuiltLast;
+      const rebuiltBar: InterpolatableCandleBar = {
+        time: rebuiltLast.time as number,
+        open: rebuiltLast.open,
+        high: rebuiltLast.high,
+        low: rebuiltLast.low,
+        close: rebuiltLast.close,
+      };
+      displayedBarRef.current = rebuiltBar;
+      targetBarRef.current = rebuiltBar;
+      const rebuiltPrice = isValidPriceForAsset(asset, Number(latestLiveStateRef.current.currentPrice))
+        ? Number(latestLiveStateRef.current.currentPrice)
+        : rebuiltLast.close;
+      interpolatedPriceRef.current = rebuiltPrice;
+      targetPriceRef.current = rebuiltPrice;
       lastLoadedCandleIntervalSecRef.current =
         bars.length >= 2
           ? (bars[bars.length - 1].time as number) - (bars[bars.length - 2].time as number)
@@ -1343,7 +1524,17 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         barsCountRef.current = bars.length;
         barTimesSecRef.current = bars.map((b) => b.time as number);
         firstFormattedBarTimeRef.current = bars[0].time as number;
-        lastFormattedBarRef.current = bars[bars.length - 1];
+        const latestAfterPrepend = bars[bars.length - 1];
+        lastFormattedBarRef.current = latestAfterPrepend;
+        const latestBarState: InterpolatableCandleBar = {
+          time: latestAfterPrepend.time as number,
+          open: latestAfterPrepend.open,
+          high: latestAfterPrepend.high,
+          low: latestAfterPrepend.low,
+          close: latestAfterPrepend.close,
+        };
+        displayedBarRef.current = latestBarState;
+        targetBarRef.current = latestBarState;
         try {
           if (chartType === 'line') {
             series.setData(bars.map((b: FormattedBar) => ({ time: b.time, value: b.close })));
@@ -1382,14 +1573,20 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
 
     if (barsToApply.length === 0) return;
 
+    let openedNewBar = false;
+    const maxCandlesCap = getDevicePerformanceProfile().recommendedMaxCandles;
+
     try {
-      for (const b of barsToApply) {
+      for (let i = 0; i < barsToApply.length; i++) {
+        const b = barsToApply[i];
+        const isLastIncoming = i === barsToApply.length - 1;
         const prev = lastFormattedBarRef.current;
         const prevTime = prev ? (prev.time as number) : 0;
+        const bTime = b.time as number;
         const isSameActiveBar =
           chartType !== 'heikin-ashi' &&
           prev !== null &&
-          (b.time as number) === prevTime;
+          bTime === prevTime;
 
         const barToApply: FormattedBar = isSameActiveBar
           ? {
@@ -1401,23 +1598,116 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
             }
           : b;
 
-        if ((barToApply.time as number) > prevTime) {
+        const isNewBucket = bTime > prevTime;
+        if (isNewBucket) {
+          openedNewBar = true;
+          // Commit previous bar's authoritative target close cleanly before starting the new candle bucket
+          if (targetBarRef.current && targetBarRef.current.time === prevTime) {
+            const finalizedPrev = targetBarRef.current;
+            displayedBarRef.current = finalizedPrev;
+            if (chartType === 'line') {
+              series.update({ time: finalizedPrev.time as UTCTimestamp, value: finalizedPrev.close });
+            } else {
+              series.update({
+                time: finalizedPrev.time as UTCTimestamp,
+                open: finalizedPrev.open,
+                high: finalizedPrev.high,
+                low: finalizedPrev.low,
+                close: finalizedPrev.close,
+              });
+            }
+          }
           barsCountRef.current += 1;
+          // Append new bar timestamp in O(1) instead of rescanning and sorting the entire candles array every tick
+          const barTimes = barTimesSecRef.current;
+          if (barTimes.length === 0 || barTimes[barTimes.length - 1] < bTime) {
+            barTimes.push(bTime);
+            if (barTimes.length > maxCandlesCap) {
+              barTimes.shift();
+            }
+          }
         }
+
         lastFormattedBarRef.current = barToApply;
-        if (chartType === 'line') {
-          series.update({ time: barToApply.time, value: barToApply.close });
+
+        if (!isLastIncoming) {
+          // Commit intermediate historical/closed bars immediately
+          if (chartType === 'line') {
+            series.update({ time: barToApply.time, value: barToApply.close });
+          } else {
+            series.update(barToApply);
+          }
+          const committed: InterpolatableCandleBar = {
+            time: bTime,
+            open: barToApply.open,
+            high: barToApply.high,
+            low: barToApply.low,
+            close: barToApply.close,
+          };
+          displayedBarRef.current = committed;
+          targetBarRef.current = committed;
         } else {
-          series.update(barToApply);
+          // Drive the live active candle smoothly via frame-paced rAF interpolation toward authoritative target OHLC
+          const nextTargetBar: InterpolatableCandleBar = {
+            time: bTime,
+            open: barToApply.open,
+            high: barToApply.high,
+            low: barToApply.low,
+            close: barToApply.close,
+          };
+          if (isNewBucket || !displayedBarRef.current || displayedBarRef.current.time !== bTime) {
+            const openSeedBar: InterpolatableCandleBar = {
+              time: bTime,
+              open: barToApply.open,
+              high: barToApply.open,
+              low: barToApply.open,
+              close: barToApply.open,
+            };
+            displayedBarRef.current = openSeedBar;
+            if (chartType === 'line') {
+              series.update({ time: barToApply.time, value: openSeedBar.close });
+            } else {
+              series.update({
+                time: barToApply.time,
+                open: openSeedBar.open,
+                high: openSeedBar.high,
+                low: openSeedBar.low,
+                close: openSeedBar.close,
+              });
+            }
+          }
+          targetBarRef.current = nextTargetBar;
+          const nextDesiredPrice = isValidPriceForAsset(
+            asset,
+            Number(latestLiveStateRef.current.currentPrice)
+          )
+            ? Number(latestLiveStateRef.current.currentPrice)
+            : nextTargetBar.close;
+          targetPriceRef.current = nextDesiredPrice;
+          startLiveCandleAnimationRef.current();
         }
       }
     } catch {
       // Fallback full sync only if time series became non-monotonic
+      stopLiveCandleAnimationRef.current();
       const bars = prepareLightweightBars(candles, chartType, asset.pipDecimals, asset);
       barsCountRef.current = bars.length;
+      barTimesSecRef.current = bars.map((b) => b.time as number);
       if (bars.length > 0) {
         firstFormattedBarTimeRef.current = bars[0].time as number;
-        lastFormattedBarRef.current = bars[bars.length - 1];
+        const fallbackLast = bars[bars.length - 1];
+        lastFormattedBarRef.current = fallbackLast;
+        const fallbackBar: InterpolatableCandleBar = {
+          time: fallbackLast.time as number,
+          open: fallbackLast.open,
+          high: fallbackLast.high,
+          low: fallbackLast.low,
+          close: fallbackLast.close,
+        };
+        displayedBarRef.current = fallbackBar;
+        targetBarRef.current = fallbackBar;
+        interpolatedPriceRef.current = fallbackLast.close;
+        targetPriceRef.current = fallbackLast.close;
         try {
           if (chartType === 'line') {
             series.setData(bars.map((b: FormattedBar) => ({ time: b.time, value: b.close })));
@@ -1430,21 +1720,33 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       }
     }
 
-    barTimesSecRef.current = extractSortedBarTimesSec(
-      candles,
-      getDevicePerformanceProfile().recommendedMaxCandles
-    );
-    updateCoordinates();
+    if (openedNewBar) {
+      updateCoordinates();
+    }
   }, [candles, chartType, timeframe, asset, updateCoordinates]);
 
   // 2B. Live Technical Indicators Engine (SMA, EMA, Bollinger, Support/Resistance, Fibonacci, RSI & MACD Sub-Panes)
+  const hasAnyIndicatorEnabled = Boolean(
+    indicators.showSma ||
+      indicators.showEma ||
+      indicators.showBollinger ||
+      indicators.showSupportResistance ||
+      indicators.showFib ||
+      indicators.showRsi ||
+      indicators.showMacd
+  );
   const indicatorPerfMaxBars = getDevicePerformanceProfile().recommendedMaxCandles;
   const computedIndicators = useMemo(() => {
-    if (!candles || candles.length === 0 || !validateCandlesForAsset(asset, candles)) {
+    if (
+      !hasAnyIndicatorEnabled ||
+      !candles ||
+      candles.length === 0 ||
+      !validateCandlesForAsset(asset, candles)
+    ) {
       return buildChartIndicatorData([], indicators, asset.pipDecimals, indicatorPerfMaxBars);
     }
     return buildChartIndicatorData(candles, indicators, asset.pipDecimals, indicatorPerfMaxBars);
-  }, [candles, indicators, asset, indicatorPerfMaxBars]);
+  }, [hasAnyIndicatorEnabled, candles, indicators, asset, indicatorPerfMaxBars]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -1518,6 +1820,16 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         macdSignalSeriesRef.current)
     ) {
       removeSubPane(macdPaneRef, [macdHistSeriesRef, macdLineSeriesRef, macdSignalSeriesRef]);
+    }
+
+    if (!hasAnyIndicatorEnabled) {
+      lastIndicatorConfigRef.current = '';
+      setPaneLayout((prev) =>
+        prev.rsiTop === null && prev.macdTop === null
+          ? prev
+          : { pane0Height: containerSize.height, rsiTop: null, macdTop: null }
+      );
+      return;
     }
 
     if (lastLoadedSymbolRef.current !== asset.symbol) {
@@ -2050,18 +2362,13 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   const isDataValidAndReady =
     candles && candles.length > 0 && validateCandlesForAsset(asset, candles);
 
-  const displayLivePrice = Number(
-    isValidPriceForAsset(asset, Number(currentPrice))
-      ? currentPrice
-      : candles[candles.length - 1]?.close || asset.basePrice
-  ).toFixed(asset.pipDecimals);
-
   const effectivePane0H =
     paneLayout.pane0Height > 40 ? paneLayout.pane0Height : Math.max(120, containerSize.height - 28);
   const plotRightEdge = Math.max(160, containerSize.width - rightScaleWidth);
 
   latestLiveStateRef.current = {
     asset,
+    chartType,
     currentPrice,
     timeframe,
     tradeDurationSeconds,
@@ -2072,36 +2379,38 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     lastCandleClose: candles?.length > 0 ? candles[candles.length - 1].close : asset.basePrice,
   };
 
+  // Drive smooth live price-line interpolation whenever authoritative price ticks
+  useEffect(() => {
+    if (!isDataValidAndReady || lastLoadedSymbolRef.current !== asset.symbol) return;
+    const validPrice = isValidPriceForAsset(asset, Number(currentPrice))
+      ? Number(currentPrice)
+      : candles[candles.length - 1]?.close;
+    if (typeof validPrice === 'number' && Number.isFinite(validPrice)) {
+      targetPriceRef.current = validPrice;
+      if (targetBarRef.current) {
+        startLiveCandleAnimationRef.current();
+      } else {
+        interpolatedPriceRef.current = validPrice;
+        syncLiveOverlayDOMRef.current(validPrice);
+      }
+    }
+  }, [currentPrice, asset, isDataValidAndReady, candles]);
+
+  // Keep live DOM overlays synchronized immediately on structural layout / mode changes
   useEffect(() => {
     syncLiveOverlayDOM();
   }, [
     syncLiveOverlayDOM,
-    currentPrice,
-    candles,
     timeframe,
     chartType,
     asset,
     tradeDurationSeconds,
     paneLayout,
     containerSize,
-    currentPriceX,
-    currentPriceY,
+    isDataValidAndReady,
   ]);
 
-  const showLiveAnchor =
-    isDataValidAndReady &&
-    currentPriceY >= -2 &&
-    currentPriceY <= effectivePane0H + 2 &&
-    currentPriceX >= 8 &&
-    currentPriceX <= plotRightEdge - 2;
   const tfSec = parseTimeframeSeconds(timeframe);
-  const projectedEndGap = Math.max(
-    54,
-    Math.min(165, (Math.max(5, tradeDurationSeconds) / Math.max(5, tfSec)) * barSpacingPx)
-  );
-  const tradeEndX = currentPriceX + projectedEndGap;
-  const showTradeEndGuide = showLiveAnchor && tradeEndX < plotRightEdge - 24;
-  const showCountdownOnRight = showLiveAnchor && currentPriceX + 64 < plotRightEdge;
 
   const lastBarEpochMs =
     candles.length > 0
@@ -2200,11 +2509,28 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   const redrawDrawings = useCallback(() => {
     const canvas = drawingCanvasRef.current;
     if (!canvas) return;
+    const items = draftDrawingRef.current ? [...drawings, draftDrawingRef.current] : drawings;
+    if (items.length === 0) {
+      if (drawingCanvasHasContentRef.current) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+        drawingCanvasHasContentRef.current = false;
+      }
+      if (canvas.dataset.projectedDrawings !== '[]') {
+        canvas.dataset.projectedDrawings = '[]';
+      }
+      return;
+    }
+
     const w = Math.max(1, containerSize.width);
     const h = Math.max(1, containerSize.height);
-    // Re-assigning width/height guarantees a clean backing buffer reset across GPU/Skia backends
-    canvas.width = w;
-    canvas.height = h;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -2212,12 +2538,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     ctx.clearRect(0, 0, w, h);
-
-    const items = draftDrawingRef.current ? [...drawings, draftDrawingRef.current] : drawings;
-    if (items.length === 0) {
-      canvas.dataset.projectedDrawings = '[]';
-      return;
-    }
+    drawingCanvasHasContentRef.current = true;
 
     let pane0H = Math.max(120, h - 28);
     if (chartRef.current) {
@@ -2840,8 +3161,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           ref={tradeStartGuideRef}
           className="absolute top-0 bottom-0 left-0 border-l border-dashed border-white/[0.17]"
           style={{
-            opacity: showLiveAnchor ? 1 : 0,
-            transform: `translate3d(${currentPriceX.toFixed(2)}px, 0, 0)`,
+            opacity: 0,
             willChange: 'transform, opacity',
           }}
         >
@@ -2856,8 +3176,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           ref={tradeEndGuideRef}
           className="absolute top-0 bottom-0 left-0 w-px bg-white/[0.14]"
           style={{
-            opacity: showTradeEndGuide ? 1 : 0,
-            transform: `translate3d(${tradeEndX.toFixed(2)}px, 0, 0)`,
+            opacity: 0,
             willChange: 'transform, opacity',
           }}
         >
@@ -2883,9 +3202,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           ref={liveHairlineRef}
           className="absolute top-0 left-0 h-px bg-white/[0.08]"
           style={{
-            opacity: isDataValidAndReady && currentPriceY >= -2 && currentPriceY <= effectivePane0H + 2 ? 1 : 0,
-            width: `${plotRightEdge.toFixed(2)}px`,
-            transform: `translate3d(0, ${currentPriceY.toFixed(2)}px, 0)`,
+            opacity: 0,
             willChange: 'transform, opacity',
           }}
         />
@@ -2895,9 +3212,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           ref={liveBrightRayRef}
           className="absolute top-0 left-0 h-px bg-white/80"
           style={{
-            opacity: showLiveAnchor ? 1 : 0,
-            width: `${Math.max(0, plotRightEdge - currentPriceX).toFixed(2)}px`,
-            transform: `translate3d(${currentPriceX.toFixed(2)}px, ${currentPriceY.toFixed(2)}px, 0)`,
+            opacity: 0,
             willChange: 'transform, opacity',
           }}
         />
@@ -2907,8 +3222,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           ref={liveDiamondRef}
           className="absolute top-0 left-0 flex items-center justify-center"
           style={{
-            opacity: showLiveAnchor ? 1 : 0,
-            transform: `translate3d(${currentPriceX.toFixed(2)}px, ${currentPriceY.toFixed(2)}px, 0) translate(-50%, -50%)`,
+            opacity: 0,
             willChange: 'transform, opacity',
           }}
         >
@@ -2922,12 +3236,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         <div
           ref={liveCountdownRef}
           data-testid="candle-expiry-timer"
-          data-candle-x={currentPriceX.toFixed(2)}
-          data-price-y={currentPriceY.toFixed(2)}
+          data-candle-x="0.00"
+          data-price-y="0.00"
           className="absolute top-0 left-0 px-1.5 py-[2px] rounded-[5px] bg-[#181B21] border border-white/[0.1] font-mono text-[10px] font-semibold text-[#E5E7EB] tabular-nums tracking-tight"
           style={{
-            opacity: showLiveAnchor ? 1 : 0,
-            transform: `translate3d(${(showCountdownOnRight ? currentPriceX + 10 : Math.max(8, currentPriceX - 46)).toFixed(2)}px, ${currentPriceY.toFixed(2)}px, 0) translateY(-50%)`,
+            opacity: 0,
             willChange: 'transform, opacity',
           }}
         >
@@ -2938,18 +3251,15 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         <div
           ref={livePriceBadgeRef}
           data-testid="chart-live-price-tag"
-          data-price-y={currentPriceY.toFixed(2)}
-          data-candle-x={currentPriceX.toFixed(2)}
+          data-price-y="0.00"
+          data-candle-x="0.00"
           data-plot-width={plotRightEdge.toFixed(2)}
           className="absolute top-0 right-[4px] z-[26] px-2 py-[3px] rounded-full bg-[#F5F7FA] text-[#090B0E] font-mono text-[10.5px] font-bold tabular-nums leading-none border border-black/15"
           style={{
-            opacity: isDataValidAndReady && currentPriceY >= -2 && currentPriceY <= effectivePane0H + 2 ? 1 : 0,
-            transform: `translate3d(0, ${currentPriceY.toFixed(2)}px, 0) translateY(-50%)`,
+            opacity: 0,
             willChange: 'transform, opacity',
           }}
-        >
-          {displayLivePrice}
-        </div>
+        />
       </div>
 
       {/* Loading state indicator when data is empty, switching symbol, or validating */}
@@ -2990,7 +3300,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           paneHeight: effectivePane0H,
           plotRightEdge,
           isMobile: isMobileChart,
-          livePriceY: isDataValidAndReady && currentPriceY >= 0 ? currentPriceY : null,
+          livePriceY: isDataValidAndReady && lastPriceYRef.current >= 0 ? lastPriceYRef.current : null,
           cardWidth: cardWidthPx,
         });
 

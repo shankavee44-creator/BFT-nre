@@ -33254,7 +33254,7 @@ function registerNeonRoutes(app, deps) {
         });
       }
       await recordAdminAuditEvent(queryNeon, {
-        adminUserId: String(adminUser.id),
+        adminId: String(adminUser.id),
         adminEmail: String(adminUser.email || ""),
         action: "DISTRIBUTE_AFFILIATE_COMMISSION",
         targetUserId: sourceUserId,
