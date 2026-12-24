@@ -3,9 +3,11 @@
  *
  * Strictly visual-only:
  * - Never alters underlying shared price feed values, OHLC candle timestamps, or settlement math.
- * - Uses clamped frame delta (`dt`) and exponential decay smoothing (`1 - 2^(-dt/halfLife)`)
- *   so 60Hz, 120Hz, and mobile displays glide smoothly at identical visual velocity without
- *   jumps after tab backgrounding or GC pauses.
+ * - Uses ONE unified scalar `displayPrice` per frame driven by clamped `dt` and exponential
+ *   smoothing (`alpha = 1 - Math.exp(-speed * dt)`).
+ * - Derives BOTH the live price line / right-axis badge / expiry marker AND the active candle's
+ *   live `close` / `high` / `low` / body geometry from that exact same `displayPrice`,
+ *   eliminating any lag or desync between the price line and active candle.
  * - Converges deterministically to the exact authoritative target tick (`settled: true`) so
  *   the rAF loop goes completely idle between ticks (0% background CPU).
  */
@@ -19,8 +21,10 @@ export interface InterpolatableCandleBar {
 }
 
 export interface CandleInterpolationOptions {
-  /** Half-life in ms for exponential smoothing toward target (default 75ms -> ~95% in 320ms). */
+  /** Half-life in ms for exponential smoothing toward target (default 60ms -> crisp, fluid glide). */
   halfLifeMs?: number;
+  /** Optional explicit exponential decay rate `speed` (per ms) for `alpha = 1 - Math.exp(-speed * dt)`. */
+  speed?: number;
   /** Maximum frame delta clamp in ms to prevent teleport jumps after pause/backgrounding (default 50ms). */
   maxDtMs?: number;
   /** Asset decimal precision used to compute sub-pip convergence threshold (default 5). */
@@ -41,7 +45,39 @@ export interface LivePriceStepResult {
   settled: boolean;
 }
 
-export const DEFAULT_INTERPOLATION_HALF_LIFE_MS = 75;
+export interface UnifiedLiveFrameInput {
+  /** Current unified `displayPrice` from the previous frame (null on first load / reset). */
+  currentDisplayPrice: number | null;
+  /** Currently rendered active candle bar on screen (null on first load / reset). */
+  currentBar: InterpolatableCandleBar | null;
+  /** Latest authoritative shared candle bar from the feed (`time`, `open`, `high`, `low`, `close`). */
+  targetBar: InterpolatableCandleBar;
+  /** Latest authoritative shared live tick price (defaults to `targetBar.close` when omitted/invalid). */
+  targetPrice: number;
+  /** Previous candle's finalized close price used on rollover to eliminate ghost gaps. */
+  prevClosedClose?: number | null;
+  /** Whether to snap a newly opened candle's `open` to `prevClosedClose` when adjacent. */
+  snapRolloverOpen?: boolean;
+  /** Elapsed milliseconds since previous animation frame. */
+  dtMs: number;
+}
+
+export interface UnifiedLiveFrameResult {
+  /** Single authoritative visual price for BOTH price line overlays and candle close. */
+  displayPrice: number;
+  /** Active candle bar derived directly from `displayPrice`. */
+  bar: InterpolatableCandleBar;
+  /** True when this frame crossed into a newer candle bucket. */
+  rolledOver: boolean;
+  /** True when `displayPrice` or bar geometry changed since the previous frame. */
+  changed: boolean;
+  /** True when `displayPrice` and bar have converged to the exact shared target state. */
+  settled: boolean;
+}
+
+export const DEFAULT_INTERPOLATION_HALF_LIFE_MS = 60;
+/** Exponential rate equivalent to `DEFAULT_INTERPOLATION_HALF_LIFE_MS`: `alpha = 1 - Math.exp(-speed * dt)`. */
+export const DEFAULT_INTERPOLATION_SPEED = Math.LN2 / DEFAULT_INTERPOLATION_HALF_LIFE_MS;
 export const DEFAULT_MAX_FRAME_DT_MS = 50;
 
 /**
@@ -59,16 +95,23 @@ export function clampFrameDeltaMs(
 
 /**
  * Computes frame-rate-independent exponential interpolation factor `alpha` in `[0, 1]`.
- * At `dtMs = halfLifeMs`, `alpha === 0.5`.
+ * Uses `alpha = 1 - Math.exp(-speed * dtMs)` where `speed = Math.LN2 / halfLifeMs` by default.
  */
 export function computeExpLerpAlpha(
   dtMs: number,
-  halfLifeMs: number = DEFAULT_INTERPOLATION_HALF_LIFE_MS
+  halfLifeMs: number = DEFAULT_INTERPOLATION_HALF_LIFE_MS,
+  speedOverride?: number
 ): number {
   const clamped = clampFrameDeltaMs(dtMs, 250);
   if (clamped <= 0) return 0;
-  const safeHalfLife = Number.isFinite(halfLifeMs) && halfLifeMs > 1 ? halfLifeMs : DEFAULT_INTERPOLATION_HALF_LIFE_MS;
-  const alpha = 1 - Math.exp(-Math.LN2 * (clamped / safeHalfLife));
+  const speed =
+    typeof speedOverride === 'number' && Number.isFinite(speedOverride) && speedOverride > 0
+      ? speedOverride
+      : Math.LN2 /
+        (Number.isFinite(halfLifeMs) && halfLifeMs > 1
+          ? halfLifeMs
+          : DEFAULT_INTERPOLATION_HALF_LIFE_MS);
+  const alpha = 1 - Math.exp(-speed * clamped);
   return Math.max(0, Math.min(1, alpha));
 }
 
@@ -99,19 +142,179 @@ function normalizeBarOhlc(bar: InterpolatableCandleBar): InterpolatableCandleBar
 }
 
 /**
- * Advances the visually rendered live candle one animation frame toward the latest
- * authoritative shared candle state.
+ * Advances the SINGLE unified `displayPrice` and derives the active candle bar from it
+ * in one atomic frame step so the price line, right-axis badge, diamond marker, expiry
+ * countdown height, and active candle close/body/wick NEVER lag or drift apart.
  *
- * Rules:
- * - If `current` is null or `target.time !== current.time` (new candle bucket or symbol reset),
- *   starts cleanly on `target` (for a new bucket, the candle opens at `target.open` and glides
- *   toward `target.close` if `target.close !== target.open`, keeping OHLC timestamps exact).
- * - For the same active candle (`target.time === current.time`):
- *   - `open` stays locked to authoritative `target.open`.
- *   - `close`, `high`, and `low` interpolate smoothly via exponential `lerp` toward `target`.
- *   - High/low invariants (`high >= max(open, close)` and `low <= min(open, close)`) are
- *     always preserved on every frame so wicks and bodies never detach or flicker.
- *   - Once within sub-pip epsilon, snaps to the exact `target` values and returns `settled: true`.
+ * Guaranteed invariants on EVERY frame:
+ * 1. `result.bar.close === result.displayPrice` (exact bit-for-bit lock).
+ * 2. `result.bar.open === authoritativeOpen` (snapped to previous close on rollover when requested).
+ * 3. `result.bar.high >= Math.max(result.bar.open, result.displayPrice)`.
+ * 4. `result.bar.low <= Math.min(result.bar.open, result.displayPrice)`.
+ * 5. `result.bar.time === targetBar.time` (shared server/feed candle slot preserved).
+ */
+export function stepUnifiedLiveFrame(
+  input: UnifiedLiveFrameInput,
+  options: CandleInterpolationOptions = {}
+): UnifiedLiveFrameResult {
+  const safeTargetBar = normalizeBarOhlc(input.targetBar);
+  const validTargetPrice =
+    Number.isFinite(input.targetPrice) && input.targetPrice > 0
+      ? input.targetPrice
+      : safeTargetBar.close;
+  const eps = computeConvergenceEpsilon(options.pipDecimals ?? 5, options.snapEpsilon);
+  const maxDtMs = options.maxDtMs ?? DEFAULT_MAX_FRAME_DT_MS;
+  const clampedDt = clampFrameDeltaMs(input.dtMs, maxDtMs);
+  const alpha = computeExpLerpAlpha(
+    clampedDt,
+    options.halfLifeMs ?? DEFAULT_INTERPOLATION_HALF_LIFE_MS,
+    options.speed
+  );
+
+  // Fresh load or symbol/timeframe reset: lock both displayPrice & candle directly onto shared target.
+  if (!input.currentBar || input.targetBar.time < input.currentBar.time) {
+    const exactHigh = Math.max(safeTargetBar.open, safeTargetBar.high, validTargetPrice);
+    const exactLow = Math.min(safeTargetBar.open, safeTargetBar.low, validTargetPrice);
+    return {
+      displayPrice: validTargetPrice,
+      bar: {
+        time: safeTargetBar.time,
+        open: safeTargetBar.open,
+        high: exactHigh,
+        low: exactLow,
+        close: validTargetPrice,
+      },
+      rolledOver: false,
+      changed: true,
+      settled: true,
+    };
+  }
+
+  // New candle bucket rollover: snap open cleanly to previous close boundary (if requested)
+  // and re-anchor displayPrice to the new candle's open so there is zero ghost gap.
+  if (safeTargetBar.time > input.currentBar.time) {
+    const prevCloseCandidate =
+      typeof input.prevClosedClose === 'number' &&
+      Number.isFinite(input.prevClosedClose) &&
+      input.prevClosedClose > 0
+        ? input.prevClosedClose
+        : input.currentBar.close;
+    const useSnappedOpen =
+      Boolean(input.snapRolloverOpen) &&
+      Number.isFinite(prevCloseCandidate) &&
+      prevCloseCandidate > 0;
+    const anchoredOpen = useSnappedOpen ? prevCloseCandidate : safeTargetBar.open;
+
+    const diffFromOpen = validTargetPrice - anchoredOpen;
+    if (Math.abs(diffFromOpen) <= eps || clampedDt <= 0) {
+      const displayPrice = Math.abs(diffFromOpen) <= eps ? validTargetPrice : anchoredOpen;
+      const bar: InterpolatableCandleBar = {
+        time: safeTargetBar.time,
+        open: anchoredOpen,
+        high: Math.max(anchoredOpen, displayPrice),
+        low: Math.min(anchoredOpen, displayPrice),
+        close: displayPrice,
+      };
+      return {
+        displayPrice,
+        bar,
+        rolledOver: true,
+        changed: true,
+        settled: Math.abs(validTargetPrice - displayPrice) <= eps,
+      };
+    }
+
+    const nextDisplayPrice = anchoredOpen + diffFromOpen * alpha;
+    const settled = Math.abs(validTargetPrice - nextDisplayPrice) <= eps;
+    const finalDisplayPrice = settled ? validTargetPrice : nextDisplayPrice;
+
+    const highBase = settled
+      ? Math.max(anchoredOpen, safeTargetBar.high, finalDisplayPrice)
+      : Math.max(anchoredOpen, finalDisplayPrice);
+    const lowBase = settled
+      ? Math.min(anchoredOpen, safeTargetBar.low, finalDisplayPrice)
+      : Math.min(anchoredOpen, finalDisplayPrice);
+
+    return {
+      displayPrice: finalDisplayPrice,
+      bar: {
+        time: safeTargetBar.time,
+        open: anchoredOpen,
+        high: highBase,
+        low: lowBase,
+        close: finalDisplayPrice,
+      },
+      rolledOver: true,
+      changed: true,
+      settled,
+    };
+  }
+
+  // Same active candle bucket: step ONE scalar `displayPrice` and derive the entire active candle from it.
+  const activeOpen = input.currentBar.open;
+  const startPrice =
+    input.currentDisplayPrice !== null &&
+    Number.isFinite(input.currentDisplayPrice) &&
+    input.currentDisplayPrice > 0
+      ? input.currentDisplayPrice
+      : input.currentBar.close;
+
+  const diff = validTargetPrice - startPrice;
+  const alreadyAtTarget = Math.abs(diff) <= eps;
+
+  let nextDisplayPrice = startPrice;
+  let priceSettled = alreadyAtTarget;
+
+  if (alreadyAtTarget) {
+    nextDisplayPrice = validTargetPrice;
+    priceSettled = true;
+  } else if (clampedDt > 0) {
+    const stepped = startPrice + diff * alpha;
+    if (Math.abs(validTargetPrice - stepped) <= eps) {
+      nextDisplayPrice = validTargetPrice;
+      priceSettled = true;
+    } else {
+      nextDisplayPrice = stepped;
+      priceSettled = false;
+    }
+  }
+
+  // Keep candle close locked identically to displayPrice.
+  // Keep historical intra-candle wicks without letting unreached future spikes jump ahead of displayPrice.
+  const nextHigh = priceSettled
+    ? Math.max(activeOpen, input.currentBar.high, safeTargetBar.high, nextDisplayPrice)
+    : Math.max(activeOpen, input.currentBar.high, nextDisplayPrice);
+  const nextLow = priceSettled
+    ? Math.min(activeOpen, input.currentBar.low, safeTargetBar.low, nextDisplayPrice)
+    : Math.min(activeOpen, input.currentBar.low, nextDisplayPrice);
+
+  const nextBar: InterpolatableCandleBar = {
+    time: safeTargetBar.time,
+    open: activeOpen,
+    high: nextHigh,
+    low: nextLow,
+    close: nextDisplayPrice,
+  };
+
+  const changed =
+    nextDisplayPrice !== input.currentDisplayPrice ||
+    nextBar.open !== input.currentBar.open ||
+    nextBar.high !== input.currentBar.high ||
+    nextBar.low !== input.currentBar.low ||
+    nextBar.close !== input.currentBar.close;
+
+  return {
+    displayPrice: nextDisplayPrice,
+    bar: nextBar,
+    rolledOver: false,
+    changed,
+    settled: priceSettled,
+  };
+}
+
+/**
+ * Advances the visually rendered live candle one animation frame toward the latest
+ * authoritative shared candle state (kept for backward compatibility).
  */
 export function stepInterpolatedCandleBar(
   current: InterpolatableCandleBar | null,
@@ -120,92 +323,26 @@ export function stepInterpolatedCandleBar(
   options: CandleInterpolationOptions = {}
 ): CandleStepResult {
   const safeTarget = normalizeBarOhlc(target);
-  const eps = computeConvergenceEpsilon(options.pipDecimals ?? 5, options.snapEpsilon);
-
-  if (!current || current.time !== safeTarget.time) {
-    // New candle bucket or fresh chart load: preserve exact OHLC timestamp & open price.
-    // If the newly opened candle already has slight tick movement, start from open and glide smoothly.
-    if (
-      current &&
-      safeTarget.time > current.time &&
-      Math.abs(safeTarget.close - safeTarget.open) > eps
-    ) {
-      const seedBar: InterpolatableCandleBar = {
-        time: safeTarget.time,
-        open: safeTarget.open,
-        high: safeTarget.open,
-        low: safeTarget.open,
-        close: safeTarget.open,
-      };
-      return stepInterpolatedCandleBar(seedBar, safeTarget, dtMs, options);
-    }
-    return {
-      bar: safeTarget,
-      changed: true,
-      settled: true,
-    };
-  }
-
-  const clampedDt = clampFrameDeltaMs(dtMs, options.maxDtMs ?? DEFAULT_MAX_FRAME_DT_MS);
-  if (clampedDt <= 0) {
-    const alreadySettled =
-      Math.abs(current.close - safeTarget.close) <= eps &&
-      Math.abs(current.high - safeTarget.high) <= eps &&
-      Math.abs(current.low - safeTarget.low) <= eps &&
-      current.open === safeTarget.open;
-    return {
-      bar: alreadySettled ? safeTarget : current,
-      changed: false,
-      settled: alreadySettled,
-    };
-  }
-
-  const alpha = computeExpLerpAlpha(clampedDt, options.halfLifeMs ?? DEFAULT_INTERPOLATION_HALF_LIFE_MS);
-
-  const lerpVal = (cur: number, tgt: number): number => {
-    const diff = tgt - cur;
-    if (Math.abs(diff) <= eps) return tgt;
-    return cur + diff * alpha;
-  };
-
-  const nextOpen = safeTarget.open;
-  const nextClose = lerpVal(current.close, safeTarget.close);
-  const rawHigh = lerpVal(current.high, safeTarget.high);
-  const rawLow = lerpVal(current.low, safeTarget.low);
-
-  const nextHigh = Math.max(nextOpen, nextClose, rawHigh);
-  const nextLow = Math.min(nextOpen, nextClose, rawLow);
-
-  const settled =
-    Math.abs(nextClose - safeTarget.close) <= eps &&
-    Math.abs(nextHigh - safeTarget.high) <= eps &&
-    Math.abs(nextLow - safeTarget.low) <= eps;
-
-  const finalBar: InterpolatableCandleBar = settled
-    ? safeTarget
-    : {
-        time: safeTarget.time,
-        open: nextOpen,
-        high: nextHigh,
-        low: nextLow,
-        close: nextClose,
-      };
-
-  const changed =
-    finalBar.open !== current.open ||
-    finalBar.close !== current.close ||
-    finalBar.high !== current.high ||
-    finalBar.low !== current.low;
-
+  const res = stepUnifiedLiveFrame(
+    {
+      currentDisplayPrice: current ? current.close : null,
+      currentBar: current,
+      targetBar: safeTarget,
+      targetPrice: safeTarget.close,
+      dtMs,
+    },
+    options
+  );
   return {
-    bar: finalBar,
-    changed,
-    settled,
+    bar: res.bar,
+    changed: res.changed,
+    settled: res.settled,
   };
 }
 
 /**
- * Advances a scalar live display price smoothly toward the authoritative target price.
+ * Advances a scalar live display price smoothly toward the authoritative target price
+ * (kept for backward compatibility).
  */
 export function stepInterpolatedLivePrice(
   currentPrice: number | null,
@@ -232,7 +369,11 @@ export function stepInterpolatedLivePrice(
   if (clampedDt <= 0) {
     return { price: currentPrice, changed: false, settled: false };
   }
-  const alpha = computeExpLerpAlpha(clampedDt, options.halfLifeMs ?? DEFAULT_INTERPOLATION_HALF_LIFE_MS);
+  const alpha = computeExpLerpAlpha(
+    clampedDt,
+    options.halfLifeMs ?? DEFAULT_INTERPOLATION_HALF_LIFE_MS,
+    options.speed
+  );
   const next = currentPrice + diff * alpha;
   if (Math.abs(targetPrice - next) <= eps) {
     return { price: targetPrice, changed: true, settled: true };
