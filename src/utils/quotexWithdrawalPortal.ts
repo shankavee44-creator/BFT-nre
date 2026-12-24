@@ -39,6 +39,9 @@ export interface QuotexTransactionItem {
   feeAmount?: number;
   feeFormatted?: string; // "$0.64 fee"
   accountId: string;
+  accountType?: string;
+  payCurrency?: string;
+  orderRef?: string;
   counterpartyNumericId?: string;
   counterpartyLabel?: string;
 }
@@ -310,6 +313,8 @@ export function mapWithdrawalRequestToQuotexTransaction(req: WithdrawalRequest):
     feeAmount: computedFee,
     feeFormatted: `${feePct}% fee ($${computedFee.toFixed(2)})`,
     accountId: req.accountId,
+    accountType: isSelf ? 'self_capital' : 'live_funded',
+    orderRef: req.referenceNumber || req.txHash || req.trc20Address || undefined,
   };
 }
 
@@ -321,33 +326,58 @@ export function mapPurchaseRecordToQuotexTransaction(
 
   const statusMap: Record<string, QuotexTransactionItem['status']> = {
     completed: 'Succeeded',
-    pending: 'Waiting confirmation',
+    finished: 'Succeeded',
+    success: 'Succeeded',
+    pending: 'Pending',
+    waiting: 'Pending',
+    confirming: 'Pending',
+    confirmed: 'Pending',
+    sending: 'Pending',
     failed: 'Canceled',
     expired: 'Canceled',
+    canceled: 'Canceled',
+    cancelled: 'Canceled',
   };
 
   const amountVal = Number(p.amount || p.package_amount || 0);
 
-  const pkgName = String(p.package_name || '').toLowerCase();
-  let paymentSystem = 'USDT';
-  let network = 'TRON (TRC-20)';
+  const methodHint = `${p.pay_currency || ''} ${p.network || ''} ${p.payment_method || ''} ${p.package_name || ''}`.toLowerCase();
+  let paymentSystem = 'USDT TRC-20';
+  let network = 'TRON';
 
-  if (pkgName.includes('binance')) {
-    paymentSystem = 'Binance Pay';
-    network = 'BSC (BEP20)';
-  } else if (pkgName.includes('btc') || pkgName.includes('bitcoin')) {
+  if (methodHint.includes('btc') || methodHint.includes('bitcoin')) {
     paymentSystem = 'Bitcoin (BTC)';
-    network = 'Bitcoin Network';
-  } else if (pkgName.includes('eth') || pkgName.includes('ethereum')) {
+    network = 'Bitcoin';
+  } else if (methodHint.includes('usdt') && (methodHint.includes('bsc') || methodHint.includes('bep20') || methodHint.includes('bep-20'))) {
+    paymentSystem = 'USDT BEP-20';
+    network = 'BNB Smart Chain';
+  } else if (methodHint.includes('usdt') && (methodHint.includes('erc20') || methodHint.includes('erc-20'))) {
+    paymentSystem = 'USDT ERC-20';
+    network = 'Ethereum';
+  } else if (methodHint.includes('usdt') && (methodHint.includes('matic') || methodHint.includes('polygon'))) {
+    paymentSystem = 'USDT Polygon';
+    network = 'Polygon';
+  } else if (methodHint.includes('eth') || methodHint.includes('ethereum')) {
     paymentSystem = 'Ethereum (ETH)';
-    network = 'Ethereum (ERC-20)';
-  } else if (pkgName.includes('bank')) {
+    network = 'Ethereum';
+  } else if (methodHint.includes('ltc') || methodHint.includes('litecoin')) {
+    paymentSystem = 'Litecoin (LTC)';
+    network = 'Litecoin';
+  } else if (methodHint.includes('bank') || methodHint.includes('wire')) {
     paymentSystem = 'Bank Transfer';
-    network = 'Wire / Bank Transfer';
-  } else {
+    network = 'Bank Wire';
+  } else if (methodHint.includes('usdt') || methodHint.includes('trc20') || methodHint.includes('trc-20') || methodHint.includes('tron')) {
     paymentSystem = 'USDT TRC-20';
-    network = 'TRON (TRC-20)';
+    network = 'TRON';
+  } else if (methodHint.includes('nowpayments')) {
+    paymentSystem = 'NOWPayments';
+    network = 'NOWPayments';
   }
+
+  const normalizedOrderRef =
+    p.order_id ||
+    p.provider_payment_id ||
+    (p.tx_hash ? String(p.tx_hash).replace(/^NOWPAYMENTS:/i, '') : undefined);
 
   return {
     id: p.id,
@@ -355,15 +385,18 @@ export function mapPurchaseRecordToQuotexTransaction(
     timestamp: ts,
     dateFormatted: dt.dateFormatted,
     timeFormatted: dt.timeFormatted,
-    status: statusMap[p.status] || (p.status === 'completed' ? 'Succeeded' : 'Pending'),
+    status: statusMap[String(p.status || '').toLowerCase()] || (p.status === 'completed' ? 'Succeeded' : 'Pending'),
     rawStatus: p.status as any,
     type: 'Deposit',
     paymentSystem,
     network,
+    payCurrency: p.pay_currency || undefined,
     txHash: p.tx_hash || undefined,
+    orderRef: normalizedOrderRef || undefined,
     amount: amountVal,
     signedAmountFormatted: `+${amountVal.toFixed(2)} $`,
     accountId: p.account_id || 'BFT-LIVE',
+    accountType: p.account_type === 'self_funded' ? 'self_capital' : 'live_funded',
   };
 }
 

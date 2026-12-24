@@ -267,6 +267,7 @@ export function normalizeCryptoDepositStatus(
     s === 'expired' ||
     s === 'refunded' ||
     s === 'cancel' ||
+    s === 'canceled' ||
     s === 'cancelled' ||
     s === 'system_fail' ||
     s === 'wrong_amount'
@@ -443,8 +444,11 @@ export function resolveDepositAccountType(
     .toLowerCase();
   if (
     normalized === 'self_funded' ||
+    normalized === 'self_capital' ||
     normalized === 'personal' ||
     normalized === 'personal_live' ||
+    normalized === 'live' ||
+    normalized === 'live_account' ||
     normalized === 'self'
   ) {
     return 'self_funded';
@@ -573,6 +577,10 @@ export interface NormalizedPurchaseRecord {
   receipt_url?: string | null;
   tx_hash: string | null;
   account_id: string | null;
+  order_id?: string | null;
+  provider_payment_id?: string | null;
+  pay_currency?: string | null;
+  network?: string | null;
   created_at: string;
 }
 
@@ -704,6 +712,13 @@ export function mapPurchaseRecord(
     receipt_url: r.receipt_url || r.screenshot_url || r.proof_url || null,
     tx_hash: r.tx_hash || r.txHash ? String(r.tx_hash || r.txHash) : null,
     account_id: r.account_id || r.accountId ? String(r.account_id || r.accountId) : null,
+    order_id: r.order_id || r.orderId ? String(r.order_id || r.orderId) : null,
+    provider_payment_id:
+      r.provider_payment_id || r.providerPaymentId
+        ? String(r.provider_payment_id || r.providerPaymentId)
+        : null,
+    pay_currency: r.pay_currency || r.payCurrency ? String(r.pay_currency || r.payCurrency) : null,
+    network: r.network || r.network_type ? String(r.network || r.network_type) : null,
     created_at: createdIso,
   };
 }

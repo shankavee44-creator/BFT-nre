@@ -85,6 +85,9 @@ import {
   mapPurchaseRecord,
   type NormalizedPurchaseRecord,
 } from '../config/directDeposit';
+import { isStrictDepositRecord } from '../utils/depositModalHelpers';
+import { filterStrictlyIsolatedPaymentsLedger } from '../utils/paymentsLedgerFormat';
+import { PaymentsHistoryTable } from './PaymentsHistoryTable';
 
 
 interface WithdrawalModalProps {
@@ -133,6 +136,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
   const [tradesPage, setTradesPage] = useState(1);
   const [tradesPageSize, setTradesPageSize] = useState(10);
   const [userPurchases, setUserPurchases] = useState<NormalizedPurchaseRecord[]>(purchasesProp);
+  const [syncedWithdrawals, setSyncedWithdrawals] = useState<WithdrawalRequest[]>(withdrawals || []);
 
   useEffect(() => {
     setTradesPage(1);
@@ -246,19 +250,14 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
 
     const mapNeonDepositsToPurchases = (rows: any[]): NormalizedPurchaseRecord[] =>
       rows
-        .filter(Boolean)
+        .filter((row: any) => Boolean(row) && isStrictDepositRecord(row))
         .map((row: any) => {
-          const isDepositLike =
-            !row.tx_type ||
-            String(row.tx_type).toLowerCase() === 'deposit' ||
-            String(row.tx_type).toLowerCase() === 'funded_purchase' ||
-            String(row.entry_type || '').toLowerCase() === 'deposit';
-          if (!isDepositLike) return null;
           const amt = Number(row.amount ?? row.price_amount ?? row.priceAmount ?? row.pay_amount ?? 0);
-          const currency = row.pay_currency ?? row.payCurrency;
-          const providerPid = row.provider_payment_id ?? row.providerPaymentId;
+          const currency = row.pay_currency ?? row.payCurrency ?? null;
+          const providerPid = row.provider_payment_id ?? row.providerPaymentId ?? null;
+          const orderId = row.order_id ?? row.orderId ?? null;
           return mapPurchaseRecord({
-            id: String(row.id || row.order_id || row.orderId || providerPid || ''),
+            id: String(row.id || orderId || providerPid || ''),
             user_id: row.user_id || row.userId || targetUserId,
             amount: amt,
             package_amount: amt,
@@ -270,6 +269,9 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
               `Live Deposit (${currency ? String(currency).toUpperCase() : 'USDT'})`,
             status: row.status || 'pending',
             network: row.network || currency || 'TRC-20',
+            pay_currency: currency,
+            order_id: orderId,
+            provider_payment_id: providerPid,
             payment_method: row.provider || 'nowpayments',
             tx_hash: row.tx_hash || (providerPid ? `NOWPAYMENTS:${providerPid}` : null),
             created_at: row.created_at_iso || row.created_at || row.createdAt,
@@ -290,8 +292,11 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
       if (!isMounted) return;
 
       if (wRes?.ok && Array.isArray(wRes.withdrawals)) {
-        for (const row of wRes.withdrawals) {
-          const mapped = mapSupabaseWithdrawalToRequest(row);
+        const mappedWithdrawals: WithdrawalRequest[] = wRes.withdrawals.map((row: any) =>
+          mapSupabaseWithdrawalToRequest(row)
+        );
+        setSyncedWithdrawals(mappedWithdrawals);
+        for (const mapped of mappedWithdrawals) {
           const exists = withdrawals.some((w) => String(w.id) === String(mapped.id));
           if (exists) {
             onUpdateWithdrawal(mapped);
@@ -304,7 +309,9 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
       const combinedMap = new Map<string, NormalizedPurchaseRecord>();
       if (Array.isArray(fallbackRows)) {
         for (const r of fallbackRows) {
-          if (r && r.id) combinedMap.set(String(r.id), r as NormalizedPurchaseRecord);
+          if (r && r.id && isStrictDepositRecord(r)) {
+            combinedMap.set(String(r.id), r as NormalizedPurchaseRecord);
+          }
         }
       }
       if (depRes?.ok && Array.isArray(depRes.deposits)) {
@@ -325,6 +332,17 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
         : Array.isArray(detail)
         ? detail
         : null;
+      if (Array.isArray(detail?.withdrawals)) {
+        const mappedWds: WithdrawalRequest[] = detail.withdrawals.map((row: any) =>
+          mapSupabaseWithdrawalToRequest(row)
+        );
+        setSyncedWithdrawals((prev) => {
+          const next = new Map<string, WithdrawalRequest>();
+          for (const w of prev) if (w?.id) next.set(String(w.id), w);
+          for (const w of mappedWds) if (w?.id) next.set(String(w.id), w);
+          return Array.from(next.values());
+        });
+      }
       if (paymentRows) {
         const mapped = mapNeonDepositsToPurchases(paymentRows);
         setUserPurchases((prev) => {
@@ -556,15 +574,34 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
     return Array.from(map.values());
   }, [purchasesProp, userPurchases]);
 
-  // Merged Transaction Ledger & Pagination (payouts + deposits)
+  const combinedWithdrawals = useMemo(() => {
+    const map = new Map<string, WithdrawalRequest>();
+    if (Array.isArray(syncedWithdrawals)) {
+      for (const w of syncedWithdrawals) {
+        if (w && w.id) map.set(String(w.id), w);
+      }
+    }
+    if (Array.isArray(withdrawals)) {
+      for (const w of withdrawals) {
+        if (w && w.id) map.set(String(w.id), w);
+      }
+    }
+    return Array.from(map.values());
+  }, [withdrawals, syncedWithdrawals]);
+
+  // Merged Transaction Ledger & Pagination (strictly isolated: payouts + deposits only)
   const allTransactions = useMemo(
-    () => buildMergedTransactionLedger(withdrawals, combinedPurchases, false, []),
-    [withdrawals, combinedPurchases]
+    () =>
+      filterStrictlyIsolatedPaymentsLedger(
+        buildMergedTransactionLedger(combinedWithdrawals, combinedPurchases, false, []),
+        'ALL'
+      ),
+    [combinedWithdrawals, combinedPurchases]
   );
-  const filteredTransactions = useMemo(() => {
-    if (typeFilter === 'ALL') return allTransactions;
-    return allTransactions.filter((t) => t.type === typeFilter);
-  }, [allTransactions, typeFilter]);
+  const filteredTransactions = useMemo(
+    () => filterStrictlyIsolatedPaymentsLedger(allTransactions, typeFilter),
+    [allTransactions, typeFilter]
+  );
 
   const pagination = useMemo(
     () => paginateTransactions(filteredTransactions, currentPage, 5),
@@ -579,11 +616,12 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
     }));
   };
 
-  const handleCopyText = (text: string) => {
+  const handleCopyText = (text: string, copyKey?: string) => {
     soundEngine.playUiClick();
     navigator.clipboard?.writeText(text).catch(() => {});
-    setCopiedHash(text);
-    setTimeout(() => setCopiedHash(null), 1800);
+    const resolvedKey = copyKey || text;
+    setCopiedHash(resolvedKey);
+    setTimeout(() => setCopiedHash((prev) => (prev === resolvedKey ? null : prev)), 1800);
   };
 
   const handlePortalTabClick = (tab: QuotexPortalTab) => {
@@ -931,18 +969,20 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
   const portalContent = (
     <div
       data-testid="withdrawal-dashboard"
-      className="w-full min-h-[560px] sm:min-h-[680px] bg-[#090b0f] text-[#F5F7FA] font-sans rounded-xl border border-white/10 overflow-hidden flex flex-col justify-between"
+      className={`w-full ${
+        activePortalTab === 'payments' ? 'min-h-0' : 'min-h-[560px] sm:min-h-[680px]'
+      } bg-[#090b0f] text-[#F5F7FA] font-sans rounded-2xl border border-white/[0.08] overflow-hidden flex flex-col justify-between`}
     >
       <div>
         {/* =====================================================================
-            1. TOP NAVIGATION HEADER (Unified Minimal Matte-Dark Sub-Header Bar)
+            1. TOP NAVIGATION HEADER (Matte-Dark Tab Bar with Emerald Active Underline)
             ===================================================================== */}
-        <div className="bg-[#0D1016] border-b border-white/10 px-3 sm:px-5">
+        <div className="bg-[#0d1016] border-b border-white/[0.08] px-3.5 sm:px-5">
           {/* Compact Sub-Navigation Bar — Identical on Mobile & Desktop */}
           <div className="flex items-center justify-between gap-2 sm:gap-4">
             <nav
               aria-label="Account Portal Navigation"
-              className="flex items-center gap-1 overflow-x-auto no-scrollbar"
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar"
             >
               {portalNavTabs.map((tab) => {
                 const isActive = activePortalTab === tab.id;
@@ -952,10 +992,10 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     type="button"
                     data-testid={`quotex-tab-${tab.id}`}
                     onClick={() => handlePortalTabClick(tab.id)}
-                    className={`relative px-3 sm:px-3.5 py-2.5 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-[color,border-color] duration-150 cursor-pointer ${
+                    className={`relative px-3.5 sm:px-4 py-3 text-[13px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-[color,border-color] duration-150 cursor-pointer ${
                       isActive
-                        ? 'border-[#22C55E] text-[#F5F7FA]'
-                        : 'border-transparent text-[#8E96A4] hover:text-white'
+                        ? 'border-[#10b981] text-[#F5F7FA]'
+                        : 'border-transparent text-[#8E96A4] hover:text-[#E5E7EB]'
                     }`}
                   >
                     {tab.label}
@@ -970,7 +1010,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                   type="button"
                   onClick={onClose}
                   aria-label="Close Withdrawal Dashboard"
-                  className="p-1.5 sm:p-2 rounded-lg bg-[#141820] border border-white/10 text-[#8E96A4] hover:text-white cursor-pointer transition-colors"
+                  className="p-1.5 sm:p-2 rounded-lg bg-[#090b0f] border border-white/[0.08] hover:border-[rgba(125,211,252,0.22)] text-[#8E96A4] hover:text-white cursor-pointer transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1708,7 +1748,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setActivePortalTab('payments')}
-                          className="text-xs font-semibold text-[#2b70ff] hover:text-[#3b82f6] flex items-center gap-1 cursor-pointer"
+                          className="text-xs font-medium text-[#7dd3fc] hover:text-sky-200 flex items-center gap-1 cursor-pointer transition-colors"
                         >
                           <span>View all payment transactions</span>
                           <ChevronRight className="w-3.5 h-3.5" />
@@ -1783,291 +1823,35 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
         )}
 
         {/* =====================================================================
-            VIEW 2: PAYMENTS & TRANSACTION HISTORY TABLE VIEW (Full Page & Mobile Feed)
+            VIEW 2: PAYMENTS & TRANSACTION HISTORY TABLE VIEW (Redesigned 6-Col Matte-Dark Ledger)
             ===================================================================== */}
         {activePortalTab === 'payments' && (
-          <div data-testid="payments-history-view" className="p-3 sm:p-6 space-y-4">
-            {/* Top Bar: Filter Controls + Pagination ("1/2 Next") */}
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#141720] border border-[#1e2330] rounded-xl px-4 py-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(['ALL', 'Payout', 'Deposit'] as const).map((filterOpt) => (
-                  <button
-                    key={filterOpt}
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      setTypeFilter(filterOpt);
-                      setCurrentPage(1);
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      typeFilter === filterOpt
-                        ? 'bg-[#2b70ff] text-white'
-                        : 'bg-[#0e1017] text-[#8c96a6] hover:text-white border border-[#1e2330]'
-                    }`}
-                  >
-                    {filterOpt === 'ALL'
-                      ? 'All Transactions'
-                      : `${filterOpt}s`}
-                  </button>
-                ))}
-              </div>
-
-              {/* Quotex Pagination Controls ("1/2 Next") */}
-              <div
-                data-testid="payments-pagination"
-                className="flex items-center gap-2 text-xs font-mono tabular-nums ml-auto"
-              >
-                {pagination.hasPrev && (
-                  <button
-                    type="button"
-                    data-testid="pagination-prev-btn"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      setCurrentPage((p) => Math.max(1, p - 1));
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-[#1c202b] hover:bg-[#252a38] border border-[#282e3d] text-white font-semibold cursor-pointer transition-colors"
-                  >
-                    Prev
-                  </button>
-                )}
-
-                <span
-                  data-testid="pagination-page-indicator"
-                  className="px-3 py-1.5 rounded-lg bg-[#0e1017] border border-[#1e2330] text-[#cbd5e1] font-bold"
-                >
-                  {pagination.currentPage}/{pagination.totalPages}
-                </span>
-
-                <button
-                  type="button"
-                  data-testid="pagination-next-btn"
-                  disabled={!pagination.hasNext}
-                  onClick={() => {
-                    soundEngine.playUiClick();
-                    if (pagination.hasNext) {
-                      setCurrentPage((p) => p + 1);
-                    }
-                  }}
-                  className={`px-3.5 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition-colors ${
-                    pagination.hasNext
-                      ? 'bg-[#2b70ff] hover:bg-[#3b82f6] text-white cursor-pointer'
-                      : 'bg-[#181c26] text-[#475569] border border-[#1e2330] cursor-not-allowed'
-                  }`}
-                >
-                  <span>Next</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* DESKTOP TABLE VIEW (md:block) */}
-            <div className="hidden md:block bg-[#141720] border border-[#1e2330] rounded-xl overflow-hidden">
-              <table
-                data-testid="withdrawal-history-table"
-                className="w-full text-left border-collapse text-xs"
-              >
-                <thead>
-                  <tr className="bg-[#10131b] text-[#8c96a6] border-b border-[#1e2330] font-semibold">
-                    <th className="py-3.5 px-5">Transaction ID</th>
-                    <th className="py-3.5 px-5">Date and time</th>
-                    <th className="py-3.5 px-5">Status</th>
-                    <th className="py-3.5 px-5">Transaction type</th>
-                    <th className="py-3.5 px-5">Payment system</th>
-                    <th className="py-3.5 px-5 text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#1e2330]">
-                  {pagination.pageItems.map((tx) => {
-                    const isOutflow =
-                      tx.type === 'Payout' || tx.type === 'P2P Transfer Sent';
-                    return (
-                      <tr key={tx.id} className="hover:bg-[#181c27] transition-colors">
-                        {/* Transaction ID */}
-                        <td className="py-4 px-5 font-mono tabular-nums font-bold text-white align-top">
-                          <div>{tx.orderNumber}</div>
-                          <div className="text-[11px] text-[#64748b] font-normal mt-0.5">{tx.accountId}</div>
-                        </td>
-
-                        {/* Date and time */}
-                        <td className="py-4 px-5 font-mono tabular-nums text-[#cbd5e1] align-top">
-                          <div>{tx.dateFormatted}</div>
-                          <div className="text-[11px] text-[#64748b] mt-0.5">{tx.timeFormatted}</div>
-                        </td>
-
-                        {/* Status */}
-                        <td className="py-4 px-5 align-top">
-                          {tx.status === 'Succeeded' && (
-                            <div className="inline-flex items-center gap-1.5 text-[#22C55E] font-semibold">
-                              <CheckCircle2 className="w-4 h-4 shrink-0" />
-                              <span>Succeeded</span>
-                            </div>
-                          )}
-                          {tx.status === 'Waiting confirmation' && (
-                            <div className="inline-flex items-center gap-1.5 text-sky-300 font-semibold">
-                              <RefreshCw className="w-4 h-4 shrink-0 animate-spin" />
-                              <span>Waiting confirmation</span>
-                            </div>
-                          )}
-                          {tx.status === 'Pending' && (
-                            <div className="inline-flex items-center gap-1.5 text-sky-300 font-semibold">
-                              <Clock className="w-4 h-4 shrink-0" />
-                              <span>Pending</span>
-                            </div>
-                          )}
-                          {tx.status === 'Canceled' && (
-                            <div className="inline-flex items-center gap-1.5 text-rose-400 font-semibold">
-                              <XCircle className="w-4 h-4 shrink-0" />
-                              <span>Canceled</span>
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Transaction type */}
-                        <td className="py-4 px-5 text-white font-semibold align-top">
-                          <div>{tx.type}</div>
-                          {tx.counterpartyLabel && (
-                            <div className="text-[11px] font-mono text-sky-300 mt-0.5">
-                              {tx.counterpartyLabel}
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Payment system */}
-                        <td className="py-4 px-5 align-top">
-                          <div className="font-bold text-white">{tx.paymentSystem}</div>
-                          {tx.network && <div className="text-[11px] text-[#8c96a6] mt-0.5">{tx.network}</div>}
-                        </td>
-
-                        {/* Amount + Fee + Purse + Hash */}
-                        <td className="py-4 px-5 text-right font-mono tabular-nums align-top">
-                          <div
-                            className={`text-sm font-bold ${
-                              isOutflow ? 'text-rose-400' : 'text-[#00c853]'
-                            }`}
-                          >
-                            {tx.signedAmountFormatted}
-                          </div>
-                          {tx.feeFormatted && (
-                            <div className="text-[11px] text-[#8c96a6] mt-0.5">{tx.feeFormatted}</div>
-                          )}
-                          {tx.purse && (
-                            <div
-                              className="text-[11px] text-[#94a3b8] mt-1 truncate max-w-[240px] ml-auto"
-                              title={tx.purse}
-                            >
-                              {tx.purse}
-                            </div>
-                          )}
-                          {tx.txHash && (
-                            <div className="flex items-center justify-end gap-1 mt-0.5 text-[10px] text-[#2b70ff]">
-                              <span className="truncate max-w-[180px]" title={tx.txHash}>
-                                {tx.txHash}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyText(tx.txHash!)}
-                                className="p-0.5 hover:text-white cursor-pointer"
-                                title="Copy Transaction Hash"
-                              >
-                                {copiedHash === tx.txHash ? (
-                                  <Check className="w-3 h-3 text-[#00c853]" />
-                                ) : (
-                                  <Copy className="w-3 h-3" />
-                                )}
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* MOBILE PAYMENTS / HISTORY VERTICAL CARD FEED (md:hidden) */}
-            <div data-testid="mobile-payments-feed" className="md:hidden space-y-3">
-              {pagination.pageItems.map((tx) => {
-                const isOutflow =
-                  tx.type === 'Payout' || tx.type === 'P2P Transfer Sent';
-                return (
-                  <div
-                    key={tx.id}
-                    className="bg-[#141720] border border-[#1e2330] rounded-xl p-4 space-y-2.5 text-xs"
-                  >
-                    <div className="flex items-center justify-between border-b border-[#1e2330] pb-2">
-                      <span className="font-mono tabular-nums font-bold text-white">#{tx.orderNumber}</span>
-                      <span className="font-mono tabular-nums text-[#8c96a6]">
-                        {tx.dateFormatted} {tx.timeFormatted}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#8c96a6]">Status:</span>
-                      {tx.status === 'Succeeded' ? (
-                        <span className="inline-flex items-center gap-1 text-[#22C55E] font-semibold">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Succeeded</span>
-                        </span>
-                      ) : tx.status === 'Canceled' ? (
-                        <span className="inline-flex items-center gap-1 text-rose-400 font-semibold">
-                          <XCircle className="w-3.5 h-3.5" />
-                          <span>Canceled</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
-                          <Clock className="w-3.5 h-3.5" />
-                          <span>{tx.status}</span>
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#8c96a6]">Transaction type:</span>
-                      <span className="font-semibold text-white">{tx.type}</span>
-                    </div>
-
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#8c96a6]">Payment system:</span>
-                      <span className="font-semibold text-white">
-                        {tx.paymentSystem} {tx.network ? `· ${tx.network}` : ''}
-                      </span>
-                    </div>
-
-                    <div className="flex items-start justify-between pt-2 border-t border-[#1e2330]">
-                      <span className="text-[#8c96a6]">Amount:</span>
-                      <div className="text-right font-mono tabular-nums">
-                        <div className={`text-sm font-bold ${isOutflow ? 'text-rose-400' : 'text-[#00c853]'}`}>
-                          {tx.signedAmountFormatted}
-                        </div>
-                        {tx.feeFormatted && <div className="text-[11px] text-[#8c96a6]">{tx.feeFormatted}</div>}
-                        {tx.purse && (
-                          <div className="text-[10px] text-[#94a3b8] truncate max-w-[190px] mt-0.5">
-                            {tx.purse}
-                          </div>
-                        )}
-                        {tx.txHash && (
-                          <div className="text-[10px] text-[#2b70ff] truncate max-w-[190px] mt-0.5">
-                            {tx.txHash}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <PaymentsHistoryTable
+            transactions={pagination.pageItems}
+            typeFilter={typeFilter}
+            onChangeTypeFilter={(next) => {
+              setTypeFilter(next);
+              setCurrentPage(1);
+            }}
+            currentPage={pagination.currentPage}
+            totalPages={pagination.totalPages}
+            hasPrev={pagination.hasPrev}
+            hasNext={pagination.hasNext}
+            onPrevPage={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            onNextPage={() => setCurrentPage((p) => p + 1)}
+            copiedKey={copiedHash}
+            onCopyText={(val, key) => handleCopyText(val, key)}
+          />
         )}
 
         {/* =====================================================================
             VIEW 3: TRADES TAB (Compact Matte-Dark Trade History Table)
             ===================================================================== */}
         {activePortalTab === 'trades' && (
-          <div data-testid="portal-trades-view" className="p-3 sm:p-4">
-            <div className="bg-[#0D1016] border border-white/10 rounded-xl overflow-hidden">
+          <div data-testid="portal-trades-view" className="p-3 sm:p-5">
+            <div className="bg-[#090b0f] border border-white/[0.08] rounded-xl overflow-hidden">
               {/* Compact Header Row */}
-              <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 sm:px-4 py-3 border-b border-white/[0.08]">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3 bg-[#0d1016] border-b border-white/[0.08]">
                 <div className="flex items-baseline gap-2 min-w-0">
                   <h2 className="text-sm font-semibold text-[#F5F7FA] tracking-tight">
                     Closed &amp; Active OTC Trades
@@ -2084,27 +1868,27 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     type="button"
                     data-testid="trades-open-terminal-btn"
                     onClick={() => onNavigateTab('terminal')}
-                    className="h-8 px-3 rounded-lg bg-[#141922] hover:bg-[#1B2230] border border-white/10 hover:border-[#22C55E]/40 text-[#E5E7EB] hover:text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-[transform,opacity,background-color,border-color,color] duration-150 active:scale-[0.98] whitespace-nowrap shrink-0"
+                    className="h-8 px-3 rounded-lg bg-[#090b0f] hover:bg-[#131922] border border-white/[0.1] hover:border-[rgba(125,211,252,0.28)] text-[#E5E7EB] hover:text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-[transform,opacity,background-color,border-color,color] duration-150 active:scale-[0.98] whitespace-nowrap shrink-0"
                   >
-                    <LineChart className="w-3.5 h-3.5 text-[#22C55E]" />
+                    <LineChart className="w-3.5 h-3.5 text-[#10b981]" />
                     <span>Open Trading Terminal</span>
                   </button>
                 )}
               </div>
 
               {accountTrades.length === 0 ? (
-                <div className="py-10 px-4 text-center space-y-2">
-                  <p className="text-xs text-[#8E96A4]">
+                <div className="py-12 px-4 text-center space-y-1.5">
+                  <p className="text-xs font-medium text-[#CBD5E1]">
                     No binary options trades recorded in this account yet.
                   </p>
-                  <p className="text-[11px] text-[#6B7280]">
+                  <p className="text-[11px] text-[#7D8590]">
                     Launch the OTC Trading Terminal to execute CALL or PUT contracts.
                   </p>
                 </div>
               ) : (
                 <div>
                   {/* Desktop Column Header Strip */}
-                  <div className="hidden md:grid md:grid-cols-12 items-center gap-2 px-4 py-2 bg-[#0A0D12] border-b border-white/[0.06] text-[10.5px] font-medium text-[#7D8590]">
+                  <div className="hidden md:grid md:grid-cols-12 items-center gap-2 px-4 py-2.5 bg-[#0d1016] border-b border-white/[0.07] text-[11px] font-medium text-[#7D8590]">
                     <div className="col-span-3">Timestamp</div>
                     <div className="col-span-2">Asset</div>
                     <div className="col-span-3">Direction &amp; Stake</div>
@@ -2118,29 +1902,29 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                    className="divide-y divide-white/[0.06]"
+                    className="divide-y divide-white/[0.07]"
                   >
                     {paginateItems(accountTrades, tradesPage, tradesPageSize).map((t) => {
                       const row = formatTradeRowDisplay(t);
 
                       const directionBadgeClass = row.isCall
-                        ? 'bg-[#22C55E]/10 text-[#22C55E] border-[#22C55E]/25'
+                        ? 'bg-[#10b981]/12 text-[#34d399] border-[#10b981]/25'
                         : 'bg-[#F43F5E]/10 text-[#F87171] border-[#F43F5E]/25';
 
                       const outcomeBadgeClass =
                         row.outcomeTone === 'open'
-                          ? 'bg-sky-500/10 text-sky-300 border-sky-500/25'
+                          ? 'bg-[#7dd3fc]/10 text-[#7dd3fc] border-[#7dd3fc]/25'
                           : row.outcomeTone === 'win'
-                            ? 'bg-[#22C55E]/10 text-[#22C55E] border-[#22C55E]/25'
+                            ? 'bg-[#10b981]/12 text-[#34d399] border-[#10b981]/25'
                             : row.outcomeTone === 'tie'
                               ? 'bg-white/[0.07] text-[#D1D5DB] border-white/15'
                               : 'bg-[#F43F5E]/10 text-[#F87171] border-[#F43F5E]/25';
 
                       const payoutColorClass =
                         row.outcomeTone === 'open'
-                          ? 'text-sky-300'
+                          ? 'text-[#7dd3fc]'
                           : row.outcomeTone === 'win'
-                            ? 'text-[#22C55E]'
+                            ? 'text-[#34d399]'
                             : row.outcomeTone === 'tie'
                               ? 'text-[#D1D5DB]'
                               : 'text-[#8E96A4]';
@@ -2149,7 +1933,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
                         <div
                           key={t.id}
                           data-testid={`trade-history-row-${t.id}`}
-                          className="px-3.5 sm:px-4 py-2 hover:bg-white/[0.025] transition-colors duration-150"
+                          className="px-3.5 sm:px-4 py-2.5 hover:bg-[#7dd3fc]/[0.03] transition-colors duration-150"
                         >
                           {/* Desktop Single-Line Row */}
                           <div className="hidden md:grid md:grid-cols-12 md:items-center md:gap-2 min-h-[26px]">

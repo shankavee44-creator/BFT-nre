@@ -15015,7 +15015,7 @@ function normalizeCryptoDepositStatus(rawStatus, defaultStatus = "pending") {
   if (s === "approved") {
     return "approved";
   }
-  if (s === "failed" || s === "fail" || s === "expired" || s === "refunded" || s === "cancel" || s === "cancelled" || s === "system_fail" || s === "wrong_amount") {
+  if (s === "failed" || s === "fail" || s === "expired" || s === "refunded" || s === "cancel" || s === "canceled" || s === "cancelled" || s === "system_fail" || s === "wrong_amount") {
     return "failed";
   }
   if (s === "declined" || s === "rejected") {
@@ -15068,7 +15068,7 @@ function isCryptoDepositExpired(deposit, nowMs = Date.now(), expiryWindowMs = DE
 }
 function resolveDepositAccountType(tierOrCategory) {
   const normalized = String(tierOrCategory || "").trim().toLowerCase();
-  if (normalized === "self_funded" || normalized === "personal" || normalized === "personal_live" || normalized === "self") {
+  if (normalized === "self_funded" || normalized === "self_capital" || normalized === "personal" || normalized === "personal_live" || normalized === "live" || normalized === "live_account" || normalized === "self") {
     return "self_funded";
   }
   return "challenge";
@@ -15215,6 +15215,10 @@ function mapPurchaseRecord(row, nowMs = Date.now(), expiryWindowMs = DEPOSIT_EXP
     receipt_url: r.receipt_url || r.screenshot_url || r.proof_url || null,
     tx_hash: r.tx_hash || r.txHash ? String(r.tx_hash || r.txHash) : null,
     account_id: r.account_id || r.accountId ? String(r.account_id || r.accountId) : null,
+    order_id: r.order_id || r.orderId ? String(r.order_id || r.orderId) : null,
+    provider_payment_id: r.provider_payment_id || r.providerPaymentId ? String(r.provider_payment_id || r.providerPaymentId) : null,
+    pay_currency: r.pay_currency || r.payCurrency ? String(r.pay_currency || r.payCurrency) : null,
+    network: r.network || r.network_type ? String(r.network || r.network_type) : null,
     created_at: createdIso
   };
 }
@@ -20905,9 +20909,6 @@ function normalizeWalletDepositRow(row, options) {
   const providerPaymentId = row.provider_payment_id || row.payment_id || fallbackPid || null;
   const providerStatus = row.provider_status || row.payment_status || null;
   const rawProvider = row.provider ? String(row.provider).trim().toLowerCase() : fallbackPid || row.payment_id || row.provider_payment_id || row.order_id ? "nowpayments" : null;
-  const resolvedType = String(
-    row.tx_type || row.entry_type || row.type || "deposit"
-  ).trim().toLowerCase();
   return {
     id: String(row.id),
     wallet_tx_id: row.wallet_tx_id ? String(row.wallet_tx_id) : null,
@@ -20918,8 +20919,7 @@ function normalizeWalletDepositRow(row, options) {
     account_id: row.account_id ? String(row.account_id) : null,
     account_label: accountLabel,
     account_type: isFunded ? "live_funded" : "self_capital",
-    tx_type: resolvedType,
-    type: resolvedType,
+    tx_type: String(row.tx_type || row.entry_type || row.type || "deposit"),
     provider: rawProvider,
     amount,
     price_amount: row.price_amount !== void 0 && row.price_amount !== null ? roundMoney(Number(row.price_amount)) : amount,
@@ -21546,27 +21546,23 @@ var EXCLUDED_NON_DEPOSIT_TYPES = /* @__PURE__ */ new Set([
 ]);
 function isStrictDepositRecord(row) {
   if (!row || typeof row !== "object") return false;
-  const r = row;
-  const rawType = String(r.tx_type ?? r.entry_type ?? r.type ?? "").trim().toLowerCase();
-  if (rawType && rawType !== "deposit") {
-    if (EXCLUDED_NON_DEPOSIT_TYPES.has(rawType) || /pnl|commission|affiliate|withdraw|adjust|purchase|bonus|trade|payout/.test(rawType)) {
-      return false;
-    }
+  const candidateTypes = [row.tx_type, row.entry_type, row.type, row.category].map((v) => String(v || "").trim().toLowerCase()).filter(Boolean);
+  for (const t of candidateTypes) {
+    if (EXCLUDED_NON_DEPOSIT_TYPES.has(t)) return false;
+  }
+  if (row.pair || row.asset_pair || row.direction === "CALL" || row.direction === "PUT" || row.entry_price !== void 0 || row.exit_price !== void 0) {
     return false;
   }
-  if (r.pair || r.direction || r.entry_price !== void 0 || r.exit_price !== void 0) {
+  const notesLower = String(row.notes || row.note || row.package_name || "").toLowerCase();
+  if (notesLower.startsWith("won ") || notesLower.startsWith("lost ") || notesLower.includes("tier 1 (10%)") || notesLower.includes("tier 2 (5%)") || notesLower.includes("tier 3 (8%)") || notesLower.includes("affiliate commission") || notesLower.includes("withdrawal request")) {
     return false;
   }
-  const noteText = String(r.note || r.notes || r.package_name || "").trim();
-  if (/^(won|lost)\s+[a-z0-9/]+/i.test(noteText)) {
-    return false;
+  if (candidateTypes.some((t) => t === "deposit" || t === "crypto_deposit")) {
+    return true;
   }
-  if (/^tier\s*[123]\s*\(/i.test(noteText) || /\bcommission\b/i.test(noteText)) {
-    return false;
-  }
-  const provider = String(r.provider || "").trim().toLowerCase();
-  const hasNowPaymentsRef = provider === "nowpayments" || Boolean(r.provider_payment_id) || Boolean(r.payment_id) || Boolean(r.order_id) || String(r.tx_hash || "").toUpperCase().startsWith("NOWPAYMENTS:");
-  return rawType === "deposit" || !rawType && hasNowPaymentsRef;
+  const provider = String(row.provider || "").trim().toLowerCase();
+  const txHash = String(row.tx_hash || "").toUpperCase();
+  return candidateTypes.length === 0 && (provider === "nowpayments" || txHash.startsWith("NOWPAYMENTS:") || Boolean(row.provider_payment_id) || Boolean(row.pay_address));
 }
 
 // src/utils/neonLedgerOperations.ts
@@ -22338,7 +22334,7 @@ async function listUserDepositsFromNeon(runQuery, userProfile, options) {
        FROM wallet_transactions wt
        LEFT JOIN users u ON u.id = wt.user_id
        LEFT JOIN user_profiles up
-         ON (up.id = wt.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))
+         ON (up.id = wt.legacy_user_id OR LOWER(up.email) = LOWER(COALESCE(u.email, '')))
        LEFT JOIN trading_accounts ta ON ta.id = wt.account_id
        LEFT JOIN nowpayments_invoices npi
          ON (npi.wallet_tx_id = wt.id OR (wt.tx_hash ILIKE 'NOWPAYMENTS:%' AND (npi.payment_id = SUBSTRING(wt.tx_hash FROM 13) OR npi.provider_payment_id = SUBSTRING(wt.tx_hash FROM 13))))
@@ -22363,7 +22359,7 @@ async function listUserDepositsFromNeon(runQuery, userProfile, options) {
          FROM wallet_transactions wt
          LEFT JOIN users u ON u.id = wt.user_id
          LEFT JOIN user_profiles up
-           ON (up.id = wt.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))
+           ON (up.id = wt.legacy_user_id OR LOWER(up.email) = LOWER(COALESCE(u.email, '')))
          LEFT JOIN trading_accounts ta ON ta.id = wt.account_id
          WHERE LOWER(wt.tx_type) = 'deposit'
            AND (
@@ -22387,7 +22383,7 @@ async function listUserDepositsFromNeon(runQuery, userProfile, options) {
        FROM nowpayments_invoices npi
        LEFT JOIN users u ON u.id = npi.user_id
        LEFT JOIN user_profiles up
-         ON (up.id = npi.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))
+         ON (up.id = npi.legacy_user_id OR LOWER(up.email) = LOWER(COALESCE(u.email, '')))
        LEFT JOIN trading_accounts ta ON ta.id = npi.account_id
        WHERE npi.legacy_user_id = $1
           OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
@@ -22457,42 +22453,39 @@ async function listUserDepositsFromNeon(runQuery, userProfile, options) {
     if (pidKey) pidToId.set(pidKey, finalKey);
   };
   for (const row of walletRows) {
-    const norm = normalizeWalletDepositRow(row, { forAdmin: false });
-    if (isStrictDepositRecord(norm)) {
-      registerRecord(norm, false);
-    }
+    if (!isStrictDepositRecord(row)) continue;
+    registerRecord(normalizeWalletDepositRow(row, { forAdmin: false }), false);
   }
   for (const inv of npInvoiceRows) {
-    const norm = normalizeWalletDepositRow(
-      {
-        ...inv,
-        id: inv.wallet_tx_id || inv.id,
-        wallet_tx_id: inv.wallet_tx_id || null,
-        tx_type: "deposit",
-        provider: "nowpayments",
-        amount: inv.price_amount,
-        price_amount: inv.price_amount,
-        status: inv.status || inv.payment_status || "pending",
-        provider_status: inv.provider_status || inv.payment_status || "waiting",
-        provider_payment_id: inv.provider_payment_id || inv.payment_id || null,
-        payment_id: inv.provider_payment_id || inv.payment_id || null,
-        network: formatCryptoNetworkLabel(inv.pay_currency || "USDT (TRC-20)"),
-        currency: inv.price_currency || "USDT",
-        tx_hash: inv.provider_payment_id || inv.payment_id ? `NOWPAYMENTS:${inv.provider_payment_id || inv.payment_id}` : "",
-        wallet_address: inv.pay_address || "",
-        notes: inv.package_name || (inv.order_id ? `Order: ${inv.order_id}` : "")
-      },
-      { forAdmin: false }
+    if (!isStrictDepositRecord({ ...inv, provider: inv.provider || "nowpayments" })) continue;
+    registerRecord(
+      normalizeWalletDepositRow(
+        {
+          ...inv,
+          id: inv.wallet_tx_id || inv.id,
+          wallet_tx_id: inv.wallet_tx_id || null,
+          tx_type: "deposit",
+          provider: "nowpayments",
+          amount: inv.price_amount,
+          price_amount: inv.price_amount,
+          status: inv.status || inv.payment_status || "pending",
+          provider_status: inv.provider_status || inv.payment_status || "waiting",
+          provider_payment_id: inv.provider_payment_id || inv.payment_id || null,
+          payment_id: inv.provider_payment_id || inv.payment_id || null,
+          network: formatCryptoNetworkLabel(inv.pay_currency || "USDT (TRC-20)"),
+          currency: inv.price_currency || "USDT",
+          tx_hash: inv.provider_payment_id || inv.payment_id ? `NOWPAYMENTS:${inv.provider_payment_id || inv.payment_id}` : "",
+          wallet_address: inv.pay_address || "",
+          notes: inv.package_name || (inv.order_id ? `Order: ${inv.order_id}` : "")
+        },
+        { forAdmin: false }
+      ),
+      true
     );
-    if (isStrictDepositRecord(norm)) {
-      registerRecord(norm, true);
-    }
   }
   for (const row of legacyRows) {
-    const norm = normalizeWalletDepositRow(row, { forAdmin: false });
-    if (isStrictDepositRecord(norm)) {
-      registerRecord(norm, false);
-    }
+    if (!isStrictDepositRecord(row)) continue;
+    registerRecord(normalizeWalletDepositRow(row, { forAdmin: false }), false);
   }
   let results = Array.from(byId.values()).filter((d) => isStrictDepositRecord(d)).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   const filterProvider = String(options?.provider || "").trim().toLowerCase();
