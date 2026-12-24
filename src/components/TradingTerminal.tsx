@@ -4174,9 +4174,20 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   {accounts &&
                     accounts
                       .filter((acc) => !isBreachedOrTerminatedAccount(acc, localTerminalWallets))
+                      .sort((a, b) => {
+                        const rank = (item: typeof a) => {
+                          const badge = resolveAccountBadgeMeta(item);
+                          if (badge.account_tier === 'REAL_FUNDED') return 0;
+                          if (isPersonalLiveAccount(item)) return 1;
+                          if (isDemoAccount(item)) return 3;
+                          return 2;
+                        };
+                        return rank(a) - rank(b);
+                      })
                       .map((acc) => {
                       const accBal = getAuthoritativeAccountBalance(acc, userProfile);
                       const accBadge = resolveAccountBadgeMeta(acc);
+                      const isRealFunded = accBadge.account_tier === 'REAL_FUNDED';
                       const isAccChallenge =
                         accBadge.account_tier === 'CHALLENGE' && !accBadge.isPassedChallenge;
                       const rowBadgeClasses =
@@ -4199,9 +4210,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                           }}
                           className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors mb-1 cursor-pointer ${
                             acc.id === effectiveAccount?.id
-                              ? accBadge.account_tier === 'REAL_FUNDED'
-                                ? 'bg-[#0e1520] border border-sky-400/50 text-white'
+                              ? isRealFunded
+                                ? 'bg-[#0e1520] border border-sky-400/55 shadow-[0_0_16px_-6px_rgba(56,189,248,0.28)] text-white'
                                 : 'bg-[#171B23] border border-white/20 text-white'
+                              : isRealFunded
+                              ? 'bg-[#0b1119] hover:bg-[#101824] border border-sky-300/20 text-white'
                               : 'hover:bg-[#141821] text-[#9BA3AF]'
                           }`}
                         >
@@ -4210,14 +4223,14 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                               {isPersonalLiveAccount(acc) && (
                                 <SelfCapitalDiamondIcon className="w-[22px] h-[22px] shrink-0" />
                               )}
-                              {accBadge.account_tier === 'REAL_FUNDED' && (
+                              {isRealFunded && (
                                 <FundedIceDiamondIcon className="w-[22px] h-[22px] shrink-0" />
                               )}
                               <span className="truncate">
                                 {isPersonalLiveAccount(acc)
-                                  ? 'Personal Live (Self-Capital)'
+                                  ? 'Live Account'
                                   : isDemoAccount(acc)
-                                  ? 'Demo Practice'
+                                  ? 'Demo Account'
                                   : isAccChallenge
                                   ? 'Direct Live Funded'
                                   : 'Funded Account'}
@@ -4227,21 +4240,19 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                               ${accBal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                             </div>
                           </div>
-                          <span
-                            data-testid={`terminal-dropdown-badge-${acc.id}`}
-                            data-badge-color={
-                              accBadge.isPassedChallenge
-                                ? 'emerald'
-                                : accBadge.account_tier === 'REAL_FUNDED'
-                                ? 'ice-blue'
-                                : accBadge.badge_color
-                            }
-                            className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
-                              accBadge.account_tier === 'REAL_FUNDED' ? '' : 'uppercase '
-                            }shrink-0 ${rowBadgeClasses}`}
-                          >
-                            {isAccChallenge ? 'FUNDED' : accBadge.label}
-                          </span>
+                          {!isRealFunded && (
+                            <span
+                              data-testid={`terminal-dropdown-badge-${acc.id}`}
+                              data-badge-color={
+                                accBadge.isPassedChallenge
+                                  ? 'emerald'
+                                  : accBadge.badge_color
+                              }
+                              className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase shrink-0 ${rowBadgeClasses}`}
+                            >
+                              {isAccChallenge ? 'FUNDED' : accBadge.label}
+                            </span>
+                          )}
                         </button>
                       );
                     })}

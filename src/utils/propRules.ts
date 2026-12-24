@@ -341,7 +341,9 @@ export function isPersonalLiveAccount(account?: TradingAccount | null): boolean 
     account.accountCategory === 'personal_live' ||
     account.phase === 'personal_live' ||
     rawType === 'self_funded' ||
+    rawType === 'self_capital' ||
     rawType === 'personal' ||
+    rawType === 'personal_live' ||
     rawType === 'self-capital'
   );
 }
@@ -1034,13 +1036,16 @@ export function getDynamicAccountLimits(
 export function sanitizeAccountForAntiBreach(account: TradingAccount): TradingAccount {
   if (!account) return account;
 
-  const dynamicLimits = getDynamicAccountLimits(
-    account.accountType || account.tier,
-    account.phase || account.challengePhase
-  );
-
   const isPersonal = isPersonalLiveAccount(account);
   const isDemo = isDemoAccount(account);
+
+  const dynamicLimits = getDynamicAccountLimits(
+    account.accountType ||
+      (account as any).account_type ||
+      (account as any).type ||
+      (isPersonal ? 'personal' : isDemo ? 'demo' : account.tier),
+    account.phase || account.challengePhase
+  );
 
   const baseSize = Math.max(
     0,

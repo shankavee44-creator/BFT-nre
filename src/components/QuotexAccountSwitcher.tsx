@@ -539,9 +539,101 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   </button>
                 </div>
 
-                {/* Account Selector Cards */}
+                {/* Account Selector Cards: Funded Account (ice-blue) -> Live Account (emerald) -> Demo Account */}
                 <div className="mt-4 space-y-3">
-                  {/* Option 1: Live Account (Self-Funded) */}
+                  {/* 1. Funded Account(s) — Ice-Blue Card First (No Section Header, No Duplicate Badge) */}
+                  {propAccounts.length > 0 && (
+                    <div className="space-y-3 max-h-48 overflow-y-auto pr-0.5">
+                      {propAccounts.map((acc) => {
+                        const isSelected = activeAccount?.id === acc.id;
+                        const badge = resolveAccountBadgeMeta(acc);
+                        const isRealFunded = badge.account_tier === 'REAL_FUNDED';
+                        const isPassed = badge.isPassedChallenge;
+                        const isChallengeRow = badge.account_tier === 'CHALLENGE' && !isPassed;
+                        return (
+                          <div
+                            key={acc.id}
+                            data-testid={`switcher-account-row-${acc.id}`}
+                            onClick={() => {
+                              soundEngine.playUiClick();
+                              onSelectAccount(acc.id);
+                              setIsOpen(false);
+                            }}
+                            className={`p-3.5 rounded-2xl border transition-colors cursor-pointer select-none ${
+                              isSelected
+                                ? isRealFunded
+                                  ? 'bg-gradient-to-br from-[#0e1826] via-[#0b131e] to-[#090e16] border-[#38bdf8]/65 shadow-[0_0_20px_-6px_rgba(56,189,248,0.34)]'
+                                  : isPassed
+                                  ? 'bg-[#171B23] border-emerald-500/60'
+                                  : 'bg-[#171B23] border-red-500/60'
+                                : isRealFunded
+                                ? 'bg-[#0b1119] hover:bg-[#101824] border-sky-300/20'
+                                : 'bg-[#12161D] hover:bg-[#161B23] border-white/[0.08]'
+                            }`}
+                          >
+                            <div className="flex items-start gap-3">
+                              <div
+                                className={`mt-0.5 w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center shrink-0 ${
+                                  isSelected
+                                    ? isRealFunded
+                                      ? 'border-[#7dd3fc]'
+                                      : 'border-white'
+                                    : 'border-[#4B5563]'
+                                }`}
+                              >
+                                {isSelected && (
+                                  <div
+                                    className={`w-2 h-2 rounded-full ${
+                                      isRealFunded ? 'bg-[#7dd3fc]' : 'bg-white'
+                                    }`}
+                                  />
+                                )}
+                              </div>
+
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 text-[13.5px] font-semibold text-white leading-snug min-w-0">
+                                    {isRealFunded && (
+                                      <FundedIceDiamondIcon className="w-[26px] h-[26px] shrink-0" />
+                                    )}
+                                    <span className="truncate">
+                                      {isChallengeRow
+                                        ? 'Challenge'
+                                        : isRealFunded
+                                        ? 'Funded Account'
+                                        : isPassed
+                                        ? 'Passed Account'
+                                        : acc.id}
+                                    </span>
+                                  </div>
+                                  {!isRealFunded && (
+                                    <span
+                                      data-testid={`switcher-account-badge-${acc.id}`}
+                                      data-badge-color={isPassed ? 'emerald' : badge.badge_color}
+                                      className={`text-[9px] px-1.5 py-0.5 rounded font-black ${
+                                        isChallengeRow ? '' : 'uppercase '
+                                      }border whitespace-nowrap ${
+                                        isPassed
+                                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/45'
+                                          : 'bg-red-500/20 text-red-400 border-red-500/45'
+                                      }`}
+                                    >
+                                      {isChallengeRow ? 'Challenge' : badge.label}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[19px] sm:text-[20px] font-bold text-white tracking-[-0.02em] font-mono tabular-nums mt-1 leading-tight">
+                                  {formatAccountBalance(Number(acc.currentBalance ?? 0), currency, hideBalance)}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* 2. Live Account (Emerald 3D Diamond, clean label) */}
                   <div
                     data-testid="dropdown-live-account-card"
                     onClick={handleSwitchToLive}
@@ -565,7 +657,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 text-[13.5px] font-semibold text-white leading-snug">
                           <SelfCapitalDiamondIcon className="w-[26px] h-[26px] shrink-0" />
-                          <span>Live Account (Self-Funded)</span>
+                          <span>Live Account</span>
                         </div>
                         <div className="text-[19px] sm:text-[20px] font-bold text-white tracking-[-0.02em] font-mono tabular-nums mt-1 leading-tight">
                           {formatAccountBalance(liveBalance, currency, hideBalance)}
@@ -594,96 +686,6 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                       </div>
                     )}
                   </div>
-
-                  {/* Prop Evaluation & Funded Accounts */}
-                  {propAccounts.length > 0 && (
-                    <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                      <div className="text-[10px] font-bold text-[#7D8796] uppercase font-mono tracking-wider px-1">
-                        Evaluation &amp; Funded Accounts ({propAccounts.length})
-                      </div>
-                      {propAccounts.map((acc) => {
-                        const isSelected = activeAccount?.id === acc.id;
-                        const badge = resolveAccountBadgeMeta(acc);
-                        const isRealFunded = badge.account_tier === 'REAL_FUNDED';
-                        const isPassed = badge.isPassedChallenge;
-                        const isChallengeRow = badge.account_tier === 'CHALLENGE' && !isPassed;
-                        return (
-                          <div
-                            key={acc.id}
-                            data-testid={`switcher-account-row-${acc.id}`}
-                            onClick={() => {
-                              soundEngine.playUiClick();
-                              onSelectAccount(acc.id);
-                              setIsOpen(false);
-                            }}
-                            className={`p-2.5 rounded-xl border transition-colors cursor-pointer select-none flex items-center gap-2.5 ${
-                              isSelected
-                                ? isRealFunded
-                                  ? 'bg-[#0e1520] border-sky-400/55 shadow-[0_0_16px_-6px_rgba(56,189,248,0.28)]'
-                                  : isPassed
-                                  ? 'bg-[#171B23] border-emerald-500/60'
-                                  : 'bg-[#171B23] border-red-500/60'
-                                : isRealFunded
-                                ? 'bg-[#0b1119] hover:bg-[#101824] border-sky-300/20'
-                                : 'bg-[#12161D] hover:bg-[#161B23] border-white/[0.08]'
-                            }`}
-                          >
-                            <div
-                              className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
-                                isSelected
-                                  ? isRealFunded
-                                    ? 'border-[#7dd3fc]'
-                                    : 'border-white'
-                                  : 'border-slate-500'
-                              }`}
-                            >
-                              {isSelected && (
-                                <div
-                                  className={`w-1.5 h-1.5 rounded-full ${
-                                    isRealFunded ? 'bg-[#7dd3fc]' : 'bg-white'
-                                  }`}
-                                />
-                              )}
-                            </div>
-                            <div className="flex-1 min-w-0 font-mono">
-                              <div className="flex items-center justify-between gap-1.5">
-                                <span className="inline-flex items-center gap-2 text-[11px] font-bold text-white truncate overflow-visible">
-                                  {isRealFunded && <FundedIceDiamondIcon className="w-[26px] h-[26px] shrink-0" />}
-                                  <span className="truncate">
-                                    {isChallengeRow
-                                      ? 'Challenge'
-                                      : isRealFunded
-                                      ? 'Funded Account'
-                                      : isPassed
-                                      ? 'Passed Account'
-                                      : acc.id}
-                                  </span>
-                                </span>
-                                <span
-                                  data-testid={`switcher-account-badge-${acc.id}`}
-                                  data-badge-color={isPassed ? 'emerald' : isRealFunded ? 'ice-blue' : badge.badge_color}
-                                  className={`text-[9px] px-1.5 py-0.5 rounded font-black ${
-                                    isChallengeRow || isRealFunded ? '' : 'uppercase '
-                                  }border whitespace-nowrap ${
-                                    isRealFunded
-                                      ? 'bg-sky-400/15 text-[#7dd3fc] border-sky-300/45'
-                                      : isPassed
-                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/45'
-                                      : 'bg-red-500/20 text-red-400 border-red-500/45'
-                                  }`}
-                                >
-                                  {isChallengeRow ? 'Challenge' : badge.label}
-                                </span>
-                              </div>
-                              <div className="text-sm font-black text-white mt-0.5 tabular-nums">
-                                {formatAccountBalance(Number(acc.currentBalance ?? 0), currency, hideBalance)}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
 
                   {/* Option 2: Demo Account with Amber Active Border & Custom Balance */}
                   <div
