@@ -116,7 +116,11 @@ export const PaymentIcon: React.FC<{
               fill="#FFFFFF"
             />
             {/* Polygon Purple Circle */}
-            <circle cx="27" cy="16" r="11" fill="#8247E5" stroke="#FFFFFF" strokeWidth="1.5" />
+            <circle cx="27" cy="16" r="11" fill="#8247E5" stroke="#0d1016" strokeWidth="1.4" />
+            <path
+              d="M29.5 14.2c-.4-.2-.9-.2-1.3 0l-1.9 1.1-1.3.7-1.9 1.1c-.4.2-.9.2-1.3 0l-1.5-.9c-.4-.2-.6-.6-.6-1.1v-1.7c0-.5.2-.9.6-1.1l1.5-.8c.4-.2.9-.2 1.3 0l1.5.9c.4.2.6.6.6 1.1v1.1l1.3-.8v-1.1c0-.5-.2-.9-.6-1.1l-2.8-1.6c-.4-.2-.9-.2-1.3 0l-2.8 1.6c-.4.2-.6.6-.6 1.1v3.3c0 .5.2.9.6 1.1l2.8 1.6c.4.2.9.2 1.3 0l1.9-1.1 1.3-.8 1.9-1.1c.4-.2.9-.2 1.3 0l1.5.8c.4.2.6.6.6 1.1v1.7c0 .5-.2.9-.6 1.1l-1.5.9c-.4.2-.9.2-1.3 0l-1.5-.9c-.4-.2-.6-.6-.6-1.1v-1.1l-1.3.8v1.1c0 .5.2.9.6 1.1l2.8 1.6c.4.2.9.2 1.3 0l2.8-1.6c.4-.2.6-.6.6-1.1v-3.3c0-.5-.2-.9-.6-1.1l-2.8-1.6z"
+              fill="#FFFFFF"
+            />
           </svg>
         </div>
       );
@@ -130,7 +134,7 @@ export const PaymentIcon: React.FC<{
               d="M14.3 14.3v-2.1h4.2V9.8H7.5v2.4h4.2v2.1c-3.4.2-6 .9-6 1.8s2.6 1.6 6 1.8v5.5h2.6v-5.5c3.4-.2 6-.9 6-1.8s-2.6-1.6-6-1.8z"
               fill="#FFFFFF"
             />
-            <circle cx="27" cy="16" r="11" fill="#62688F" stroke="#FFFFFF" strokeWidth="1.5" />
+            <circle cx="27" cy="16" r="11" fill="#62688F" stroke="#0d1016" strokeWidth="1.4" />
             <polygon points="27,9 21,18 27,21" fill="#FFFFFF" />
             <polygon points="27,9 33,18 27,21" fill="#D2D6E6" />
           </svg>
@@ -158,26 +162,6 @@ export const PaymentIcon: React.FC<{
             <circle cx="18" cy="18" r="16" fill="#EF0027" />
             <path
               d="M10 11.4l16 3-7.4 13.3-8.6-16.3zm3.3 2.7l4.6 9 2.5-5.8-7.1-3.2zm1.7 2.2l6.1 2.5 2.4-1.7-8.5-.8z"
-              fill="#FFFFFF"
-            />
-          </svg>
-        </div>
-      );
-
-    case 'usdt_polygon':
-      return (
-        <div className={`relative inline-flex items-center justify-center shrink-0 ${className}`}>
-          <svg viewBox="0 0 40 32" className="w-full h-full overflow-visible">
-            {/* Tether USDT Green Circle */}
-            <circle cx="13" cy="16" r="12" fill="#26A17B" />
-            <path
-              d="M14.3 14.3v-2.1h4.2V9.8H7.5v2.4h4.2v2.1c-3.4.2-6 .9-6 1.8s2.6 1.6 6 1.8v5.5h2.6v-5.5c3.4-.2 6-.9 6-1.8s-2.6-1.6-6-1.8z"
-              fill="#FFFFFF"
-            />
-            {/* Polygon Purple Circle */}
-            <circle cx="27" cy="16" r="11" fill="#8247E5" stroke="#FFFFFF" strokeWidth="1.5" />
-            <path
-              d="M29.5 14.2c-.4-.2-.9-.2-1.3 0l-1.9 1.1-1.3.7-1.9 1.1c-.4.2-.9.2-1.3 0l-1.5-.9c-.4-.2-.6-.6-.6-1.1v-1.7c0-.5.2-.9.6-1.1l1.5-.8c.4-.2.9-.2 1.3 0l1.5.9c.4.2.6.6.6 1.1v1.1l1.3-.8v-1.1c0-.5-.2-.9-.6-1.1l-2.8-1.6c-.4-.2-.9-.2-1.3 0l-2.8 1.6c-.4.2-.6.6-.6 1.1v3.3c0 .5.2.9.6 1.1l2.8 1.6c.4.2.9.2 1.3 0l1.9-1.1 1.3-.8 1.9-1.1c.4-.2.9-.2 1.3 0l1.5.8c.4.2.6.6.6 1.1v1.7c0 .5-.2.9-.6 1.1l-1.5.9c-.4.2-.9.2-1.3 0l-1.5-.9c-.4-.2-.6-.6-.6-1.1v-1.1l-1.3.8v1.1c0 .5.2.9.6 1.1l2.8 1.6c.4.2.9.2 1.3 0l2.8-1.6c.4-.2.6-.6.6-1.1v-3.3c0-.5-.2-.9-.6-1.1l-2.8-1.6z"
               fill="#FFFFFF"
             />
           </svg>

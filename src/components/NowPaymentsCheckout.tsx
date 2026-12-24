@@ -2,22 +2,20 @@ import React, { useState, useEffect } from 'react';
 import {
   Copy,
   Check,
-  Clock,
   Loader2,
   CheckCircle2,
   AlertTriangle,
   RefreshCw,
-  ExternalLink,
-  ShieldCheck,
-  Zap,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import {
-  NowPaymentsPaymentResponse,
-  NOWPAYMENTS_CURRENCIES,
-} from '../utils/nowpaymentsGateway';
+import { NowPaymentsPaymentResponse } from '../utils/nowpaymentsGateway';
 import { apiGetNowPaymentsPaymentStatus, syncNowPaymentsHistory } from '../utils/apiClient';
-import { formatCryptoNetworkLabel } from '../utils/neonUnifiedEngine';
+import {
+  getNetworkDisplayMeta,
+  formatCryptoSendAmount,
+  maskWalletAddress,
+  getDepositProgressStage,
+} from '../utils/depositModalHelpers';
 
 interface NowPaymentsCheckoutProps {
   payment: NowPaymentsPaymentResponse;
@@ -28,17 +26,17 @@ interface NowPaymentsCheckoutProps {
   onPaymentFinished: (amount: number, details: any) => void;
   onBack?: () => void;
   onCancel?: () => void;
+  onRetryInvoice?: () => void;
 }
 
 export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
   payment,
   numericAmount,
   bonusApplied = false,
-  bonusCode,
-  targetAccountId,
   onPaymentFinished,
   onBack,
   onCancel,
+  onRetryInvoice,
 }) => {
   const handleBack = onBack || onCancel || (() => {});
   const safeAmount =
@@ -46,42 +44,23 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
       ? numericAmount
       : Number(payment?.price_amount || payment?.pay_amount || 0);
 
-  const [copiedField, setCopiedField] = useState<string | null>(null);
-  const [copyToast, setCopyToast] = useState<string | null>(null);
+  const [copiedField, setCopiedField] = useState<'amount' | 'address' | null>(null);
   const [status, setStatus] = useState<string>(payment?.payment_status || 'waiting');
   const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
   const [isFinished, setIsFinished] = useState<boolean>(
     payment?.payment_status === 'finished' || payment?.payment_status === 'confirmed'
   );
-  const [actuallyPaid, setActuallyPaid] = useState<number>(payment?.pay_amount || safeAmount);
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(3600);
+  const [showFullAddress, setShowFullAddress] = useState<boolean>(false);
 
-  // 60-Minute Countdown Timer
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setRemainingSeconds((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const formatCountdown = (totalSecs: number) => {
-    const hrs = Math.floor(totalSecs / 3600);
-    const mins = Math.floor((totalSecs % 3600) / 60);
-    const secs = totalSecs % 60;
-    return [hrs, mins, secs].map((v) => String(v).padStart(2, '0')).join(':');
-  };
-
-  const copyToClipboard = (text: string, fieldName: string, message: string) => {
+  const copyToClipboard = (text: string, fieldName: 'amount' | 'address') => {
+    if (!text) return;
     navigator.clipboard.writeText(text).catch(() => {});
     setCopiedField(fieldName);
-    setCopyToast(message);
     setTimeout(() => {
-      setCopiedField(null);
-      setCopyToast(null);
-    }, 2500);
+      setCopiedField((prev) => (prev === fieldName ? null : prev));
+    }, 2000);
   };
 
-  // Helper when payment status changes to finished
   const handleFinishedPayment = (finalTx?: string, paidAmt?: number) => {
     if (isFinished) return;
     setIsFinished(true);
@@ -98,9 +77,9 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
     });
   };
 
-  // Automated Polling every 3.5 seconds (pauses when tab is hidden)
+  // Visibility-aware polling every 3.5 seconds while waiting/confirming
   useEffect(() => {
-    if (isFinished) return;
+    if (isFinished || !payment?.payment_id) return;
 
     let isMounted = true;
     const pollInterval = setInterval(async () => {
@@ -110,16 +89,13 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
         if (res && res.ok) {
           const currentStatus = String(res.status || res.paymentStatus || 'waiting').toLowerCase();
           setStatus(currentStatus);
-          if (res.actuallyPaid) {
-            setActuallyPaid(res.actuallyPaid);
-          }
           if (res.isFinished || currentStatus === 'finished') {
             void syncNowPaymentsHistory({ sync: false });
             handleFinishedPayment(res.txHash, res.actuallyPaid);
           }
         }
       } catch {
-        // Ignore transient poll error
+        // Ignore transient poll errors
       }
     }, 3500);
 
@@ -129,347 +105,334 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
     };
   }, [payment.payment_id, payment.order_id, isFinished]);
 
-  // Manual Check Status Button
   const handleManualCheckStatus = async () => {
+    if (!payment?.payment_id) return;
     setIsCheckingStatus(true);
     try {
       const res = await apiGetNowPaymentsPaymentStatus(payment.payment_id);
       if (res && res.ok) {
         const currentStatus = String(res.status || res.paymentStatus || 'waiting').toLowerCase();
         setStatus(currentStatus);
-        if (res.actuallyPaid) setActuallyPaid(res.actuallyPaid);
         if (res.isFinished || currentStatus === 'finished') {
+          void syncNowPaymentsHistory({ sync: false });
           handleFinishedPayment(res.txHash, res.actuallyPaid);
         }
       }
-    } catch (e) {
-      console.warn('Manual check error:', e);
+    } catch {
+      // Transient check failure handled cleanly
     } finally {
       setIsCheckingStatus(false);
     }
   };
 
-  const rawCurrencyCode = String(payment.pay_currency || 'usdttrc20');
-  const currencyMeta = NOWPAYMENTS_CURRENCIES.find(
-    (c) => c.code.toLowerCase() === rawCurrencyCode.toLowerCase()
-  ) || {
-    code: rawCurrencyCode,
-    name: formatCryptoNetworkLabel(payment.network || rawCurrencyCode),
-    network: formatCryptoNetworkLabel(payment.network || rawCurrencyCode),
-    symbol: rawCurrencyCode.toLowerCase().startsWith('usdt')
-      ? 'USDT'
-      : rawCurrencyCode.toUpperCase(),
-  };
-
-  const formattedPairLabel = formatCryptoNetworkLabel(payment.network || rawCurrencyCode);
+  const networkMeta = getNetworkDisplayMeta(payment.pay_currency || payment.network);
+  const rawPayAmount = payment.pay_amount || safeAmount;
+  const formattedSendAmount = formatCryptoSendAmount(
+    rawPayAmount,
+    payment.pay_currency || payment.network
+  );
   const payAddress = String(payment.pay_address || '').trim();
-  const isTrc20 =
-    rawCurrencyCode.toLowerCase().includes('trc') || rawCurrencyCode.toLowerCase() === 'trx';
-  const isFailedStatus =
-    status === 'failed' || status === 'expired' || status === 'refunded';
+  const stage = isFinished ? 'credited' : getDepositProgressStage(status);
+  const isFailedStatus = stage === 'failed';
 
   return (
-    <div className="space-y-4" data-testid="nowpayments-checkout-view">
-      {/* Toast Notification */}
-      {copyToast && (
-        <div
-          data-testid="nowpayments-copy-toast"
-          className="fixed top-6 left-1/2 -translate-x-1/2 z-[80] px-4 py-2 rounded-lg bg-[#22C55E] text-[#07080A] font-bold text-xs shadow-xl flex items-center gap-2 animate-in fade-in duration-150"
-        >
-          <Check className="w-4 h-4 stroke-[3]" />
-          <span>{copyToast}</span>
-        </div>
-      )}
-
-      {/* Header Info Banner */}
-      <div className="bg-[#11141A] border border-white/[0.08] rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded bg-[#22C55E]/15 text-[#22C55E] flex items-center justify-center font-bold border border-[#22C55E]/30">
-            NP
-          </div>
-          <div>
-            <div className="font-bold text-[#F5F7FA] flex items-center gap-2">
-              <span>NOWPayments Automatic Gateway</span>
-              <span className="px-2 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-[#F5F7FA] font-mono text-[11px]">
-                {currencyMeta.name}
-              </span>
-            </div>
-            <div className="text-[#9BA3AF] text-[11px] font-mono">
-              Order: {payment.order_id} • ID: {payment.payment_id}
-            </div>
-          </div>
-        </div>
-
-        {/* Expiry Countdown Timer */}
-        <div className="flex items-center gap-2 bg-[#07080A] px-3 py-1.5 rounded border border-white/[0.08]">
-          <Clock className="w-3.5 h-3.5 text-[#9BA3AF]" />
-          <span className="text-[#9BA3AF] text-[11px]">Expires in:</span>
-          <span
-            data-testid="nowpayments-countdown-timer"
-            className="font-mono font-bold text-[#F5F7FA] text-xs"
-          >
-            {formatCountdown(remainingSeconds)}
-          </span>
-        </div>
-      </div>
-
-      {/* Real-Time Payment Status Tracker */}
-      <div className="bg-[#11141A] border border-white/[0.08] rounded-lg p-3.5">
-        <div className="text-[11px] font-semibold text-[#9BA3AF] uppercase tracking-wider mb-2.5 flex items-center justify-between">
-          <span>Real-Time Payment Status Tracker</span>
-          <span
-            data-testid="nowpayments-live-status-badge"
-            className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] uppercase flex items-center gap-1.5 ${
-              isFinished
-                ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/30'
-                : isFailedStatus
-                ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
-                : status === 'confirming' || status === 'confirmed'
-                ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
-                : 'bg-white/[0.06] text-[#F5F7FA] border border-white/[0.12]'
-            }`}
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                isFinished
-                  ? 'bg-[#22C55E]'
-                  : isFailedStatus
-                  ? 'bg-rose-400'
-                  : status === 'confirming'
-                  ? 'bg-sky-400'
-                  : 'bg-[#9BA3AF]'
-              }`}
-            />
-            <span>
-              {isFinished
-                ? 'Success: Credited'
-                : isFailedStatus
-                ? `Failed (${status})`
-                : status === 'confirming'
-                ? 'Pending: Confirming'
-                : status === 'confirmed'
-                ? 'Pending: Confirmed'
-                : 'Pending: Awaiting Payment'}
-            </span>
-          </span>
-        </div>
-
-        {/* Visual Progress Steps */}
-        <div className="grid grid-cols-3 gap-2 pt-1 text-center text-xs">
-          {/* Step 1: Pending */}
-          <div
-            className={`p-2 rounded border transition-all ${
-              !isFinished && status === 'waiting'
-                ? 'bg-[#171B23] border-white/20 text-[#F5F7FA] font-bold'
-                : 'bg-[#07080A] border-white/[0.06] text-[#9BA3AF]'
-            }`}
-          >
-            <div className="text-[10px] uppercase tracking-wider text-[#9BA3AF]">Step 1</div>
-            <div className="truncate">Awaiting Deposit</div>
-          </div>
-
-          {/* Step 2: Confirming */}
-          <div
-            className={`p-2 rounded border transition-all ${
-              status === 'confirming' || status === 'confirmed'
-                ? 'bg-sky-500/15 border-sky-500/30 text-sky-300 font-bold'
-                : isFinished
-                ? 'bg-[#22C55E]/10 border-[#22C55E]/30 text-[#22C55E]'
-                : 'bg-[#07080A] border-white/[0.06] text-[#9BA3AF]'
-            }`}
-          >
-            <div className="text-[10px] uppercase tracking-wider text-[#9BA3AF]">Step 2</div>
-            <div className="truncate flex items-center justify-center gap-1">
-              {status === 'confirming' && <Loader2 className="w-3 h-3 animate-spin" />}
-              <span>Confirming</span>
-            </div>
-          </div>
-
-          {/* Step 3: Finished */}
-          <div
-            className={`p-2 rounded border transition-all ${
-              isFinished
-                ? 'bg-[#22C55E]/15 border-[#22C55E]/40 text-[#22C55E] font-bold'
-                : 'bg-[#07080A] border-white/[0.06] text-[#9BA3AF]'
-            }`}
-          >
-            <div className="text-[10px] uppercase tracking-wider text-[#9BA3AF]">Step 3</div>
-            <div className="truncate flex items-center justify-center gap-1">
-              {isFinished && <CheckCircle2 className="w-3 h-3 text-[#22C55E]" />}
-              <span>Finished / Credited</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Payment Checkout Box */}
-      <div className="bg-[#11141A] border border-white/[0.08] rounded-lg p-5">
-        <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6">
-          {/* QR Code Container */}
-          <div className="bg-white p-3 rounded-lg shadow-xl shrink-0 flex flex-col items-center">
-            <div data-testid="nowpayments-qr-code">
-              {payAddress ? (
-                <QRCodeSVG
-                  value={payAddress}
-                  size={148}
-                  level="H"
-                  includeMargin={false}
-                />
+    <div className="space-y-5" data-testid="nowpayments-checkout-view">
+      {/* 3-Step Horizontal Progress Rail */}
+      <div
+        data-testid="nowpayments-progress-rail"
+        className="pt-1 pb-4 border-b border-[rgba(148,210,255,0.10)]"
+      >
+        <div className="max-w-[380px] mx-auto px-4 space-y-2">
+          {/* Circles & Edge-to-Edge Connectors Row */}
+          <div className="flex items-center px-3">
+            {/* Node 1: Awaiting */}
+            <div className="shrink-0">
+              {stage === 'awaiting' ? (
+                <div className="w-[22px] h-[22px] rounded-full bg-[#10b981]/20 border border-[#10b981] flex items-center justify-center shadow-[0_0_12px_rgba(16,185,129,0.45)]">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#10b981]" />
+                </div>
               ) : (
-                <div className="w-[148px] h-[148px] flex flex-col items-center justify-center text-center bg-slate-100 rounded p-2 text-[11px] text-rose-600 font-semibold gap-1.5">
-                  <AlertTriangle className="w-6 h-6" />
-                  <span>Address unavailable. Please retry.</span>
+                <div className="w-[22px] h-[22px] rounded-full bg-[#10b981] flex items-center justify-center">
+                  <Check className="w-3.5 h-3.5 text-[#04140d] stroke-[3]" />
                 </div>
               )}
             </div>
-            <span className="text-[10px] font-bold text-slate-700 uppercase mt-2 tracking-wider">
-              {payAddress ? 'Scan to Pay' : 'Retry Required'}
-            </span>
+
+            {/* Connector 1 -> 2 */}
+            <div className="flex-1 h-[1.5px] bg-[rgba(148,210,255,0.16)] overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  stage === 'confirming' || stage === 'credited'
+                    ? 'w-full bg-[#10b981]'
+                    : 'w-0 bg-transparent'
+                }`}
+              />
+            </div>
+
+            {/* Node 2: Confirming */}
+            <div className="shrink-0">
+              {stage === 'confirming' ? (
+                <div className="w-[22px] h-[22px] rounded-full bg-[#38bdf8]/20 border border-[#38bdf8] flex items-center justify-center shadow-[0_0_12px_rgba(56,189,248,0.4)]">
+                  <Loader2 className="w-3 h-3 text-[#7dd3fc] animate-spin" />
+                </div>
+              ) : stage === 'credited' ? (
+                <div className="w-[22px] h-[22px] rounded-full bg-[#10b981] flex items-center justify-center">
+                  <Check className="w-3.5 h-3.5 text-[#04140d] stroke-[3]" />
+                </div>
+              ) : isFailedStatus ? (
+                <div className="w-[22px] h-[22px] rounded-full bg-rose-500/20 border border-rose-400/70 flex items-center justify-center">
+                  <span className="w-2 h-2 rounded-full bg-rose-400" />
+                </div>
+              ) : (
+                <div className="w-[22px] h-[22px] rounded-full bg-[#0d1016] border border-[rgba(148,210,255,0.22)]" />
+              )}
+            </div>
+
+            {/* Connector 2 -> 3 */}
+            <div className="flex-1 h-[1.5px] bg-[rgba(148,210,255,0.16)] overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  stage === 'credited' ? 'w-full bg-[#10b981]' : 'w-0 bg-transparent'
+                }`}
+              />
+            </div>
+
+            {/* Node 3: Credited */}
+            <div className="shrink-0">
+              {stage === 'credited' ? (
+                <div className="w-[22px] h-[22px] rounded-full bg-[#10b981] flex items-center justify-center shadow-[0_0_14px_rgba(16,185,129,0.5)]">
+                  <Check className="w-3.5 h-3.5 text-[#04140d] stroke-[3]" />
+                </div>
+              ) : (
+                <div className="w-[22px] h-[22px] rounded-full bg-[#0d1016] border border-[rgba(148,210,255,0.22)]" />
+              )}
+            </div>
           </div>
 
-          {/* Payment Details & Copy Controls */}
-          <div className="flex-1 min-w-0 w-full space-y-3.5">
-            {/* Amount to Send */}
-            <div>
-              <div className="flex items-center justify-between text-xs text-[#9BA3AF] mb-1">
-                <span>Exact Amount to Send:</span>
-                <span className="text-[#22C55E] font-bold">Zero Fee Deductions</span>
-              </div>
-              <div className="flex items-center gap-2 bg-[#07080A] border border-white/[0.08] rounded-md px-3 py-2">
-                <div
-                  data-testid="nowpayments-pay-amount"
-                  className="font-mono font-bold text-base text-white tracking-wide truncate flex-1"
-                >
-                  {payment.pay_amount || safeAmount}{' '}
-                  <span className="text-[#22C55E]">{formattedPairLabel}</span>
-                  <span className="text-[#9BA3AF] text-xs ml-2 font-normal">
-                    (≈ ${safeAmount.toFixed(2)} USD)
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  data-testid="nowpayments-copy-amount-btn"
-                  onClick={() =>
-                    copyToClipboard(
-                      String(payment.pay_amount || safeAmount),
-                      'amount',
-                      'Amount copied to clipboard!'
-                    )
-                  }
-                  className="px-2.5 py-1 rounded bg-[#171B23] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-semibold text-white flex items-center gap-1 transition-colors cursor-pointer"
-                  title="Copy Amount"
-                >
-                  {copiedField === 'amount' ? (
-                    <Check className="w-3.5 h-3.5 text-[#22C55E]" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5 text-[#9BA3AF]" />
-                  )}
-                  <span>{copiedField === 'amount' ? 'Copied' : 'Copy'}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Destination Wallet Address */}
-            <div>
-              <div className="flex items-center justify-between text-xs text-[#9BA3AF] mb-1">
-                <span>Destination Wallet Address ({currencyMeta.network}):</span>
-                {isTrc20 && (
-                  <span className="text-[#F5F7FA] text-[11px] font-semibold">TRC-20 Network</span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 bg-[#07080A] border border-white/[0.08] rounded-md px-3 py-2">
-                <div
-                  data-testid="nowpayments-pay-address"
-                  className={`font-mono font-bold text-xs break-all leading-snug flex-1 select-all ${
-                    payAddress ? 'text-[#F5F7FA]' : 'text-rose-300'
-                  }`}
-                >
-                  {payAddress || 'Destination wallet address unavailable — please go back and regenerate.'}
-                </div>
-                <button
-                  type="button"
-                  data-testid="nowpayments-copy-address-btn"
-                  disabled={!payAddress}
-                  onClick={() =>
-                    copyToClipboard(
-                      payAddress,
-                      'address',
-                      'Wallet address copied to clipboard!'
-                    )
-                  }
-                  className="px-2.5 py-1 rounded bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-40 text-xs font-semibold text-[#07080A] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                  title="Copy Address"
-                >
-                  {copiedField === 'address' ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  <span>{copiedField === 'address' ? 'Copied' : 'Copy'}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Network Warning Badge */}
-            <div className="flex items-start gap-2 bg-[#171B23] border border-white/[0.08] rounded p-2.5 text-xs text-[#9BA3AF]">
-              <AlertTriangle className="w-4 h-4 text-[#F5F7FA] shrink-0 mt-0.5" />
-              <span>
-                Please transfer strictly via{' '}
-                <strong className="text-white font-semibold">{currencyMeta.network}</strong>. Sending
-                tokens via an incompatible blockchain may result in permanent loss.
-              </span>
-            </div>
+          {/* Aligned Labels Row */}
+          <div className="flex items-center justify-between text-xs font-medium">
+            <span
+              className={`w-16 text-center ${
+                stage === 'awaiting' ? 'text-white' : 'text-[#10b981]'
+              }`}
+            >
+              Awaiting
+            </span>
+            <span
+              className={`w-20 text-center ${
+                stage === 'confirming'
+                  ? 'text-[#7dd3fc]'
+                  : stage === 'credited'
+                  ? 'text-[#10b981]'
+                  : isFailedStatus
+                  ? 'text-rose-300'
+                  : 'text-slate-400'
+              }`}
+            >
+              Confirming
+            </span>
+            <span
+              className={`w-16 text-center ${
+                stage === 'credited' ? 'text-[#10b981]' : 'text-slate-400'
+              }`}
+            >
+              Credited
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Finished Success Banner */}
+      {/* Compact 2-Column QR + Copyable Payment Details */}
+      <div className="flex flex-col sm:flex-row items-center sm:items-stretch gap-5">
+        {/* Left: White QR Card */}
+        <div className="bg-white rounded-xl p-3 pb-2.5 shadow-xl shrink-0 flex flex-col items-center justify-center">
+          <div data-testid="nowpayments-qr-code">
+            {payAddress ? (
+              <QRCodeSVG
+                value={payAddress}
+                size={134}
+                level="H"
+                includeMargin={false}
+              />
+            ) : (
+              <div className="w-[134px] h-[134px] flex flex-col items-center justify-center text-center bg-slate-100 rounded-lg p-2.5 text-[11px] text-rose-600 font-semibold gap-1.5">
+                <AlertTriangle className="w-5 h-5" />
+                <span>Address unavailable</span>
+              </div>
+            )}
+          </div>
+          <span className="text-[11px] font-medium text-slate-600 mt-2">
+            {payAddress ? 'Scan to pay' : 'Retry required'}
+          </span>
+        </div>
+
+        {/* Right: Amount to send, Address, Warning */}
+        <div className="flex-1 min-w-0 w-full flex flex-col justify-between gap-3">
+          {/* Amount to send */}
+          <div>
+            <div className="text-xs font-medium text-slate-400 mb-1.5">
+              Amount to send
+            </div>
+            <div className="flex items-center justify-between gap-2 bg-[#090b0f] border border-[rgba(148,210,255,0.14)] rounded-xl px-3.5 py-2">
+              <span
+                data-testid="nowpayments-pay-amount"
+                className="font-mono text-[14px] font-semibold text-white tabular-nums truncate"
+              >
+                {formattedSendAmount}
+              </span>
+              <button
+                type="button"
+                data-testid="nowpayments-copy-amount-btn"
+                onClick={() => copyToClipboard(String(rawPayAmount), 'amount')}
+                className="px-2.5 py-1 rounded-lg bg-[#151a23] hover:bg-[#1c232f] border border-[rgba(148,210,255,0.16)] text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              >
+                {copiedField === 'amount' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#10b981]" />
+                    <span className="text-[#10b981]">Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Chain Wallet Address */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <span className="text-xs font-medium text-slate-400 truncate">
+                {networkMeta.addressLabel}
+              </span>
+              {payAddress && payAddress.length > 14 && (
+                <button
+                  type="button"
+                  onClick={() => setShowFullAddress((prev) => !prev)}
+                  className="text-[11px] font-medium text-[#7dd3fc] hover:text-[#38bdf8] transition-colors cursor-pointer shrink-0"
+                >
+                  {showFullAddress ? 'Mask' : 'Reveal'}
+                </button>
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-2 bg-[#090b0f] border border-[rgba(148,210,255,0.14)] rounded-xl px-3.5 py-2">
+              <span
+                data-testid="nowpayments-pay-address"
+                data-full-address={payAddress}
+                title={payAddress || 'Destination wallet address unavailable'}
+                className={`font-mono text-[13px] font-medium tracking-wide min-w-0 flex-1 ${
+                  payAddress
+                    ? showFullAddress
+                      ? 'text-white break-all text-xs'
+                      : 'text-white truncate'
+                    : 'text-rose-300 text-xs'
+                }`}
+              >
+                {payAddress
+                  ? showFullAddress
+                    ? payAddress
+                    : maskWalletAddress(payAddress)
+                  : 'Address unavailable — please retry'}
+              </span>
+              <button
+                type="button"
+                data-testid="nowpayments-copy-address-btn"
+                disabled={!payAddress}
+                onClick={() => copyToClipboard(payAddress, 'address')}
+                className="px-2.5 py-1 rounded-lg bg-[#10b981] hover:bg-[#059669] disabled:opacity-40 text-xs font-semibold text-[#04140d] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              >
+                {copiedField === 'address' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Network Warning Line */}
+          <div className="flex items-center gap-2 text-[11.5px] text-slate-400">
+            <AlertTriangle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span>{networkMeta.warningText}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Missing Pay Address Recovery Banner */}
+      {!payAddress && (
+        <div
+          data-testid="nowpayments-address-error-banner"
+          className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-3.5 py-2.5 text-xs text-rose-200 flex items-center justify-between gap-3"
+        >
+          <span>NOWPayments did not return a deposit address for this session.</span>
+          <button
+            type="button"
+            onClick={onRetryInvoice || handleBack}
+            className="px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-100 font-semibold shrink-0 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Finished Confirmation Banner */}
       {isFinished && (
         <div
           data-testid="nowpayments-finished-banner"
-          className="bg-[#22C55E]/15 border border-[#22C55E]/40 rounded-lg p-4 text-[#22C55E] flex items-start gap-3 animate-in fade-in"
+          className="rounded-xl bg-emerald-500/12 border border-emerald-500/35 px-4 py-3 text-xs text-emerald-100 flex items-start gap-2.5"
         >
-          <CheckCircle2 className="w-5 h-5 text-[#22C55E] shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <div className="font-bold text-sm text-white">Payment Confirmed & Credited!</div>
-            <div className="text-xs text-[#F5F7FA] leading-relaxed">
-              Your blockchain deposit of{' '}
-              <strong className="text-white">${safeAmount.toFixed(2)} USD</strong> has been
-              verified by NOWPayments. Your active Self-Capital balance has been updated
-              automatically.
-              {bonusApplied && (
-                <span className="block text-[#22C55E] font-semibold mt-1">
-                  +100% BFT100 First Deposit Bonus (+${safeAmount.toFixed(2)}) activated!
-                </span>
-              )}
+          <CheckCircle2 className="w-4 h-4 text-[#10b981] shrink-0 mt-0.5" />
+          <div>
+            <div className="font-semibold text-white">Payment Confirmed &amp; Credited</div>
+            <div className="text-slate-300 mt-0.5">
+              ${safeAmount.toFixed(2)} USD has been credited to your balance automatically.
+              {bonusApplied ? ` +$${safeAmount.toFixed(2)} BFT100 bonus activated.` : ''}
             </div>
           </div>
         </div>
       )}
 
-      {/* Action Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-        <button
-          type="button"
-          onClick={handleBack}
-          className="px-4 py-2 rounded-md bg-[#171B23] hover:bg-white/[0.08] border border-white/[0.08] text-[#9BA3AF] hover:text-white text-xs font-semibold transition-colors cursor-pointer"
-        >
-          ← Change Method / Amount
-        </button>
-
-        <div className="flex items-center gap-2">
+      {/* Failed / Expired Status Banner */}
+      {isFailedStatus && !isFinished && (
+        <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-4 py-3 text-xs text-rose-200 flex items-center justify-between gap-3">
+          <span>
+            Payment status is <strong className="uppercase">{status}</strong>. Create a new session to deposit.
+          </span>
           <button
             type="button"
-            data-testid="nowpayments-check-status-btn"
-            disabled={isCheckingStatus || isFinished}
-            onClick={handleManualCheckStatus}
-            className="px-4 py-2 rounded-md bg-[#171B23] hover:bg-white/[0.08] disabled:opacity-50 text-[#22C55E] text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border border-[#22C55E]/30"
+            onClick={handleBack}
+            className="px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-white font-semibold shrink-0 cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isCheckingStatus ? 'animate-spin' : ''}`} />
-            <span>{isCheckingStatus ? 'Checking Node...' : 'Check Payment Status'}</span>
+            New Payment
           </button>
         </div>
-      </div>
+      )}
+
+      {/* Full-Width Emerald Primary CTA */}
+      <button
+        type="button"
+        data-testid="nowpayments-check-status-btn"
+        disabled={isCheckingStatus || isFinished || !payAddress}
+        onClick={handleManualCheckStatus}
+        className="w-full py-3 rounded-xl bg-[#10b981] hover:bg-[#059669] active:scale-[0.995] disabled:opacity-55 disabled:cursor-not-allowed text-[#04140d] font-semibold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shadow-[0_8px_24px_-8px_rgba(16,185,129,0.5)]"
+      >
+        <RefreshCw className={`w-4 h-4 ${isCheckingStatus ? 'animate-spin' : ''}`} />
+        <span>
+          {isFinished
+            ? 'Payment Credited'
+            : isCheckingStatus
+            ? 'Checking Payment Status...'
+            : 'Check Payment Status'}
+        </span>
+      </button>
     </div>
   );
 };

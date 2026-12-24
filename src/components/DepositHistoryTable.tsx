@@ -608,15 +608,15 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
 
                 {/* Desktop table */}
                 <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full text-left text-xs text-slate-300">
+                  <table className="w-full text-left text-[11.5px] text-slate-300">
                     <thead className="bg-[#0B0D10] text-slate-400 font-semibold border-b border-white/[0.08]">
                       <tr>
-                        <th className="py-3 px-3">Date / Time</th>
-                        <th className="py-3 px-3">Type / Account</th>
-                        <th className="py-3 px-3">Payment / Order ID</th>
-                        <th className="py-3 px-3">Details / Network</th>
-                        <th className="py-3 px-3">Amount</th>
-                        <th className="py-3 px-3">Status</th>
+                        <th className="py-2.5 px-2.5">Date</th>
+                        <th className="py-2.5 px-2.5">Type</th>
+                        <th className="py-2.5 px-2.5">Payment / Order</th>
+                        <th className="py-2.5 px-2.5">Network</th>
+                        <th className="py-2.5 px-2.5">Amount</th>
+                        <th className="py-2.5 px-2.5 text-right">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/[0.06]">
@@ -648,17 +648,17 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                             data-testid={`deposit-history-row-${primaryRef}`}
                             className="hover:bg-[#171B23] transition-colors"
                           >
-                            <td className="py-2.5 px-3 whitespace-nowrap text-slate-400">
+                            <td className="py-2.5 px-2.5 text-slate-400 leading-tight max-w-[100px]">
                               {formatDate(item.created_at || item.createdAt)}
                             </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap">
+                            <td className="py-2.5 px-2.5 whitespace-nowrap">
                               <div className="font-semibold text-slate-200">{formatTypeLabel(txType)}</div>
                               <div className="text-[10px] text-slate-400">{accountTarget}</div>
                             </td>
-                            <td className="py-2.5 px-3 font-mono text-slate-300">
-                              <div className="flex flex-col gap-0.5 min-w-[130px]">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate max-w-[120px] text-[11px]" title={primaryRef}>
+                            <td className="py-2.5 px-2.5 font-mono text-slate-300">
+                              <div className="flex flex-col gap-0.5 max-w-[125px]">
+                                <div className="flex items-center gap-1">
+                                  <span className="truncate max-w-[100px] text-[11px]" title={primaryRef}>
                                     {primaryRef}
                                   </span>
                                   <button
@@ -677,7 +677,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                                 </div>
                                 {orderId && orderId !== primaryRef && (
                                   <div className="flex items-center gap-1 text-[10px] text-slate-500">
-                                    <span className="truncate max-w-[115px]" title={orderId}>
+                                    <span className="truncate max-w-[96px]" title={orderId}>
                                       {orderId}
                                     </span>
                                     <button
@@ -697,7 +697,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                                 )}
                               </div>
                             </td>
-                            <td className="py-2.5 px-3 text-slate-300 max-w-[220px]">
+                            <td className="py-2.5 px-2.5 text-slate-300 max-w-[130px]">
                               <div className="truncate" title={detailsLabel}>
                                 {detailsLabel}
                               </div>
@@ -705,10 +705,10 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                                 <div className="text-[10px] font-mono text-slate-500 truncate">{payMeta}</div>
                               )}
                             </td>
-                            <td className={`py-2.5 px-3 font-bold font-mono tabular-nums whitespace-nowrap ${amt.cls}`}>
+                            <td className={`py-2.5 px-2.5 font-bold font-mono tabular-nums whitespace-nowrap ${amt.cls}`}>
                               {amt.text}
                             </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap">
+                            <td className="py-2.5 px-2.5 whitespace-nowrap text-right">
                               {renderStatusBadge(item.status, providerStatus, txType)}
                             </td>
                           </tr>
