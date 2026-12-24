@@ -1420,3 +1420,59 @@ html.perf-mode-low .trust-broker-sheen {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* =========================================================================
+   ACCOUNT SWITCHER DIAMONDS — GPU-ONLY ROTATE & SHIMMER
+   ========================================================================= */
+@keyframes bftEmeraldDiamondSpin {
+  0% {
+    transform: perspective(240px) rotateY(0deg);
+  }
+  50% {
+    transform: perspective(240px) rotateY(180deg);
+  }
+  100% {
+    transform: perspective(240px) rotateY(360deg);
+  }
+}
+
+@keyframes bftDiamondShimmer {
+  0%, 10% {
+    opacity: 0;
+    transform: translate3d(-130%, -35%, 0) rotate(25deg);
+  }
+  28% {
+    opacity: 0.92;
+  }
+  48%, 100% {
+    opacity: 0;
+    transform: translate3d(150%, 35%, 0) rotate(25deg);
+  }
+}
+
+.bft-emerald-diamond-spin,
+.bft-diamond-spin {
+  animation: bftEmeraldDiamondSpin 5.8s linear infinite;
+  will-change: transform;
+  transform-style: preserve-3d;
+}
+
+.bft-diamond-shimmer-glint {
+  animation: bftDiamondShimmer 3.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bft-emerald-diamond-spin,
+  .bft-diamond-spin,
+  .bft-diamond-shimmer-glint {
+    animation: none !important;
+  }
+}
+
+html.perf-mode-low .bft-emerald-diamond-spin,
+html.perf-mode-low .bft-diamond-spin,
+html.perf-mode-low .bft-diamond-shimmer-glint {
+  animation: none !important;
+}
+

@@ -107,6 +107,10 @@ import {
 import { BftLogo } from './BftLogo';
 import { TimeTimerSelectorPopover } from './TimeTimerSelectorPopover';
 import {
+  SelfCapitalDiamondIcon,
+  FundedIceDiamondIcon,
+} from './AccountMenuIcons';
+import {
   getAuthoritativeAccountBalance,
   resolveAccountBalanceColumn,
   recordAtomicTradePlacement,
@@ -4037,12 +4041,19 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 setAccountDropdownOpen(!accountDropdownOpen);
               }}
               data-testid="mobile-account-switcher"
-              className="flex items-center gap-1.5 h-8 px-2 rounded-lg bg-[#11151d] border border-white/10 text-[11px] font-mono max-w-full cursor-pointer active:scale-[0.98] transition-transform"
+              className={`flex items-center gap-1.5 min-h-[34px] py-1 px-2.5 rounded-lg text-[11px] font-mono max-w-full cursor-pointer active:scale-[0.98] transition-transform border ${
+                resolveAccountBadgeMeta(effectiveAccount).account_tier === 'REAL_FUNDED'
+                  ? 'bg-[#0b1119] border-sky-300/35 shadow-[0_0_12px_-6px_rgba(56,189,248,0.3)]'
+                  : isPersonalLiveAccount(effectiveAccount)
+                  ? 'bg-[#0a1712] border-emerald-400/35 shadow-[0_0_12px_-6px_rgba(16,185,129,0.28)]'
+                  : 'bg-[#11151d] border-white/10'
+              }`}
             >
               {(() => {
                 const effBadge = resolveAccountBadgeMeta(effectiveAccount);
                 const isDemoAcc = isDemoAccount(effectiveAccount);
                 const isSelfCapAcc = isPersonalLiveAccount(effectiveAccount);
+                const isRealFunded = effBadge.account_tier === 'REAL_FUNDED';
                 const dotColor = isBreached
                   ? 'bg-rose-500'
                   : isDemoAcc
@@ -4051,8 +4062,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   ? 'bg-[#0ECB81]'
                   : effBadge.badge_color === 'yellow'
                   ? 'bg-amber-400'
-                  : effBadge.badge_color === 'purple'
-                  ? 'bg-purple-400'
+                  : isRealFunded
+                  ? 'bg-[#7dd3fc]'
                   : 'bg-[#0ECB81]';
                 const labelText = isDemoAcc
                   ? 'DEMO'
@@ -4063,28 +4074,41 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   ? 'text-amber-300'
                   : isSelfCapAcc
                   ? 'text-[#0ECB81]'
+                  : isRealFunded
+                  ? 'text-[#7dd3fc]'
                   : 'text-emerald-300';
                 return (
                   <>
-                    <div className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
-                    <span
-                      data-testid="terminal-active-account-badge"
-                      data-badge-color={effBadge.isPassedChallenge ? 'emerald' : effBadge.badge_color}
-                      className={`text-[10px] ${
-                        isDemoAcc || isSelfCapAcc ? 'uppercase ' : ''
-                      }font-bold tracking-wide leading-none shrink-0 ${labelTone}`}
-                    >
-                      {labelText}
-                    </span>
-                    <span className="text-white/25 text-[9px] shrink-0" aria-hidden="true">
-                      ·
-                    </span>
+                    {isSelfCapAcc ? (
+                      <SelfCapitalDiamondIcon className="w-5 h-5 shrink-0" />
+                    ) : isRealFunded ? (
+                      <FundedIceDiamondIcon className="w-5 h-5 shrink-0" />
+                    ) : (
+                      <div className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
+                    )}
+                    <div className="flex flex-col items-start min-w-0 leading-none">
+                      <span
+                        data-testid="terminal-active-account-badge"
+                        data-badge-color={
+                          effBadge.isPassedChallenge
+                            ? 'emerald'
+                            : isRealFunded
+                            ? 'ice-blue'
+                            : effBadge.badge_color
+                        }
+                        className={`text-[9px] ${
+                          isDemoAcc || isSelfCapAcc ? 'uppercase ' : ''
+                        }font-bold tracking-wide leading-none whitespace-nowrap ${labelTone}`}
+                      >
+                        {labelText}
+                      </span>
+                      <span className="text-[11.5px] font-bold font-mono text-white tabular-nums leading-tight mt-0.5 whitespace-nowrap">
+                        ${formatMobileAccountBalance(effectiveAccount.currentBalance, 2)}
+                      </span>
+                    </div>
                   </>
                 );
               })()}
-              <span className="text-[11.5px] font-bold font-mono text-white tabular-nums truncate">
-                ${formatMobileAccountBalance(effectiveAccount.currentBalance, 2)}
-              </span>
               <ChevronDown className="w-3 h-3 text-[#8B94A3] shrink-0" />
             </button>
 
@@ -4161,7 +4185,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                           : accBadge.badge_color === 'yellow'
                           ? 'bg-amber-400/15 text-amber-300 border border-amber-400/35'
                           : accBadge.badge_color === 'purple'
-                          ? 'bg-purple-500/15 text-purple-300 border border-purple-500/40'
+                          ? 'bg-sky-400/15 text-[#7dd3fc] border border-sky-300/40'
                           : accBadge.isPassedChallenge
                           ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
                           : 'bg-red-500/15 text-red-400 border border-red-500/40';
@@ -4175,19 +4199,29 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                           }}
                           className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors mb-1 cursor-pointer ${
                             acc.id === effectiveAccount?.id
-                              ? 'bg-[#171B23] border border-white/20 text-white'
+                              ? accBadge.account_tier === 'REAL_FUNDED'
+                                ? 'bg-[#0e1520] border border-sky-400/50 text-white'
+                                : 'bg-[#171B23] border border-white/20 text-white'
                               : 'hover:bg-[#141821] text-[#9BA3AF]'
                           }`}
                         >
                           <div className="min-w-0 pr-2">
-                            <div className="font-semibold text-xs text-white truncate">
-                              {isPersonalLiveAccount(acc)
-                                ? 'Personal Live (Self-Capital)'
-                                : isDemoAccount(acc)
-                                ? 'Demo Practice'
-                                : isAccChallenge
-                                ? 'Direct Live Funded'
-                                : 'Funded Account'}
+                            <div className="font-semibold text-xs text-white truncate flex items-center gap-1.5">
+                              {isPersonalLiveAccount(acc) && (
+                                <SelfCapitalDiamondIcon className="w-[18px] h-[18px] shrink-0" />
+                              )}
+                              {accBadge.account_tier === 'REAL_FUNDED' && (
+                                <FundedIceDiamondIcon className="w-[18px] h-[18px] shrink-0" />
+                              )}
+                              <span className="truncate">
+                                {isPersonalLiveAccount(acc)
+                                  ? 'Personal Live (Self-Capital)'
+                                  : isDemoAccount(acc)
+                                  ? 'Demo Practice'
+                                  : isAccChallenge
+                                  ? 'Direct Live Funded'
+                                  : 'Funded Account'}
+                              </span>
                             </div>
                             <div className="text-[10.5px] text-[#1ECB7B] font-mono tabular-nums">
                               ${accBal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
@@ -4195,7 +4229,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                           </div>
                           <span
                             data-testid={`terminal-dropdown-badge-${acc.id}`}
-                            data-badge-color={accBadge.isPassedChallenge ? 'emerald' : accBadge.badge_color}
+                            data-badge-color={
+                              accBadge.isPassedChallenge
+                                ? 'emerald'
+                                : accBadge.account_tier === 'REAL_FUNDED'
+                                ? 'ice-blue'
+                                : accBadge.badge_color
+                            }
                             className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
                               accBadge.account_tier === 'REAL_FUNDED' ? '' : 'uppercase '
                             }shrink-0 ${rowBadgeClasses}`}

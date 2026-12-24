@@ -20622,6 +20622,19 @@ var NEON_UNIFIED_SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_status ON nowpayments_invoices(status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_provider_pid ON nowpayments_invoices(provider_payment_id)`,
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_order_id ON nowpayments_invoices(order_id)`,
+  `ALTER TABLE deposits ADD COLUMN IF NOT EXISTS provider TEXT`,
+  `ALTER TABLE deposits ADD COLUMN IF NOT EXISTS provider_payment_id TEXT`,
+  `ALTER TABLE deposits ADD COLUMN IF NOT EXISTS order_id TEXT`,
+  `ALTER TABLE deposits ADD COLUMN IF NOT EXISTS price_amount NUMERIC(18, 2)`,
+  `ALTER TABLE deposits ADD COLUMN IF NOT EXISTS pay_amount NUMERIC(24, 10)`,
+  `ALTER TABLE deposits ADD COLUMN IF NOT EXISTS pay_currency TEXT`,
+  `ALTER TABLE deposits ADD COLUMN IF NOT EXISTS pay_address TEXT`,
+  `ALTER TABLE deposits ADD COLUMN IF NOT EXISTS provider_status TEXT`,
+  `ALTER TABLE deposits ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`,
+  `ALTER TABLE deposits ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ`,
+  `CREATE INDEX IF NOT EXISTS idx_deposits_user_created ON deposits(user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_deposits_order_id ON deposits(order_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_deposits_provider_pid ON deposits(provider_payment_id)`,
   `CREATE TABLE IF NOT EXISTS bonus_history (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -20872,7 +20885,7 @@ function validateDepositSubmissionInput(body, options) {
 }
 function normalizeWalletDepositRow(row, options) {
   const rawStatus = String(row.status || "pending").trim().toLowerCase();
-  const adminStatus = rawStatus === "completed" || rawStatus === "approved" || rawStatus === "finished" ? "approved" : rawStatus === "failed" || rawStatus === "cancelled" || rawStatus === "declined" || rawStatus === "rejected" ? "declined" : "pending";
+  const adminStatus = rawStatus === "completed" || rawStatus === "approved" || rawStatus === "finished" || rawStatus === "success" ? "approved" : rawStatus === "failed" || rawStatus === "cancelled" || rawStatus === "declined" || rawStatus === "rejected" ? "declined" : "pending";
   const userStatus = rawStatus === "approved" || rawStatus === "finished" || rawStatus === "completed" || rawStatus === "success" ? "success" : rawStatus === "declined" || rawStatus === "rejected" || rawStatus === "expired" || rawStatus === "cancelled" || rawStatus === "refunded" || rawStatus === "failed" ? "failed" : "pending";
   const createdAtDate = row.created_at ? new Date(row.created_at) : /* @__PURE__ */ new Date();
   const createdAtMs = Number.isNaN(createdAtDate.getTime()) ? Date.now() : createdAtDate.getTime();
@@ -23114,7 +23127,7 @@ async function createNowPaymentsInvoiceAtomic(runTx, params) {
   if (!apiKey) {
     throw new LedgerBusinessError(
       503,
-      "NOWPAYMENTS_NOT_CONFIGURED",
+      "MISSING_NOWPAYMENTS_KEY",
       "NOWPayments gateway is not configured on the server. Please verify NOWPAYMENTS_API_KEY and try again."
     );
   }
@@ -23213,8 +23226,15 @@ async function createNowPaymentsInvoiceAtomic(runTx, params) {
     await q(
       `INSERT INTO deposits (
         id, user_id, account_type, account_id, amount, currency,
-        network_or_method, tx_hash, status, created_at
-      ) VALUES ($1, $2, $3, $4, $5, 'USDT', $6, $7, 'pending', NOW())
+        network_or_method, tx_hash, provider, provider_payment_id, order_id,
+        price_amount, pay_amount, pay_currency, pay_address, provider_status,
+        status, created_at, updated_at
+      ) VALUES (
+        $1, $2, $3, $4, $5, 'USDT',
+        $6, $7, 'nowpayments', $8, $9,
+        $5, $10, $11, $12, $13,
+        $14, NOW(), NOW()
+      )
       ON CONFLICT (id) DO NOTHING`,
       [
         String(walletTx.id),
@@ -23223,10 +23243,36 @@ async function createNowPaymentsInvoiceAtomic(runTx, params) {
         String(selfAccount.legacy_account_id || selfAccount.id),
         amount,
         `NOWPAYMENTS:${networkLabel}`,
-        `NOWPAYMENTS:${paymentId}`
+        `NOWPAYMENTS:${paymentId}`,
+        paymentId,
+        orderId,
+        payAmount,
+        payCurrency,
+        payAddress,
+        statusNorm.providerStatus,
+        statusNorm.normalizedStatus
       ]
-    ).catch(() => {
-    });
+    ).catch(
+      async () => q(
+        `INSERT INTO deposits (
+          id, user_id, account_type, account_id, amount, currency,
+          network_or_method, tx_hash, status, created_at
+        ) VALUES ($1, $2, $3, $4, $5, 'USDT', $6, $7, $8, NOW())
+        ON CONFLICT (id) DO NOTHING`,
+        [
+          String(walletTx.id),
+          String(params.userProfile.id),
+          accountType === "live_funded" ? "funded" : "self_funded",
+          String(selfAccount.legacy_account_id || selfAccount.id),
+          amount,
+          `NOWPAYMENTS:${networkLabel}`,
+          `NOWPAYMENTS:${paymentId}`,
+          statusNorm.normalizedStatus
+        ]
+      ).catch((err) => {
+        console.warn("[NOWPayments] public.deposits mirror insert warning:", err?.message || err);
+      })
+    );
     const invRows = await q(
       `INSERT INTO nowpayments_invoices (
         order_id, payment_id, provider_payment_id, provider, user_id, legacy_user_id, account_id, wallet_tx_id,
@@ -23445,39 +23491,76 @@ async function processNowPaymentsWebhookOrStatusAtomic(runTx, params) {
     const nextNormalizedStatus = currentStatusNorm.isFinished ? "success" : currentStatusNorm.isFailed ? "failed" : statusNorm.normalizedStatus;
     const nextGatewayStatus = currentStatusNorm.isFinished ? "finished" : currentStatusNorm.isFailed ? currentStatusNorm.gatewayStatus : statusNorm.gatewayStatus;
     const nextProviderStatus = currentStatusNorm.isFinished ? "finished" : statusNorm.providerStatus;
-    await q(
-      `UPDATE nowpayments_invoices
-       SET payment_status = $1,
-           provider_status = $2,
-           status = $3,
-           provider_payment_id = COALESCE(NULLIF($4, ''), provider_payment_id, payment_id),
-           last_ipn_payload = $5::jsonb,
-           credited_at = CASE WHEN $3 = 'success' THEN COALESCE(credited_at, NOW()) ELSE credited_at END,
-           updated_at = NOW()
-       WHERE id = $6::uuid`,
-      [
-        nextGatewayStatus,
-        nextProviderStatus,
-        nextNormalizedStatus,
-        paymentId,
-        JSON.stringify(params.payload),
-        inv.id
-      ]
-    ).catch(
-      async () => q(
+    let invoiceTransitionedToSuccess = false;
+    if (statusNorm.isFinished && !currentStatusNorm.isFinished && !currentStatusNorm.isFailed) {
+      const transitionedInvRows = await q(
         `UPDATE nowpayments_invoices
          SET payment_status = $1,
-             last_ipn_payload = $2::jsonb,
+             provider_status = $2,
+             status = 'success',
+             provider_payment_id = COALESCE(NULLIF($3, ''), provider_payment_id, payment_id),
+             last_ipn_payload = $4::jsonb,
+             credited_at = COALESCE(credited_at, NOW()),
              updated_at = NOW()
-         WHERE id = $3::uuid`,
-        [nextGatewayStatus, JSON.stringify(params.payload), inv.id]
-      )
-    );
+         WHERE id = $5::uuid
+           AND LOWER(COALESCE(status, 'pending')) <> 'success'
+           AND LOWER(COALESCE(payment_status, 'waiting')) <> 'finished'
+         RETURNING *`,
+        [
+          nextGatewayStatus,
+          nextProviderStatus,
+          paymentId,
+          JSON.stringify(params.payload),
+          inv.id
+        ]
+      ).catch(
+        async () => q(
+          `UPDATE nowpayments_invoices
+           SET payment_status = $1,
+               last_ipn_payload = $2::jsonb,
+               updated_at = NOW()
+           WHERE id = $3::uuid
+             AND LOWER(COALESCE(payment_status, 'waiting')) <> 'finished'
+           RETURNING *`,
+          [nextGatewayStatus, JSON.stringify(params.payload), inv.id]
+        )
+      );
+      invoiceTransitionedToSuccess = Boolean(transitionedInvRows[0]);
+    } else {
+      await q(
+        `UPDATE nowpayments_invoices
+         SET payment_status = $1,
+             provider_status = $2,
+             status = $3,
+             provider_payment_id = COALESCE(NULLIF($4, ''), provider_payment_id, payment_id),
+             last_ipn_payload = $5::jsonb,
+             credited_at = CASE WHEN $3 = 'success' THEN COALESCE(credited_at, NOW()) ELSE credited_at END,
+             updated_at = NOW()
+         WHERE id = $6::uuid`,
+        [
+          nextGatewayStatus,
+          nextProviderStatus,
+          nextNormalizedStatus,
+          paymentId,
+          JSON.stringify(params.payload),
+          inv.id
+        ]
+      ).catch(
+        async () => q(
+          `UPDATE nowpayments_invoices
+           SET payment_status = $1,
+               last_ipn_payload = $2::jsonb,
+               updated_at = NOW()
+           WHERE id = $3::uuid`,
+          [nextGatewayStatus, JSON.stringify(params.payload), inv.id]
+        )
+      );
+    }
     let credited = false;
     let updatedBalance = null;
     let bonusCredited = 0;
     let affiliateCommissions = [];
-    if (statusNorm.isFinished && !currentStatusNorm.isFinished && !currentStatusNorm.isFailed) {
+    if (statusNorm.isFinished && !currentStatusNorm.isFinished && !currentStatusNorm.isFailed && invoiceTransitionedToSuccess) {
       let creditAmount = roundMoney2(Number(inv.price_amount ?? 0));
       let didTransition = false;
       if (inv.wallet_tx_id) {
@@ -23523,15 +23606,34 @@ async function processNowPaymentsWebhookOrStatusAtomic(runTx, params) {
             );
           }
         }
-        if (inv.wallet_tx_id) {
-          await q(
+        await q(
+          `UPDATE deposits
+           SET status = 'success',
+               provider_status = $2,
+               provider_payment_id = COALESCE(NULLIF($3, ''), provider_payment_id),
+               updated_at = NOW(),
+               completed_at = COALESCE(completed_at, NOW())
+           WHERE (
+             ($1 <> '' AND id = $1)
+             OR ($4 <> '' AND order_id = $4)
+             OR ($3 <> '' AND provider_payment_id = $3)
+           )
+             AND LOWER(COALESCE(status, 'pending')) NOT IN ('success', 'completed', 'finished')`,
+          [
+            inv.wallet_tx_id ? String(inv.wallet_tx_id) : "",
+            nextProviderStatus,
+            String(inv.provider_payment_id || inv.payment_id || paymentId || ""),
+            String(inv.order_id || orderId || "")
+          ]
+        ).catch(
+          async () => inv.wallet_tx_id ? q(
             `UPDATE deposits
-             SET status = 'completed', completed_at = NOW()
-             WHERE id = $1 AND LOWER(status) NOT IN ('completed', 'success', 'finished')`,
+                 SET status = 'completed', completed_at = NOW()
+                 WHERE id = $1 AND LOWER(status) NOT IN ('completed', 'success', 'finished')`,
             [String(inv.wallet_tx_id)]
           ).catch(() => {
-          });
-        }
+          }) : []
+        );
         if (inv.bonus_code && String(inv.bonus_code).toUpperCase() === "BFT100" && creditAmount >= BFT_BONUS_RULES.BFT100.minDepositUsd) {
           const bRes = await applyBonusCreditTx(q, {
             canonicalUserId: String(inv.user_id),
@@ -23556,20 +23658,60 @@ async function processNowPaymentsWebhookOrStatusAtomic(runTx, params) {
           });
         }
       }
-    } else if (statusNorm.isFailed && !currentStatusNorm.isFinished && inv.wallet_tx_id) {
-      await q(
-        `UPDATE wallet_transactions
-         SET status = 'failed', updated_at = NOW()
-         WHERE id = $1::uuid
-           AND LOWER(status) NOT IN ('completed', 'success', 'finished')`,
-        [inv.wallet_tx_id]
-      );
+    } else if (statusNorm.isFailed && !currentStatusNorm.isFinished) {
+      if (inv.wallet_tx_id) {
+        await q(
+          `UPDATE wallet_transactions
+           SET status = 'failed', updated_at = NOW()
+           WHERE id = $1::uuid
+             AND LOWER(status) NOT IN ('completed', 'success', 'finished')`,
+          [inv.wallet_tx_id]
+        );
+      }
       await q(
         `UPDATE deposits
-         SET status = 'failed'
-         WHERE id = $1
-           AND LOWER(status) NOT IN ('completed', 'success', 'finished')`,
-        [String(inv.wallet_tx_id)]
+         SET status = 'failed',
+             provider_status = $2,
+             updated_at = NOW()
+         WHERE (
+           ($1 <> '' AND id = $1)
+           OR ($3 <> '' AND order_id = $3)
+           OR ($4 <> '' AND provider_payment_id = $4)
+         )
+           AND LOWER(COALESCE(status, 'pending')) NOT IN ('success', 'completed', 'finished')`,
+        [
+          inv.wallet_tx_id ? String(inv.wallet_tx_id) : "",
+          nextProviderStatus,
+          String(inv.order_id || orderId || ""),
+          String(inv.provider_payment_id || inv.payment_id || paymentId || "")
+        ]
+      ).catch(
+        async () => inv.wallet_tx_id ? q(
+          `UPDATE deposits
+               SET status = 'failed'
+               WHERE id = $1
+                 AND LOWER(status) NOT IN ('completed', 'success', 'finished')`,
+          [String(inv.wallet_tx_id)]
+        ).catch(() => {
+        }) : []
+      );
+    } else if (!statusNorm.isFinished && !statusNorm.isFailed) {
+      await q(
+        `UPDATE deposits
+         SET provider_status = $2,
+             updated_at = NOW()
+         WHERE (
+           ($1 <> '' AND id = $1)
+           OR ($3 <> '' AND order_id = $3)
+           OR ($4 <> '' AND provider_payment_id = $4)
+         )
+           AND LOWER(COALESCE(status, 'pending')) = 'pending'`,
+        [
+          inv.wallet_tx_id ? String(inv.wallet_tx_id) : "",
+          nextProviderStatus,
+          String(inv.order_id || orderId || ""),
+          String(inv.provider_payment_id || inv.payment_id || paymentId || "")
+        ]
       ).catch(() => {
       });
     }
@@ -27702,7 +27844,7 @@ function mapNeonAccountsToTradingAccounts(params) {
   }
   return result;
 }
-async function findNeonUser(params) {
+async function findNeonUser(params, runQuery = queryNeon) {
   await testAndInitNeonConnection();
   const cleanId = params.userId ? String(params.userId).trim() : "";
   const cleanEmail = params.email ? String(params.email).trim().toLowerCase() : "";
@@ -27710,7 +27852,7 @@ async function findNeonUser(params) {
     if (!profileRow) return null;
     const email = String(profileRow.email || "").trim().toLowerCase();
     if (!email) return profileRow;
-    const canonicalRows = await queryNeon(
+    const canonicalRows = await runQuery(
       "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
       [email]
     ).catch(() => []);
@@ -27729,11 +27871,11 @@ async function findNeonUser(params) {
     };
   };
   if (cleanId) {
-    const byId = await queryNeon("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1", [cleanId]);
+    const byId = await runQuery("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1", [cleanId]);
     if (byId[0]) return hydrateCanonicalTwoFa(byId[0]);
   }
   if (cleanEmail) {
-    const byEmail = await queryNeon(
+    const byEmail = await runQuery(
       "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1",
       [cleanEmail]
     );
@@ -27741,26 +27883,26 @@ async function findNeonUser(params) {
   }
   return null;
 }
-async function findNeonUserByReferralCode(code) {
+async function findNeonUserByReferralCode(code, runQuery = queryNeon) {
   await testAndInitNeonConnection();
   const clean = String(code || "").trim().toUpperCase();
   if (!clean) return null;
-  const rows = await queryNeon(
+  const rows = await runQuery(
     "SELECT * FROM user_profiles WHERE UPPER(referral_code) = $1 LIMIT 1",
     [clean]
   );
   return rows[0] || null;
 }
-async function ensureNeonUserProfile(params) {
+async function ensureNeonUserProfile(params, runQuery = queryNeon) {
   await testAndInitNeonConnection();
-  const existing = await findNeonUser({ userId: params.id, email: params.email });
+  const existing = await findNeonUser({ userId: params.id, email: params.email }, runQuery);
   if (existing) {
     let resolvedRow = existing;
     const incomingName = params.fullName ? String(params.fullName).trim() : "";
     const needsPasswordSet = Boolean(params.passwordHash && !existing.password_hash);
     const needsNameSet = Boolean(incomingName && !String(existing.full_name || "").trim());
     if (needsPasswordSet || needsNameSet) {
-      const updated = await queryNeon(
+      const updated = await runQuery(
         `UPDATE user_profiles
          SET password_hash = COALESCE(password_hash, $1),
              full_name = COALESCE(NULLIF(full_name, ''), $2),
@@ -27771,7 +27913,7 @@ async function ensureNeonUserProfile(params) {
       );
       resolvedRow = updated[0] || existing;
     }
-    await ensureDefaultNeonAccounts(String(resolvedRow.id));
+    await ensureDefaultNeonAccounts(String(resolvedRow.id), runQuery);
     return resolvedRow;
   }
   const cleanEmail = (params.email ? String(params.email).trim().toLowerCase() : "") || `${(params.id || "trader").replace(/[^a-zA-Z0-9]/g, "").toLowerCase().slice(0, 16) || "trader"}@bft.io`;
@@ -27779,7 +27921,7 @@ async function ensureNeonUserProfile(params) {
   const cleanName = params.fullName && String(params.fullName).trim() || cleanEmail.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
   let sponsorId = null;
   if (params.sponsorCode) {
-    const sponsor = await findNeonUserByReferralCode(params.sponsorCode);
+    const sponsor = await findNeonUserByReferralCode(params.sponsorCode, runQuery);
     if (sponsor && sponsor.id !== targetId) {
       sponsorId = String(sponsor.id);
     }
@@ -27787,7 +27929,7 @@ async function ensureNeonUserProfile(params) {
   const refCode = params.referralCode && String(params.referralCode).trim().toUpperCase() || generateReferralCode(`${targetId}:${cleanEmail}`);
   const numericId = generateStableNumericId(`${targetId}:${cleanEmail}`);
   const isAdmin = ADMIN_EMAILS.has(cleanEmail);
-  const rows = await queryNeon(
+  const rows = await runQuery(
     `
     INSERT INTO user_profiles (
       id, email, full_name, referral_code, referred_by,
@@ -27821,7 +27963,7 @@ async function ensureNeonUserProfile(params) {
     ]
   );
   const user = rows[0];
-  await ensureDefaultNeonAccounts(String(user.id));
+  await ensureDefaultNeonAccounts(String(user.id), runQuery);
   return user;
 }
 async function updateNeonUserProfile(params) {
@@ -28069,15 +28211,15 @@ async function submitNeonKycVerification(params) {
   });
   return { userRow, kycRow };
 }
-async function ensureDefaultNeonAccounts(userId) {
+async function ensureDefaultNeonAccounts(userId, runQuery = queryNeon) {
   await testAndInitNeonConnection();
-  const existingDemo = await queryNeon(
+  const existingDemo = await runQuery(
     "SELECT id FROM demo_accounts WHERE user_id = $1 LIMIT 1",
     [userId]
   );
   if (existingDemo.length === 0) {
     const demoId = `BFT-DEMO-${userId.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase() || "001"}`;
-    await queryNeon(
+    await runQuery(
       `
       INSERT INTO demo_accounts (id, user_id, balance, status, created_at, updated_at)
       VALUES ($1, $2, 10000, 'active', NOW(), NOW())
@@ -28086,13 +28228,13 @@ async function ensureDefaultNeonAccounts(userId) {
       [demoId, userId]
     );
   }
-  const existingSelf = await queryNeon(
+  const existingSelf = await runQuery(
     "SELECT id FROM self_funded_accounts WHERE user_id = $1 LIMIT 1",
     [userId]
   );
   if (existingSelf.length === 0) {
     const selfId = `BFT-LIVE-${userId.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase() || "001"}`;
-    await queryNeon(
+    await runQuery(
       `
       INSERT INTO self_funded_accounts (id, user_id, account_label, balance, equity, status, created_at, updated_at)
       VALUES ($1, $2, 'Live Account (Self-Funded)', 0, 0, 'active', NOW(), NOW())
@@ -28739,20 +28881,24 @@ function registerNeonRoutes(app, deps) {
       }
       await ensureNeonReferralSchema(queryNeon);
       const passwordHash = hashPasswordPbkdf2Node(password);
-      const createdRow = await ensureNeonUserProfile({
-        email,
-        fullName: fullName || void 0,
-        sponsorCode: referralCode,
-        passwordHash
-      });
-      const referralLinkResult = referralCode ? await runNeonTransaction(
-        (txQuery) => linkReferralEdgesTx(txQuery, {
+      const { userRow, referralLinkResult } = await runNeonTransaction(async (txQuery) => {
+        const createdRow = await ensureNeonUserProfile(
+          {
+            email,
+            fullName: fullName || void 0,
+            sponsorCode: referralCode,
+            passwordHash
+          },
+          txQuery
+        );
+        const linkRes = referralCode ? await linkReferralEdgesTx(txQuery, {
           newProfile: createdRow,
           referralCode,
           source: "register"
-        })
-      ).catch(() => ({ linked: false, referrerLegacyId: null, referrerUserId: null, edgesCreated: 0 })) : { linked: false, referrerLegacyId: null, referrerUserId: null, edgesCreated: 0 };
-      const userRow = referralLinkResult.linked && referralLinkResult.referrerLegacyId && !createdRow.referred_by ? { ...createdRow, referred_by: referralLinkResult.referrerLegacyId } : createdRow;
+        }) : { linked: false, referrerLegacyId: null, referrerUserId: null, edgesCreated: 0 };
+        const resolvedRow = linkRes.linked && linkRes.referrerLegacyId && !createdRow.referred_by ? { ...createdRow, referred_by: linkRes.referrerLegacyId } : createdRow;
+        return { userRow: resolvedRow, referralLinkResult: linkRes };
+      });
       const { token, expiresAt } = createNeonSessionToken(
         String(userRow.id),
         String(userRow.email),

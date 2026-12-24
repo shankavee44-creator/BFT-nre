@@ -23,6 +23,8 @@ import {
   ProfileCircleAvatarIcon,
   SupportHeadsetIcon,
   LogoutDoorIcon,
+  SelfCapitalDiamondIcon,
+  FundedIceDiamondIcon,
 } from './AccountMenuIcons';
 import { TradingAccount, UserProfile } from '../types';
 import { soundEngine } from '../utils/soundEffects';
@@ -294,28 +296,44 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
           soundEngine.playUiClick();
           setIsOpen(!isOpen);
         }}
-        className={`flex items-center gap-1.5 sm:gap-2 px-2 py-1 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl transition-all cursor-pointer border select-none max-w-[148px] sm:max-w-none ${
-          isOpen
+        className={`flex items-center gap-1.5 sm:gap-2.5 px-2 py-1 sm:px-3.5 sm:py-1.5 rounded-lg sm:rounded-xl transition-all cursor-pointer border select-none max-w-[148px] sm:max-w-none ${
+          isRealFundedActive
+            ? isOpen
+              ? 'bg-[#0e1520] border-[#38bdf8]/65 shadow-[0_0_20px_-6px_rgba(56,189,248,0.34)]'
+              : 'bg-[#0b1119] hover:bg-[#101824] border-sky-300/35 hover:border-sky-300/55 shadow-[0_0_16px_-8px_rgba(56,189,248,0.28)]'
+            : isPersonalActive
+            ? isOpen
+              ? 'bg-[#0d1f18] border-emerald-400/60 shadow-[0_0_20px_-6px_rgba(16,185,129,0.35)]'
+              : 'bg-[#0a1712] hover:bg-[#0d1f18] border-emerald-400/35 hover:border-emerald-400/55 shadow-[0_0_16px_-8px_rgba(16,185,129,0.3)]'
+            : isOpen
             ? 'bg-[#171B23] border-[#22C55E]/50'
             : 'bg-[#11141A] hover:bg-[#171B23] border-white/[0.12]'
         }`}
       >
-        {/* Paper Plane Icon */}
-        <div
-          className={`hidden sm:flex w-6 h-6 rounded-lg items-center justify-center shrink-0 ${
-            isDemoActive
-              ? 'bg-amber-400/15 text-amber-400'
-              : activeBadge.account_tier === 'REAL_FUNDED'
-              ? 'bg-purple-500/20 text-purple-300'
-              : activeBadge.account_tier === 'CHALLENGE'
-              ? activeBadge.isPassedChallenge
-                ? 'bg-emerald-500/15 text-emerald-300'
-                : 'bg-red-500/15 text-red-400'
-              : 'bg-[#00e676]/15 text-[#00e676]'
-          }`}
-        >
-          <Send className="w-3.5 h-3.5 rotate-[-25deg]" />
-        </div>
+        {/* Account Tier Icon: Demo untouched, Self Capital rotating emerald diamond, Funded ice-blue diamond */}
+        {isRealFundedActive ? (
+          <div className="hidden sm:flex w-6 h-6 items-center justify-center shrink-0">
+            <FundedIceDiamondIcon className="w-6 h-6" />
+          </div>
+        ) : isPersonalActive ? (
+          <div className="hidden sm:flex w-6 h-6 items-center justify-center shrink-0">
+            <SelfCapitalDiamondIcon className="w-6 h-6" />
+          </div>
+        ) : (
+          <div
+            className={`hidden sm:flex w-6 h-6 rounded-lg items-center justify-center shrink-0 ${
+              isDemoActive
+                ? 'bg-amber-400/15 text-amber-400'
+                : activeBadge.account_tier === 'CHALLENGE'
+                ? activeBadge.isPassedChallenge
+                  ? 'bg-emerald-500/15 text-emerald-300'
+                  : 'bg-red-500/15 text-red-400'
+                : 'bg-amber-400/15 text-amber-400'
+            }`}
+          >
+            <Send className="w-3.5 h-3.5 rotate-[-25deg]" />
+          </div>
+        )}
 
         {/* Account Type and Balance */}
         <div className="text-left font-mono">
@@ -327,7 +345,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
               isDemoActive
                 ? 'text-amber-400'
                 : activeBadge.account_tier === 'REAL_FUNDED'
-                ? 'text-purple-400'
+                ? 'text-[#7dd3fc]'
                 : activeBadge.account_tier === 'CHALLENGE'
                 ? activeBadge.isPassedChallenge
                   ? 'text-emerald-400'
@@ -545,8 +563,9 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                       </div>
 
                       <div className="flex-1 min-w-0">
-                        <div className="text-[13.5px] font-semibold text-white leading-snug">
-                          Live Account (Self-Funded)
+                        <div className="flex items-center gap-2 text-[13.5px] font-semibold text-white leading-snug">
+                          <SelfCapitalDiamondIcon className="w-5 h-5 shrink-0" />
+                          <span>Live Account (Self-Funded)</span>
                         </div>
                         <div className="text-[19px] sm:text-[20px] font-bold text-white tracking-[-0.02em] font-mono tabular-nums mt-1 leading-tight">
                           {formatAccountBalance(liveBalance, currency, hideBalance)}
@@ -600,39 +619,54 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                             className={`p-2.5 rounded-xl border transition-colors cursor-pointer select-none flex items-center gap-2.5 ${
                               isSelected
                                 ? isRealFunded
-                                  ? 'bg-[#171B23] border-purple-500/60'
+                                  ? 'bg-[#0e1520] border-sky-400/55 shadow-[0_0_16px_-6px_rgba(56,189,248,0.28)]'
                                   : isPassed
                                   ? 'bg-[#171B23] border-emerald-500/60'
                                   : 'bg-[#171B23] border-red-500/60'
+                                : isRealFunded
+                                ? 'bg-[#0b1119] hover:bg-[#101824] border-sky-300/20'
                                 : 'bg-[#12161D] hover:bg-[#161B23] border-white/[0.08]'
                             }`}
                           >
                             <div
                               className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
-                                isSelected ? 'border-white' : 'border-slate-500'
+                                isSelected
+                                  ? isRealFunded
+                                    ? 'border-[#7dd3fc]'
+                                    : 'border-white'
+                                  : 'border-slate-500'
                               }`}
                             >
-                              {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
+                              {isSelected && (
+                                <div
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    isRealFunded ? 'bg-[#7dd3fc]' : 'bg-white'
+                                  }`}
+                                />
+                              )}
                             </div>
                             <div className="flex-1 min-w-0 font-mono">
                               <div className="flex items-center justify-between gap-1.5">
-                                <span className="text-[11px] font-bold text-white truncate">
-                                  {isChallengeRow
-                                    ? 'Challenge'
-                                    : isRealFunded
-                                    ? 'Funded Account'
-                                    : isPassed
-                                    ? 'Passed Account'
-                                    : acc.id}
+                                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-white truncate">
+                                  {isRealFunded && <FundedIceDiamondIcon className="w-5 h-5 shrink-0" />}
+                                  <span className="truncate">
+                                    {isChallengeRow
+                                      ? 'Challenge'
+                                      : isRealFunded
+                                      ? 'Funded Account'
+                                      : isPassed
+                                      ? 'Passed Account'
+                                      : acc.id}
+                                  </span>
                                 </span>
                                 <span
                                   data-testid={`switcher-account-badge-${acc.id}`}
-                                  data-badge-color={isPassed ? 'emerald' : badge.badge_color}
+                                  data-badge-color={isPassed ? 'emerald' : isRealFunded ? 'ice-blue' : badge.badge_color}
                                   className={`text-[9px] px-1.5 py-0.5 rounded font-black ${
                                     isChallengeRow || isRealFunded ? '' : 'uppercase '
                                   }border whitespace-nowrap ${
                                     isRealFunded
-                                      ? 'bg-purple-500/20 text-purple-300 border-purple-500/50'
+                                      ? 'bg-sky-400/15 text-[#7dd3fc] border-sky-300/45'
                                       : isPassed
                                       ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/45'
                                       : 'bg-red-500/20 text-red-400 border-red-500/45'

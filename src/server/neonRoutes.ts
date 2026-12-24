@@ -401,27 +401,32 @@ export function registerNeonRoutes(
 
       await ensureNeonReferralSchema(queryNeon);
       const passwordHash = hashPasswordPbkdf2Node(password);
-      const createdRow = await ensureNeonUserProfile({
-        email,
-        fullName: fullName || undefined,
-        sponsorCode: referralCode,
-        passwordHash,
-      });
+      const { userRow, referralLinkResult } = await runNeonTransaction(async (txQuery) => {
+        const createdRow = await ensureNeonUserProfile(
+          {
+            email,
+            fullName: fullName || undefined,
+            sponsorCode: referralCode,
+            passwordHash,
+          },
+          txQuery
+        );
 
-      const referralLinkResult = referralCode
-        ? await runNeonTransaction((txQuery) =>
-            linkReferralEdgesTx(txQuery, {
+        const linkRes = referralCode
+          ? await linkReferralEdgesTx(txQuery, {
               newProfile: createdRow,
               referralCode,
               source: "register",
             })
-          ).catch(() => ({ linked: false, referrerLegacyId: null, referrerUserId: null, edgesCreated: 0 }))
-        : { linked: false, referrerLegacyId: null, referrerUserId: null, edgesCreated: 0 };
+          : { linked: false, referrerLegacyId: null, referrerUserId: null, edgesCreated: 0 };
 
-      const userRow =
-        referralLinkResult.linked && referralLinkResult.referrerLegacyId && !createdRow.referred_by
-          ? { ...createdRow, referred_by: referralLinkResult.referrerLegacyId }
-          : createdRow;
+        const resolvedRow =
+          linkRes.linked && linkRes.referrerLegacyId && !createdRow.referred_by
+            ? { ...createdRow, referred_by: linkRes.referrerLegacyId }
+            : createdRow;
+
+        return { userRow: resolvedRow, referralLinkResult: linkRes };
+      });
 
       const { token, expiresAt } = createNeonSessionToken(
         String(userRow.id),

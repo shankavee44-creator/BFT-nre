@@ -70,6 +70,7 @@ import { CountryFlagIcon } from './CountryFlagIcon';
 import { AffiliateDashboard } from './AffiliateDashboard';
 import { ProfileKycView } from './ProfileKycView';
 import { BftLogo } from './BftLogo';
+import { SelfCapitalDiamondIcon, FundedIceDiamondIcon } from './AccountMenuIcons';
 import { persistCustomAvatarBackup } from '../utils/profileAvatar';
 import { validateDemoBalance, persistCustomDemoBalance } from '../utils/demoBalanceManager';
 import {
@@ -3078,7 +3079,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         : isDemo
                         ? 'border-amber-400/35 hover:border-amber-400/60'
                         : isRealFunded
-                        ? 'border-purple-500/60 hover:border-purple-400'
+                        ? 'border-sky-300/40 hover:border-sky-300/65 shadow-[0_0_18px_-10px_rgba(56,189,248,0.28)]'
                         : isPassedChallenge
                         ? 'border-emerald-500/50'
                         : 'border-white/[0.1] hover:border-white/20'
@@ -3090,6 +3091,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           !isPersonal && !isDemo && !isRealFunded && !isPassedChallenge;
                         return (
                           <div className="flex items-center gap-2 flex-wrap">
+                            {isPersonal && <SelfCapitalDiamondIcon className="w-5 h-5 shrink-0" />}
+                            {isRealFunded && <FundedIceDiamondIcon className="w-5 h-5 shrink-0" />}
                             <span className="text-base font-black text-white font-mono">
                               {isPersonal
                                 ? `Personal Live (${acc.id})`
@@ -3103,7 +3106,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             </span>
                             <span
                               data-testid={`account-tier-badge-${acc.id}`}
-                              data-badge-color={isPassedChallenge ? 'emerald' : badgeMeta.badge_color}
+                              data-badge-color={
+                                isPassedChallenge
+                                  ? 'emerald'
+                                  : isRealFunded
+                                  ? 'ice-blue'
+                                  : badgeMeta.badge_color
+                              }
                               className={`text-[10px] font-black ${
                                 isChallengeCard || isRealFunded ? '' : 'uppercase '
                               }px-2 py-0.5 rounded font-mono border ${
@@ -3112,7 +3121,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                   : isDemo
                                   ? 'bg-amber-400/15 text-amber-300 border-amber-400/45'
                                   : isRealFunded
-                                  ? 'bg-purple-500/20 text-purple-300 border-purple-500/55'
+                                  ? 'bg-sky-400/15 text-[#7dd3fc] border-sky-300/45'
                                   : isPassedChallenge
                                   ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/50'
                                   : 'bg-red-500/20 text-red-400 border-red-500/45'
@@ -3145,7 +3154,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             : isSoftBreached
                             ? 'bg-sky-950/90 text-sky-300 border border-sky-400/60 font-black'
                             : isRealFunded
-                            ? 'bg-purple-950/80 text-purple-300 border border-purple-500/50'
+                            ? 'bg-sky-950/75 text-[#7dd3fc] border border-sky-300/40'
                             : isPassedChallenge
                             ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/50 font-black'
                             : 'bg-emerald-950/60 text-emerald-400 border border-emerald-500/30'
@@ -3192,10 +3201,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     {isRealFunded && rfAllowance && !isHardBreached && (
                       <div
                         data-testid={`real-funded-payout-rule-${acc.id}`}
-                        className="mb-3 p-2.5 rounded-xl bg-purple-950/25 border border-purple-500/35 font-mono text-[11px] flex flex-wrap items-center justify-between gap-2"
+                        className="mb-3 p-2.5 rounded-xl bg-sky-950/30 border border-sky-300/30 font-mono text-[11px] flex flex-wrap items-center justify-between gap-2"
                       >
-                        <span className="text-purple-200 font-bold flex items-center gap-1.5">
-                          <Lock className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                        <span className="text-sky-200 font-bold flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5 text-[#7dd3fc] shrink-0" />
                           <span>
                             90% Earned Profit Only · Principal Locked ($
                             {rfAllowance.fundedPrincipal.toLocaleString('en-US')})
@@ -3232,13 +3241,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           />
                         </div>
                         <div className="flex items-center justify-between mt-1.5 text-[10px] text-slate-400">
-                          <span>Unlocks Purple Funded Account &amp; Certificate on completion</span>
+                          <span>Unlocks Ice-Blue Funded Account &amp; Certificate on completion</span>
                           {challengeTarget.isTargetMet && onPassChallengePhase && (
                             <button
                               type="button"
                               data-testid={`claim-live-account-btn-${acc.id}`}
                               onClick={() => onPassChallengePhase(acc)}
-                              className="px-2 py-0.5 rounded bg-purple-500 text-white font-black uppercase cursor-pointer"
+                              className="px-2 py-0.5 rounded bg-sky-500 hover:bg-sky-400 text-[#090b0f] font-black uppercase cursor-pointer"
                             >
                               Unlock Funded Account →
                             </button>
@@ -3360,9 +3369,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                 soundEngine.playUiClick();
                                 onOpenPassedCertificate(acc);
                               }}
-                              className="px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-500/50 transition-all whitespace-nowrap shrink-0"
+                              className="px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-mono bg-sky-400/15 hover:bg-sky-400/25 text-sky-200 border border-sky-300/40 transition-all whitespace-nowrap shrink-0"
                             >
-                              <Award className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                              <Award className="w-3.5 h-3.5 text-[#7dd3fc] shrink-0" />
                               <span>View Certificate</span>
                             </button>
                           )}

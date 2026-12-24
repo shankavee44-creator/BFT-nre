@@ -292,7 +292,10 @@ export function normalizeWalletDepositRow(
 ): Record<string, any> {
   const rawStatus = String(row.status || "pending").trim().toLowerCase();
   const adminStatus =
-    rawStatus === "completed" || rawStatus === "approved" || rawStatus === "finished"
+    rawStatus === "completed" ||
+    rawStatus === "approved" ||
+    rawStatus === "finished" ||
+    rawStatus === "success"
       ? "approved"
       : rawStatus === "failed" || rawStatus === "cancelled" || rawStatus === "declined" || rawStatus === "rejected"
       ? "declined"

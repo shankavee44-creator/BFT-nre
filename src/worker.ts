@@ -673,6 +673,7 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
         bh: string | null;
         kyc: string | null;
         has_provider_cols: boolean;
+        has_deposit_cols: boolean;
       }>(
         `SELECT
           to_regclass('public.users')::text AS u,
@@ -688,7 +689,14 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
             WHERE table_schema = 'public'
               AND table_name = 'nowpayments_invoices'
               AND column_name IN ('provider', 'provider_payment_id', 'status')
-          ) AS has_provider_cols`
+          ) AS has_provider_cols,
+          (
+            SELECT COUNT(*)::int >= 2
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'deposits'
+              AND column_name IN ('provider_payment_id', 'order_id')
+          ) AS has_deposit_cols`
       ).catch(() => []);
       const probe = probeRows[0];
       if (
@@ -700,7 +708,8 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
         probe.npi &&
         probe.bh &&
         probe.kyc &&
-        probe.has_provider_cols
+        probe.has_provider_cols &&
+        probe.has_deposit_cols
       ) {
         workerSchemaInitDone = true;
         return;

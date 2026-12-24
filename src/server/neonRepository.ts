@@ -512,7 +512,7 @@ export function mapNeonAccountsToTradingAccounts(params: {
 export async function findNeonUser(params: {
   userId?: string | null;
   email?: string | null;
-}): Promise<Record<string, any> | null> {
+}, runQuery: typeof queryNeon = queryNeon): Promise<Record<string, any> | null> {
   await testAndInitNeonConnection();
   const cleanId = params.userId ? String(params.userId).trim() : "";
   const cleanEmail = params.email ? String(params.email).trim().toLowerCase() : "";
@@ -521,7 +521,7 @@ export async function findNeonUser(params: {
     if (!profileRow) return null;
     const email = String(profileRow.email || "").trim().toLowerCase();
     if (!email) return profileRow;
-    const canonicalRows = await queryNeon(
+    const canonicalRows = await runQuery(
       "SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
       [email]
     ).catch(() => []);
@@ -541,11 +541,11 @@ export async function findNeonUser(params: {
   };
 
   if (cleanId) {
-    const byId = await queryNeon("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1", [cleanId]);
+    const byId = await runQuery("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1", [cleanId]);
     if (byId[0]) return hydrateCanonicalTwoFa(byId[0]);
   }
   if (cleanEmail) {
-    const byEmail = await queryNeon(
+    const byEmail = await runQuery(
       "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1",
       [cleanEmail]
     );
@@ -554,11 +554,14 @@ export async function findNeonUser(params: {
   return null;
 }
 
-export async function findNeonUserByReferralCode(code: string): Promise<Record<string, any> | null> {
+export async function findNeonUserByReferralCode(
+  code: string,
+  runQuery: typeof queryNeon = queryNeon
+): Promise<Record<string, any> | null> {
   await testAndInitNeonConnection();
   const clean = String(code || "").trim().toUpperCase();
   if (!clean) return null;
-  const rows = await queryNeon(
+  const rows = await runQuery(
     "SELECT * FROM user_profiles WHERE UPPER(referral_code) = $1 LIMIT 1",
     [clean]
   );
@@ -572,17 +575,17 @@ export async function ensureNeonUserProfile(params: {
   referralCode?: string | null;
   sponsorCode?: string | null;
   passwordHash?: string | null;
-}): Promise<Record<string, any>> {
+}, runQuery: typeof queryNeon = queryNeon): Promise<Record<string, any>> {
   await testAndInitNeonConnection();
 
-  const existing = await findNeonUser({ userId: params.id, email: params.email });
+  const existing = await findNeonUser({ userId: params.id, email: params.email }, runQuery);
   if (existing) {
     let resolvedRow = existing;
     const incomingName = params.fullName ? String(params.fullName).trim() : "";
     const needsPasswordSet = Boolean(params.passwordHash && !existing.password_hash);
     const needsNameSet = Boolean(incomingName && !String(existing.full_name || "").trim());
     if (needsPasswordSet || needsNameSet) {
-      const updated = await queryNeon(
+      const updated = await runQuery(
         `UPDATE user_profiles
          SET password_hash = COALESCE(password_hash, $1),
              full_name = COALESCE(NULLIF(full_name, ''), $2),
@@ -593,7 +596,7 @@ export async function ensureNeonUserProfile(params: {
       );
       resolvedRow = updated[0] || existing;
     }
-    await ensureDefaultNeonAccounts(String(resolvedRow.id));
+    await ensureDefaultNeonAccounts(String(resolvedRow.id), runQuery);
     return resolvedRow;
   }
 
@@ -612,7 +615,7 @@ export async function ensureNeonUserProfile(params: {
 
   let sponsorId: string | null = null;
   if (params.sponsorCode) {
-    const sponsor = await findNeonUserByReferralCode(params.sponsorCode);
+    const sponsor = await findNeonUserByReferralCode(params.sponsorCode, runQuery);
     if (sponsor && sponsor.id !== targetId) {
       sponsorId = String(sponsor.id);
     }
@@ -624,7 +627,7 @@ export async function ensureNeonUserProfile(params: {
   const numericId = generateStableNumericId(`${targetId}:${cleanEmail}`);
   const isAdmin = ADMIN_EMAILS.has(cleanEmail);
 
-  const rows = await queryNeon(
+  const rows = await runQuery(
     `
     INSERT INTO user_profiles (
       id, email, full_name, referral_code, referred_by,
@@ -659,7 +662,7 @@ export async function ensureNeonUserProfile(params: {
   );
 
   const user = rows[0];
-  await ensureDefaultNeonAccounts(String(user.id));
+  await ensureDefaultNeonAccounts(String(user.id), runQuery);
   return user;
 }
 
@@ -1041,16 +1044,19 @@ export async function submitNeonKycVerification(params: {
 // Neon PostgreSQL Queries — Accounts (Funded, Self-Funded, Demo)
 // ============================================================================
 
-export async function ensureDefaultNeonAccounts(userId: string): Promise<void> {
+export async function ensureDefaultNeonAccounts(
+  userId: string,
+  runQuery: typeof queryNeon = queryNeon
+): Promise<void> {
   await testAndInitNeonConnection();
 
-  const existingDemo = await queryNeon(
+  const existingDemo = await runQuery(
     "SELECT id FROM demo_accounts WHERE user_id = $1 LIMIT 1",
     [userId]
   );
   if (existingDemo.length === 0) {
     const demoId = `BFT-DEMO-${userId.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase() || "001"}`;
-    await queryNeon(
+    await runQuery(
       `
       INSERT INTO demo_accounts (id, user_id, balance, status, created_at, updated_at)
       VALUES ($1, $2, 10000, 'active', NOW(), NOW())
@@ -1060,13 +1066,13 @@ export async function ensureDefaultNeonAccounts(userId: string): Promise<void> {
     );
   }
 
-  const existingSelf = await queryNeon(
+  const existingSelf = await runQuery(
     "SELECT id FROM self_funded_accounts WHERE user_id = $1 LIMIT 1",
     [userId]
   );
   if (existingSelf.length === 0) {
     const selfId = `BFT-LIVE-${userId.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase() || "001"}`;
-    await queryNeon(
+    await runQuery(
       `
       INSERT INTO self_funded_accounts (id, user_id, account_label, balance, equity, status, created_at, updated_at)
       VALUES ($1, $2, 'Live Account (Self-Funded)', 0, 0, 'active', NOW(), NOW())

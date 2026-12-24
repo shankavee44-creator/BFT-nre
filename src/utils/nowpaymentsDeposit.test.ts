@@ -1,12 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createNowPaymentsInvoiceAtomic } from "./neonUnifiedOperations";
+import {
+  createNowPaymentsInvoiceAtomic,
+  processNowPaymentsWebhookOrStatusAtomic,
+  settleTradeAtomic,
+} from "./neonUnifiedOperations";
+import { normalizeNowPaymentsStatus } from "./neonUnifiedEngine";
 import { LedgerBusinessError } from "./neonLedgerOperations";
 
-function createMockRunTx(queries: string[]) {
+function createMockRunTx(queries: Array<{ sql: string; params?: any[] }>) {
   return async <T>(fn: (q: (text: string, params?: any[]) => Promise<any[]>) => Promise<T>): Promise<T> => {
-    const mockQ = async (text: string) => {
-      queries.push(text.trim());
+    const mockQ = async (text: string, params?: any[]) => {
+      queries.push({ sql: text.trim(), params });
       if (text.includes("FROM users") && text.includes("SELECT")) {
         return [{ id: "550e8400-e29b-41d4-a716-446655440000", email: "trader@example.com" }];
       }
@@ -37,8 +42,8 @@ function createMockRunTx(queries: string[]) {
   };
 }
 
-test("createNowPaymentsInvoiceAtomic throws 503 NOWPAYMENTS_NOT_CONFIGURED when apiKey is missing", async () => {
-  const queries: string[] = [];
+test("createNowPaymentsInvoiceAtomic throws 503 MISSING_NOWPAYMENTS_KEY when apiKey is missing", async () => {
+  const queries: Array<{ sql: string; params?: any[] }> = [];
   await assert.rejects(
     () =>
       createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
@@ -50,13 +55,13 @@ test("createNowPaymentsInvoiceAtomic throws 503 NOWPAYMENTS_NOT_CONFIGURED when 
     (err: any) =>
       err instanceof LedgerBusinessError &&
       err.status === 503 &&
-      err.code === "NOWPAYMENTS_NOT_CONFIGURED"
+      err.code === "MISSING_NOWPAYMENTS_KEY"
   );
   assert.equal(queries.length, 0);
 });
 
 test("createNowPaymentsInvoiceAtomic fails cleanly with 502 and writes zero PENDING- rows if NOWPayments omits pay_address", async () => {
-  const queries: string[] = [];
+  const queries: Array<{ sql: string; params?: any[] }> = [];
   const origFetch = globalThis.fetch;
   globalThis.fetch = (async () =>
     new Response(
@@ -84,8 +89,8 @@ test("createNowPaymentsInvoiceAtomic fails cleanly with 502 and writes zero PEND
   }
 });
 
-test("createNowPaymentsInvoiceAtomic retries transient 503 and returns valid pay_address + USDT (TRC-20)", async () => {
-  const queries: string[] = [];
+test("createNowPaymentsInvoiceAtomic retries transient 503, persists public.deposits, and returns valid pay_address + USDT (TRC-20)", async () => {
+  const queries: Array<{ sql: string; params?: any[] }> = [];
   const origFetch = globalThis.fetch;
   let attempts = 0;
   globalThis.fetch = (async () => {
@@ -126,7 +131,198 @@ test("createNowPaymentsInvoiceAtomic retries transient 503 and returns valid pay
     assert.equal(res.deposit.network, "USDT (TRC-20)");
     assert.equal(res.deposit.wallet_address, "TRealTronDepositAddress999888777666");
     assert.equal(res.deposit.status, "pending");
+
+    const depositInsert = queries.find((q) => q.sql.includes("INSERT INTO deposits"));
+    assert.ok(depositInsert, "Expected INSERT INTO deposits inside atomic invoice transaction");
+    assert.equal(depositInsert.params?.[7], "654321987");
+    assert.equal(depositInsert.params?.[11], "TRealTronDepositAddress999888777666");
+    assert.equal(depositInsert.params?.[13], "pending");
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test("normalizeNowPaymentsStatus maps all gateway states strictly to pending / success / failed", () => {
+  for (const s of ["waiting", "confirming", "confirmed", "sending", "partially_paid"]) {
+    assert.equal(normalizeNowPaymentsStatus(s).normalizedStatus, "pending");
+  }
+  assert.equal(normalizeNowPaymentsStatus("finished").normalizedStatus, "success");
+  for (const s of ["failed", "expired", "refunded"]) {
+    assert.equal(normalizeNowPaymentsStatus(s).normalizedStatus, "failed");
+  }
+});
+
+test("processNowPaymentsWebhookOrStatusAtomic credits Self Capital once and enforces WHERE status <> 'success'", async () => {
+  let invoiceStatus = "pending";
+  let gatewayStatus = "waiting";
+  let walletStatus = "pending";
+  let depositStatus = "pending";
+  let accountBalance = 0;
+
+  const mockRunTx = async <T>(fn: (q: (text: string, params?: any[]) => Promise<any[]>) => Promise<T>): Promise<T> => {
+    const q = async (text: string, params: any[] = []) => {
+      if (text.includes("FROM nowpayments_invoices") && text.includes("FOR UPDATE")) {
+        return [
+          {
+            id: "44444444-3333-4444-8555-666666666666",
+            order_id: "BFT-NP-TEST-1",
+            payment_id: "99887766",
+            provider_payment_id: "99887766",
+            user_id: "550e8400-e29b-41d4-a716-446655440000",
+            legacy_user_id: "usr_1",
+            wallet_tx_id: "33333333-3333-4444-8555-666666666666",
+            price_amount: "250.00",
+            account_type: "self_capital",
+            status: invoiceStatus,
+            payment_status: gatewayStatus,
+          },
+        ];
+      }
+      if (text.includes("UPDATE nowpayments_invoices") && text.includes("<> 'success'")) {
+        if (invoiceStatus === "success" || gatewayStatus === "finished") {
+          return [];
+        }
+        invoiceStatus = "success";
+        gatewayStatus = "finished";
+        return [{ id: "44444444-3333-4444-8555-666666666666", status: "success" }];
+      }
+      if (text.includes("UPDATE wallet_transactions")) {
+        if (walletStatus === "completed") return [];
+        walletStatus = "completed";
+        return [{ id: "33333333-3333-4444-8555-666666666666", amount: "250.00", status: "completed" }];
+      }
+      if (text.includes("UPDATE trading_accounts")) {
+        accountBalance += Number(params[0] || 0);
+        return [{ id: "22222222-3333-4444-8555-666666666666", balance: accountBalance.toFixed(2) }];
+      }
+      if (text.includes("UPDATE deposits")) {
+        if (depositStatus !== "success") depositStatus = "success";
+        return [{ status: depositStatus }];
+      }
+      return [];
+    };
+    return fn(q);
+  };
+
+  const first = await processNowPaymentsWebhookOrStatusAtomic(mockRunTx as any, {
+    payload: { payment_id: "99887766", order_id: "BFT-NP-TEST-1", payment_status: "finished" },
+    requireValidSignature: false,
+  });
+  assert.equal(first.credited, true);
+  assert.equal(first.status, "success");
+  assert.equal(first.updatedBalance, 250);
+  assert.equal(accountBalance, 250);
+  assert.equal(depositStatus, "success");
+
+  const second = await processNowPaymentsWebhookOrStatusAtomic(mockRunTx as any, {
+    payload: { payment_id: "99887766", order_id: "BFT-NP-TEST-1", payment_status: "finished" },
+    requireValidSignature: false,
+  });
+  assert.equal(second.credited, false);
+  assert.equal(second.status, "success");
+  assert.equal(accountBalance, 250);
+});
+
+test("settleTradeAtomic credits stake + profit on $500 Funded Account win ($25,000 -> $24,500 on open -> $25,460 on win)", async () => {
+  // Initial $25,000 live_funded account already had $500 stake locked on open -> current balance = $24,500
+  let taBalance = 24500;
+  let tradeStatus = "open";
+  let settledAt: string | null = null;
+
+  const mockRunTx = async <T>(fn: (q: (text: string, params?: any[]) => Promise<any[]>) => Promise<T>): Promise<T> => {
+    const q = async (text: string, params: any[] = []) => {
+      if (text.includes("FROM users") && text.includes("SELECT")) {
+        return [{ id: "550e8400-e29b-41d4-a716-446655440000", email: "funded@example.com" }];
+      }
+      if (text.includes("FROM trades") && text.includes("FOR UPDATE")) {
+        return [
+          {
+            id: "77777777-3333-4444-8555-666666666666",
+            legacy_trade_id: "TRD-FUNDED-500",
+            user_id: "550e8400-e29b-41d4-a716-446655440000",
+            account_id: "88888888-3333-4444-8555-666666666666",
+            asset_symbol: "EUR/USD",
+            direction: "CALL",
+            stake_amount: "500.00",
+            locked_stake: "500.00",
+            payout_rate: "0.92",
+            entry_price: "1.08500",
+            status: tradeStatus,
+            settled_at: settledAt,
+          },
+        ];
+      }
+      if (text.includes("FROM trading_accounts")) {
+        return [
+          {
+            id: "88888888-3333-4444-8555-666666666666",
+            user_id: "550e8400-e29b-41d4-a716-446655440000",
+            account_type: "live_funded",
+            legacy_account_id: "BFT-FUNDED-25K",
+            initial_balance: "25000.00",
+            balance: taBalance.toFixed(2),
+            status: "active",
+          },
+        ];
+      }
+      if (text.includes("UPDATE trades") && text.includes("settled_at IS NULL")) {
+        if (settledAt !== null) return [];
+        tradeStatus = String(params[0]);
+        settledAt = "2026-12-23T12:05:00.000Z";
+        return [
+          {
+            id: "77777777-3333-4444-8555-666666666666",
+            legacy_trade_id: "TRD-FUNDED-500",
+            asset_symbol: "EUR/USD",
+            entry_price: "1.08500",
+            exit_price: params[1],
+            status: tradeStatus,
+            settled_at: settledAt,
+          },
+        ];
+      }
+      if (text.includes("UPDATE trading_accounts") && text.includes("balance + $1")) {
+        taBalance += Number(params[0] || 0);
+        return [
+          {
+            id: "88888888-3333-4444-8555-666666666666",
+            account_type: "live_funded",
+            legacy_account_id: "BFT-FUNDED-25K",
+            initial_balance: "25000.00",
+            balance: taBalance.toFixed(2),
+            status: "active",
+          },
+        ];
+      }
+      if (text.includes("SUM(ABS(profit_loss))")) {
+        return [{ loss_today: "0" }];
+      }
+      return [];
+    };
+    return fn(q);
+  };
+
+  const settled = await settleTradeAtomic(mockRunTx as any, {
+    userProfile: { id: "usr_funded", email: "funded@example.com" },
+    tradeId: "TRD-FUNDED-500",
+    closePrice: 1.0865,
+    statusOverride: "won",
+  });
+
+  assert.equal(settled.ok, true);
+  assert.equal(settled.alreadySettled, false);
+  assert.equal(settled.pnl, 460);
+  assert.equal(settled.credit, 960);
+  assert.equal(settled.accountBalance, 25460);
+  assert.equal(taBalance, 25460);
+
+  // Re-settling must be idempotent and never double-credit
+  const replay = await settleTradeAtomic(mockRunTx as any, {
+    userProfile: { id: "usr_funded", email: "funded@example.com" },
+    tradeId: "TRD-FUNDED-500",
+    closePrice: 1.0865,
+    statusOverride: "won",
+  });
+  assert.equal(replay.alreadySettled, true);
+  assert.equal(replay.accountBalance, 25460);
 });
