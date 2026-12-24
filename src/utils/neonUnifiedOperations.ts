@@ -14,10 +14,12 @@ import {
   LedgerBusinessError,
   SqlQueryFn,
   SqlTransactionRunner,
+  creditAffiliateCommissionRuleTx,
   ensureCanonicalNeonUser,
   ensureCanonicalSelfCapitalAccount,
 } from "./neonLedgerOperations";
 import {
+  isFundedAccountType,
   isValidUuid,
   roundMoney,
 } from "./neonLedgerEngine";
@@ -48,6 +50,11 @@ import {
 } from "./tradeSettlementMath";
 import { computeSynchronizedTickAtTime } from "./priceFeedEngine";
 import { findAssetBySymbol } from "./storage";
+import {
+  buildDepositSuccessNotificationPayload,
+  buildWithdrawalSuccessNotificationPayload,
+  insertUserNotificationIdempotent,
+} from "./notificationCenter";
 
 export async function ensureNeonUnifiedSchema(runQuery: SqlQueryFn): Promise<void> {
   for (const stmt of NEON_UNIFIED_SCHEMA_STATEMENTS) {
@@ -954,19 +961,40 @@ export async function processNowPaymentsWebhookOrStatusAtomic(
           bonusCredited = bRes?.bonusAmount || 0;
         }
 
-        // Trigger 3-tier affiliate commission (10% / 5% / 8%) strictly ONCE on transition to success
-        if (creditAmount > 0) {
-          affiliateCommissions = await creditThreeTierAffiliateCommissionsTx(q, {
+        // Credit 10% Funded Purchase commission ONLY on Funded Account purchase completion
+        // (never credit purchase commission on regular self_capital deposits)
+        if (isFundedOrder && creditAmount > 0) {
+          const commRes = await creditAffiliateCommissionRuleTx(q, {
+            sourceType: "funded_purchase",
+            sourceId: String(inv.order_id || inv.id || paymentId),
             sourceUserId: String(inv.user_id),
             sourceLegacyUserId: String(inv.legacy_user_id || ""),
             sourceTxId: inv.wallet_tx_id ? String(inv.wallet_tx_id) : null,
             baseAmount: creditAmount,
-            reasonLabel: isFundedOrder ? "funded purchase" : "deposit",
-            referenceId: String(inv.order_id || paymentId),
+            accountType: "live_funded",
+            status: "completed",
+            noteSuffix: `NOWPayments ${String(inv.order_id || paymentId || "").slice(0, 24)}`,
           }).catch((err) => {
             console.error("[NOWPayments IPN] Affiliate commission error:", err?.message || err);
-            return [];
+            return { credited: false, duplicate: false, commission: null };
           });
+          affiliateCommissions = commRes.commission ? [commRes.commission] : [];
+        }
+
+        // Persist idempotent `deposit_success` personal notification inside the same atomic transaction
+        const notifyUserId = String(inv.legacy_user_id || inv.user_id || "").trim();
+        if (notifyUserId && creditAmount > 0) {
+          await insertUserNotificationIdempotent(
+            q,
+            buildDepositSuccessNotificationPayload({
+              userId: notifyUserId,
+              amountUsd: creditAmount,
+              accountType: isFundedOrder ? "live_funded" : "self_capital",
+              referenceId: String(inv.id || inv.order_id || paymentId || ""),
+              orderId: inv.order_id ? String(inv.order_id) : orderId || null,
+              providerPaymentId: String(inv.provider_payment_id || inv.payment_id || paymentId || "") || null,
+            })
+          ).catch(() => {});
         }
       }
     } else if (statusNorm.isFailed && !currentStatusNorm.isFinished) {
@@ -1972,18 +2000,23 @@ export async function settleTradeAtomic(
       pnlWalletTx = wt[0] || null;
     }
 
-    // Credit 3-tier affiliate commissions (10% / 5% / 8%) on settled live self_capital turnover
+    // Credit 5% Self Capital Turnover commission ONLY on settled self_capital trades
+    // (explicitly NEVER on live_funded or demo trades)
     let affiliateCommissions: any[] = [];
     if (acctType === "self_capital" && lockedStake > 0) {
-      affiliateCommissions = await creditThreeTierAffiliateCommissionsTx(q, {
+      const commRes = await creditAffiliateCommissionRuleTx(q, {
+        sourceType: "self_capital_turnover",
+        sourceId: String(trade.legacy_trade_id || trade.id || cleanId),
         sourceUserId: canonicalUserId,
         sourceLegacyUserId: legacyUserId,
         sourceEmail: String(params.userProfile.email || ""),
         sourceTxId: pnlWalletTx?.id || null,
         baseAmount: lockedStake,
-        reasonLabel: "trade turnover",
-        referenceId: String(trade.legacy_trade_id || cleanId),
-      }).catch(() => []);
+        accountType: "self_capital",
+        status: "completed",
+        noteSuffix: `${trade.asset_symbol || "Trade"} turnover`,
+      }).catch(() => ({ credited: false, duplicate: false, commission: null }));
+      affiliateCommissions = commRes.commission ? [commRes.commission] : [];
     }
 
     return {
@@ -2510,19 +2543,10 @@ export async function createWithdrawalAtomic(
       ]
     );
 
-    // 3-tier affiliate commissions on live_funded withdrawals
-    let affiliateCommissions: any[] = [];
-    if (mappedType === "live_funded") {
-      affiliateCommissions = await creditThreeTierAffiliateCommissionsTx(q, {
-        sourceUserId: canonicalUserId,
-        sourceLegacyUserId: legacyUserId,
-        sourceEmail: String(userProfile.email || ""),
-        sourceTxId: wdId,
-        baseAmount: amount,
-        reasonLabel: "funded withdrawal",
-        referenceId: wdId,
-      }).catch(() => []);
-    }
+    // NOTE: Do NOT credit affiliate commission while withdrawal is `pending`.
+    // 8% Funded Withdrawal commission is credited atomically inside `adminApproveWithdrawalAtomic`
+    // ONLY when an admin approves/completes a Funded Account payout.
+    const affiliateCommissions: any[] = [];
 
     await q(
       `INSERT INTO transaction_history (
@@ -2548,6 +2572,79 @@ export async function createWithdrawalAtomic(
       resolvedAccountId: resolvedLegacyAcctId,
       updatedBalance,
       affiliateCommissions,
+    };
+  });
+}
+
+/**
+ * Atomically approves a pending withdrawal (`pending` -> `completed`),
+ * credits 8% Funded Withdrawal commission ONLY when the payout is from a Funded Account
+ * (never on `self_capital` withdrawals, and strictly idempotent on retries), and writes
+ * the idempotent `withdrawal_success` personal notification inside the same transaction.
+ */
+export async function adminApproveWithdrawalAtomic(
+  runTx: SqlTransactionRunner,
+  params: { withdrawalId: string; adminUserId?: string }
+) {
+  const wdId = String(params.withdrawalId || "").trim();
+  if (!wdId) {
+    throw new LedgerBusinessError(400, "INVALID_WITHDRAWAL_ID", "Withdrawal ID is required.");
+  }
+
+  return runTx(async (q) => {
+    const updated = await q(
+      "UPDATE withdrawals SET status = 'completed', processed_at = NOW() WHERE id = $1 AND status = 'pending' RETURNING *",
+      [wdId]
+    );
+    if (!updated[0]) {
+      throw new LedgerBusinessError(400, "PENDING_WITHDRAWAL_NOT_FOUND", "Pending withdrawal not found.");
+    }
+    const wdRow = updated[0];
+
+    if (isValidUuid(wdId)) {
+      await q(
+        "UPDATE wallet_transactions SET status = 'completed', updated_at = NOW() WHERE id = $1::uuid",
+        [wdId]
+      ).catch(() => {});
+    }
+
+    // Credit 8% Funded Withdrawal commission ONLY when a Funded Account withdrawal is approved/completed
+    let affiliateCommission: Record<string, any> | null = null;
+    const rawAccountType = String(wdRow.account_type || "").trim().toLowerCase();
+    const wdAmount = roundMoney2(Number(wdRow.amount ?? 0));
+    if (isFundedAccountType(rawAccountType) && wdAmount > 0 && wdRow.user_id) {
+      const commRes = await creditAffiliateCommissionRuleTx(q, {
+        sourceType: "funded_withdrawal",
+        sourceId: String(wdRow.id || wdId),
+        sourceUserId: String(wdRow.user_id),
+        sourceLegacyUserId: String(wdRow.user_id),
+        sourceTxId: isValidUuid(wdId) ? wdId : null,
+        baseAmount: wdAmount,
+        accountType: rawAccountType,
+        status: "completed",
+        noteSuffix: `Withdrawal ${String(wdRow.id || wdId).slice(0, 12)}`,
+      });
+      affiliateCommission = commRes.commission;
+    }
+
+    if (wdRow?.user_id) {
+      await insertUserNotificationIdempotent(
+        q,
+        buildWithdrawalSuccessNotificationPayload({
+          userId: String(wdRow.user_id),
+          amountUsd: wdAmount,
+          accountType: wdRow.account_type ? String(wdRow.account_type) : "self_capital",
+          withdrawalId: String(wdRow.id || wdId),
+          destination: wdRow.wallet_or_method ? String(wdRow.wallet_or_method) : null,
+        })
+      ).catch(() => {});
+    }
+
+    return {
+      ok: true,
+      withdrawal: wdRow,
+      affiliateCommission,
+      message: "Withdrawal marked as completed.",
     };
   });
 }

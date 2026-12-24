@@ -1,4 +1,5 @@
 import type { QuotexTransactionItem } from './quotexWithdrawalPortal';
+import { formatDateTimePartsInTimezone } from './timezonePreference';
 
 export type PaymentsFilterType = 'ALL' | 'Payout' | 'Deposit';
 
@@ -159,16 +160,21 @@ export function formatShortTransactionId(
 }
 
 /**
- * Formats a clean two-line UTC date (`DD/MM/YYYY` + `HH:MM`, strictly no seconds).
+ * Formats a clean two-line date (`DD/MM/YYYY` + `HH:MM`, strictly no seconds)
+ * in the user's selected IANA timezone (or UTC when omitted).
  */
 export function formatLedgerDateParts(
   timestampMs?: number | string | null,
   fallbackDate?: string,
-  fallbackTime?: string
+  fallbackTime?: string,
+  timeZone?: string
 ): { dateLine: string; timeLine: string } {
   if (timestampMs !== undefined && timestampMs !== null && timestampMs !== '') {
     const d = typeof timestampMs === 'number' ? new Date(timestampMs) : new Date(timestampMs);
     if (!Number.isNaN(d.getTime())) {
+      if (timeZone) {
+        return formatDateTimePartsInTimezone(d, timeZone);
+      }
       const dd = String(d.getUTCDate()).padStart(2, '0');
       const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
       const yyyy = d.getUTCFullYear();

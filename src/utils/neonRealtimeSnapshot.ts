@@ -15,6 +15,7 @@ import {
   listUserTradesFromNeon,
 } from "./neonUnifiedOperations";
 import { NO_CACHE_HEADERS, type AuthoritativeTwoFaState } from "./accountSync";
+import { normalizeUserTimezone } from "./timezonePreference";
 
 export const FORBIDDEN_REALTIME_KEYS = [
   "password_hash",
@@ -52,6 +53,8 @@ export const REALTIME_INVALIDATION_EVENTS = [
   "auth_updated",
   "kyc_updated",
   "referral_updated",
+  "profile_updated",
+  "notifications_updated",
 ] as const;
 
 export type RealtimeInvalidationEvent = (typeof REALTIME_INVALIDATION_EVENTS)[number];
@@ -62,6 +65,7 @@ export interface SafeRealtimeUser {
   email: string;
   fullName: string;
   country: string;
+  timezone: string;
   role: string;
   referralCode: string;
   referredBy: string | null;
@@ -111,6 +115,8 @@ export interface AuthoritativeRealtimeSnapshot {
   bonuses: Record<string, any>[];
   commissions: Record<string, any>[];
   referralCount?: number;
+  notificationsUnreadCount?: number;
+  notificationsDigest?: string;
 }
 
 export function sanitizeUserForRealtime(
@@ -126,6 +132,7 @@ export function sanitizeUserForRealtime(
     email: String(formattedUser.email || ""),
     fullName: String(formattedUser.fullName ?? formattedUser.full_name ?? ""),
     country: String(formattedUser.country || "United States"),
+    timezone: normalizeUserTimezone(formattedUser.timezone),
     role: String(formattedUser.role || "trader"),
     referralCode: String(formattedUser.referralCode ?? formattedUser.referral_code ?? ""),
     referredBy: formattedUser.referredBy ?? formattedUser.referred_by ?? null,
@@ -203,10 +210,13 @@ export async function computeRealtimeSnapshotVersion(payload: {
   bonuses: Record<string, any>[];
   commissions: Record<string, any>[];
   referralCount?: number;
+  notificationsUnreadCount?: number;
+  notificationsDigest?: string;
 }): Promise<string> {
   const canonical = JSON.stringify({
     u: {
       id: payload.user.id,
+      tz: payload.user.timezone,
       kyc: payload.user.kycStatus,
       kycV: payload.user.kycVerifiedAt,
       tfa: payload.twoFactor.two_fa_enabled,
@@ -221,6 +231,8 @@ export async function computeRealtimeSnapshotVersion(payload: {
       aff: payload.user.affiliateBalance,
       ref: payload.user.totalReferralEarnings,
       refCnt: Number(payload.referralCount ?? 0),
+      nCnt: Number(payload.notificationsUnreadCount ?? 0),
+      nDig: String(payload.notificationsDigest ?? ""),
       upd: payload.user.updatedAt,
     },
     a: payload.accounts.map((x) => [
@@ -425,6 +437,17 @@ export function diffRealtimeSnapshotDomains(
     events.push("referral_updated");
   }
 
+  if (String(prev.user.timezone || "") !== String(next.user.timezone || "")) {
+    events.push("profile_updated");
+  }
+
+  if (
+    Number(prev.notificationsUnreadCount ?? 0) !== Number(next.notificationsUnreadCount ?? 0) ||
+    String(prev.notificationsDigest ?? "") !== String(next.notificationsDigest ?? "")
+  ) {
+    events.push("notifications_updated");
+  }
+
   return events;
 }
 
@@ -439,7 +462,7 @@ export async function buildAuthoritativeRealtimeSnapshot(params: {
   const email = String(params.userRow.email || "");
 
   const refCode = String(params.userRow.referral_code || "").trim();
-  const [tradesRaw, paymentsRaw, withdrawalsRaw, bonusesRaw, commissionsRaw, refCountRaw] = await Promise.all([
+  const [tradesRaw, paymentsRaw, withdrawalsRaw, bonusesRaw, commissionsRaw, refCountRaw, notifMetaRaw] = await Promise.all([
     listUserTradesFromNeon(params.runQuery, params.userRow).catch(() => []),
     listUnifiedPaymentHistoryFromNeon(params.runQuery, params.userRow).catch(() => []),
     params.runQuery(
@@ -491,8 +514,28 @@ export async function buildAuthoritativeRealtimeSnapshot(params: {
         [userId, refCode]
       ).catch(() => [{ cnt: 0 }])
     ),
+    params.runQuery(
+      `SELECT
+         (SELECT COUNT(*)::int FROM user_notifications WHERE user_id = $1 AND is_read = FALSE) AS personal_unread,
+         (SELECT COALESCE(MAX(created_at)::text, '') FROM user_notifications WHERE user_id = $1) AS personal_latest,
+         (SELECT COUNT(*)::int FROM global_announcements ga
+          WHERE ga.is_active = TRUE
+            AND (ga.expires_at IS NULL OR ga.expires_at > NOW())
+            AND NOT EXISTS (
+              SELECT 1 FROM notification_reads nr
+              WHERE nr.user_id = $1 AND nr.notification_id = ga.id
+            )
+         ) AS global_unread,
+         (SELECT COALESCE(MAX(updated_at)::text, '') FROM global_announcements WHERE is_active = TRUE) AS global_latest,
+         (SELECT COUNT(*)::int FROM notification_reads WHERE user_id = $1) AS reads_count`,
+      [userId]
+    ).catch(() => []),
   ]);
   const referralCount = Number(refCountRaw?.[0]?.cnt ?? 0);
+  const notifMeta = notifMetaRaw?.[0] || {};
+  const notificationsUnreadCount =
+    Number(notifMeta.personal_unread ?? 0) + Number(notifMeta.global_unread ?? 0);
+  const notificationsDigest = `${notifMeta.personal_unread ?? 0}:${notifMeta.personal_latest ?? ""}|${notifMeta.global_unread ?? 0}:${notifMeta.global_latest ?? ""}|${notifMeta.reads_count ?? 0}`;
 
   const trades = Array.isArray(tradesRaw) ? tradesRaw.slice(0, 50) : [];
   const payments = Array.isArray(paymentsRaw) ? paymentsRaw.slice(0, 100) : [];
@@ -551,6 +594,8 @@ export async function buildAuthoritativeRealtimeSnapshot(params: {
     bonuses,
     commissions,
     referralCount,
+    notificationsUnreadCount,
+    notificationsDigest,
   });
 
   const nowMs = Date.now();
@@ -570,5 +615,7 @@ export async function buildAuthoritativeRealtimeSnapshot(params: {
     bonuses,
     commissions,
     referralCount,
+    notificationsUnreadCount,
+    notificationsDigest,
   };
 }

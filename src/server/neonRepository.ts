@@ -6,6 +6,7 @@ import {
   isOpenTradeStatus,
   roundMoney2,
 } from "../utils/tradeSettlementMath.ts";
+import { normalizeUserTimezone } from "../utils/timezonePreference.ts";
 
 const ADMIN_EMAILS = new Set([
   "shankavee44@gmail.com",
@@ -289,6 +290,7 @@ export function formatNeonUserProfile(
     full_name: row.full_name || latestKyc?.full_name || "",
     phone: row.phone || "",
     country,
+    timezone: normalizeUserTimezone(row.timezone),
     flag: getCountryFlagNeon(country),
     address: row.address || "",
     dateOfBirth:
@@ -672,6 +674,7 @@ export async function updateNeonUserProfile(params: {
   fullName?: string;
   phone?: string;
   country?: string;
+  timezone?: string;
   address?: string;
   dateOfBirth?: string;
   telegramHandle?: string;
@@ -766,16 +769,21 @@ export async function updateNeonUserProfile(params: {
   const nextTotpSecret =
     params.totpSecret !== undefined ? params.totpSecret : existing.totp_secret;
 
+  const nextTimezone =
+    params.timezone !== undefined && params.timezone.trim() !== ""
+      ? normalizeUserTimezone(params.timezone)
+      : normalizeUserTimezone(existing.timezone);
+
   const rows = await queryNeon(
     `
     INSERT INTO user_profiles (
-      id, email, full_name, phone, country, address, date_of_birth, telegram_handle,
+      id, email, full_name, phone, country, timezone, address, date_of_birth, telegram_handle,
       avatar_url, details_confirmed, kyc_status,
       demo_balance, self_balance, funded_balance, balance,
       onboarding_completed, is_2fa_enabled, totp_secret,
       created_at, updated_at
     ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8,
+      $1, $2, $3, $4, $5, $18, $6, $7, $8,
       $9, $10, $11,
       $12, $13, $14, $13,
       $15, $16, $17,
@@ -785,6 +793,7 @@ export async function updateNeonUserProfile(params: {
       full_name = EXCLUDED.full_name,
       phone = EXCLUDED.phone,
       country = EXCLUDED.country,
+      timezone = EXCLUDED.timezone,
       address = EXCLUDED.address,
       date_of_birth = EXCLUDED.date_of_birth,
       telegram_handle = EXCLUDED.telegram_handle,
@@ -819,6 +828,7 @@ export async function updateNeonUserProfile(params: {
       nextOnboarding,
       next2fa,
       nextTotpSecret,
+      nextTimezone,
     ]
   );
 
@@ -826,6 +836,22 @@ export async function updateNeonUserProfile(params: {
     throw new Error("Failed to persist user profile changes in Neon PostgreSQL.");
   }
   return rows[0];
+}
+
+export async function updateNeonUserTimezone(
+  userId: string,
+  timezone: string
+): Promise<Record<string, any> | null> {
+  await testAndInitNeonConnection();
+  const normalized = normalizeUserTimezone(timezone);
+  const rows = await queryNeon(
+    `UPDATE user_profiles
+     SET timezone = $1, updated_at = NOW()
+     WHERE id = $2
+     RETURNING *`,
+    [normalized, userId]
+  );
+  return rows[0] || null;
 }
 
 export async function lockNeonUserProfile(params: {

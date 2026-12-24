@@ -20183,11 +20183,6 @@ async function runWithDatabaseRetry(operation, options) {
 }
 
 // src/utils/neonUnifiedEngine.ts
-var THREE_TIER_COMMISSION_RATES = [
-  { tierLevel: 1, rate: 0.1, ratePercent: 10 },
-  { tierLevel: 2, rate: 0.05, ratePercent: 5 },
-  { tierLevel: 3, rate: 0.08, ratePercent: 8 }
-];
 var LIVE_FUNDED_RISK_LIMITS = Object.freeze({
   minDurationSeconds: 30,
   dailyDrawdownLimitPct: 5,
@@ -20371,26 +20366,6 @@ async function verifyTotpCode(token, secretBase32, windowSteps = 1, timestampMs 
     if (candidate === cleanToken) return true;
   }
   return false;
-}
-function calculateThreeTierCommissions(baseAmount, maxTiers = 3) {
-  const clean = roundMoney2(baseAmount);
-  if (!Number.isFinite(clean) || clean <= 0) return [];
-  const limit = Math.max(1, Math.min(3, Math.floor(maxTiers)));
-  const items = [];
-  for (let i = 0; i < limit; i++) {
-    const cfg = THREE_TIER_COMMISSION_RATES[i];
-    const commissionAmount = roundMoney2(clean * cfg.rate);
-    if (commissionAmount > 0) {
-      items.push({
-        tierLevel: cfg.tierLevel,
-        rate: cfg.rate,
-        ratePercent: cfg.ratePercent,
-        baseAmount: clean,
-        commissionAmount
-      });
-    }
-  }
-  return items;
 }
 function normalizeAssetKey(symbol) {
   return String(symbol || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -20784,6 +20759,110 @@ function deterministicUuidFromSeed(seed) {
 function roundMoney(value) {
   return Number((Number.isFinite(value) ? value : 0).toFixed(2));
 }
+var AFFILIATE_COMMISSION_LABELS = Object.freeze({
+  funded_purchase: "Funded Purchase (10%)",
+  self_capital_turnover: "Self Capital Turnover (5%)",
+  funded_withdrawal: "Funded Withdrawal (8%)"
+});
+function normalizeAffiliateCommissionSourceType(raw) {
+  const s = String(raw || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!s) return null;
+  if (s === "funded_purchase" || s === "purchase" || s === "challenge_purchase" || s === "funded_order" || s === "deposit_purchase" || s === "deposit") {
+    return "funded_purchase";
+  }
+  if (s === "self_capital_turnover" || s === "turnover" || s === "trade_turnover" || s === "trade_activity" || s === "trading_activity" || s === "trade" || s === "self_capital") {
+    return "self_capital_turnover";
+  }
+  if (s === "funded_withdrawal" || s === "withdrawal" || s === "funded_payout" || s === "payout") {
+    return "funded_withdrawal";
+  }
+  return null;
+}
+function buildAffiliateCommissionIdempotencyKey(params) {
+  const cleanSourceId = String(params.sourceId || "").trim().slice(0, 140);
+  const cleanReferrer = String(params.referrerUserId || "").trim().toLowerCase().slice(0, 120);
+  return `comm:${params.sourceType}:${cleanSourceId}:${cleanReferrer}`;
+}
+function isFundedAccountType(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return s === "live_funded" || s === "funded" || s === "challenge";
+}
+function isSelfCapitalAccountType(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return s === "self_capital" || s === "self_funded";
+}
+function isCompletedCommissionSourceStatus(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return s === "completed" || s === "paid" || s === "approved" || s === "finished" || s === "success";
+}
+function evaluateAffiliateCommissionRule(input) {
+  const sourceType = normalizeAffiliateCommissionSourceType(input.sourceType);
+  if (!sourceType) {
+    return { eligible: false, reason: "invalid_source_type" };
+  }
+  const cleanReferrer = String(input.referrerUserId || "").trim().toLowerCase();
+  const cleanReferred = String(input.referredUserId || "").trim().toLowerCase();
+  if (cleanReferrer && cleanReferred && cleanReferrer === cleanReferred) {
+    return { eligible: false, reason: "self_referral" };
+  }
+  const baseAmount = roundMoney(Number(input.baseAmount ?? 0));
+  if (!Number.isFinite(baseAmount) || baseAmount <= 0) {
+    return { eligible: false, reason: "non_positive_amount" };
+  }
+  if (sourceType === "self_capital_turnover") {
+    if (!isSelfCapitalAccountType(input.accountType)) {
+      return { eligible: false, reason: "turnover_requires_self_capital_account" };
+    }
+  } else if (sourceType === "funded_purchase") {
+    if (input.accountType && !isFundedAccountType(input.accountType)) {
+      return { eligible: false, reason: "purchase_requires_funded_account" };
+    }
+    if (input.status !== void 0 && input.status !== null && !isCompletedCommissionSourceStatus(input.status)) {
+      return { eligible: false, reason: "purchase_not_paid_or_completed" };
+    }
+  } else if (sourceType === "funded_withdrawal") {
+    if (!isFundedAccountType(input.accountType)) {
+      return { eligible: false, reason: "withdrawal_requires_funded_account" };
+    }
+    if (!isCompletedCommissionSourceStatus(input.status)) {
+      return { eligible: false, reason: "withdrawal_not_approved_or_completed" };
+    }
+  }
+  const calc = computeAffiliateCommission(sourceType, baseAmount);
+  if (!calc || calc.commissionAmount <= 0) {
+    return { eligible: false, reason: "zero_commission_amount" };
+  }
+  const cleanSourceId = String(input.sourceId || "").trim();
+  const idempotencyKey = cleanSourceId && cleanReferrer ? buildAffiliateCommissionIdempotencyKey({
+    sourceType,
+    sourceId: cleanSourceId,
+    referrerUserId: cleanReferrer
+  }) : null;
+  return {
+    eligible: true,
+    sourceType,
+    rate: calc.rate,
+    ratePercent: calc.ratePercent,
+    commissionAmount: calc.commissionAmount,
+    baseAmount,
+    tierLevel: 1,
+    label: AFFILIATE_COMMISSION_LABELS[sourceType],
+    idempotencyKey
+  };
+}
+function computeAffiliateCommission(kind, baseAmount) {
+  const cleanBase = Number(baseAmount);
+  if (!Number.isFinite(cleanBase) || cleanBase <= 0) return null;
+  const rate = AFFILIATE_COMMISSION_RATES[kind];
+  const commissionAmount = roundMoney(cleanBase * rate);
+  if (commissionAmount <= 0) return null;
+  return {
+    rate,
+    ratePercent: Math.round(rate * 100),
+    commissionAmount,
+    tierLevel: 1
+  };
+}
 function validateSelfCapitalPurchaseInput(body) {
   const raw = body && typeof body === "object" ? body : {};
   const size = Number(raw.size ?? raw.accountSize ?? 1e4);
@@ -20957,7 +21036,13 @@ var NEON_LEDGER_SCHEMA_STATEMENTS = [
   `ALTER TABLE trading_accounts DROP CONSTRAINT IF EXISTS trading_accounts_initial_balance_check`,
   `ALTER TABLE trading_accounts ADD CONSTRAINT trading_accounts_initial_balance_check CHECK (initial_balance >= 0)`,
   `ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS legacy_account_id TEXT`,
-  `ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS trading_account_uuid UUID`
+  `ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS trading_account_uuid UUID`,
+  `ALTER TABLE affiliate_commissions ADD COLUMN IF NOT EXISTS source_type TEXT`,
+  `ALTER TABLE affiliate_commissions ADD COLUMN IF NOT EXISTS source_id TEXT`,
+  `ALTER TABLE affiliate_commissions ADD COLUMN IF NOT EXISTS idempotency_key TEXT`,
+  `ALTER TABLE affiliate_commissions ADD COLUMN IF NOT EXISTS description TEXT`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_affiliate_commissions_idempotency ON affiliate_commissions (idempotency_key) WHERE idempotency_key IS NOT NULL`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_affiliate_commissions_source_referrer ON affiliate_commissions (source_type, source_id, earner_user_id) WHERE source_type IS NOT NULL AND source_id IS NOT NULL`
 ];
 
 // src/utils/adminInspectorEngine.ts
@@ -21392,6 +21477,408 @@ function computeAdminKpiStrip(raw) {
   };
 }
 
+// src/utils/notificationCenter.ts
+var NEON_NOTIFICATION_AND_TIMEZONE_SCHEMA_STATEMENTS = [
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'Asia/Colombo'`,
+  `CREATE TABLE IF NOT EXISTS user_notifications (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    event_key TEXT UNIQUE,
+    reference_id TEXT,
+    category TEXT NOT NULL DEFAULT 'payments',
+    kind TEXT NOT NULL DEFAULT 'deposit_success',
+    severity TEXT NOT NULL DEFAULT 'success',
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    account_label TEXT,
+    amount_usd NUMERIC,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    read_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_notifications_user_created ON user_notifications (user_id, created_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_user_notifications_event_key_unique ON user_notifications (event_key) WHERE event_key IS NOT NULL`,
+  `CREATE TABLE IF NOT EXISTS global_announcements (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'update',
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    expires_at TIMESTAMPTZ,
+    created_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_global_announcements_active_created ON global_announcements (is_active, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS notification_reads (
+    user_id TEXT NOT NULL,
+    notification_id TEXT NOT NULL,
+    read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, notification_id)
+  )`
+];
+function generateId(prefix) {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return `${prefix}_${crypto.randomUUID()}`;
+    }
+  } catch {
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+function normalizeAnnouncementSeverity(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "maintenance") return "maintenance";
+  if (s === "info") return "info";
+  return "update";
+}
+function resolveAccountTypeLabelForNotification(rawAccountType) {
+  const s = String(rawAccountType || "").trim().toLowerCase();
+  if (s === "live_funded" || s === "funded" || s === "challenge" || s === "real_funded" || s === "instant") {
+    return "Funded Account";
+  }
+  return "Live Account";
+}
+function formatShortPaymentReference(rawRef) {
+  const clean = String(rawRef || "").trim();
+  if (!clean) return "";
+  if (clean.length <= 14) return clean;
+  return `${clean.slice(0, 11)}...`;
+}
+function buildDepositSuccessNotificationPayload(params) {
+  const cleanUserId = String(params.userId || "").trim();
+  const safeAmt = Number.isFinite(params.amountUsd) ? Math.max(0, Number(params.amountUsd)) : 0;
+  const formattedAmt = `$${safeAmt.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })}`;
+  const accountLabel = resolveAccountTypeLabelForNotification(params.accountType);
+  const rawRef = String(
+    params.orderId || params.providerPaymentId || params.referenceId || ""
+  ).trim();
+  const shortRef = formatShortPaymentReference(rawRef);
+  const stableRef = String(params.referenceId || params.providerPaymentId || params.orderId || "").trim();
+  const eventKey = stableRef ? `deposit_success:${stableRef}` : `deposit_success:${cleanUserId}:${safeAmt}`;
+  return {
+    id: generateId("ntf"),
+    userId: cleanUserId,
+    eventKey,
+    referenceId: rawRef || stableRef || null,
+    category: "payments",
+    kind: "deposit_success",
+    severity: "success",
+    title: "Deposit Successful",
+    message: shortRef ? `${formattedAmt} credited to your ${accountLabel} \xB7 Ref ${shortRef}` : `${formattedAmt} credited to your ${accountLabel}.`,
+    accountLabel,
+    amountUsd: safeAmt
+  };
+}
+function buildWithdrawalSuccessNotificationPayload(params) {
+  const cleanUserId = String(params.userId || "").trim();
+  const cleanWdId = String(params.withdrawalId || "").trim();
+  const safeAmt = Number.isFinite(params.amountUsd) ? Math.max(0, Number(params.amountUsd)) : 0;
+  const formattedAmt = `$${safeAmt.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })}`;
+  const accountLabel = resolveAccountTypeLabelForNotification(params.accountType);
+  const cleanDest = String(params.destination || "").trim();
+  const maskedDest = cleanDest.length > 12 ? `${cleanDest.slice(0, 6)}...${cleanDest.slice(-4)}` : cleanDest;
+  const netSuffix = params.network ? ` (${String(params.network).trim()})` : "";
+  const destPart = maskedDest ? ` to ${maskedDest}${netSuffix}` : netSuffix;
+  return {
+    id: generateId("ntf"),
+    userId: cleanUserId,
+    eventKey: `withdrawal_success:${cleanWdId}`,
+    referenceId: cleanWdId,
+    category: "payments",
+    kind: "withdrawal_success",
+    severity: "success",
+    title: "Withdrawal Completed",
+    message: `${formattedAmt} payout from ${accountLabel} completed${destPart}.`,
+    accountLabel,
+    amountUsd: safeAmt
+  };
+}
+async function insertUserNotificationIdempotent(query, payload) {
+  const id = payload.id || generateId("ntf");
+  const rows = await query(
+    `INSERT INTO user_notifications (
+      id, user_id, event_key, reference_id, category, kind, severity,
+      title, message, account_label, amount_usd, is_read, created_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, FALSE, NOW())
+    ON CONFLICT (event_key) DO NOTHING
+    RETURNING id`,
+    [
+      id,
+      payload.userId,
+      payload.eventKey,
+      payload.referenceId ?? null,
+      payload.category || "payments",
+      payload.kind,
+      payload.severity || "success",
+      payload.title,
+      payload.message,
+      payload.accountLabel ?? null,
+      payload.amountUsd ?? null
+    ]
+  );
+  return {
+    inserted: Boolean(rows[0]),
+    id: String(rows[0]?.id || id)
+  };
+}
+function mergeAndDedupeNotifications(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const readSet = new Set(Array.from(params.readIds).map((id) => String(id)));
+  const seenEventKeys = /* @__PURE__ */ new Set();
+  const seenIds = /* @__PURE__ */ new Set();
+  const merged = [];
+  for (const row of params.personalRows || []) {
+    if (!row) continue;
+    const id = String(row.id || "").trim();
+    if (!id || seenIds.has(id)) continue;
+    const eventKey = row.event_key ? String(row.event_key).trim() : null;
+    if (eventKey && seenEventKeys.has(eventKey)) continue;
+    const rawKind = String(row.kind || row.type || "").toLowerCase();
+    if (rawKind.includes("p2p")) continue;
+    seenIds.add(id);
+    if (eventKey) seenEventKeys.add(eventKey);
+    const kind = rawKind === "withdrawal_success" ? "withdrawal_success" : "deposit_success";
+    merged.push({
+      id,
+      scope: "personal",
+      category: "payments",
+      kind,
+      severity: "success",
+      title: String(row.title || (kind === "withdrawal_success" ? "Withdrawal Completed" : "Deposit Successful")),
+      message: String(row.message || ""),
+      eventKey,
+      referenceId: row.reference_id ? String(row.reference_id) : null,
+      accountLabel: row.account_label ? resolveAccountTypeLabelForNotification(String(row.account_label)) : null,
+      amountUsd: row.amount_usd !== void 0 && row.amount_usd !== null ? Number(row.amount_usd) : null,
+      isRead: Boolean(row.is_read) || readSet.has(id),
+      createdAt: String(row.created_at || new Date(nowMs).toISOString()),
+      expiresAt: null
+    });
+  }
+  for (const row of params.globalRows || []) {
+    if (!row) continue;
+    if (row.is_active === false) continue;
+    if (row.expires_at) {
+      const expMs = Date.parse(String(row.expires_at));
+      if (Number.isFinite(expMs) && expMs <= nowMs) continue;
+    }
+    const id = String(row.id || "").trim();
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    merged.push({
+      id,
+      scope: "global",
+      category: "updates",
+      kind: "global_announcement",
+      severity: normalizeAnnouncementSeverity(row.severity),
+      title: String(row.title || "Platform Update"),
+      message: String(row.message || ""),
+      eventKey: `global_announcement:${id}`,
+      referenceId: id,
+      accountLabel: null,
+      amountUsd: null,
+      isRead: readSet.has(id),
+      createdAt: String(row.created_at || new Date(nowMs).toISOString()),
+      expiresAt: row.expires_at ? String(row.expires_at) : null
+    });
+  }
+  return merged.sort((a, b) => {
+    const tA = Date.parse(a.createdAt) || 0;
+    const tB = Date.parse(b.createdAt) || 0;
+    return tB - tA;
+  });
+}
+async function listMergedUserNotificationsFromNeon(query, userId) {
+  const cleanUserId = String(userId || "").trim();
+  if (!cleanUserId) {
+    return { notifications: [], unreadCount: 0 };
+  }
+  const [personalRows, globalRows, readRows] = await Promise.all([
+    query(
+      `SELECT id, user_id, event_key, reference_id, category, kind, severity,
+              title, message, account_label, amount_usd, is_read, created_at
+       FROM user_notifications
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [cleanUserId]
+    ).catch(() => []),
+    query(
+      `SELECT id, title, message, severity, is_active, expires_at, created_at
+       FROM global_announcements
+       WHERE is_active = TRUE
+         AND (expires_at IS NULL OR expires_at > NOW())
+       ORDER BY created_at DESC
+       LIMIT 30`
+    ).catch(() => []),
+    query(
+      `SELECT notification_id FROM notification_reads WHERE user_id = $1`,
+      [cleanUserId]
+    ).catch(() => [])
+  ]);
+  const readIds = readRows.map((r) => String(r.notification_id));
+  const notifications = mergeAndDedupeNotifications({
+    personalRows,
+    globalRows,
+    readIds
+  });
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  return { notifications, unreadCount };
+}
+async function markUserNotificationsReadInNeon(query, params) {
+  const cleanUserId = String(params.userId || "").trim();
+  if (!cleanUserId) return { unreadCount: 0 };
+  if (params.markAll || !params.notificationId) {
+    await query(
+      `UPDATE user_notifications
+       SET is_read = TRUE, read_at = COALESCE(read_at, NOW())
+       WHERE user_id = $1 AND is_read = FALSE`,
+      [cleanUserId]
+    ).catch(() => {
+    });
+    const activeGlobals = await query(
+      `SELECT id FROM global_announcements
+       WHERE is_active = TRUE AND (expires_at IS NULL OR expires_at > NOW())`
+    ).catch(() => []);
+    for (const row of activeGlobals) {
+      await query(
+        `INSERT INTO notification_reads (user_id, notification_id, read_at)
+         VALUES ($1, $2, NOW())
+         ON CONFLICT (user_id, notification_id) DO NOTHING`,
+        [cleanUserId, String(row.id)]
+      ).catch(() => {
+      });
+    }
+  } else {
+    const targetId = String(params.notificationId).trim();
+    await query(
+      `UPDATE user_notifications
+       SET is_read = TRUE, read_at = COALESCE(read_at, NOW())
+       WHERE id = $1 AND user_id = $2`,
+      [targetId, cleanUserId]
+    ).catch(() => {
+    });
+    await query(
+      `INSERT INTO notification_reads (user_id, notification_id, read_at)
+       VALUES ($1, $2, NOW())
+       ON CONFLICT (user_id, notification_id) DO NOTHING`,
+      [cleanUserId, targetId]
+    ).catch(() => {
+    });
+  }
+  const latest = await listMergedUserNotificationsFromNeon(query, cleanUserId);
+  return { unreadCount: latest.unreadCount };
+}
+async function listAdminAnnouncementsFromNeon(query) {
+  const rows = await query(
+    `SELECT id, title, message, severity, is_active, expires_at, created_by, created_at, updated_at
+     FROM global_announcements
+     ORDER BY created_at DESC
+     LIMIT 100`
+  ).catch(() => []);
+  return rows.map((r) => ({
+    id: String(r.id),
+    title: String(r.title || ""),
+    message: String(r.message || ""),
+    severity: normalizeAnnouncementSeverity(r.severity),
+    is_active: Boolean(r.is_active),
+    expires_at: r.expires_at ? new Date(r.expires_at).toISOString() : null,
+    created_by: r.created_by ? String(r.created_by) : null,
+    created_at: r.created_at ? new Date(r.created_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+    updated_at: r.updated_at ? new Date(r.updated_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+  }));
+}
+async function createAdminAnnouncementInNeon(query, params) {
+  const title = String(params.title || "").trim().slice(0, 140);
+  const message = String(params.message || "").trim().slice(0, 1200);
+  if (!title || !message) {
+    throw new Error("Title and message are required for a global announcement.");
+  }
+  const severity = normalizeAnnouncementSeverity(params.severity);
+  let expiresIso = null;
+  if (params.expiresAt && String(params.expiresAt).trim()) {
+    const parsed = Date.parse(String(params.expiresAt).trim());
+    if (!Number.isFinite(parsed)) {
+      throw new Error("Invalid expires_at timestamp.");
+    }
+    expiresIso = new Date(parsed).toISOString();
+  }
+  const id = generateId("ann");
+  const rows = await query(
+    `INSERT INTO global_announcements (
+      id, title, message, severity, is_active, expires_at, created_by, created_at, updated_at
+    ) VALUES ($1, $2, $3, $4, TRUE, $5::timestamptz, $6, NOW(), NOW())
+    RETURNING *`,
+    [id, title, message, severity, expiresIso, params.adminEmail || "admin"]
+  );
+  const r = rows[0] || {};
+  return {
+    id: String(r.id || id),
+    title: String(r.title || title),
+    message: String(r.message || message),
+    severity: normalizeAnnouncementSeverity(r.severity || severity),
+    is_active: r.is_active !== false,
+    expires_at: r.expires_at ? new Date(r.expires_at).toISOString() : expiresIso,
+    created_by: r.created_by ? String(r.created_by) : params.adminEmail || "admin",
+    created_at: r.created_at ? new Date(r.created_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+    updated_at: r.updated_at ? new Date(r.updated_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+async function updateAdminAnnouncementInNeon(query, params) {
+  const cleanId = String(params.id || "").trim();
+  if (!cleanId) return null;
+  const hasToggle = typeof params.isActive === "boolean";
+  const hasExpiry = params.expiresAt !== void 0;
+  let expiresIso = null;
+  if (hasExpiry && params.expiresAt) {
+    const parsed = Date.parse(String(params.expiresAt));
+    if (!Number.isFinite(parsed)) {
+      throw new Error("Invalid expires_at timestamp.");
+    }
+    expiresIso = new Date(parsed).toISOString();
+  }
+  const rows = await query(
+    `UPDATE global_announcements
+     SET is_active = CASE WHEN $2::boolean THEN $3::boolean ELSE is_active END,
+         expires_at = CASE WHEN $4::boolean THEN $5::timestamptz ELSE expires_at END,
+         updated_at = NOW()
+     WHERE id = $1
+     RETURNING *`,
+    [cleanId, hasToggle, Boolean(params.isActive), hasExpiry, expiresIso]
+  );
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    id: String(r.id),
+    title: String(r.title || ""),
+    message: String(r.message || ""),
+    severity: normalizeAnnouncementSeverity(r.severity),
+    is_active: Boolean(r.is_active),
+    expires_at: r.expires_at ? new Date(r.expires_at).toISOString() : null,
+    created_by: r.created_by ? String(r.created_by) : null,
+    created_at: r.created_at ? new Date(r.created_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+    updated_at: r.updated_at ? new Date(r.updated_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+async function deleteAdminAnnouncementInNeon(query, id) {
+  const cleanId = String(id || "").trim();
+  if (!cleanId) return false;
+  const rows = await query(
+    `DELETE FROM global_announcements WHERE id = $1 RETURNING id`,
+    [cleanId]
+  );
+  await query(`DELETE FROM notification_reads WHERE notification_id = $1`, [cleanId]).catch(() => {
+  });
+  return Boolean(rows[0]);
+}
+
 // src/server/neonDb.ts
 dotenv.config();
 var { Pool } = pkg;
@@ -21499,7 +21986,8 @@ async function testAndInitNeonConnection() {
       for (const stmt of [
         ...NEON_LEDGER_SCHEMA_STATEMENTS,
         ...NEON_UNIFIED_SCHEMA_STATEMENTS,
-        ...ADMIN_AUDIT_SCHEMA_STATEMENTS
+        ...ADMIN_AUDIT_SCHEMA_STATEMENTS,
+        ...NEON_NOTIFICATION_AND_TIMEZONE_SCHEMA_STATEMENTS
       ]) {
         await queryNeon(stmt).catch((err) => {
           console.warn("[Neon Ledger Schema Notice]:", err?.message || err);
@@ -21575,6 +22063,216 @@ var LedgerBusinessError = class extends Error {
     this.details = details;
   }
 };
+async function creditAffiliateCommissionRuleTx(q, params) {
+  const cleanSourceId = String(params.sourceId || "").trim().slice(0, 140);
+  if (!cleanSourceId) {
+    return { credited: false, duplicate: false, reason: "missing_source_id", commission: null };
+  }
+  let sourceCanonicalId = isValidUuid(params.sourceUserId) ? String(params.sourceUserId) : "";
+  let sourceLegacyId = String(params.sourceLegacyUserId || (!sourceCanonicalId ? params.sourceUserId : "") || "").trim();
+  let sourceEmail = String(params.sourceEmail || "").trim().toLowerCase();
+  let sourceCanonicalRow = null;
+  let sourceProfileRow = null;
+  if (sourceCanonicalId) {
+    const uRows = await q("SELECT * FROM users WHERE id = $1::uuid LIMIT 1", [sourceCanonicalId]);
+    sourceCanonicalRow = uRows[0] || null;
+    if (sourceCanonicalRow?.email && !sourceEmail) {
+      sourceEmail = String(sourceCanonicalRow.email).trim().toLowerCase();
+    }
+  }
+  if (sourceLegacyId || sourceEmail) {
+    const pRows = await q(
+      `SELECT * FROM user_profiles
+       WHERE ($1 <> '' AND id = $1) OR ($2 <> '' AND LOWER(email) = LOWER($2))
+       LIMIT 1`,
+      [sourceLegacyId, sourceEmail]
+    );
+    sourceProfileRow = pRows[0] || null;
+    if (sourceProfileRow) {
+      if (!sourceLegacyId) sourceLegacyId = String(sourceProfileRow.id);
+      if (!sourceEmail && sourceProfileRow.email) {
+        sourceEmail = String(sourceProfileRow.email).trim().toLowerCase();
+      }
+      if (!sourceCanonicalRow) {
+        sourceCanonicalRow = await ensureCanonicalNeonUser(q, sourceProfileRow);
+        sourceCanonicalId = String(sourceCanonicalRow.id);
+      }
+    }
+  }
+  if (!sourceCanonicalId && sourceCanonicalRow?.id) {
+    sourceCanonicalId = String(sourceCanonicalRow.id);
+  }
+  if (!sourceCanonicalId) {
+    return { credited: false, duplicate: false, reason: "source_user_not_found", commission: null };
+  }
+  let sponsorCanonical = null;
+  let sponsorProfile = null;
+  const refUuid = sourceCanonicalRow?.referred_by_user_id ? String(sourceCanonicalRow.referred_by_user_id).trim() : "";
+  if (refUuid && isValidUuid(refUuid) && refUuid.toLowerCase() !== sourceCanonicalId.toLowerCase()) {
+    const spUsers = await q("SELECT * FROM users WHERE id = $1::uuid LIMIT 1", [refUuid]);
+    if (spUsers[0]) {
+      sponsorCanonical = spUsers[0];
+      const spProfs = await q(
+        "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE",
+        [String(spUsers[0].email || "")]
+      );
+      sponsorProfile = spProfs[0] || null;
+    }
+  }
+  if (!sponsorCanonical) {
+    const refVal = sourceProfileRow?.referred_by ? String(sourceProfileRow.referred_by).trim() : "";
+    if (refVal) {
+      const spProfs = await q(
+        `SELECT * FROM user_profiles
+         WHERE id = $1 OR UPPER(referral_code) = UPPER($1)
+         LIMIT 1 FOR UPDATE`,
+        [refVal]
+      );
+      if (spProfs[0]) {
+        sponsorProfile = spProfs[0];
+        sponsorCanonical = await ensureCanonicalNeonUser(q, sponsorProfile);
+      } else {
+        const spUsers = await q(
+          "SELECT * FROM users WHERE UPPER(referral_code) = UPPER($1) LIMIT 1",
+          [refVal]
+        );
+        if (spUsers[0]) {
+          sponsorCanonical = spUsers[0];
+          const matchedProfs = await q(
+            "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE",
+            [String(spUsers[0].email || "")]
+          );
+          sponsorProfile = matchedProfs[0] || null;
+        }
+      }
+    }
+  }
+  if (!sponsorCanonical) {
+    return { credited: false, duplicate: false, reason: "no_referrer", commission: null };
+  }
+  const earnerCanonicalId = String(sponsorCanonical.id);
+  const earnerEmail = String(sponsorProfile?.email || sponsorCanonical.email || "").trim().toLowerCase();
+  const earnerLegacyId = sponsorProfile ? String(sponsorProfile.id) : earnerCanonicalId;
+  if (earnerCanonicalId.toLowerCase() === sourceCanonicalId.toLowerCase() || sourceLegacyId && earnerLegacyId === sourceLegacyId || sourceEmail && earnerEmail && earnerEmail === sourceEmail) {
+    return { credited: false, duplicate: false, reason: "self_referral", commission: null };
+  }
+  const evaluation = evaluateAffiliateCommissionRule({
+    sourceType: params.sourceType,
+    baseAmount: params.baseAmount,
+    accountType: params.accountType,
+    status: params.status,
+    sourceId: cleanSourceId,
+    referrerUserId: earnerCanonicalId,
+    referredUserId: sourceCanonicalId
+  });
+  if (!evaluation.eligible || !evaluation.idempotencyKey) {
+    return {
+      credited: false,
+      duplicate: false,
+      reason: evaluation.eligible ? "missing_idempotency_key" : evaluation.reason,
+      commission: null
+    };
+  }
+  const description = `${evaluation.label}${params.noteSuffix ? ` \xB7 ${params.noteSuffix}` : ""}`;
+  const validSourceTxUuid = params.sourceTxId && isValidUuid(params.sourceTxId) ? params.sourceTxId : null;
+  const inserted = await q(
+    `INSERT INTO affiliate_commissions (
+       earner_user_id, source_user_id, source_tx_id,
+       tier_level, commission_rate, base_amount, commission_amount,
+       source_type, source_id, idempotency_key, description,
+       status, created_at
+     ) VALUES (
+       $1::uuid, $2::uuid, $3::uuid,
+       $4, $5, $6, $7,
+       $8, $9, $10, $11,
+       'credited', NOW()
+     )
+     ON CONFLICT DO NOTHING
+     RETURNING id`,
+    [
+      earnerCanonicalId,
+      sourceCanonicalId,
+      validSourceTxUuid,
+      evaluation.tierLevel,
+      evaluation.rate,
+      evaluation.baseAmount,
+      evaluation.commissionAmount,
+      evaluation.sourceType,
+      cleanSourceId,
+      evaluation.idempotencyKey,
+      description
+    ]
+  );
+  if (!inserted[0]) {
+    return {
+      credited: false,
+      duplicate: true,
+      reason: "already_credited",
+      commission: null
+    };
+  }
+  let newSponsorAffiliateBalance = evaluation.commissionAmount;
+  if (sponsorProfile) {
+    const updatedSponsor = await q(
+      `UPDATE user_profiles
+       SET affiliate_balance = COALESCE(affiliate_balance, 0) + $1,
+           total_referral_earnings = COALESCE(total_referral_earnings, 0) + $1,
+           active_funded_referrals_count = COALESCE(active_funded_referrals_count, 0) + CASE WHEN $3 = 'funded_purchase' THEN 1 ELSE 0 END,
+           updated_at = NOW()
+       WHERE id = $2
+       RETURNING id, affiliate_balance`,
+      [evaluation.commissionAmount, sponsorProfile.id, evaluation.sourceType]
+    );
+    newSponsorAffiliateBalance = updatedSponsor[0] ? roundMoney(Number(updatedSponsor[0].affiliate_balance)) : roundMoney(Number(sponsorProfile.affiliate_balance ?? 0) + evaluation.commissionAmount);
+  }
+  await q(
+    `INSERT INTO wallet_transactions (
+       user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
+       account_type, package_name, legacy_user_id, created_at, updated_at
+     ) VALUES (
+       $1::uuid, NULL, 'affiliate_commission', 'AFFILIATE', $2, $3, 'completed', $4,
+       'affiliate', $5, $6, NOW(), NOW()
+     )`,
+    [
+      earnerCanonicalId,
+      evaluation.idempotencyKey,
+      evaluation.commissionAmount,
+      `${description} from ${sourceEmail || sourceLegacyId || sourceCanonicalId}`,
+      evaluation.label,
+      earnerLegacyId
+    ]
+  );
+  await recordLegacyTransactionHistory(q, {
+    userId: earnerLegacyId,
+    accountType: "affiliate",
+    accountId: earnerLegacyId,
+    entryType: "affiliate_commission",
+    amount: evaluation.commissionAmount,
+    balanceAfter: newSponsorAffiliateBalance,
+    referenceId: cleanSourceId,
+    note: `${description} from ${sourceLegacyId || sourceEmail || sourceCanonicalId}`
+  });
+  return {
+    credited: true,
+    duplicate: false,
+    commission: {
+      id: String(inserted[0].id),
+      tierLevel: 1,
+      sourceType: evaluation.sourceType,
+      sourceId: cleanSourceId,
+      idempotencyKey: evaluation.idempotencyKey,
+      sponsorId: earnerLegacyId,
+      sponsorCanonicalId: earnerCanonicalId,
+      sponsorEmail: earnerEmail,
+      commissionType: evaluation.sourceType,
+      rate: evaluation.rate,
+      ratePercent: evaluation.ratePercent,
+      baseAmount: evaluation.baseAmount,
+      commissionAmount: evaluation.commissionAmount,
+      newAffiliateBalance: newSponsorAffiliateBalance
+    }
+  };
+}
 function randomShortHex(len = 6) {
   const bytes = new Uint8Array(Math.ceil(len / 2));
   crypto.getRandomValues(bytes);
@@ -22047,133 +22745,20 @@ async function purchaseLiveFundedFromSelfCapitalAtomic(runTx, params) {
       referenceId: String(purchaseWalletTx?.id || fundedLegacyId),
       note: purchaseNote
     });
-    let affiliateCommission = null;
-    const affiliateCommissions = [];
-    const tierSchedule = calculateThreeTierCommissions(price, 3);
-    const visitedUsers = /* @__PURE__ */ new Set([canonicalUserId]);
-    let cursorCanonicalId = canonicalUserId;
-    let cursorLegacyId = String(userProfile.id);
-    let cursorEmail = String(userProfile.email || "");
-    for (const tier2 of tierSchedule) {
-      let sponsorCanonical = null;
-      let sponsorProfile = null;
-      const uRows = await q(
-        "SELECT id, email, referred_by_user_id FROM users WHERE id = $1::uuid LIMIT 1",
-        [cursorCanonicalId]
-      );
-      const refUuid = uRows[0]?.referred_by_user_id ? String(uRows[0].referred_by_user_id) : null;
-      if (refUuid && isValidUuid(refUuid) && !visitedUsers.has(refUuid)) {
-        const spUsers = await q("SELECT * FROM users WHERE id = $1::uuid LIMIT 1", [refUuid]);
-        if (spUsers[0]) {
-          sponsorCanonical = spUsers[0];
-          const spProfs = await q(
-            "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE",
-            [spUsers[0].email]
-          );
-          sponsorProfile = spProfs[0] || null;
-        }
-      }
-      if (!sponsorCanonical) {
-        const pLookup = await q(
-          `SELECT referred_by FROM user_profiles
-           WHERE ($1 <> '' AND id = $1) OR ($2 <> '' AND LOWER(email) = LOWER($2))
-           LIMIT 1`,
-          [cursorLegacyId, cursorEmail || uRows[0]?.email || ""]
-        );
-        const refCode = pLookup[0]?.referred_by ? String(pLookup[0].referred_by).trim() : "";
-        if (!refCode) break;
-        const spProfs = await q(
-          "SELECT * FROM user_profiles WHERE id = $1 OR UPPER(referral_code) = UPPER($1) LIMIT 1 FOR UPDATE",
-          [refCode]
-        );
-        if (!spProfs[0]) break;
-        sponsorProfile = spProfs[0];
-        sponsorCanonical = await ensureCanonicalNeonUser(q, sponsorProfile);
-      }
-      if (!sponsorCanonical || visitedUsers.has(String(sponsorCanonical.id))) break;
-      const earnerCanonicalId = String(sponsorCanonical.id);
-      visitedUsers.add(earnerCanonicalId);
-      if (!sponsorProfile) {
-        const spProfs = await q(
-          "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE",
-          [sponsorCanonical.email]
-        );
-        sponsorProfile = spProfs[0] || null;
-      }
-      const earnerLegacyId = sponsorProfile ? String(sponsorProfile.id) : earnerCanonicalId;
-      let newSponsorAffiliateBalance = tier2.commissionAmount;
-      if (sponsorProfile) {
-        const updatedSponsor = await q(
-          `UPDATE user_profiles
-           SET affiliate_balance = COALESCE(affiliate_balance, 0) + $1,
-               total_referral_earnings = COALESCE(total_referral_earnings, 0) + $1,
-               active_funded_referrals_count = COALESCE(active_funded_referrals_count, 0) + CASE WHEN $3 = 1 THEN 1 ELSE 0 END,
-               updated_at = NOW()
-           WHERE id = $2
-           RETURNING id, affiliate_balance`,
-          [tier2.commissionAmount, sponsorProfile.id, tier2.tierLevel]
-        );
-        newSponsorAffiliateBalance = updatedSponsor[0] ? roundMoney(Number(updatedSponsor[0].affiliate_balance)) : roundMoney(Number(sponsorProfile.affiliate_balance ?? 0) + tier2.commissionAmount);
-      }
-      await q(
-        `INSERT INTO affiliate_commissions (
-          earner_user_id, source_user_id, source_tx_id,
-          tier_level, commission_rate, base_amount, commission_amount, status, created_at
-        ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, 'credited', NOW())`,
-        [
-          earnerCanonicalId,
-          canonicalUserId,
-          purchaseWalletTx?.id || null,
-          tier2.tierLevel,
-          tier2.rate,
-          price,
-          tier2.commissionAmount
-        ]
-      );
-      await q(
-        `INSERT INTO wallet_transactions (
-          user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
-          account_type, package_name, legacy_user_id, created_at, updated_at
-        ) VALUES (
-          $1::uuid, NULL, 'affiliate_commission', 'AFFILIATE', $2, $3, 'completed', $4,
-          'affiliate', $5, $6, NOW(), NOW()
-        )`,
-        [
-          earnerCanonicalId,
-          `COMM_T${tier2.tierLevel}_${fundedLegacyId}`,
-          tier2.commissionAmount,
-          `Tier ${tier2.tierLevel} (${tier2.ratePercent}%) funded_purchase commission from ${userProfile.email}`,
-          `Tier ${tier2.tierLevel} Commission (${tier2.ratePercent}%)`,
-          earnerLegacyId
-        ]
-      );
-      await recordLegacyTransactionHistory(q, {
-        userId: earnerLegacyId,
-        accountType: "affiliate",
-        accountId: earnerLegacyId,
-        entryType: "affiliate_commission",
-        amount: tier2.commissionAmount,
-        balanceAfter: newSponsorAffiliateBalance,
-        referenceId: fundedLegacyId,
-        note: `Tier ${tier2.tierLevel} (${tier2.ratePercent}%) funded_purchase commission from ${userProfile.id}`
-      });
-      const entry = {
-        tierLevel: tier2.tierLevel,
-        sponsorId: earnerLegacyId,
-        sponsorCanonicalId: earnerCanonicalId,
-        commissionType: "funded_purchase",
-        ratePercent: tier2.ratePercent,
-        commissionAmount: tier2.commissionAmount,
-        newAffiliateBalance: newSponsorAffiliateBalance
-      };
-      affiliateCommissions.push(entry);
-      if (tier2.tierLevel === 1) {
-        affiliateCommission = entry;
-      }
-      cursorCanonicalId = earnerCanonicalId;
-      cursorLegacyId = earnerLegacyId;
-      cursorEmail = String(sponsorCanonical.email || "");
-    }
+    const commRes = await creditAffiliateCommissionRuleTx(q, {
+      sourceType: "funded_purchase",
+      sourceId: fundedLegacyId,
+      sourceUserId: canonicalUserId,
+      sourceLegacyUserId: String(userProfile.id),
+      sourceEmail: String(userProfile.email || ""),
+      sourceTxId: purchaseWalletTx?.id ? String(purchaseWalletTx.id) : null,
+      baseAmount: price,
+      accountType: "live_funded",
+      status: "completed",
+      noteSuffix: tierName
+    });
+    const affiliateCommission = commRes.commission;
+    const affiliateCommissions = commRes.commission ? [commRes.commission] : [];
     return {
       ok: true,
       fundedAccountId: fundedLegacyId,
@@ -22709,6 +23294,35 @@ async function adminApproveDepositAtomic(runTx, params) {
         note: `Admin approved deposit ($${amount.toFixed(2)})`
       });
     }
+    let affiliateCommission = null;
+    if (isFundedOrder && amount > 0) {
+      const commRes = await creditAffiliateCommissionRuleTx(q, {
+        sourceType: "funded_purchase",
+        sourceId: String(txRow?.order_id || txRow?.id || cleanId),
+        sourceUserId: String(canonicalUser.id),
+        sourceLegacyUserId: String(userProfile.id),
+        sourceEmail: String(userProfile.email || ""),
+        sourceTxId: txRow?.id ? String(txRow.id) : null,
+        baseAmount: amount,
+        accountType: "live_funded",
+        status: "completed",
+        noteSuffix: String((txRow || legacyDep)?.package_name || "Funded Account")
+      });
+      affiliateCommission = commRes.commission;
+    }
+    if (amount > 0 && userProfile?.id) {
+      await insertUserNotificationIdempotent(
+        q,
+        buildDepositSuccessNotificationPayload({
+          userId: String(userProfile.id),
+          amountUsd: amount,
+          accountType: isFundedOrder ? "live_funded" : "self_capital",
+          referenceId: cleanId,
+          orderId: txRow?.order_id ? String(txRow.order_id) : cleanId
+        })
+      ).catch(() => {
+      });
+    }
     return {
       ok: true,
       deposit: txRow ? normalizeWalletDepositRow(
@@ -22721,7 +23335,8 @@ async function adminApproveDepositAtomic(runTx, params) {
       ) : null,
       creditedAmount: !isFundedOrder ? amount : 0,
       updatedBalance,
-      message: isFundedOrder ? `Deposit approved ($${amount.toFixed(2)}).` : `Deposit approved! $${amount.toFixed(2)} credited to ${userProfile.email}'s Self-Capital balance.`
+      affiliateCommission,
+      message: isFundedOrder ? `Funded order approved ($${amount.toFixed(2)}).` : `Deposit approved! $${amount.toFixed(2)} credited to ${userProfile.email}'s Self-Capital balance.`
     };
   });
 }
@@ -23560,135 +24175,6 @@ async function ensureCanonicalTradingAccount(q, params) {
   );
   return inserted[0] || null;
 }
-async function creditThreeTierAffiliateCommissionsTx(q, params) {
-  const schedule = calculateThreeTierCommissions(params.baseAmount, 3);
-  if (schedule.length === 0) return [];
-  const visited = /* @__PURE__ */ new Set([params.sourceUserId]);
-  let currentCanonicalId = params.sourceUserId;
-  let currentLegacyId = params.sourceLegacyUserId || "";
-  const credited = [];
-  for (const tier of schedule) {
-    const uRows = await q(
-      "SELECT id, email, referred_by_user_id FROM users WHERE id = $1::uuid LIMIT 1",
-      [currentCanonicalId]
-    );
-    let sponsorCanonicalUser = null;
-    let sponsorProfile = null;
-    const refUuid = uRows[0]?.referred_by_user_id ? String(uRows[0].referred_by_user_id) : null;
-    if (refUuid && isValidUuid(refUuid) && !visited.has(refUuid)) {
-      const spUsers = await q("SELECT * FROM users WHERE id = $1::uuid LIMIT 1", [refUuid]);
-      if (spUsers[0]) {
-        sponsorCanonicalUser = spUsers[0];
-        const spProfs = await q(
-          "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE",
-          [spUsers[0].email]
-        );
-        sponsorProfile = spProfs[0] || null;
-      }
-    }
-    if (!sponsorCanonicalUser) {
-      const lookupEmail = uRows[0]?.email || params.sourceEmail || "";
-      const pRows = await q(
-        `SELECT referred_by FROM user_profiles
-         WHERE ($1 <> '' AND id = $1) OR ($2 <> '' AND LOWER(email) = LOWER($2))
-         LIMIT 1`,
-        [currentLegacyId, lookupEmail]
-      );
-      const refCode = pRows[0]?.referred_by ? String(pRows[0].referred_by).trim() : "";
-      if (!refCode) break;
-      const spProfs = await q(
-        "SELECT * FROM user_profiles WHERE id = $1 OR UPPER(referral_code) = UPPER($1) LIMIT 1 FOR UPDATE",
-        [refCode]
-      );
-      if (!spProfs[0]) break;
-      sponsorProfile = spProfs[0];
-      sponsorCanonicalUser = await ensureCanonicalNeonUser(q, sponsorProfile);
-    }
-    if (!sponsorCanonicalUser || visited.has(String(sponsorCanonicalUser.id))) break;
-    const earnerId = String(sponsorCanonicalUser.id);
-    visited.add(earnerId);
-    if (!sponsorProfile) {
-      const pLookup = await q(
-        "SELECT * FROM user_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE",
-        [sponsorCanonicalUser.email]
-      );
-      sponsorProfile = pLookup[0] || null;
-    }
-    let newAffBal = tier.commissionAmount;
-    const earnerLegacyId = sponsorProfile ? String(sponsorProfile.id) : earnerId;
-    if (sponsorProfile) {
-      const updated = await q(
-        `UPDATE user_profiles
-         SET affiliate_balance = COALESCE(affiliate_balance, 0) + $1,
-             total_referral_earnings = COALESCE(total_referral_earnings, 0) + $1,
-             updated_at = NOW()
-         WHERE id = $2
-         RETURNING affiliate_balance`,
-        [tier.commissionAmount, sponsorProfile.id]
-      );
-      newAffBal = updated[0] ? roundMoney2(Number(updated[0].affiliate_balance)) : roundMoney2(Number(sponsorProfile.affiliate_balance ?? 0) + tier.commissionAmount);
-    }
-    await q(
-      `INSERT INTO affiliate_commissions (
-        earner_user_id, source_user_id, source_tx_id,
-        tier_level, commission_rate, base_amount, commission_amount, status, created_at
-      ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, 'credited', NOW())`,
-      [
-        earnerId,
-        params.sourceUserId,
-        params.sourceTxId && isValidUuid(params.sourceTxId) ? params.sourceTxId : null,
-        tier.tierLevel,
-        tier.rate,
-        tier.baseAmount,
-        tier.commissionAmount
-      ]
-    );
-    const txRef = `COMM-T${tier.tierLevel}-${params.referenceId || Date.now().toString(36).toUpperCase()}`;
-    await q(
-      `INSERT INTO wallet_transactions (
-        user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
-        account_type, package_name, legacy_user_id, created_at, updated_at
-      ) VALUES (
-        $1::uuid, NULL, 'affiliate_commission', 'AFFILIATE', $2, $3, 'completed', $4,
-        'affiliate', $5, $6, NOW(), NOW()
-      )`,
-      [
-        earnerId,
-        txRef,
-        tier.commissionAmount,
-        `Tier ${tier.tierLevel} (${tier.ratePercent}%) ${params.reasonLabel} commission`,
-        `Tier ${tier.tierLevel} Commission (${tier.ratePercent}%)`,
-        earnerLegacyId
-      ]
-    );
-    await q(
-      `INSERT INTO transaction_history (
-        id, user_id, account_type, account_id, entry_type,
-        amount, balance_after, reference_id, note, created_at
-      ) VALUES ($1, $2, 'affiliate', $2, 'affiliate_commission', $3, $4, $5, $6, NOW())`,
-      [
-        `TX-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
-        earnerLegacyId,
-        tier.commissionAmount,
-        newAffBal,
-        txRef,
-        `Tier ${tier.tierLevel} (${tier.ratePercent}%) ${params.reasonLabel}`
-      ]
-    ).catch(() => {
-    });
-    credited.push({
-      tierLevel: tier.tierLevel,
-      earnerUserId: earnerId,
-      earnerLegacyId,
-      ratePercent: tier.ratePercent,
-      commissionAmount: tier.commissionAmount,
-      newAffiliateBalance: newAffBal
-    });
-    currentCanonicalId = earnerId;
-    currentLegacyId = earnerLegacyId;
-  }
-  return credited;
-}
 async function createNowPaymentsInvoiceAtomic(runTx, params) {
   const amount = roundMoney2(Number(params.amountUsd));
   if (!Number.isFinite(amount) || amount < 1) {
@@ -24221,17 +24707,36 @@ async function processNowPaymentsWebhookOrStatusAtomic(runTx, params) {
           });
           bonusCredited = bRes?.bonusAmount || 0;
         }
-        if (creditAmount > 0) {
-          affiliateCommissions = await creditThreeTierAffiliateCommissionsTx(q, {
+        if (isFundedOrder && creditAmount > 0) {
+          const commRes = await creditAffiliateCommissionRuleTx(q, {
+            sourceType: "funded_purchase",
+            sourceId: String(inv.order_id || inv.id || paymentId),
             sourceUserId: String(inv.user_id),
             sourceLegacyUserId: String(inv.legacy_user_id || ""),
             sourceTxId: inv.wallet_tx_id ? String(inv.wallet_tx_id) : null,
             baseAmount: creditAmount,
-            reasonLabel: isFundedOrder ? "funded purchase" : "deposit",
-            referenceId: String(inv.order_id || paymentId)
+            accountType: "live_funded",
+            status: "completed",
+            noteSuffix: `NOWPayments ${String(inv.order_id || paymentId || "").slice(0, 24)}`
           }).catch((err) => {
             console.error("[NOWPayments IPN] Affiliate commission error:", err?.message || err);
-            return [];
+            return { credited: false, duplicate: false, commission: null };
+          });
+          affiliateCommissions = commRes.commission ? [commRes.commission] : [];
+        }
+        const notifyUserId = String(inv.legacy_user_id || inv.user_id || "").trim();
+        if (notifyUserId && creditAmount > 0) {
+          await insertUserNotificationIdempotent(
+            q,
+            buildDepositSuccessNotificationPayload({
+              userId: notifyUserId,
+              amountUsd: creditAmount,
+              accountType: isFundedOrder ? "live_funded" : "self_capital",
+              referenceId: String(inv.id || inv.order_id || paymentId || ""),
+              orderId: inv.order_id ? String(inv.order_id) : orderId || null,
+              providerPaymentId: String(inv.provider_payment_id || inv.payment_id || paymentId || "") || null
+            })
+          ).catch(() => {
           });
         }
       }
@@ -25075,15 +25580,19 @@ async function settleTradeAtomic(runTx, params) {
     }
     let affiliateCommissions = [];
     if (acctType === "self_capital" && lockedStake > 0) {
-      affiliateCommissions = await creditThreeTierAffiliateCommissionsTx(q, {
+      const commRes = await creditAffiliateCommissionRuleTx(q, {
+        sourceType: "self_capital_turnover",
+        sourceId: String(trade.legacy_trade_id || trade.id || cleanId),
         sourceUserId: canonicalUserId,
         sourceLegacyUserId: legacyUserId,
         sourceEmail: String(params.userProfile.email || ""),
         sourceTxId: pnlWalletTx?.id || null,
         baseAmount: lockedStake,
-        reasonLabel: "trade turnover",
-        referenceId: String(trade.legacy_trade_id || cleanId)
-      }).catch(() => []);
+        accountType: "self_capital",
+        status: "completed",
+        noteSuffix: `${trade.asset_symbol || "Trade"} turnover`
+      }).catch(() => ({ credited: false, duplicate: false, commission: null }));
+      affiliateCommissions = commRes.commission ? [commRes.commission] : [];
     }
     return {
       ok: true,
@@ -25495,18 +26004,7 @@ async function createWithdrawalAtomic(runTx, params) {
         walletAddress
       ]
     );
-    let affiliateCommissions = [];
-    if (mappedType === "live_funded") {
-      affiliateCommissions = await creditThreeTierAffiliateCommissionsTx(q, {
-        sourceUserId: canonicalUserId,
-        sourceLegacyUserId: legacyUserId,
-        sourceEmail: String(userProfile.email || ""),
-        sourceTxId: wdId,
-        baseAmount: amount,
-        reasonLabel: "funded withdrawal",
-        referenceId: wdId
-      }).catch(() => []);
-    }
+    const affiliateCommissions = [];
     await q(
       `INSERT INTO transaction_history (
         id, user_id, account_type, account_id, entry_type,
@@ -25531,6 +26029,65 @@ async function createWithdrawalAtomic(runTx, params) {
       resolvedAccountId: resolvedLegacyAcctId,
       updatedBalance,
       affiliateCommissions
+    };
+  });
+}
+async function adminApproveWithdrawalAtomic(runTx, params) {
+  const wdId = String(params.withdrawalId || "").trim();
+  if (!wdId) {
+    throw new LedgerBusinessError(400, "INVALID_WITHDRAWAL_ID", "Withdrawal ID is required.");
+  }
+  return runTx(async (q) => {
+    const updated = await q(
+      "UPDATE withdrawals SET status = 'completed', processed_at = NOW() WHERE id = $1 AND status = 'pending' RETURNING *",
+      [wdId]
+    );
+    if (!updated[0]) {
+      throw new LedgerBusinessError(400, "PENDING_WITHDRAWAL_NOT_FOUND", "Pending withdrawal not found.");
+    }
+    const wdRow = updated[0];
+    if (isValidUuid(wdId)) {
+      await q(
+        "UPDATE wallet_transactions SET status = 'completed', updated_at = NOW() WHERE id = $1::uuid",
+        [wdId]
+      ).catch(() => {
+      });
+    }
+    let affiliateCommission = null;
+    const rawAccountType = String(wdRow.account_type || "").trim().toLowerCase();
+    const wdAmount = roundMoney2(Number(wdRow.amount ?? 0));
+    if (isFundedAccountType(rawAccountType) && wdAmount > 0 && wdRow.user_id) {
+      const commRes = await creditAffiliateCommissionRuleTx(q, {
+        sourceType: "funded_withdrawal",
+        sourceId: String(wdRow.id || wdId),
+        sourceUserId: String(wdRow.user_id),
+        sourceLegacyUserId: String(wdRow.user_id),
+        sourceTxId: isValidUuid(wdId) ? wdId : null,
+        baseAmount: wdAmount,
+        accountType: rawAccountType,
+        status: "completed",
+        noteSuffix: `Withdrawal ${String(wdRow.id || wdId).slice(0, 12)}`
+      });
+      affiliateCommission = commRes.commission;
+    }
+    if (wdRow?.user_id) {
+      await insertUserNotificationIdempotent(
+        q,
+        buildWithdrawalSuccessNotificationPayload({
+          userId: String(wdRow.user_id),
+          amountUsd: wdAmount,
+          accountType: wdRow.account_type ? String(wdRow.account_type) : "self_capital",
+          withdrawalId: String(wdRow.id || wdId),
+          destination: wdRow.wallet_or_method ? String(wdRow.wallet_or_method) : null
+        })
+      ).catch(() => {
+      });
+    }
+    return {
+      ok: true,
+      withdrawal: wdRow,
+      affiliateCommission,
+      message: "Withdrawal marked as completed."
     };
   });
 }
@@ -25987,6 +26544,27 @@ async function isNeonUserSessionRevoked(runQuery, token) {
   }
 }
 
+// src/utils/timezonePreference.ts
+var DEFAULT_USER_TIMEZONE = "Asia/Colombo";
+var SAFE_IANA_PATTERN = /^[A-Za-z0-9_+\-/]{2,64}$/;
+function isValidIanaTimezone(tz) {
+  if (typeof tz !== "string") return false;
+  const trimmed = tz.trim();
+  if (!trimmed || !SAFE_IANA_PATTERN.test(trimmed)) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: trimmed });
+    return true;
+  } catch {
+    return false;
+  }
+}
+function normalizeUserTimezone(rawTz, fallback = DEFAULT_USER_TIMEZONE) {
+  if (isValidIanaTimezone(rawTz)) {
+    return rawTz.trim();
+  }
+  return isValidIanaTimezone(fallback) ? fallback : DEFAULT_USER_TIMEZONE;
+}
+
 // src/utils/neonRealtimeSnapshot.ts
 var SSE_REALTIME_HEADERS = {
   "Content-Type": "text/event-stream; charset=utf-8",
@@ -26001,7 +26579,9 @@ var REALTIME_INVALIDATION_EVENTS = [
   "trade_settled",
   "auth_updated",
   "kyc_updated",
-  "referral_updated"
+  "referral_updated",
+  "profile_updated",
+  "notifications_updated"
 ];
 function sanitizeUserForRealtime(formattedUser, twoFactor) {
   const selfBalance = Number(
@@ -26013,6 +26593,7 @@ function sanitizeUserForRealtime(formattedUser, twoFactor) {
     email: String(formattedUser.email || ""),
     fullName: String(formattedUser.fullName ?? formattedUser.full_name ?? ""),
     country: String(formattedUser.country || "United States"),
+    timezone: normalizeUserTimezone(formattedUser.timezone),
     role: String(formattedUser.role || "trader"),
     referralCode: String(formattedUser.referralCode ?? formattedUser.referral_code ?? ""),
     referredBy: formattedUser.referredBy ?? formattedUser.referred_by ?? null,
@@ -26052,6 +26633,7 @@ async function computeRealtimeSnapshotVersion(payload) {
   const canonical = JSON.stringify({
     u: {
       id: payload.user.id,
+      tz: payload.user.timezone,
       kyc: payload.user.kycStatus,
       kycV: payload.user.kycVerifiedAt,
       tfa: payload.twoFactor.two_fa_enabled,
@@ -26066,6 +26648,8 @@ async function computeRealtimeSnapshotVersion(payload) {
       aff: payload.user.affiliateBalance,
       ref: payload.user.totalReferralEarnings,
       refCnt: Number(payload.referralCount ?? 0),
+      nCnt: Number(payload.notificationsUnreadCount ?? 0),
+      nDig: String(payload.notificationsDigest ?? ""),
       upd: payload.user.updatedAt
     },
     a: payload.accounts.map((x) => [
@@ -26240,13 +26824,19 @@ function diffRealtimeSnapshotDomains(prev, next) {
   if (prevRefSig !== nextRefSig) {
     events.push("referral_updated");
   }
+  if (String(prev.user.timezone || "") !== String(next.user.timezone || "")) {
+    events.push("profile_updated");
+  }
+  if (Number(prev.notificationsUnreadCount ?? 0) !== Number(next.notificationsUnreadCount ?? 0) || String(prev.notificationsDigest ?? "") !== String(next.notificationsDigest ?? "")) {
+    events.push("notifications_updated");
+  }
   return events;
 }
 async function buildAuthoritativeRealtimeSnapshot(params) {
   const userId = String(params.userRow.id || "");
   const email = String(params.userRow.email || "");
   const refCode = String(params.userRow.referral_code || "").trim();
-  const [tradesRaw, paymentsRaw, withdrawalsRaw, bonusesRaw, commissionsRaw, refCountRaw] = await Promise.all([
+  const [tradesRaw, paymentsRaw, withdrawalsRaw, bonusesRaw, commissionsRaw, refCountRaw, notifMetaRaw] = await Promise.all([
     listUserTradesFromNeon(params.runQuery, params.userRow).catch(() => []),
     listUnifiedPaymentHistoryFromNeon(params.runQuery, params.userRow).catch(() => []),
     params.runQuery(
@@ -26297,9 +26887,28 @@ async function buildAuthoritativeRealtimeSnapshot(params) {
            AND id <> $1`,
         [userId, refCode]
       ).catch(() => [{ cnt: 0 }])
-    )
+    ),
+    params.runQuery(
+      `SELECT
+         (SELECT COUNT(*)::int FROM user_notifications WHERE user_id = $1 AND is_read = FALSE) AS personal_unread,
+         (SELECT COALESCE(MAX(created_at)::text, '') FROM user_notifications WHERE user_id = $1) AS personal_latest,
+         (SELECT COUNT(*)::int FROM global_announcements ga
+          WHERE ga.is_active = TRUE
+            AND (ga.expires_at IS NULL OR ga.expires_at > NOW())
+            AND NOT EXISTS (
+              SELECT 1 FROM notification_reads nr
+              WHERE nr.user_id = $1 AND nr.notification_id = ga.id
+            )
+         ) AS global_unread,
+         (SELECT COALESCE(MAX(updated_at)::text, '') FROM global_announcements WHERE is_active = TRUE) AS global_latest,
+         (SELECT COUNT(*)::int FROM notification_reads WHERE user_id = $1) AS reads_count`,
+      [userId]
+    ).catch(() => [])
   ]);
   const referralCount = Number(refCountRaw?.[0]?.cnt ?? 0);
+  const notifMeta = notifMetaRaw?.[0] || {};
+  const notificationsUnreadCount = Number(notifMeta.personal_unread ?? 0) + Number(notifMeta.global_unread ?? 0);
+  const notificationsDigest = `${notifMeta.personal_unread ?? 0}:${notifMeta.personal_latest ?? ""}|${notifMeta.global_unread ?? 0}:${notifMeta.global_latest ?? ""}|${notifMeta.reads_count ?? 0}`;
   const trades = Array.isArray(tradesRaw) ? tradesRaw.slice(0, 50) : [];
   const payments = Array.isArray(paymentsRaw) ? paymentsRaw.slice(0, 100) : [];
   const withdrawals = (Array.isArray(withdrawalsRaw) ? withdrawalsRaw : []).map((r) => {
@@ -26355,7 +26964,9 @@ async function buildAuthoritativeRealtimeSnapshot(params) {
     withdrawals,
     bonuses,
     commissions,
-    referralCount
+    referralCount,
+    notificationsUnreadCount,
+    notificationsDigest
   });
   const nowMs = Date.now();
   return {
@@ -26373,7 +26984,9 @@ async function buildAuthoritativeRealtimeSnapshot(params) {
     withdrawals,
     bonuses,
     commissions,
-    referralCount
+    referralCount,
+    notificationsUnreadCount,
+    notificationsDigest
   };
 }
 
@@ -27566,6 +28179,10 @@ async function repairOrphanedReferralsForSponsor(q, sponsorProfile) {
   return repaired;
 }
 function classifyCommissionStreamFromRow(row) {
+  const sourceType = String(row.source_type || "").trim().toLowerCase();
+  if (sourceType === "funded_withdrawal" || sourceType === "withdrawal") return "withdrawal";
+  if (sourceType === "self_capital_turnover" || sourceType === "turnover" || sourceType === "trade_activity") return "turnover";
+  if (sourceType === "funded_purchase" || sourceType === "purchase") return "purchase";
   const rate = Number(row.commission_rate ?? row.rate ?? 0);
   const tier = Number(row.tier_level ?? row.level ?? 1);
   const notes = String(row.notes || row.package_name || row.description || "").toLowerCase();
@@ -27814,7 +28431,7 @@ async function fetchAuthoritativeAffiliateDashboard(q, userRow) {
     }
     const rawStatus = String(c.status || "credited").toLowerCase();
     const status = rawStatus === "pending" ? "pending" : rawStatus === "paid" ? "paid" : "credited";
-    const desc = stream === "withdrawal" ? `Tier ${tierLevel} Funded Withdrawal (${Math.round(rate * 100)}%)` : stream === "turnover" ? `Tier ${tierLevel} Self-Capital Turnover (${Math.round(rate * 100)}%)` : `Tier ${tierLevel} Funded Purchase (${Math.round(rate * 100)}%)`;
+    const desc = String(c.description || "").trim() || (stream === "withdrawal" ? `Funded Withdrawal (${Math.round(rate * 100)}%)` : stream === "turnover" ? `Self Capital Turnover (${Math.round(rate * 100)}%)` : `Funded Purchase (${Math.round(rate * 100)}%)`);
     return {
       id: String(c.id),
       earnerUserId: String(c.earner_user_id || canonicalUserId),
@@ -29383,6 +30000,7 @@ function formatNeonUserProfile(row, latestKyc, authoritativeSelfBalance) {
     full_name: row.full_name || latestKyc?.full_name || "",
     phone: row.phone || "",
     country,
+    timezone: normalizeUserTimezone(row.timezone),
     flag: getCountryFlagNeon(country),
     address: row.address || "",
     dateOfBirth: row.date_of_birth || (latestKyc?.date_of_birth ? new Date(latestKyc.date_of_birth).toISOString().split("T")[0] : ""),
@@ -29709,16 +30327,17 @@ async function updateNeonUserProfile(params) {
   const nextOnboarding = params.onboardingCompleted !== void 0 ? Boolean(params.onboardingCompleted) : Boolean(existing.onboarding_completed);
   const next2fa = params.is2faEnabled !== void 0 ? Boolean(params.is2faEnabled) : Boolean(existing.is_2fa_enabled);
   const nextTotpSecret = params.totpSecret !== void 0 ? params.totpSecret : existing.totp_secret;
+  const nextTimezone = params.timezone !== void 0 && params.timezone.trim() !== "" ? normalizeUserTimezone(params.timezone) : normalizeUserTimezone(existing.timezone);
   const rows = await queryNeon(
     `
     INSERT INTO user_profiles (
-      id, email, full_name, phone, country, address, date_of_birth, telegram_handle,
+      id, email, full_name, phone, country, timezone, address, date_of_birth, telegram_handle,
       avatar_url, details_confirmed, kyc_status,
       demo_balance, self_balance, funded_balance, balance,
       onboarding_completed, is_2fa_enabled, totp_secret,
       created_at, updated_at
     ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8,
+      $1, $2, $3, $4, $5, $18, $6, $7, $8,
       $9, $10, $11,
       $12, $13, $14, $13,
       $15, $16, $17,
@@ -29728,6 +30347,7 @@ async function updateNeonUserProfile(params) {
       full_name = EXCLUDED.full_name,
       phone = EXCLUDED.phone,
       country = EXCLUDED.country,
+      timezone = EXCLUDED.timezone,
       address = EXCLUDED.address,
       date_of_birth = EXCLUDED.date_of_birth,
       telegram_handle = EXCLUDED.telegram_handle,
@@ -29761,13 +30381,26 @@ async function updateNeonUserProfile(params) {
       nextFundedBalance,
       nextOnboarding,
       next2fa,
-      nextTotpSecret
+      nextTotpSecret,
+      nextTimezone
     ]
   );
   if (!rows[0]) {
     throw new Error("Failed to persist user profile changes in Neon PostgreSQL.");
   }
   return rows[0];
+}
+async function updateNeonUserTimezone(userId, timezone) {
+  await testAndInitNeonConnection();
+  const normalized = normalizeUserTimezone(timezone);
+  const rows = await queryNeon(
+    `UPDATE user_profiles
+     SET timezone = $1, updated_at = NOW()
+     WHERE id = $2
+     RETURNING *`,
+    [normalized, userId]
+  );
+  return rows[0] || null;
 }
 async function lockNeonUserProfile(params) {
   const fullName = String(params.fullName || "").trim();
@@ -30928,6 +31561,7 @@ function registerNeonRoutes(app, deps) {
         fullName: body.fullName !== void 0 ? String(body.fullName) : void 0,
         phone: body.phone !== void 0 ? String(body.phone) : void 0,
         country: body.country !== void 0 ? String(body.country) : void 0,
+        timezone: body.timezone !== void 0 && isValidIanaTimezone(body.timezone) ? String(body.timezone).trim() : void 0,
         address: body.address !== void 0 ? String(body.address) : void 0,
         dateOfBirth: body.dateOfBirth !== void 0 ? String(body.dateOfBirth) : void 0,
         telegramHandle: body.telegramHandle !== void 0 ? String(body.telegramHandle) : void 0,
@@ -30939,6 +31573,7 @@ function registerNeonRoutes(app, deps) {
         onboardingCompleted: body.onboardingCompleted !== void 0 ? Boolean(body.onboardingCompleted) : void 0
       });
       const latestKyc = await getLatestNeonKycVerification(String(updatedRow.id));
+      res.set(NO_CACHE_HEADERS);
       return res.json({
         ok: true,
         user: formatNeonUserProfile(updatedRow, latestKyc)
@@ -30951,6 +31586,47 @@ function registerNeonRoutes(app, deps) {
       });
     }
   });
+  const handleProfileTimezoneUpdate = async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true
+      });
+      if (!user) {
+        return res.status(401).json({
+          ok: false,
+          error: "Authentication required to update timezone preference."
+        });
+      }
+      const rawTz = String(req.body?.timezone || "").trim();
+      if (!isValidIanaTimezone(rawTz)) {
+        return res.status(400).json({
+          ok: false,
+          code: "INVALID_TIMEZONE",
+          error: "Please select a valid IANA timezone."
+        });
+      }
+      const updatedRow = await updateNeonUserTimezone(String(user.id), rawTz);
+      const resolvedRow = updatedRow || { ...user, timezone: normalizeUserTimezone(rawTz) };
+      const latestKyc = await getLatestNeonKycVerification(String(user.id));
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        timezone: normalizeUserTimezone(resolvedRow.timezone),
+        user: formatNeonUserProfile(resolvedRow, latestKyc)
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to save timezone preference."
+      });
+    }
+  };
+  app.patch("/api/profile/timezone", handleProfileTimezoneUpdate);
+  app.post("/api/profile/timezone", handleProfileTimezoneUpdate);
   app.post("/api/profile/lock", async (req, res) => {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: true });
@@ -32281,27 +32957,21 @@ function registerNeonRoutes(app, deps) {
   });
   app.post("/api/admin/withdrawals/:withdrawalId/approve", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const adminUser = await resolveAdminRequest(req);
       if (!adminUser) {
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
       }
       const wdId = String(req.params.withdrawalId);
-      const updated = await queryNeon(
-        "UPDATE withdrawals SET status = 'completed', processed_at = NOW() WHERE id = $1 AND status = 'pending' RETURNING *",
-        [wdId]
-      );
-      if (!updated[0]) {
-        return res.status(400).json({ ok: false, error: "Pending withdrawal not found." });
-      }
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wdId)) {
-        await queryNeon(
-          "UPDATE wallet_transactions SET status = 'completed', updated_at = NOW() WHERE id = $1::uuid",
-          [wdId]
-        ).catch(() => {
-        });
-      }
-      return res.json({ ok: true, withdrawal: updated[0], message: "Withdrawal marked as completed." });
+      const result = await adminApproveWithdrawalAtomic(runNeonTransaction, {
+        withdrawalId: wdId,
+        adminUserId: String(adminUser.id)
+      });
+      return res.json({ ...result, serverTime: Date.now() });
     } catch (err) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+      }
       return res.status(500).json({ ok: false, error: err?.message || "Failed to approve withdrawal." });
     }
   });
@@ -32498,6 +33168,7 @@ function registerNeonRoutes(app, deps) {
   });
   app.get("/api/admin/referrals/tree", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const adminUser = await resolveAdminRequest(req);
       if (!adminUser) {
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
@@ -32505,28 +33176,112 @@ function registerNeonRoutes(app, deps) {
       const rows = await queryNeon(
         "SELECT id, email, full_name, referral_code, referred_by, affiliate_balance, total_referral_earnings, created_at FROM user_profiles ORDER BY created_at DESC LIMIT 200"
       );
-      return res.json({ ok: true, tree: rows, serverTime: Date.now() });
+      return res.json({ ok: true, tree: rows, syncedAt: (/* @__PURE__ */ new Date()).toISOString(), serverTime: Date.now() });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch referral tree." });
     }
   });
   app.get("/api/admin/referrals/commissions", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const adminUser = await resolveAdminRequest(req);
       if (!adminUser) {
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
       }
       const rows = await queryNeon(
-        `SELECT ac.*, eu.email AS earner_email, su.email AS source_email
+        `SELECT ac.*, eu.email AS earner_email, su.email AS source_email,
+                COALESCE(ep.full_name, eu.full_name) AS earner_name,
+                COALESCE(sp.full_name, su.full_name) AS source_name
          FROM affiliate_commissions ac
          LEFT JOIN users eu ON eu.id = ac.earner_user_id
          LEFT JOIN users su ON su.id = ac.source_user_id
+         LEFT JOIN user_profiles ep ON LOWER(ep.email) = LOWER(eu.email)
+         LEFT JOIN user_profiles sp ON LOWER(sp.email) = LOWER(su.email)
          ORDER BY ac.created_at DESC
          LIMIT 150`
       ).catch(() => []);
-      return res.json({ ok: true, commissions: rows, serverTime: Date.now() });
+      return res.json({ ok: true, commissions: rows, syncedAt: (/* @__PURE__ */ new Date()).toISOString(), serverTime: Date.now() });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch commissions." });
+    }
+  });
+  app.post("/api/admin/referrals/distribute-commission", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const sourceUserId = String(req.body?.sourceUserId || req.body?.userId || "").trim();
+      const baseAmount = Number(req.body?.baseAmount ?? req.body?.amount ?? 0);
+      const normalizedKind = normalizeAffiliateCommissionSourceType(req.body?.sourceType || "funded_purchase");
+      const rawSourceId = String(req.body?.sourceId || "").trim();
+      if (!sourceUserId) {
+        return res.status(400).json({ ok: false, code: "INVALID_USER", error: "Source trader user ID is required." });
+      }
+      if (!Number.isFinite(baseAmount) || baseAmount <= 0 || baseAmount > 1e6) {
+        return res.status(400).json({ ok: false, code: "INVALID_AMOUNT", error: "Base amount must be greater than $0.00." });
+      }
+      if (!normalizedKind) {
+        return res.status(400).json({
+          ok: false,
+          code: "INVALID_SOURCE_TYPE",
+          error: "Source type must be funded_purchase (10%), self_capital_turnover (5%), or funded_withdrawal (8%)."
+        });
+      }
+      const sourceId = rawSourceId || `admin_dist_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const accountType = normalizedKind === "self_capital_turnover" ? "self_capital" : "live_funded";
+      const result = await runNeonTransaction(async (q) => {
+        return creditAffiliateCommissionRuleTx(q, {
+          sourceType: normalizedKind,
+          sourceId,
+          sourceUserId,
+          sourceLegacyUserId: sourceUserId,
+          baseAmount,
+          accountType,
+          status: "completed",
+          noteSuffix: `Admin distribution by ${adminUser.email || adminUser.id}`
+        });
+      });
+      if (!result.credited) {
+        const errMsg = result.duplicate ? "Commission was already credited for this reference (idempotent guard)." : result.reason === "no_referrer" ? "This trader does not have an eligible upline referrer." : result.reason === "self_referral" ? "Self-referral commissions are not permitted." : `Commission not eligible (${result.reason || "rule_rejected"}).`;
+        return res.status(result.duplicate ? 409 : 400).json({
+          ok: false,
+          duplicate: result.duplicate,
+          reason: result.reason,
+          error: errMsg,
+          distributions: []
+        });
+      }
+      await recordAdminAuditEvent(queryNeon, {
+        adminUserId: String(adminUser.id),
+        adminEmail: String(adminUser.email || ""),
+        action: "DISTRIBUTE_AFFILIATE_COMMISSION",
+        targetUserId: sourceUserId,
+        summary: `Credited $${result.commission?.commissionAmount.toFixed(2)} (${result.commission?.ratePercent}% ${normalizedKind}) to ${result.commission?.sponsorEmail || result.commission?.sponsorId}`
+      }).catch(() => {
+      });
+      const distributions = result.commission ? [
+        {
+          level: 1,
+          referrerId: result.commission.sponsorId,
+          referrerEmail: result.commission.sponsorEmail,
+          sourceType: result.commission.sourceType,
+          ratePercent: result.commission.ratePercent,
+          amount: result.commission.commissionAmount,
+          idempotencyKey: result.commission.idempotencyKey
+        }
+      ] : [];
+      return res.json({
+        ok: true,
+        commission: result.commission,
+        distributions,
+        message: `Credited $${result.commission?.commissionAmount.toFixed(2)} (${result.commission?.ratePercent}%) to ${result.commission?.sponsorEmail || result.commission?.sponsorId}.`,
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        serverTime: Date.now()
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to distribute affiliate commission." });
     }
   });
   app.get("/api/admin/audit-logs", async (req, res) => {
@@ -33063,6 +33818,186 @@ function registerNeonRoutes(app, deps) {
   };
   app.get("/api/realtime/capabilities", handleRealtimeCapabilities);
   app.post("/api/realtime/capabilities", handleRealtimeCapabilities);
+  app.get("/api/notifications", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true
+      });
+      if (!user) {
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+      await testAndInitNeonConnection();
+      const { notifications, unreadCount } = await listMergedUserNotificationsFromNeon(
+        queryNeon,
+        String(user.id)
+      );
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        unreadCount,
+        notifications
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load notifications."
+      });
+    }
+  });
+  app.post("/api/notifications/read", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true
+      });
+      if (!user) {
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+      await testAndInitNeonConnection();
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const notificationId = body.notificationId ? String(body.notificationId).trim() : null;
+      const markAll = Boolean(body.markAll) || !notificationId;
+      const { unreadCount } = await markUserNotificationsReadInNeon(queryNeon, {
+        userId: String(user.id),
+        notificationId,
+        markAll
+      });
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        unreadCount
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to mark notifications as read."
+      });
+    }
+  });
+  app.get("/api/admin/announcements", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const announcements = await listAdminAnnouncementsFromNeon(queryNeon);
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        announcements
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load announcements."
+      });
+    }
+  });
+  app.post("/api/admin/announcements", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const title = String(body.title || "").trim();
+      const message = String(body.message || "").trim();
+      if (!title || !message) {
+        return res.status(400).json({ ok: false, error: "Title and message are required." });
+      }
+      const announcement = await createAdminAnnouncementInNeon(queryNeon, {
+        title,
+        message,
+        severity: body.severity,
+        expiresAt: body.expires_at ?? body.expiresAt ?? null,
+        adminEmail: String(adminUser.email || "admin")
+      });
+      return res.status(201).json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        announcement
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(400).json({
+        ok: false,
+        error: err?.message || "Failed to publish announcement."
+      });
+    }
+  });
+  app.patch("/api/admin/announcements/:id", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const isActive = typeof body.is_active === "boolean" ? body.is_active : typeof body.isActive === "boolean" ? body.isActive : void 0;
+      const expiresAt = body.expires_at !== void 0 ? body.expires_at : body.expiresAt !== void 0 ? body.expiresAt : void 0;
+      const updated = await updateAdminAnnouncementInNeon(queryNeon, {
+        id: String(req.params.id),
+        isActive,
+        expiresAt
+      });
+      if (!updated) {
+        return res.status(404).json({ ok: false, error: "Announcement not found." });
+      }
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        announcement: updated
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(400).json({
+        ok: false,
+        error: err?.message || "Failed to update announcement."
+      });
+    }
+  });
+  app.delete("/api/admin/announcements/:id", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const deleted = await deleteAdminAnnouncementInNeon(queryNeon, String(req.params.id));
+      if (!deleted) {
+        return res.status(404).json({ ok: false, error: "Announcement not found." });
+      }
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        deleted: true
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to delete announcement."
+      });
+    }
+  });
 }
 
 // server.ts

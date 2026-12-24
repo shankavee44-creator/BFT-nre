@@ -8,7 +8,6 @@ import {
   EyeOff,
   Edit2,
   RotateCcw,
-  Bell,
   User,
   Check,
   Copy,
@@ -41,6 +40,7 @@ import {
   resolveAccountBadgeMeta,
 } from '../utils/propRules';
 import { resolveUserNumericId } from '../utils/p2pTransfer';
+import { HeaderNotificationCenter } from './HeaderNotificationCenter';
 import { readLocalFundedWallets } from '../utils/fundedWalletAnalytics';
 import { isBreachedOrTerminatedAccount } from './BreachStatusBadge';
 import { BUILTIN_AVATARS } from '../utils/storage';
@@ -272,21 +272,8 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
 
   return (
     <div className="relative inline-flex items-center gap-1.5 sm:gap-2" ref={dropdownRef}>
-      {/* Notification Bell with Badge */}
-      <div className="relative hidden sm:block">
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.playUiClick();
-            onNavigateTab('dashboard');
-          }}
-          className="p-2 rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.08] text-[#9BA3AF] hover:text-white transition-all cursor-pointer relative"
-          title="Notifications & System Alerts"
-          aria-label="Notifications"
-        >
-          <Bell className="w-4 h-4" />
-        </button>
-      </div>
+      {/* Header Notification Center (Neon Personal Payment Alerts + Admin Global Announcements) */}
+      <HeaderNotificationCenter userId={userProfile?.id} />
 
       {/* Account Switcher Trigger Pill */}
       <button

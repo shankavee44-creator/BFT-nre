@@ -3908,6 +3908,12 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           isDisabling2fa={isDisabling2fa}
           onStart2faSetup={handleStart2faSetup}
           onVerify2faCode={handleVerify2faCode}
+          onTimezoneSaved={(tz) => {
+            onUpdateProfile({
+              ...userProfile,
+              timezone: tz,
+            });
+          }}
           onDisable2fa={handleDisable2fa}
           onCopySecretKey={handleCopySecretKey}
           onChangeVerificationCode={setVerificationCode}

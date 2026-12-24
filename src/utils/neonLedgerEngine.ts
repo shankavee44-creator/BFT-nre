@@ -74,6 +74,183 @@ export function roundMoney(value: number): number {
   return Number((Number.isFinite(value) ? value : 0).toFixed(2));
 }
 
+export const AFFILIATE_COMMISSION_LABELS: Record<AffiliateCommissionKind, string> = Object.freeze({
+  funded_purchase: "Funded Purchase (10%)",
+  self_capital_turnover: "Self Capital Turnover (5%)",
+  funded_withdrawal: "Funded Withdrawal (8%)",
+});
+
+export function normalizeAffiliateCommissionSourceType(
+  raw: unknown
+): AffiliateCommissionKind | null {
+  const s = String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  if (!s) return null;
+  if (
+    s === "funded_purchase" ||
+    s === "purchase" ||
+    s === "challenge_purchase" ||
+    s === "funded_order" ||
+    s === "deposit_purchase" ||
+    s === "deposit"
+  ) {
+    return "funded_purchase";
+  }
+  if (
+    s === "self_capital_turnover" ||
+    s === "turnover" ||
+    s === "trade_turnover" ||
+    s === "trade_activity" ||
+    s === "trading_activity" ||
+    s === "trade" ||
+    s === "self_capital"
+  ) {
+    return "self_capital_turnover";
+  }
+  if (
+    s === "funded_withdrawal" ||
+    s === "withdrawal" ||
+    s === "funded_payout" ||
+    s === "payout"
+  ) {
+    return "funded_withdrawal";
+  }
+  return null;
+}
+
+export function buildAffiliateCommissionIdempotencyKey(params: {
+  sourceType: AffiliateCommissionKind;
+  sourceId: string;
+  referrerUserId: string;
+}): string {
+  const cleanSourceId = String(params.sourceId || "").trim().slice(0, 140);
+  const cleanReferrer = String(params.referrerUserId || "").trim().toLowerCase().slice(0, 120);
+  return `comm:${params.sourceType}:${cleanSourceId}:${cleanReferrer}`;
+}
+
+export function isFundedAccountType(raw: unknown): boolean {
+  const s = String(raw || "").trim().toLowerCase();
+  return s === "live_funded" || s === "funded" || s === "challenge";
+}
+
+export function isSelfCapitalAccountType(raw: unknown): boolean {
+  const s = String(raw || "").trim().toLowerCase();
+  return s === "self_capital" || s === "self_funded";
+}
+
+export function isCompletedCommissionSourceStatus(raw: unknown): boolean {
+  const s = String(raw || "").trim().toLowerCase();
+  return (
+    s === "completed" ||
+    s === "paid" ||
+    s === "approved" ||
+    s === "finished" ||
+    s === "success"
+  );
+}
+
+export interface AffiliateCommissionEvaluationInput {
+  sourceType: unknown;
+  baseAmount: number;
+  accountType?: string | null;
+  status?: string | null;
+  sourceId?: string | null;
+  referrerUserId?: string | null;
+  referredUserId?: string | null;
+}
+
+export type AffiliateCommissionEvaluationResult =
+  | {
+      eligible: true;
+      sourceType: AffiliateCommissionKind;
+      rate: number;
+      ratePercent: number;
+      commissionAmount: number;
+      baseAmount: number;
+      tierLevel: 1;
+      label: string;
+      idempotencyKey: string | null;
+    }
+  | {
+      eligible: false;
+      reason: string;
+    };
+
+/**
+ * Pure authoritative evaluator for the 3 BFT affiliate commission rules:
+ * 1. `self_capital_turnover` -> 5% ONLY on settled `self_capital` trade turnover (never `live_funded` or `demo`).
+ * 2. `funded_purchase` -> 10% ONLY when a referred user pays/completes a Funded Account purchase (never regular `self_capital` deposits).
+ * 3. `funded_withdrawal` -> 8% ONLY when a referred user's Funded Account withdrawal is approved/completed (never `pending` or `self_capital` withdrawals).
+ */
+export function evaluateAffiliateCommissionRule(
+  input: AffiliateCommissionEvaluationInput
+): AffiliateCommissionEvaluationResult {
+  const sourceType = normalizeAffiliateCommissionSourceType(input.sourceType);
+  if (!sourceType) {
+    return { eligible: false, reason: "invalid_source_type" };
+  }
+
+  const cleanReferrer = String(input.referrerUserId || "").trim().toLowerCase();
+  const cleanReferred = String(input.referredUserId || "").trim().toLowerCase();
+  if (cleanReferrer && cleanReferred && cleanReferrer === cleanReferred) {
+    return { eligible: false, reason: "self_referral" };
+  }
+
+  const baseAmount = roundMoney(Number(input.baseAmount ?? 0));
+  if (!Number.isFinite(baseAmount) || baseAmount <= 0) {
+    return { eligible: false, reason: "non_positive_amount" };
+  }
+
+  if (sourceType === "self_capital_turnover") {
+    if (!isSelfCapitalAccountType(input.accountType)) {
+      return { eligible: false, reason: "turnover_requires_self_capital_account" };
+    }
+  } else if (sourceType === "funded_purchase") {
+    if (input.accountType && !isFundedAccountType(input.accountType)) {
+      return { eligible: false, reason: "purchase_requires_funded_account" };
+    }
+    if (input.status !== undefined && input.status !== null && !isCompletedCommissionSourceStatus(input.status)) {
+      return { eligible: false, reason: "purchase_not_paid_or_completed" };
+    }
+  } else if (sourceType === "funded_withdrawal") {
+    if (!isFundedAccountType(input.accountType)) {
+      return { eligible: false, reason: "withdrawal_requires_funded_account" };
+    }
+    if (!isCompletedCommissionSourceStatus(input.status)) {
+      return { eligible: false, reason: "withdrawal_not_approved_or_completed" };
+    }
+  }
+
+  const calc = computeAffiliateCommission(sourceType, baseAmount);
+  if (!calc || calc.commissionAmount <= 0) {
+    return { eligible: false, reason: "zero_commission_amount" };
+  }
+
+  const cleanSourceId = String(input.sourceId || "").trim();
+  const idempotencyKey =
+    cleanSourceId && cleanReferrer
+      ? buildAffiliateCommissionIdempotencyKey({
+          sourceType,
+          sourceId: cleanSourceId,
+          referrerUserId: cleanReferrer,
+        })
+      : null;
+
+  return {
+    eligible: true,
+    sourceType,
+    rate: calc.rate,
+    ratePercent: calc.ratePercent,
+    commissionAmount: calc.commissionAmount,
+    baseAmount,
+    tierLevel: 1,
+    label: AFFILIATE_COMMISSION_LABELS[sourceType],
+    idempotencyKey,
+  };
+}
+
 export function computeAffiliateCommission(
   kind: AffiliateCommissionKind,
   baseAmount: number
@@ -403,4 +580,10 @@ export const NEON_LEDGER_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE trading_accounts ADD CONSTRAINT trading_accounts_initial_balance_check CHECK (initial_balance >= 0)`,
   `ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS legacy_account_id TEXT`,
   `ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS trading_account_uuid UUID`,
+  `ALTER TABLE affiliate_commissions ADD COLUMN IF NOT EXISTS source_type TEXT`,
+  `ALTER TABLE affiliate_commissions ADD COLUMN IF NOT EXISTS source_id TEXT`,
+  `ALTER TABLE affiliate_commissions ADD COLUMN IF NOT EXISTS idempotency_key TEXT`,
+  `ALTER TABLE affiliate_commissions ADD COLUMN IF NOT EXISTS description TEXT`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_affiliate_commissions_idempotency ON affiliate_commissions (idempotency_key) WHERE idempotency_key IS NOT NULL`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_affiliate_commissions_source_referrer ON affiliate_commissions (source_type, source_id, earner_user_id) WHERE source_type IS NOT NULL AND source_id IS NOT NULL`,
 ];

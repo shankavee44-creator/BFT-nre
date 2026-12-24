@@ -7,6 +7,9 @@ import {
   validateDepositSubmissionInput,
   normalizeWalletDepositRow,
   computeAffiliateCommission,
+  normalizeAffiliateCommissionSourceType,
+  buildAffiliateCommissionIdempotencyKey,
+  evaluateAffiliateCommissionRule,
   LIVE_FUNDED_ACCOUNT_RULES,
 } from "./neonLedgerEngine";
 import { listUserDepositsFromNeon } from "./neonLedgerOperations";
@@ -345,4 +348,142 @@ test("listUserDepositsFromNeon excludes trade_pnl/commission/withdrawal rows and
     );
   }
 });
+
+test("normalizeAffiliateCommissionSourceType normalizes aliases for all 3 BFT commission rules", () => {
+  assert.equal(normalizeAffiliateCommissionSourceType("funded_purchase"), "funded_purchase");
+  assert.equal(normalizeAffiliateCommissionSourceType("purchase"), "funded_purchase");
+  assert.equal(normalizeAffiliateCommissionSourceType("self_capital_turnover"), "self_capital_turnover");
+  assert.equal(normalizeAffiliateCommissionSourceType("trade_activity"), "self_capital_turnover");
+  assert.equal(normalizeAffiliateCommissionSourceType("funded_withdrawal"), "funded_withdrawal");
+  assert.equal(normalizeAffiliateCommissionSourceType("withdrawal"), "funded_withdrawal");
+  assert.equal(normalizeAffiliateCommissionSourceType("unknown_kind"), null);
+});
+
+test("evaluateAffiliateCommissionRule enforces exact 5% Self Capital Turnover rule (rejects funded/demo)", () => {
+  const ok = evaluateAffiliateCommissionRule({
+    sourceType: "self_capital_turnover",
+    baseAmount: 250,
+    accountType: "self_capital",
+    sourceId: "trade_001",
+    referrerUserId: "550e8400-e29b-41d4-a716-446655440000",
+    referredUserId: "660e8400-e29b-41d4-a716-446655440001",
+  });
+  assert.equal(ok.eligible, true);
+  if (ok.eligible) {
+    assert.equal(ok.sourceType, "self_capital_turnover");
+    assert.equal(ok.rate, 0.05);
+    assert.equal(ok.ratePercent, 5);
+    assert.equal(ok.commissionAmount, 12.5);
+    assert.equal(
+      ok.idempotencyKey,
+      buildAffiliateCommissionIdempotencyKey({
+        sourceType: "self_capital_turnover",
+        sourceId: "trade_001",
+        referrerUserId: "550e8400-e29b-41d4-a716-446655440000",
+      })
+    );
+  }
+
+  const fundedRejected = evaluateAffiliateCommissionRule({
+    sourceType: "self_capital_turnover",
+    baseAmount: 250,
+    accountType: "live_funded",
+    sourceId: "trade_002",
+    referrerUserId: "550e8400-e29b-41d4-a716-446655440000",
+    referredUserId: "660e8400-e29b-41d4-a716-446655440001",
+  });
+  assert.equal(fundedRejected.eligible, false);
+
+  const demoRejected = evaluateAffiliateCommissionRule({
+    sourceType: "self_capital_turnover",
+    baseAmount: 250,
+    accountType: "demo",
+    sourceId: "trade_003",
+  });
+  assert.equal(demoRejected.eligible, false);
+});
+
+test("evaluateAffiliateCommissionRule enforces exact 10% Funded Purchase rule (rejects regular self-capital deposits and unpaid orders)", () => {
+  const ok = evaluateAffiliateCommissionRule({
+    sourceType: "funded_purchase",
+    baseAmount: 139,
+    accountType: "live_funded",
+    status: "paid",
+    sourceId: "ORD-FUNDED-1",
+    referrerUserId: "ref_1",
+    referredUserId: "usr_2",
+  });
+  assert.equal(ok.eligible, true);
+  if (ok.eligible) {
+    assert.equal(ok.ratePercent, 10);
+    assert.equal(ok.commissionAmount, 13.9);
+    assert.equal(ok.idempotencyKey, "comm:funded_purchase:ORD-FUNDED-1:ref_1");
+  }
+
+  const selfDepositRejected = evaluateAffiliateCommissionRule({
+    sourceType: "funded_purchase",
+    baseAmount: 300,
+    accountType: "self_capital",
+    status: "completed",
+    sourceId: "ORD-SELF-1",
+  });
+  assert.equal(selfDepositRejected.eligible, false);
+
+  const pendingOrderRejected = evaluateAffiliateCommissionRule({
+    sourceType: "funded_purchase",
+    baseAmount: 139,
+    accountType: "live_funded",
+    status: "pending",
+    sourceId: "ORD-FUNDED-PENDING",
+  });
+  assert.equal(pendingOrderRejected.eligible, false);
+});
+
+test("evaluateAffiliateCommissionRule enforces exact 8% Funded Withdrawal rule (approved/completed funded only; rejects pending & self-capital)", () => {
+  const ok = evaluateAffiliateCommissionRule({
+    sourceType: "funded_withdrawal",
+    baseAmount: 1000,
+    accountType: "live_funded",
+    status: "completed",
+    sourceId: "WD-101",
+    referrerUserId: "REF_ABC",
+    referredUserId: "USR_XYZ",
+  });
+  assert.equal(ok.eligible, true);
+  if (ok.eligible) {
+    assert.equal(ok.ratePercent, 8);
+    assert.equal(ok.commissionAmount, 80);
+    assert.equal(ok.idempotencyKey, "comm:funded_withdrawal:WD-101:ref_abc");
+  }
+
+  const pendingRejected = evaluateAffiliateCommissionRule({
+    sourceType: "funded_withdrawal",
+    baseAmount: 1000,
+    accountType: "live_funded",
+    status: "pending",
+    sourceId: "WD-102",
+  });
+  assert.equal(pendingRejected.eligible, false);
+
+  const selfWithdrawalRejected = evaluateAffiliateCommissionRule({
+    sourceType: "funded_withdrawal",
+    baseAmount: 1000,
+    accountType: "self_capital",
+    status: "completed",
+    sourceId: "WD-103",
+  });
+  assert.equal(selfWithdrawalRejected.eligible, false);
+
+  const selfReferralRejected = evaluateAffiliateCommissionRule({
+    sourceType: "funded_withdrawal",
+    baseAmount: 1000,
+    accountType: "live_funded",
+    status: "completed",
+    sourceId: "WD-104",
+    referrerUserId: "same-user",
+    referredUserId: "SAME-USER",
+  });
+  assert.equal(selfReferralRejected.eligible, false);
+});
+
 

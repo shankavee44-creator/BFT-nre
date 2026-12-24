@@ -82,6 +82,7 @@ import {
   mergeServerProfileOverLocal,
   requestAccountStateSync,
 } from './utils/accountSync';
+import { setActiveUserTimezone } from './utils/timezonePreference';
 import {
   fetchAuthoritativeRealtimeSnapshot,
   startAuthenticatedRealtimeStream,
@@ -273,6 +274,13 @@ export default function App() {
     }
     return hydratedProfile;
   });
+
+  useEffect(() => {
+    if (userProfile?.timezone) {
+      setActiveUserTimezone(userProfile.timezone);
+    }
+  }, [userProfile?.timezone]);
+
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [purchases, setPurchases] = useState<any[]>([]);
   const [trades, setTrades] = useState<BinaryTrade[]>(() => {
@@ -1790,6 +1798,19 @@ export default function App() {
       }
       if (typeof payload.referralCount === 'number' || Array.isArray(payload.commissions)) {
         window.dispatchEvent(new CustomEvent('bft-affiliate-updated', { detail: payload }));
+      }
+      if (
+        typeof payload.notificationsUnreadCount === 'number' ||
+        typeof payload.notificationsDigest === 'string'
+      ) {
+        window.dispatchEvent(
+          new CustomEvent('bft-notifications-updated', {
+            detail: {
+              unreadCount: payload.notificationsUnreadCount,
+              digest: payload.notificationsDigest,
+            },
+          })
+        );
       }
     };
 

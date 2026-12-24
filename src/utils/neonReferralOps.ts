@@ -640,7 +640,12 @@ export async function repairOrphanedReferralsForSponsor(
   return repaired;
 }
 
-function classifyCommissionStreamFromRow(row: Record<string, any>): "purchase" | "turnover" | "withdrawal" {
+export function classifyCommissionStreamFromRow(row: Record<string, any>): "purchase" | "turnover" | "withdrawal" {
+  const sourceType = String(row.source_type || "").trim().toLowerCase();
+  if (sourceType === "funded_withdrawal" || sourceType === "withdrawal") return "withdrawal";
+  if (sourceType === "self_capital_turnover" || sourceType === "turnover" || sourceType === "trade_activity") return "turnover";
+  if (sourceType === "funded_purchase" || sourceType === "purchase") return "purchase";
+
   const rate = Number(row.commission_rate ?? row.rate ?? 0);
   const tier = Number(row.tier_level ?? row.level ?? 1);
   const notes = String(row.notes || row.package_name || row.description || "").toLowerCase();
@@ -954,11 +959,12 @@ export async function fetchAuthoritativeAffiliateDashboard(
       rawStatus === "pending" ? "pending" : rawStatus === "paid" ? "paid" : "credited";
 
     const desc =
-      stream === "withdrawal"
-        ? `Tier ${tierLevel} Funded Withdrawal (${Math.round(rate * 100)}%)`
+      String(c.description || "").trim() ||
+      (stream === "withdrawal"
+        ? `Funded Withdrawal (${Math.round(rate * 100)}%)`
         : stream === "turnover"
-        ? `Tier ${tierLevel} Self-Capital Turnover (${Math.round(rate * 100)}%)`
-        : `Tier ${tierLevel} Funded Purchase (${Math.round(rate * 100)}%)`;
+        ? `Self Capital Turnover (${Math.round(rate * 100)}%)`
+        : `Funded Purchase (${Math.round(rate * 100)}%)`);
 
     return {
       id: String(c.id),

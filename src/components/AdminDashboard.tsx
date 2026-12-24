@@ -33,6 +33,7 @@ import {
   Link2,
   RotateCcw,
   Download,
+  Megaphone,
 } from 'lucide-react';
 import {
   UserProfile,
@@ -79,6 +80,7 @@ import { soundEngine } from '../utils/soundEffects';
 import { supabase } from '../utils/supabase';
 import { BftLogo } from './BftLogo';
 import { AdminTraderInspector } from './AdminTraderInspector';
+import { AdminAnnouncementsPanel } from './AdminAnnouncementsPanel';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -97,7 +99,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   // Navigation
   const [activeTab, setActiveTab] = useState<
-    'inspector' | 'overview' | 'users' | 'deposits' | 'withdrawals' | 'kyc' | 'referrals' | 'partners' | 'audit'
+    'inspector' | 'overview' | 'users' | 'deposits' | 'withdrawals' | 'kyc' | 'referrals' | 'partners' | 'announcements' | 'audit'
   >('inspector');
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
@@ -166,7 +168,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [isDistributeModalOpen, setIsDistributeModalOpen] = useState(false);
   const [distributeUserId, setDistributeUserId] = useState('');
   const [distributeAmount, setDistributeAmount] = useState('100');
-  const [distributeSource, setDistributeSource] = useState<'deposit' | 'trade_activity'>('deposit');
+  const [distributeSource, setDistributeSource] = useState<'funded_purchase' | 'self_capital_turnover' | 'funded_withdrawal'>('funded_purchase');
   const [distributeDetails, setDistributeDetails] = useState('');
 
   // Status banners & feedback
@@ -935,7 +937,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setIsActionLoading(false);
 
     if (res.ok) {
-      showFeedback('success', res.message || '3-Level commissions distributed!');
+      showFeedback('success', res.message || 'Affiliate commission credited!');
       setIsDistributeModalOpen(false);
       setDistributeDetails('');
       fetchAllAdminData();
@@ -1316,6 +1318,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             label: `Partners (${countryManagerApps.filter((a) => a.status === 'pending').length})`,
             icon: Crown,
           },
+          { id: 'announcements', label: 'Announcements', icon: Megaphone },
           { id: 'audit', label: 'Audit Trail', icon: Layers },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -1355,6 +1358,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               setBalanceReasonInput('');
             }}
           />
+        )}
+
+        {activeTab === 'announcements' && (
+          <AdminAnnouncementsPanel onFeedback={showFeedback} />
         )}
 
         {/* ================================================================= */}
@@ -2385,17 +2392,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="p-5 rounded-2xl bg-[#11141A] border border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-4">
               <div>
                 <h3 className="text-sm font-black uppercase text-white tracking-wider flex items-center gap-2">
-                  <Network className="w-4 h-4 text-purple-400" />
-                  3-Level Multi-Tier Affiliate Commission Engine
+                  <Network className="w-4 h-4 text-[#7dd3fc]" />
+                  Affiliate Commission Engine (10% · 5% · 8%)
                 </h3>
                 <p className="text-xs text-slate-400 mt-1">
-                  Automated distribution: <strong>Level 1 (10%)</strong>, <strong>Level 2 (5%)</strong>, <strong>Level 3 (2%)</strong> on all user deposits and challenge purchases, plus <strong>8% direct sponsor bonus</strong> on approved withdrawals.
+                  Atomic Neon idempotent rules: <strong className="text-[#7dd3fc]">10% Funded Purchase</strong> on paid funded orders, <strong className="text-[#34d399]">5% Self Capital Turnover</strong> on settled self-capital trades only, and <strong className="text-emerald-300">8% Funded Withdrawal</strong> on approved funded payouts only.
                 </p>
               </div>
 
               <button
                 onClick={() => setIsDistributeModalOpen(true)}
-                className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-colors shrink-0"
+                className="px-4 py-2 rounded-xl bg-[#10b981] hover:bg-[#059669] text-[#05140d] font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-colors shrink-0"
               >
                 <span>Trigger Manual Distribution</span>
               </button>
@@ -2406,7 +2413,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {/* Left Column: Network Hierarchies */}
               <div className="rounded-2xl bg-[#11141A] border border-white/[0.08] p-5">
                 <h4 className="text-xs font-black uppercase text-white tracking-wider mb-4 flex items-center gap-2">
-                  <Users className="w-4 h-4 text-[#22C55E]" />
+                  <Users className="w-4 h-4 text-[#10b981]" />
                   Active Referral Sponsors & Downlines ({referralTree.length})
                 </h4>
 
@@ -2414,52 +2421,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {referralTree.map((node) => (
                     <div
                       key={node.id}
-                      className="p-3.5 rounded-xl bg-[#171B23] border border-white/5 space-y-2 text-xs"
+                      className="p-3.5 rounded-xl bg-[#090b0f] border border-white/[0.06] space-y-2 text-xs"
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-white text-sm">{node.name}</span>
-                          <span className="text-[10px] px-2 py-0.5 rounded font-black bg-[#22C55E]/15 text-sky-300 border border-[#22C55E]/30 font-mono">
-                            {node.referral_code}
-                          </span>
+                          <span className="font-bold text-white text-sm">{node.name || node.full_name || node.email}</span>
+                          {node.referral_code && (
+                            <span className="text-[10px] px-2 py-0.5 rounded font-black bg-[#0284c7]/15 text-[#7dd3fc] border border-[#7dd3fc]/25 font-mono">
+                              {node.referral_code}
+                            </span>
+                          )}
                         </div>
                         <span className="text-slate-400 text-[11px]">{node.email}</span>
                       </div>
 
-                      {/* Downlines Level 1, 2, 3 */}
-                      <div className="space-y-1.5 pl-3 border-l-2 border-purple-500/40 text-[11px]">
+                      {/* Commission Streams & Downlines */}
+                      <div className="space-y-1.5 pl-3 border-l-2 border-[#7dd3fc]/30 text-[11px]">
                         <div>
-                          <strong className="text-purple-300">Level 1 (Direct - 10%):</strong>{' '}
+                          <strong className="text-[#7dd3fc]">Direct Downlines (10% Purchase · 5% Turnover · 8% Funded Payout):</strong>{' '}
                           {node.level1_downlines && node.level1_downlines.length > 0 ? (
                             <span className="text-slate-300">
                               {node.level1_downlines.map((d: any) => `${d.name} (${d.email})`).join(', ')}
                             </span>
                           ) : (
-                            <span className="text-slate-500 italic">No direct downlines</span>
+                            <span className="text-slate-500 italic">
+                              {node.referred_by ? `Sponsored by ${node.referred_by}` : 'No direct downlines'}
+                            </span>
                           )}
                         </div>
 
-                        <div>
-                          <strong className="text-purple-300">Level 2 (Indirect - 5%):</strong>{' '}
-                          {node.level2_downlines && node.level2_downlines.length > 0 ? (
-                            <span className="text-slate-300">
+                        {node.level2_downlines && node.level2_downlines.length > 0 && (
+                          <div>
+                            <strong className="text-slate-300">Tier 2 Network:</strong>{' '}
+                            <span className="text-slate-400">
                               {node.level2_downlines.map((d: any) => `${d.name} (${d.email})`).join(', ')}
                             </span>
-                          ) : (
-                            <span className="text-slate-500 italic">None</span>
-                          )}
-                        </div>
+                          </div>
+                        )}
 
-                        <div>
-                          <strong className="text-purple-300">Level 3 (Network - 2%):</strong>{' '}
-                          {node.level3_downlines && node.level3_downlines.length > 0 ? (
-                            <span className="text-slate-300">
+                        {node.level3_downlines && node.level3_downlines.length > 0 && (
+                          <div>
+                            <strong className="text-slate-300">Tier 3 Network:</strong>{' '}
+                            <span className="text-slate-400">
                               {node.level3_downlines.map((d: any) => `${d.name} (${d.email})`).join(', ')}
                             </span>
-                          ) : (
-                            <span className="text-slate-500 italic">None</span>
-                          )}
-                        </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -2475,40 +2482,62 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {/* Right Column: Recent Distributed Commissions Ledger */}
               <div className="rounded-2xl bg-[#11141A] border border-white/[0.08] p-5">
                 <h4 className="text-xs font-black uppercase text-white tracking-wider mb-4 flex items-center gap-2">
-                  <TrendingUp className="w-4 h-4 text-emerald-400" />
+                  <TrendingUp className="w-4 h-4 text-[#10b981]" />
                   Live Distributed Commissions Ledger ({commissionsList.length})
                 </h4>
 
                 <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
-                  {commissionsList.map((c) => (
-                    <div
-                      key={c.id}
-                      className="p-3 rounded-xl bg-[#171B23] border border-white/5 flex items-center justify-between gap-3 text-xs"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-white">
-                            Recipient: {c.affiliate_name || c.affiliate_email || c.affiliate_user_id}
-                          </span>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded font-black bg-purple-500/20 text-purple-300 border border-purple-500/40">
-                            Level {c.level} ({c.commission_rate_percent}%)
-                          </span>
+                  {commissionsList.map((c) => {
+                    const ratePct =
+                      c.commission_rate_percent !== undefined && c.commission_rate_percent !== null
+                        ? Number(c.commission_rate_percent)
+                        : Math.round(Number(c.commission_rate ?? 0.1) * 100);
+                    const rawSource = String(c.source_type || '').toLowerCase();
+                    const streamLabel =
+                      rawSource === 'self_capital_turnover' || ratePct === 5
+                        ? 'Self Capital Turnover'
+                        : rawSource === 'funded_withdrawal' || ratePct === 8
+                        ? 'Funded Withdrawal'
+                        : 'Funded Purchase';
+                    const badgeClasses =
+                      rawSource === 'self_capital_turnover' || ratePct === 5
+                        ? 'bg-[#10b981]/15 text-[#34d399] border-[#10b981]/30'
+                        : rawSource === 'funded_withdrawal' || ratePct === 8
+                        ? 'bg-[#0284c7]/15 text-[#7dd3fc] border-[#7dd3fc]/30'
+                        : 'bg-white/[0.06] text-slate-200 border-white/[0.12]';
+                    return (
+                      <div
+                        key={c.id}
+                        className="p-3 rounded-xl bg-[#090b0f] border border-white/[0.06] flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-white">
+                              {c.earner_name || c.earner_email || c.affiliate_name || c.affiliate_email || c.earner_user_id || c.affiliate_user_id}
+                            </span>
+                            <span className={`text-[10px] px-2 py-0.5 rounded font-semibold border ${badgeClasses}`}>
+                              {streamLabel} · {ratePct}%
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            Source: <strong className="text-slate-300">{c.source_name || c.source_email || c.source_user_name || c.source_user_id || 'Trader'}</strong>
+                            {c.base_amount !== undefined && c.base_amount !== null && (
+                              <span> • Base: ${Number(c.base_amount).toFixed(2)}</span>
+                            )}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">
-                          Source Trader: <strong className="text-slate-300">{c.source_user_name || c.source_user_id}</strong> • Event: {c.source_type}
-                        </div>
-                      </div>
 
-                      <div className="text-right shrink-0">
-                        <div className="text-sm font-black text-emerald-400">
-                          +${Number(c.commission_amount).toFixed(2)}
-                        </div>
-                        <div className="text-[10px] text-slate-500">
-                          {new Date(c.created_at).toLocaleDateString()}
+                        <div className="text-right shrink-0">
+                          <div className="text-sm font-black font-mono tabular-nums text-[#34d399]">
+                            +${Number(c.commission_amount ?? 0).toFixed(2)}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            {new Date(c.created_at).toLocaleDateString()}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
 
                   {commissionsList.length === 0 && (
                     <div className="text-center py-8 text-slate-500 text-xs">
@@ -3105,26 +3134,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
       {/* ================================================================= */}
-      {/* MODAL 4: MANUAL 3-TIER COMMISSION DISTRIBUTION */}
+      {/* MODAL 4: MANUAL AFFILIATE COMMISSION DISTRIBUTION (10% / 5% / 8%) */}
       {/* ================================================================= */}
       {isDistributeModalOpen && (
         <div className="fixed inset-0 z-[120] bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-[#11141A] border border-purple-500/50 rounded-2xl p-6 shadow-2xl relative">
+          <div className="max-w-md w-full bg-[#090b0f] border border-[#7dd3fc]/30 rounded-2xl p-6 shadow-2xl relative">
             <button
               onClick={() => setIsDistributeModalOpen(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white"
+              className="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
 
-            <div className="flex items-center gap-2 mb-4 text-purple-400">
+            <div className="flex items-center gap-2 mb-4 text-[#7dd3fc]">
               <Network className="w-5 h-5" />
               <h3 className="text-sm font-black text-white uppercase tracking-wider">
-                Distribute 3-Level Commission
+                Distribute Affiliate Commission
               </h3>
             </div>
 
-            <form onSubmit={handleDistributeCommission} className="space-y-3">
+            <form onSubmit={handleDistributeCommission} className="space-y-3.5">
               <div>
                 <label className="block text-[11px] font-bold text-slate-300 uppercase mb-1">
                   Source Trader
@@ -3132,16 +3161,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <select
                   value={distributeUserId}
                   onChange={(e) => setDistributeUserId(e.target.value)}
-                  className="w-full bg-[#171B23] border border-white/15 focus:border-purple-500 text-white p-2.5 rounded-xl text-xs outline-none"
+                  className="w-full bg-[#11141A] border border-white/15 focus:border-[#7dd3fc] text-white p-2.5 rounded-xl text-xs outline-none"
                   required
                 >
-                  <option value="">Select a trader whose uplines get paid...</option>
+                  <option value="">Select a trader whose eligible sponsor gets paid...</option>
                   {usersList
                     .filter((u) => u.id !== 'admin_sys')
                     .map((u) => (
                       <option key={u.id} value={u.id}>
-                        {u.full_name || u.email} (ID: {u.id} | Sponsor:{' '}
-                        {u.referred_by || 'None'})
+                        {u.full_name || u.email} (Sponsor: {u.referred_by || 'None'})
                       </option>
                     ))}
                 </select>
@@ -3149,7 +3177,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-300 uppercase mb-1">
-                  Trigger Amount ($)
+                  Commission Rule
+                </label>
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDistributeSource('funded_purchase')}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-between border transition-colors cursor-pointer ${
+                      distributeSource === 'funded_purchase'
+                        ? 'bg-[#0284c7]/20 text-[#7dd3fc] border-[#7dd3fc]/50'
+                        : 'bg-[#11141A] text-slate-400 border-white/10 hover:text-white'
+                    }`}
+                  >
+                    <span>Funded Purchase</span>
+                    <span className="font-mono">10%</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDistributeSource('self_capital_turnover')}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-between border transition-colors cursor-pointer ${
+                      distributeSource === 'self_capital_turnover'
+                        ? 'bg-[#10b981]/20 text-[#34d399] border-[#10b981]/50'
+                        : 'bg-[#11141A] text-slate-400 border-white/10 hover:text-white'
+                    }`}
+                  >
+                    <span>Self Capital Turnover</span>
+                    <span className="font-mono">5%</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDistributeSource('funded_withdrawal')}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-between border transition-colors cursor-pointer ${
+                      distributeSource === 'funded_withdrawal'
+                        ? 'bg-[#10b981]/20 text-emerald-300 border-emerald-400/50'
+                        : 'bg-[#11141A] text-slate-400 border-white/10 hover:text-white'
+                    }`}
+                  >
+                    <span>Funded Withdrawal</span>
+                    <span className="font-mono">8%</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-300 uppercase mb-1">
+                  Base Amount ($)
                 </label>
                 <input
                   type="number"
@@ -3157,54 +3229,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   min="1"
                   value={distributeAmount}
                   onChange={(e) => setDistributeAmount(e.target.value)}
-                  className="w-full bg-[#171B23] border border-white/15 focus:border-purple-500 text-white p-2.5 rounded-xl text-xs outline-none font-bold"
+                  className="w-full bg-[#11141A] border border-white/15 focus:border-[#7dd3fc] text-white p-2.5 rounded-xl text-xs outline-none font-bold font-mono tabular-nums"
                   required
                 />
-                <span className="text-[10px] text-slate-400 mt-1 block">
-                  Pays Level 1: ${(Number(distributeAmount) * 0.1).toFixed(2)} (10%), Level 2: ${(Number(distributeAmount) * 0.05).toFixed(2)} (5%), Level 3: ${(Number(distributeAmount) * 0.02).toFixed(2)} (2%).
+                <span className="text-[11px] text-slate-400 mt-1.5 block font-mono tabular-nums">
+                  {distributeSource === 'funded_purchase'
+                    ? `Credits 10% Funded Purchase: $${(Number(distributeAmount || 0) * 0.1).toFixed(2)}`
+                    : distributeSource === 'self_capital_turnover'
+                    ? `Credits 5% Self Capital Turnover: $${(Number(distributeAmount || 0) * 0.05).toFixed(2)}`
+                    : `Credits 8% Funded Withdrawal: $${(Number(distributeAmount || 0) * 0.08).toFixed(2)}`}
                 </span>
               </div>
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-300 uppercase mb-1">
-                  Commission Source
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDistributeSource('deposit')}
-                    className={`py-2 rounded-xl text-xs font-bold uppercase transition-colors ${
-                      distributeSource === 'deposit'
-                        ? 'bg-purple-600 text-white font-black'
-                        : 'bg-[#171B23] text-slate-400'
-                    }`}
-                  >
-                    Deposit / Purchase
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDistributeSource('trade_activity')}
-                    className={`py-2 rounded-xl text-xs font-bold uppercase transition-colors ${
-                      distributeSource === 'trade_activity'
-                        ? 'bg-purple-600 text-white font-black'
-                        : 'bg-[#171B23] text-slate-400'
-                    }`}
-                  >
-                    Trading Activity
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-300 uppercase mb-1">
-                  Memo / Campaign Details
+                  Audit Note / Reference
                 </label>
                 <input
                   type="text"
                   value={distributeDetails}
                   onChange={(e) => setDistributeDetails(e.target.value)}
-                  placeholder="e.g. Halloween trading volume incentive"
-                  className="w-full bg-[#171B23] border border-white/15 focus:border-purple-500 text-white p-2.5 rounded-xl text-xs outline-none"
+                  placeholder="e.g. Manual adjustment or verified payout"
+                  className="w-full bg-[#11141A] border border-white/15 focus:border-[#7dd3fc] text-white p-2.5 rounded-xl text-xs outline-none"
                 />
               </div>
 
@@ -3212,17 +3258,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsDistributeModalOpen(false)}
-                  className="flex-1 py-2 rounded-xl bg-[#171B23] hover:bg-white/10 text-slate-300 font-bold text-xs uppercase"
+                  className="flex-1 py-2.5 rounded-xl bg-[#11141A] border border-white/10 hover:bg-white/10 text-slate-300 font-bold text-xs uppercase cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isActionLoading || !distributeUserId}
-                  className="flex-1 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-black text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 py-2.5 rounded-xl bg-[#10b981] hover:bg-[#059669] disabled:opacity-50 text-[#05140d] font-black text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   {isActionLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Network className="w-3.5 h-3.5" />}
-                  <span>Distribute Now</span>
+                  <span>Credit Commission</span>
                 </button>
               </div>
             </form>

@@ -238,6 +238,10 @@ export function mergeServerProfileOverLocal<T extends Record<string, any>>(
       ? String(serverUser.phone)
       : prev.phone;
   const nextCountry = serverUser.country || prev.country;
+  const nextTimezone =
+    typeof serverUser.timezone === "string" && serverUser.timezone.trim() !== ""
+      ? serverUser.timezone.trim()
+      : prev.timezone;
   const nextAddress =
     serverUser.address !== undefined && serverUser.address !== null
       ? String(serverUser.address)
@@ -288,6 +292,7 @@ export function mergeServerProfileOverLocal<T extends Record<string, any>>(
     prev.fullName === nextFullName &&
     prev.phone === nextPhone &&
     prev.country === nextCountry &&
+    prev.timezone === nextTimezone &&
     prev.address === nextAddress &&
     prev.dateOfBirth === nextDob &&
     prev.avatarUrl === nextAvatar &&
@@ -319,6 +324,7 @@ export function mergeServerProfileOverLocal<T extends Record<string, any>>(
     fullName: nextFullName,
     phone: nextPhone,
     country: nextCountry,
+    timezone: nextTimezone,
     address: nextAddress,
     dateOfBirth: nextDob,
     avatarUrl: nextAvatar,

@@ -18,6 +18,7 @@ import {
   resolveActiveClockExpirySlot,
 } from '../utils/clockExpiry';
 import { getSynchronizedNowMs } from '../utils/priceFeedEngine';
+import { useUserTimezone } from '../hooks/useUserTimezone';
 
 export interface TimeTimerSelectorPopoverProps {
   isOpen: boolean;
@@ -26,6 +27,7 @@ export interface TimeTimerSelectorPopoverProps {
   expiryMode: 'timer' | 'time';
   clockExpiryMs?: number | null;
   syncedNowMs?: number;
+  userTimezone?: string;
   onChangeDuration: (seconds: number) => void;
   onChangeExpiryMode: (mode: 'timer' | 'time') => void;
   onSelectClockExpiry?: (expiresAtMs: number) => void;
@@ -64,6 +66,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
   expiryMode,
   clockExpiryMs,
   syncedNowMs,
+  userTimezone,
   onChangeDuration,
   onChangeExpiryMode,
   onSelectClockExpiry,
@@ -71,6 +74,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
   isFundedRestricted,
   onNotifyViolation,
 }) => {
+  const { timezone: activeTimezone, offsetBadge } = useUserTimezone(userTimezone);
   const { hours, minutes, seconds } = durationSecondsToHms(duration);
   const [hoursInput, setHoursInput] = useState<string>(String(hours).padStart(2, '0'));
   const [minutesInput, setMinutesInput] = useState<string>(String(minutes).padStart(2, '0'));
@@ -100,10 +104,15 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
     effectiveNowMs,
     MIN_CLOCK_EXPIRY_BUFFER_SECONDS
   );
-  const resolvedClockLabelHHMM = formatClockSlotHHMM(resolvedClockSlotMs);
+  const resolvedClockLabelHHMM = formatClockSlotHHMM(resolvedClockSlotMs, activeTimezone);
   const validClockSlots =
     expiryMode === 'time'
-      ? generateValidClockSlots(effectiveNowMs, MIN_CLOCK_EXPIRY_BUFFER_SECONDS).slice(0, 12)
+      ? generateValidClockSlots(
+          effectiveNowMs,
+          MIN_CLOCK_EXPIRY_BUFFER_SECONDS,
+          undefined,
+          activeTimezone
+        ).slice(0, 12)
       : [];
 
   const syncInputsToDuration = (targetSec: number) => {
@@ -280,7 +289,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
               <div className="flex items-center justify-between text-[9.5px] text-slate-400 mb-1.5 font-sans">
                 <span>Snap to Interval</span>
                 <span className="text-[8.5px] text-sky-300/90 font-mono">
-                  UTC · ≥30s cutoff
+                  {offsetBadge} · ≥30s cutoff
                 </span>
               </div>
               <div className="grid grid-cols-5 gap-1 text-[10px]">
@@ -320,7 +329,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
             {/* Upcoming fixed wall-clock expiry slots */}
             <div>
               <div className="flex items-center justify-between text-[9.5px] text-slate-400 mb-1.5 font-sans">
-                <span>Fixed Clock Slots (UTC)</span>
+                <span>Fixed Clock Slots ({offsetBadge})</span>
                 <span className="font-mono font-bold text-sky-300 tabular-nums">
                   {resolvedClockLabelHHMM}
                 </span>
@@ -584,7 +593,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
           <Check className="w-3.5 h-3.5" />
           <span>
             {expiryMode === 'time'
-              ? `Done (${resolvedClockLabelHHMM} UTC)`
+              ? `Done (${resolvedClockLabelHHMM} · ${offsetBadge})`
               : `Done (${formatDurationHmsLabel(duration)})`}
           </span>
         </button>

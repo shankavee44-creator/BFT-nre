@@ -11,6 +11,7 @@ import {
   adminApproveDepositAtomic,
   adminDeclineDepositAtomic,
   adminUpdateAccountBalanceAtomic,
+  creditAffiliateCommissionRuleTx,
   deleteUserAccountAtomic,
   getAdminMetricsFromNeon,
   listAdminDepositsFromNeon,
@@ -21,7 +22,9 @@ import {
   purchaseLiveFundedFromSelfCapitalAtomic,
   recordDepositAtomic,
 } from "../utils/neonLedgerOperations.ts";
+import { normalizeAffiliateCommissionSourceType } from "../utils/neonLedgerEngine.ts";
 import {
+  adminApproveWithdrawalAtomic,
   claimBonusAtomic,
   createNowPaymentsInvoiceAtomic,
   createWithdrawalAtomic,
@@ -89,6 +92,7 @@ import {
   findNeonUser,
   ensureNeonUserProfile,
   updateNeonUserProfile,
+  updateNeonUserTimezone,
   lockNeonUserProfile,
   getLatestNeonKycVerification,
   submitNeonKycVerification,
@@ -109,6 +113,17 @@ import {
 } from "./neonRepository.ts";
 import { validateDemoBalance } from "../utils/serverSharedHelpers.ts";
 import { validateAndSanitizeKycSubmissionInput } from "../utils/kycVerification.ts";
+import { isValidIanaTimezone, normalizeUserTimezone } from "../utils/timezonePreference.ts";
+import {
+  buildWithdrawalSuccessNotificationPayload,
+  createAdminAnnouncementInNeon,
+  deleteAdminAnnouncementInNeon,
+  insertUserNotificationIdempotent,
+  listAdminAnnouncementsFromNeon,
+  listMergedUserNotificationsFromNeon,
+  markUserNotificationsReadInNeon,
+  updateAdminAnnouncementInNeon,
+} from "../utils/notificationCenter.ts";
 
 function parseCookiesHeader(req: Request): Record<string, string> {
   const list: Record<string, string> = {};
@@ -781,6 +796,10 @@ export function registerNeonRoutes(
         fullName: body.fullName !== undefined ? String(body.fullName) : undefined,
         phone: body.phone !== undefined ? String(body.phone) : undefined,
         country: body.country !== undefined ? String(body.country) : undefined,
+        timezone:
+          body.timezone !== undefined && isValidIanaTimezone(body.timezone)
+            ? String(body.timezone).trim()
+            : undefined,
         address: body.address !== undefined ? String(body.address) : undefined,
         dateOfBirth: body.dateOfBirth !== undefined ? String(body.dateOfBirth) : undefined,
         telegramHandle:
@@ -806,6 +825,7 @@ export function registerNeonRoutes(
       });
 
       const latestKyc = await getLatestNeonKycVerification(String(updatedRow.id));
+      res.set(NO_CACHE_HEADERS);
       return res.json({
         ok: true,
         user: formatNeonUserProfile(updatedRow, latestKyc),
@@ -818,6 +838,49 @@ export function registerNeonRoutes(
       });
     }
   });
+
+  // 7b. Profile Timezone Update (Always editable, synced to Neon `user_profiles.timezone`)
+  const handleProfileTimezoneUpdate = async (req: Request, res: Response) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true,
+      });
+      if (!user) {
+        return res.status(401).json({
+          ok: false,
+          error: "Authentication required to update timezone preference.",
+        });
+      }
+      const rawTz = String(req.body?.timezone || "").trim();
+      if (!isValidIanaTimezone(rawTz)) {
+        return res.status(400).json({
+          ok: false,
+          code: "INVALID_TIMEZONE",
+          error: "Please select a valid IANA timezone.",
+        });
+      }
+      const updatedRow = await updateNeonUserTimezone(String(user.id), rawTz);
+      const resolvedRow = updatedRow || { ...user, timezone: normalizeUserTimezone(rawTz) };
+      const latestKyc = await getLatestNeonKycVerification(String(user.id));
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        timezone: normalizeUserTimezone(resolvedRow.timezone),
+        user: formatNeonUserProfile(resolvedRow, latestKyc),
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to save timezone preference.",
+      });
+    }
+  };
+  app.patch("/api/profile/timezone", handleProfileTimezoneUpdate);
+  app.post("/api/profile/timezone", handleProfileTimezoneUpdate);
 
   // 8. Lock / Confirm Step 1 Personal Details -> `user_profiles.details_confirmed = TRUE`
   app.post("/api/profile/lock", async (req, res) => {
@@ -2260,26 +2323,21 @@ export function registerNeonRoutes(
 
   app.post("/api/admin/withdrawals/:withdrawalId/approve", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const adminUser = await resolveAdminRequest(req);
       if (!adminUser) {
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
       }
       const wdId = String(req.params.withdrawalId);
-      const updated = await queryNeon(
-        "UPDATE withdrawals SET status = 'completed', processed_at = NOW() WHERE id = $1 AND status = 'pending' RETURNING *",
-        [wdId]
-      );
-      if (!updated[0]) {
-        return res.status(400).json({ ok: false, error: "Pending withdrawal not found." });
-      }
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wdId)) {
-        await queryNeon(
-          "UPDATE wallet_transactions SET status = 'completed', updated_at = NOW() WHERE id = $1::uuid",
-          [wdId]
-        ).catch(() => {});
-      }
-      return res.json({ ok: true, withdrawal: updated[0], message: "Withdrawal marked as completed." });
+      const result = await adminApproveWithdrawalAtomic(runNeonTransaction, {
+        withdrawalId: wdId,
+        adminUserId: String(adminUser.id),
+      });
+      return res.json({ ...result, serverTime: Date.now() });
     } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+      }
       return res.status(500).json({ ok: false, error: err?.message || "Failed to approve withdrawal." });
     }
   });
@@ -2478,6 +2536,7 @@ export function registerNeonRoutes(
 
   app.get("/api/admin/referrals/tree", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const adminUser = await resolveAdminRequest(req);
       if (!adminUser) {
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
@@ -2485,7 +2544,7 @@ export function registerNeonRoutes(
       const rows = await queryNeon(
         "SELECT id, email, full_name, referral_code, referred_by, affiliate_balance, total_referral_earnings, created_at FROM user_profiles ORDER BY created_at DESC LIMIT 200"
       );
-      return res.json({ ok: true, tree: rows, serverTime: Date.now() });
+      return res.json({ ok: true, tree: rows, syncedAt: new Date().toISOString(), serverTime: Date.now() });
     } catch (err: any) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch referral tree." });
     }
@@ -2493,21 +2552,123 @@ export function registerNeonRoutes(
 
   app.get("/api/admin/referrals/commissions", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const adminUser = await resolveAdminRequest(req);
       if (!adminUser) {
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
       }
       const rows = await queryNeon(
-        `SELECT ac.*, eu.email AS earner_email, su.email AS source_email
+        `SELECT ac.*, eu.email AS earner_email, su.email AS source_email,
+                COALESCE(ep.full_name, eu.full_name) AS earner_name,
+                COALESCE(sp.full_name, su.full_name) AS source_name
          FROM affiliate_commissions ac
          LEFT JOIN users eu ON eu.id = ac.earner_user_id
          LEFT JOIN users su ON su.id = ac.source_user_id
+         LEFT JOIN user_profiles ep ON LOWER(ep.email) = LOWER(eu.email)
+         LEFT JOIN user_profiles sp ON LOWER(sp.email) = LOWER(su.email)
          ORDER BY ac.created_at DESC
          LIMIT 150`
       ).catch(() => []);
-      return res.json({ ok: true, commissions: rows, serverTime: Date.now() });
+      return res.json({ ok: true, commissions: rows, syncedAt: new Date().toISOString(), serverTime: Date.now() });
     } catch (err: any) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to fetch commissions." });
+    }
+  });
+
+  app.post("/api/admin/referrals/distribute-commission", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+
+      const sourceUserId = String(req.body?.sourceUserId || req.body?.userId || "").trim();
+      const baseAmount = Number(req.body?.baseAmount ?? req.body?.amount ?? 0);
+      const normalizedKind = normalizeAffiliateCommissionSourceType(req.body?.sourceType || "funded_purchase");
+      const rawSourceId = String(req.body?.sourceId || "").trim();
+
+      if (!sourceUserId) {
+        return res.status(400).json({ ok: false, code: "INVALID_USER", error: "Source trader user ID is required." });
+      }
+      if (!Number.isFinite(baseAmount) || baseAmount <= 0 || baseAmount > 1_000_000) {
+        return res.status(400).json({ ok: false, code: "INVALID_AMOUNT", error: "Base amount must be greater than $0.00." });
+      }
+      if (!normalizedKind) {
+        return res.status(400).json({
+          ok: false,
+          code: "INVALID_SOURCE_TYPE",
+          error: "Source type must be funded_purchase (10%), self_capital_turnover (5%), or funded_withdrawal (8%).",
+        });
+      }
+
+      const sourceId = rawSourceId || `admin_dist_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const accountType =
+        normalizedKind === "self_capital_turnover" ? "self_capital" : "live_funded";
+
+      const result = await runNeonTransaction(async (q) => {
+        return creditAffiliateCommissionRuleTx(q, {
+          sourceType: normalizedKind,
+          sourceId,
+          sourceUserId,
+          sourceLegacyUserId: sourceUserId,
+          baseAmount,
+          accountType,
+          status: "completed",
+          noteSuffix: `Admin distribution by ${adminUser.email || adminUser.id}`,
+        });
+      });
+
+      if (!result.credited) {
+        const errMsg =
+          result.duplicate
+            ? "Commission was already credited for this reference (idempotent guard)."
+            : result.reason === "no_referrer"
+            ? "This trader does not have an eligible upline referrer."
+            : result.reason === "self_referral"
+            ? "Self-referral commissions are not permitted."
+            : `Commission not eligible (${result.reason || "rule_rejected"}).`;
+        return res.status(result.duplicate ? 409 : 400).json({
+          ok: false,
+          duplicate: result.duplicate,
+          reason: result.reason,
+          error: errMsg,
+          distributions: [],
+        });
+      }
+
+      await recordAdminAuditEvent(queryNeon, {
+        adminId: String(adminUser.id),
+        adminEmail: String(adminUser.email || ""),
+        action: "DISTRIBUTE_AFFILIATE_COMMISSION",
+        targetUserId: sourceUserId,
+        summary: `Credited $${result.commission?.commissionAmount.toFixed(2)} (${result.commission?.ratePercent}% ${normalizedKind}) to ${result.commission?.sponsorEmail || result.commission?.sponsorId}`,
+      }).catch(() => {});
+
+      const distributions = result.commission
+        ? [
+            {
+              level: 1,
+              referrerId: result.commission.sponsorId,
+              referrerEmail: result.commission.sponsorEmail,
+              sourceType: result.commission.sourceType,
+              ratePercent: result.commission.ratePercent,
+              amount: result.commission.commissionAmount,
+              idempotencyKey: result.commission.idempotencyKey,
+            },
+          ]
+        : [];
+
+      return res.json({
+        ok: true,
+        commission: result.commission,
+        distributions,
+        message: `Credited $${result.commission?.commissionAmount.toFixed(2)} (${result.commission?.ratePercent}%) to ${result.commission?.sponsorEmail || result.commission?.sponsorId}.`,
+        syncedAt: new Date().toISOString(),
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to distribute affiliate commission." });
     }
   });
 
@@ -3091,4 +3252,204 @@ export function registerNeonRoutes(
 
   app.get("/api/realtime/capabilities", handleRealtimeCapabilities);
   app.post("/api/realtime/capabilities", handleRealtimeCapabilities);
+
+  // ============================================================================
+  // Notification Center & Admin Global Announcements (Neon PostgreSQL + no-store)
+  // ============================================================================
+
+  app.get("/api/notifications", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true,
+      });
+      if (!user) {
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+      await testAndInitNeonConnection();
+      const { notifications, unreadCount } = await listMergedUserNotificationsFromNeon(
+        queryNeon,
+        String(user.id)
+      );
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        unreadCount,
+        notifications,
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load notifications.",
+      });
+    }
+  });
+
+  app.post("/api/notifications/read", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true,
+      });
+      if (!user) {
+        return res.status(401).json({ ok: false, error: "Authentication required." });
+      }
+      await testAndInitNeonConnection();
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const notificationId = body.notificationId ? String(body.notificationId).trim() : null;
+      const markAll = Boolean(body.markAll) || !notificationId;
+      const { unreadCount } = await markUserNotificationsReadInNeon(queryNeon, {
+        userId: String(user.id),
+        notificationId,
+        markAll,
+      });
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        unreadCount,
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to mark notifications as read.",
+      });
+    }
+  });
+
+  app.get("/api/admin/announcements", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const announcements = await listAdminAnnouncementsFromNeon(queryNeon);
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        announcements,
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load announcements.",
+      });
+    }
+  });
+
+  app.post("/api/admin/announcements", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const title = String(body.title || "").trim();
+      const message = String(body.message || "").trim();
+      if (!title || !message) {
+        return res.status(400).json({ ok: false, error: "Title and message are required." });
+      }
+      const announcement = await createAdminAnnouncementInNeon(queryNeon, {
+        title,
+        message,
+        severity: body.severity,
+        expiresAt: body.expires_at ?? body.expiresAt ?? null,
+        adminEmail: String(adminUser.email || "admin"),
+      });
+      return res.status(201).json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        announcement,
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(400).json({
+        ok: false,
+        error: err?.message || "Failed to publish announcement.",
+      });
+    }
+  });
+
+  app.patch("/api/admin/announcements/:id", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const isActive =
+        typeof body.is_active === "boolean"
+          ? body.is_active
+          : typeof body.isActive === "boolean"
+          ? body.isActive
+          : undefined;
+      const expiresAt =
+        body.expires_at !== undefined
+          ? body.expires_at
+          : body.expiresAt !== undefined
+          ? body.expiresAt
+          : undefined;
+      const updated = await updateAdminAnnouncementInNeon(queryNeon, {
+        id: String(req.params.id),
+        isActive,
+        expiresAt,
+      });
+      if (!updated) {
+        return res.status(404).json({ ok: false, error: "Announcement not found." });
+      }
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        announcement: updated,
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(400).json({
+        ok: false,
+        error: err?.message || "Failed to update announcement.",
+      });
+    }
+  });
+
+  app.delete("/api/admin/announcements/:id", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const deleted = await deleteAdminAnnouncementInNeon(queryNeon, String(req.params.id));
+      if (!deleted) {
+        return res.status(404).json({ ok: false, error: "Announcement not found." });
+      }
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        deleted: true,
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to delete announcement.",
+      });
+    }
+  });
 }

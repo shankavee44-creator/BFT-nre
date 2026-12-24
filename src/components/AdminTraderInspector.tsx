@@ -1143,11 +1143,11 @@ export const AdminTraderInspector: React.FC<AdminTraderInspectorProps> = ({
                           </div>
                         </div>
 
-                        {/* Affiliate Tier 1 / 2 / 3 Upline & Downline Matrix (10% / 5% / 8%) */}
+                        {/* Affiliate Commission Rules & Network Matrix (10% Purchase · 5% Turnover · 8% Funded Withdrawal) */}
                         <div className="rounded-xl bg-[#0d1016] border border-white/[0.08] p-4 space-y-3">
                           <div className="flex items-center justify-between gap-2">
                             <h4 className="text-xs font-medium text-slate-400">
-                              Affiliate Network (10% · 5% · 8%)
+                              Affiliate Rules (10% Purchase · 5% Turnover · 8% Funded Payout)
                             </h4>
                             <span className="text-[11px] text-slate-400 tabular-nums">
                               Total Network: {traderDetail.referrals.downlineCounts.total}
@@ -1156,27 +1156,27 @@ export const AdminTraderInspector: React.FC<AdminTraderInspectorProps> = ({
 
                           <div className="grid grid-cols-3 gap-2.5 text-xs">
                             <div className="rounded-lg bg-[#090b0f] border border-white/[0.06] p-3">
-                              <div className="text-[11px] text-slate-400">Tier 1 · 10%</div>
+                              <div className="text-[11px] text-[#7dd3fc]">Funded Purchase · 10%</div>
                               <div className="text-sm font-semibold tabular-nums text-white mt-0.5">
-                                {traderDetail.referrals.downlineCounts.tier1} refs
+                                {traderDetail.referrals.downlineCounts.tier1} direct
                               </div>
                               <div className="text-[11px] font-mono tabular-nums text-[#10b981] mt-0.5">
                                 {formatUsd(traderDetail.referrals.tierEarnings.tier1)}
                               </div>
                             </div>
                             <div className="rounded-lg bg-[#090b0f] border border-white/[0.06] p-3">
-                              <div className="text-[11px] text-slate-400">Tier 2 · 5%</div>
+                              <div className="text-[11px] text-[#34d399]">Self Turnover · 5%</div>
                               <div className="text-sm font-semibold tabular-nums text-white mt-0.5">
-                                {traderDetail.referrals.downlineCounts.tier2} refs
+                                {traderDetail.referrals.downlineCounts.tier2} tier 2
                               </div>
                               <div className="text-[11px] font-mono tabular-nums text-[#10b981] mt-0.5">
                                 {formatUsd(traderDetail.referrals.tierEarnings.tier2)}
                               </div>
                             </div>
                             <div className="rounded-lg bg-[#090b0f] border border-white/[0.06] p-3">
-                              <div className="text-[11px] text-slate-400">Tier 3 · 8%</div>
+                              <div className="text-[11px] text-emerald-300">Funded Payout · 8%</div>
                               <div className="text-sm font-semibold tabular-nums text-white mt-0.5">
-                                {traderDetail.referrals.downlineCounts.tier3} refs
+                                {traderDetail.referrals.downlineCounts.tier3} tier 3
                               </div>
                               <div className="text-[11px] font-mono tabular-nums text-[#10b981] mt-0.5">
                                 {formatUsd(traderDetail.referrals.tierEarnings.tier3)}

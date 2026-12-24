@@ -20,7 +20,9 @@ import {
   isStrictDepositRecord,
   normalizeDepositHistoryStatus,
 } from '../utils/depositModalHelpers';
-import { formatFullDateHHMM, formatTimeHHMM } from '../utils/tradeRowFormatter';
+import { formatTimeHHMM } from '../utils/tradeRowFormatter';
+import { formatDateTimePartsInTimezone } from '../utils/timezonePreference';
+import { useUserTimezone } from '../hooks/useUserTimezone';
 
 interface DepositHistoryTableProps {
   userId?: string;
@@ -34,6 +36,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
   email,
   accountId,
 }) => {
+  const { timezone: userTimezone } = useUserTimezone();
   const [historyItems, setHistoryItems] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -288,7 +291,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                 data-testid="deposit-history-synced-at"
                 className="text-[11px] font-normal text-slate-400 font-mono tabular-nums"
               >
-                · Synced {formatTimeHHMM(lastSyncedAt)}
+                · Synced {formatTimeHHMM(lastSyncedAt, userTimezone)}
               </span>
             )}
           </h3>
@@ -372,8 +375,14 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                           {accountTarget}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-1 truncate">
-                        {formatFullDateHHMM(item.created_at_iso || item.created_at || item.createdAt)}
+                      <div className="text-[11px] font-mono tabular-nums text-slate-400 mt-1 truncate">
+                        {(() => {
+                          const dp = formatDateTimePartsInTimezone(
+                            item.created_at_iso || item.created_at || item.createdAt,
+                            userTimezone
+                          );
+                          return `${dp.dateLine} · ${dp.timeLine}`;
+                        })()}
                       </div>
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">
@@ -461,8 +470,19 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                       data-testid={`deposit-history-row-${primaryRef}`}
                       className="hover:bg-[#131922] transition-colors"
                     >
-                      <td className="py-2.5 px-2.5 text-slate-400 leading-tight max-w-[105px]">
-                        {formatFullDateHHMM(item.created_at_iso || item.created_at || item.createdAt)}
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-slate-400 leading-tight max-w-[105px]">
+                        {(() => {
+                          const dp = formatDateTimePartsInTimezone(
+                            item.created_at_iso || item.created_at || item.createdAt,
+                            userTimezone
+                          );
+                          return (
+                            <>
+                              <div className="text-[11px] text-slate-200">{dp.dateLine}</div>
+                              <div className="text-[10px] text-slate-400">{dp.timeLine}</div>
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className="py-2.5 px-2.5 whitespace-nowrap">
                         <span

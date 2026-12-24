@@ -74,6 +74,7 @@ import { broadcastSyncEvent, subscribeToSyncEvents } from '../utils/crossTabSync
 import { resolveTradeExecutionPrice } from '../utils/tradeChartOverlay';
 import { formatTradeCountdown } from '../utils/tradeCountdown';
 import { formatTimeHHMM } from '../utils/tradeRowFormatter';
+import { useUserTimezone } from '../hooks/useUserTimezone';
 import { generateUniqueTradeId } from '../utils/tradeSettlementMath';
 import {
   isValidTradeDuration,
@@ -107,6 +108,7 @@ import {
 } from '../utils/propRules';
 import { BftLogo } from './BftLogo';
 import { TimeTimerSelectorPopover } from './TimeTimerSelectorPopover';
+import { HeaderNotificationCenter } from './HeaderNotificationCenter';
 import {
   SelfCapitalDiamondIcon,
   FundedIceDiamondIcon,
@@ -775,6 +777,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     return () => clearInterval(interval);
   }, [expiryMode]);
 
+  const { timezone: userTimezone } = useUserTimezone();
+
   const resolvedClockExpiryMs = React.useMemo(
     () =>
       resolveActiveClockExpirySlot(
@@ -786,8 +790,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   );
 
   const clockExpiryDisplayHHMM = React.useMemo(
-    () => formatClockSlotHHMM(resolvedClockExpiryMs),
-    [resolvedClockExpiryMs]
+    () => formatClockSlotHHMM(resolvedClockExpiryMs, userTimezone),
+    [resolvedClockExpiryMs, userTimezone]
   );
 
   const activeClockIntervalSeconds = React.useMemo(() => {
@@ -4431,8 +4435,14 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           </button>
         </div>
 
-        {/* Right Action Buttons (Notification Bell & Expand/Fullscreen) */}
+        {/* Right Action Buttons (Notification Center, Price Alerts & Expand/Fullscreen) */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <HeaderNotificationCenter
+            userId={userProfile?.id}
+            compact
+            buttonTestId="mobile-terminal-notifications-bell-btn"
+          />
+
           <button
             type="button"
             data-testid="mobile-alerts-btn"
@@ -5108,7 +5118,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                         : 'text-[#9BA3AF]'
                     }`}
                   >
-                    <span>● Executed ({formatTimeHHMM(activeInspectedMarker.startTime)}):</span>
+                    <span>● Executed ({formatTimeHHMM(activeInspectedMarker.startTime, userTimezone)}):</span>
                     <span className="font-bold text-[#F5F7FA]">
                       {activeInspectedMarker.strikePrice.toFixed(selectedAsset.pipDecimals)}
                     </span>
@@ -5120,7 +5130,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                         : 'text-[#9BA3AF]'
                     }`}
                   >
-                    <span>◉ Settled ({formatTimeHHMM(activeInspectedMarker.endTime)}):</span>
+                    <span>◉ Settled ({formatTimeHHMM(activeInspectedMarker.endTime, userTimezone)}):</span>
                     <span className="font-bold text-[#F5F7FA]">
                       {activeInspectedMarker.closePrice.toFixed(selectedAsset.pipDecimals)}
                     </span>
@@ -5235,6 +5245,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             expiryMode={expiryMode}
             clockExpiryMs={resolvedClockExpiryMs}
             syncedNowMs={clockBoundaryNowMs}
+            userTimezone={userTimezone}
             onChangeExpiryMode={handleChangeExpiryMode}
             onChangeDuration={(sec: number) => handleSelectDuration(sec)}
             onSelectClockExpiry={(ms: number) => {
@@ -5457,6 +5468,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   expiryMode={expiryMode}
                   clockExpiryMs={resolvedClockExpiryMs}
                   syncedNowMs={clockBoundaryNowMs}
+                  userTimezone={userTimezone}
                   onChangeExpiryMode={handleChangeExpiryMode}
                   onChangeDuration={(sec: number) => handleSelectDuration(sec)}
                   onSelectClockExpiry={(ms: number) => {

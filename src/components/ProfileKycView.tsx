@@ -34,6 +34,7 @@ import {
 import { resolveUserNumericId } from '../utils/p2pTransfer';
 import { apiDeleteAccount } from '../utils/apiClient';
 import { DeleteAccountModal } from './DeleteAccountModal';
+import { ProfileTimezoneCard } from './ProfileTimezoneCard';
 
 export interface ProfileKycViewProps {
   userProfile: UserProfile;
@@ -93,6 +94,7 @@ export interface ProfileKycViewProps {
   onDismiss2faError?: () => void;
   onDismiss2faSuccess?: () => void;
   onAccountDeleted?: () => void;
+  onTimezoneSaved?: (timezone: string, updatedUser?: Record<string, any>) => void;
 }
 
 const SMOOTH_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -154,6 +156,7 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
   onDismiss2faError,
   onDismiss2faSuccess,
   onAccountDeleted,
+  onTimezoneSaved,
 }) => {
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
@@ -475,10 +478,13 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
           </button>
         </div>
 
-        {/* TWO-COLUMN SECTION LAYOUT */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          {/* LEFT COLUMN: STEP 1 PERSONAL DETAILS OR STEP 2 ID & SELFIE */}
-          <div className="lg:col-span-6 min-w-0 flex flex-col">
+        {/* BALANCED TWO-COLUMN SECTION LAYOUT (Exact 1-2-3-4-5 Mobile Order, Symmetrical Desktop Alignment) */}
+        <div
+          data-testid="profile-balanced-grid"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch"
+        >
+          {/* LEFT TOP (Desktop Rows 1-2) / MOBILE #1: STEP 1 PERSONAL DETAILS OR STEP 2 ID & SELFIE */}
+          <div className="order-1 lg:col-span-6 lg:col-start-1 lg:row-start-1 lg:row-span-2 min-w-0 flex flex-col">
             <AnimatePresence mode="wait" initial={false}>
               {activeStep === 1 ? (
                 <motion.section
@@ -489,7 +495,7 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -6 }}
                   transition={{ duration: 0.18, ease: SMOOTH_EASE }}
-                  className="flex-1 rounded-2xl bg-[#0D1016] border border-white/10 p-5 sm:p-6 flex flex-col justify-between gap-5"
+                  className="flex-1 h-full rounded-2xl bg-[#0D1016] border border-white/10 p-5 sm:p-6 flex flex-col gap-5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
@@ -531,7 +537,7 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
                     </div>
                   )}
 
-                  <form onSubmit={onSubmitPersonalDetails} className="space-y-4">
+                  <form onSubmit={onSubmitPersonalDetails} className="flex-1 flex flex-col gap-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       <div>
                         <label
@@ -641,7 +647,7 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="pt-2 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                    <div className="mt-auto pt-2 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-3">
                       <button
                         type={isProfileLocked ? 'submit' : 'button'}
                         disabled={isSavingDetails}
@@ -694,7 +700,7 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -6 }}
                   transition={{ duration: 0.18, ease: SMOOTH_EASE }}
-                  className="rounded-2xl bg-[#0D1016] border border-white/10 p-5 sm:p-6 space-y-4"
+                  className="flex-1 h-full rounded-2xl bg-[#0D1016] border border-white/10 p-5 sm:p-6 space-y-4"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-white/[0.07]">
                     <div>
@@ -1063,17 +1069,15 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
             </AnimatePresence>
           </div>
 
-          {/* RIGHT COLUMN: STACKED 2FA + ACCOUNT & SECURITY SUMMARY CARDS */}
-          <div className="lg:col-span-6 flex flex-col gap-4 min-w-0">
-            {/* TOP CARD: TWO-FACTOR AUTHENTICATION (2FA) */}
-            <motion.section
-              data-testid="profile-twofactor-card"
-              aria-label="Two-Factor Authentication"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.2, delay: 0.04, ease: SMOOTH_EASE }}
-              className="rounded-2xl bg-[#0D1016] border border-white/10 p-5 sm:p-6 space-y-4"
-            >
+          {/* RIGHT TOP (Desktop Row 1) / MOBILE #2: TWO-FACTOR AUTHENTICATION (2FA) */}
+          <motion.section
+            data-testid="profile-twofactor-card"
+            aria-label="Two-Factor Authentication"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, delay: 0.04, ease: SMOOTH_EASE }}
+            className="order-2 lg:col-span-6 lg:col-start-7 lg:row-start-1 min-w-0 rounded-2xl bg-[#0D1016] border border-white/10 p-5 sm:p-6 space-y-4"
+          >
               <div className="flex items-start gap-3">
                 <div className="w-9 h-9 rounded-xl bg-[#0E2017] border border-[#22C55E]/25 flex items-center justify-center text-[#22C55E] shrink-0 mt-0.5">
                   <ShieldCheck className="w-4 h-4" />
@@ -1351,15 +1355,23 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
               </AnimatePresence>
             </motion.section>
 
-            {/* BOTTOM CARD: ACCOUNT & SECURITY SUMMARY */}
-            <motion.section
-              data-testid="account-security-summary-card"
-              aria-label="Account and Security Summary"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.22, delay: 0.08, ease: SMOOTH_EASE }}
-              className="flex-1 rounded-2xl bg-[#0D1016] border border-white/10 p-5 sm:p-6 flex flex-col justify-between gap-4"
-            >
+          {/* RIGHT MIDDLE (Desktop Row 2) / MOBILE #3: COMPACT TRADING TIMEZONE SELECTOR */}
+          <div className="order-3 lg:col-span-6 lg:col-start-7 lg:row-start-2 min-w-0">
+            <ProfileTimezoneCard
+              profileTimezone={userProfile.timezone}
+              onTimezoneSaved={onTimezoneSaved}
+            />
+          </div>
+
+          {/* LEFT BOTTOM (Desktop Row 3) / MOBILE #4: ACCOUNT & SECURITY SUMMARY */}
+          <motion.section
+            data-testid="account-security-summary-card"
+            aria-label="Account and Security Summary"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, delay: 0.08, ease: SMOOTH_EASE }}
+            className="order-4 lg:col-span-6 lg:col-start-1 lg:row-start-3 min-w-0 h-full rounded-2xl bg-[#0D1016] border border-white/10 p-5 sm:p-6 flex flex-col justify-between gap-4"
+          >
               <div className="space-y-4">
                 <div className="flex items-center gap-2">
                   <Lock className="w-4 h-4 text-[#9BA3AF] shrink-0" />
@@ -1428,38 +1440,37 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
               </div>
             </motion.section>
 
-            {/* DANGER ZONE: DELETE ACCOUNT */}
-            <motion.section
-              data-testid="danger-zone-card"
-              aria-label="Danger Zone"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.22, delay: 0.12, ease: SMOOTH_EASE }}
-              className="rounded-2xl bg-[#0D1016] border border-rose-500/25 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-            >
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-2">
-                  <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
-                  <h3 className="text-[14px] font-semibold text-rose-300 tracking-tight">
-                    Delete Account
-                  </h3>
-                </div>
-                <p className="text-[11px] text-[#8E96A4] leading-snug">
-                  Permanently remove your profile, active balances, funded accounts, history, and
-                  referrals. Requires password and 2FA verification.
-                </p>
+          {/* RIGHT BOTTOM (Desktop Row 3) / MOBILE #5: DANGER ZONE — DELETE ACCOUNT */}
+          <motion.section
+            data-testid="danger-zone-card"
+            aria-label="Danger Zone"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, delay: 0.12, ease: SMOOTH_EASE }}
+            className="order-5 lg:col-span-6 lg:col-start-7 lg:row-start-3 min-w-0 h-full rounded-2xl bg-[#0D1016] border border-rose-500/25 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
+                <h3 className="text-[14px] font-semibold text-rose-300 tracking-tight">
+                  Delete Account
+                </h3>
               </div>
-              <button
-                type="button"
-                data-testid="open-delete-account-modal-btn"
-                onClick={() => setIsDeleteModalOpen(true)}
-                className="w-full sm:w-auto px-4 h-9 rounded-lg bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/35 text-rose-300 hover:text-rose-200 text-xs font-semibold cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete Account</span>
-              </button>
-            </motion.section>
-          </div>
+              <p className="text-[11px] text-[#8E96A4] leading-snug">
+                Permanently remove your profile, active balances, funded accounts, history, and
+                referrals. Requires password and 2FA verification.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="open-delete-account-modal-btn"
+              onClick={() => setIsDeleteModalOpen(true)}
+              className="w-full sm:w-auto px-4 h-9 rounded-lg bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/35 text-rose-300 hover:text-rose-200 text-xs font-semibold cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete Account</span>
+            </button>
+          </motion.section>
         </div>
       </div>
 

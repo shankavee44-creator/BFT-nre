@@ -16,31 +16,57 @@ export interface FormattedTradeRow {
 const MONTHS_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const MONTHS_TITLE = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+import { getDatePartsInTimezone } from './timezonePreference';
+
 /**
- * Deterministic UTC 24-hour `HH:MM` formatter (never displays ticking seconds or drifts across browser locales).
+ * Deterministic 24-hour `HH:MM` formatter (never displays ticking seconds).
+ * Defaults to UTC when no IANA timezone is supplied; converts accurately when `timeZone` is passed.
  */
-export function formatTimeHHMM(rawValue: number | string | Date | null | undefined): string {
+export function formatTimeHHMM(
+  rawValue: number | string | Date | null | undefined,
+  timeZone?: string
+): string {
   if (rawValue === null || rawValue === undefined || rawValue === '') return '--:--';
   const d = rawValue instanceof Date ? rawValue : new Date(rawValue);
   if (Number.isNaN(d.getTime())) return '--:--';
+  if (timeZone) {
+    return getDatePartsInTimezone(d, timeZone).timeHHMM;
+  }
   const hours = String(d.getUTCHours()).padStart(2, '0');
   const minutes = String(d.getUTCMinutes()).padStart(2, '0');
   return `${hours}:${minutes}`;
 }
 
-export function formatShortDateHHMM(rawValue: number | string | Date | null | undefined): string {
+export function formatShortDateHHMM(
+  rawValue: number | string | Date | null | undefined,
+  timeZone?: string
+): string {
   if (rawValue === null || rawValue === undefined || rawValue === '') return '-- --:--';
   const d = rawValue instanceof Date ? rawValue : new Date(rawValue);
   if (Number.isNaN(d.getTime())) return '-- --:--';
+  if (timeZone) {
+    const parts = getDatePartsInTimezone(d, timeZone);
+    const day = String(parts.day).padStart(2, '0');
+    const month = MONTHS_UPPER[parts.month - 1] || 'JAN';
+    return `${day} ${month} ${parts.timeHHMM}`;
+  }
   const day = String(d.getUTCDate()).padStart(2, '0');
   const month = MONTHS_UPPER[d.getUTCMonth()] || 'JAN';
   return `${day} ${month} ${formatTimeHHMM(d)}`;
 }
 
-export function formatFullDateHHMM(rawValue: number | string | Date | null | undefined): string {
+export function formatFullDateHHMM(
+  rawValue: number | string | Date | null | undefined,
+  timeZone?: string
+): string {
   if (rawValue === null || rawValue === undefined || rawValue === '') return 'Just now';
   const d = rawValue instanceof Date ? rawValue : new Date(rawValue);
   if (Number.isNaN(d.getTime())) return String(rawValue);
+  if (timeZone) {
+    const parts = getDatePartsInTimezone(d, timeZone);
+    const month = MONTHS_TITLE[parts.month - 1] || 'Jan';
+    return `${month} ${parts.day}, ${parts.year} ${parts.timeHHMM}`;
+  }
   const month = MONTHS_TITLE[d.getUTCMonth()] || 'Jan';
   const day = d.getUTCDate();
   const year = d.getUTCFullYear();

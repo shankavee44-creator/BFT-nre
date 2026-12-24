@@ -21,6 +21,7 @@ import {
   type PaymentsFilterType,
 } from '../utils/paymentsLedgerFormat';
 import { soundEngine } from '../utils/soundEffects';
+import { useUserTimezone } from '../hooks/useUserTimezone';
 
 interface PaymentsHistoryTableProps {
   transactions: QuotexTransactionItem[];
@@ -198,6 +199,7 @@ export const PaymentsHistoryTable: React.FC<PaymentsHistoryTableProps> = ({
   copiedKey,
   onCopyText,
 }) => {
+  const { timezone: userTimezone } = useUserTimezone();
   const filterOptions: { id: PaymentsFilterType; label: string }[] = [
     { id: 'ALL', label: 'All' },
     { id: 'Payout', label: 'Payouts' },
@@ -342,7 +344,8 @@ export const PaymentsHistoryTable: React.FC<PaymentsHistoryTableProps> = ({
                   const dateParts = formatLedgerDateParts(
                     tx.timestamp,
                     tx.dateFormatted,
-                    tx.timeFormatted
+                    tx.timeFormatted,
+                    userTimezone
                   );
                   const statusInfo = resolveLedgerStatusDisplay(tx.status, tx.rawStatus);
                   const isWithdrawal = String(tx.type).toLowerCase() !== 'deposit';
@@ -496,7 +499,8 @@ export const PaymentsHistoryTable: React.FC<PaymentsHistoryTableProps> = ({
               const dateParts = formatLedgerDateParts(
                 tx.timestamp,
                 tx.dateFormatted,
-                tx.timeFormatted
+                tx.timeFormatted,
+                userTimezone
               );
               const statusInfo = resolveLedgerStatusDisplay(tx.status, tx.rawStatus);
               const isWithdrawal = String(tx.type).toLowerCase() !== 'deposit';

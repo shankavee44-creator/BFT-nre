@@ -110,6 +110,7 @@ export interface UserProfile {
   email: string;
   phone?: string;
   country: string;
+  timezone?: string;
   address?: string;
   dateOfBirth?: string;
   telegramHandle?: string;

@@ -87,7 +87,8 @@ export function mapTimerDurationToClockInterval(durationSeconds: number): number
 export function generateValidClockSlots(
   nowMs: number,
   minBufferSeconds: number = MIN_CLOCK_EXPIRY_BUFFER_SECONDS,
-  maxHorizonSeconds: number = MAX_CLOCK_EXPIRY_HORIZON_SECONDS
+  maxHorizonSeconds: number = MAX_CLOCK_EXPIRY_HORIZON_SECONDS,
+  timeZone?: string
 ): ClockExpirySlot[] {
   const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
   const safeBufferSec = Math.max(MIN_CLOCK_EXPIRY_BUFFER_SECONDS, Math.floor(minBufferSeconds));
@@ -127,7 +128,7 @@ export function generateValidClockSlots(
     );
     return {
       expiresAtMs,
-      labelHHMM: formatClockSlotHHMM(expiresAtMs),
+      labelHHMM: formatClockSlotHHMM(expiresAtMs, timeZone),
       remainingSeconds,
       horizonTag: formatClockHorizonTag(remainingSeconds),
     };
@@ -135,10 +136,11 @@ export function generateValidClockSlots(
 }
 
 /**
- * Formats a fixed clock slot epoch as strict 24-hour UTC `HH:MM` (never shows seconds).
+ * Formats a fixed clock slot epoch as strict 24-hour `HH:MM` (never shows seconds)
+ * in the user's selected IANA timezone (or UTC when omitted).
  */
-export function formatClockSlotHHMM(expiresAtMs: number): string {
-  return formatTimeHHMM(expiresAtMs);
+export function formatClockSlotHHMM(expiresAtMs: number, timeZone?: string): string {
+  return formatTimeHHMM(expiresAtMs, timeZone);
 }
 
 /**

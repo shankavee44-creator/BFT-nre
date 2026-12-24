@@ -2785,6 +2785,8 @@ export async function apiGetAdminReferralTree() {
   try {
     const res = await fetch(`${API_BASE}/api/admin/referrals/tree`, {
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
     });
     return await safeJsonResponse(res);
   } catch (e: any) {
@@ -2796,6 +2798,8 @@ export async function apiGetAdminCommissions(limit: number = 100) {
   try {
     const res = await fetch(`${API_BASE}/api/admin/referrals/commissions?limit=${limit}`, {
       headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
     });
     return await safeJsonResponse(res);
   } catch (e: any) {
@@ -2806,14 +2810,21 @@ export async function apiGetAdminCommissions(limit: number = 100) {
 export async function apiAdminDistributeCommission(params: {
   userId: string;
   amount: number;
-  sourceType: 'deposit' | 'trade_activity';
+  sourceType: 'funded_purchase' | 'self_capital_turnover' | 'funded_withdrawal' | 'deposit' | 'trade_activity';
   details?: string;
+  sourceId?: string;
 }) {
   try {
     const res = await fetch(`${API_BASE}/api/admin/referrals/distribute-commission`, {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify(params),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({
+        ...params,
+        sourceUserId: params.userId,
+        baseAmount: params.amount,
+      }),
     });
     return await safeJsonResponse(res);
   } catch (e: any) {
@@ -3805,6 +3816,206 @@ export async function apiAdminRejectCountryManagerApplication(
   await Promise.race([syncRejectSupabase(), new Promise((r) => setTimeout(r, 3000))]);
   return { ok: true, message: 'Country Manager application rejected.' };
 }
+
+// ============================================================================
+// Profile Timezone Preference & Notification Center / Admin Announcements API
+// ============================================================================
+
+export async function apiUpdateProfileTimezone(timezone: string): Promise<{
+  ok: boolean;
+  timezone?: string;
+  user?: Record<string, any>;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE}/api/profile/timezone`, {
+      method: 'PATCH',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({ timezone }),
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to save timezone preference.' };
+    }
+    return {
+      ok: true,
+      timezone: data.timezone || timezone,
+      user: data.user,
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error while saving timezone.' };
+  }
+}
+
+export async function apiGetNotifications(): Promise<{
+  ok: boolean;
+  unreadCount: number;
+  notifications: import('./notificationCenter').NotificationFeedItem[];
+  syncedAt?: string;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE}/api/notifications`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        unreadCount: 0,
+        notifications: [],
+        error: data?.error || 'Failed to load notifications.',
+      };
+    }
+    return {
+      ok: true,
+      unreadCount: Number(data.unreadCount ?? 0),
+      notifications: Array.isArray(data.notifications) ? data.notifications : [],
+      syncedAt: data.syncedAt,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      unreadCount: 0,
+      notifications: [],
+      error: err?.message || 'Network error loading notifications.',
+    };
+  }
+}
+
+export async function apiMarkNotificationsRead(params?: {
+  notificationId?: string;
+  markAll?: boolean;
+}): Promise<{ ok: boolean; unreadCount?: number; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/notifications/read`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({
+        notificationId: params?.notificationId,
+        markAll: params?.markAll ?? !params?.notificationId,
+      }),
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to mark notifications read.' };
+    }
+    return {
+      ok: true,
+      unreadCount: Number(data.unreadCount ?? 0),
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error marking notifications read.' };
+  }
+}
+
+export async function apiAdminGetAnnouncements(): Promise<{
+  ok: boolean;
+  announcements: import('./notificationCenter').AdminAnnouncementRecord[];
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/announcements`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, announcements: [], error: data?.error || 'Failed to fetch announcements.' };
+    }
+    return {
+      ok: true,
+      announcements: Array.isArray(data.announcements) ? data.announcements : [],
+    };
+  } catch (err: any) {
+    return { ok: false, announcements: [], error: err?.message || 'Network error.' };
+  }
+}
+
+export async function apiAdminCreateAnnouncement(params: {
+  title: string;
+  message: string;
+  severity: 'info' | 'maintenance' | 'update';
+  expires_at?: string | null;
+}): Promise<{
+  ok: boolean;
+  announcement?: import('./notificationCenter').AdminAnnouncementRecord;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/announcements`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify(params),
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to publish announcement.' };
+    }
+    return { ok: true, announcement: data.announcement };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error.' };
+  }
+}
+
+export async function apiAdminUpdateAnnouncement(
+  id: string,
+  params: { is_active?: boolean; expires_at?: string | null }
+): Promise<{
+  ok: boolean;
+  announcement?: import('./notificationCenter').AdminAnnouncementRecord;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/announcements/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify(params),
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to update announcement.' };
+    }
+    return { ok: true, announcement: data.announcement };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error.' };
+  }
+}
+
+export async function apiAdminDeleteAnnouncement(id: string): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/announcements/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to delete announcement.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error.' };
+  }
+}
+
 
 
 

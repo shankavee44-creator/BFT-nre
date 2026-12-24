@@ -59,6 +59,8 @@ import {
 import { formatTradeCountdown } from '../utils/tradeCountdown';
 import { isPageVisible } from '../utils/marketFeedResilience';
 import { TradeBadge } from './TradeBadge';
+import { useUserTimezone } from '../hooks/useUserTimezone';
+import { formatDateTimePartsInTimezone, formatTimeHHMMInTimezone } from '../utils/timezonePreference';
 
 export interface LightweightTradingChartProps {
   asset: AssetInfo;
@@ -209,6 +211,9 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   onZoomOut,
   onResetView,
 }) => {
+  const { timezone: userTimezone } = useUserTimezone();
+  const userTimezoneRef = useRef<string>(userTimezone);
+  userTimezoneRef.current = userTimezone;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const drawingCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -902,6 +907,15 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         mouseWheel: true,
         pinch: true,
       },
+      localization: {
+        timeFormatter: (time: any) => {
+          if (typeof time === 'number') {
+            const dp = formatDateTimePartsInTimezone(time * 1000, userTimezoneRef.current);
+            return `${dp.dateLine} ${dp.timeLine}`;
+          }
+          return String(time ?? '');
+        },
+      },
       timeScale: {
         barSpacing: (container.clientWidth || 800) < 640 ? 8 : 10,
         minBarSpacing: 1.5,
@@ -911,9 +925,15 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         fixRightEdge: false,
         lockVisibleTimeRangeOnResize: false,
         timeVisible: true,
-        secondsVisible: true,
+        secondsVisible: false,
         borderVisible: false,
         borderColor: 'rgba(255, 255, 255, 0.05)',
+        tickMarkFormatter: (time: any) => {
+          if (typeof time === 'number') {
+            return formatTimeHHMMInTimezone(time * 1000, userTimezoneRef.current);
+          }
+          return '';
+        },
       },
       rightPriceScale: {
         autoScale: true,
@@ -1076,6 +1096,34 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       fibPriceLinesRef.current = [];
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync user IANA timezone changes immediately to chart x-axis ticks and crosshair tooltips
+  useEffect(() => {
+    if (!chartRef.current) return;
+    try {
+      chartRef.current.applyOptions({
+        localization: {
+          timeFormatter: (time: any) => {
+            if (typeof time === 'number') {
+              const dp = formatDateTimePartsInTimezone(time * 1000, userTimezone);
+              return `${dp.dateLine} ${dp.timeLine}`;
+            }
+            return String(time ?? '');
+          },
+        },
+        timeScale: {
+          tickMarkFormatter: (time: any) => {
+            if (typeof time === 'number') {
+              return formatTimeHHMMInTimezone(time * 1000, userTimezone);
+            }
+            return '';
+          },
+        },
+      });
+    } catch {
+      // ignore if chart disposed
+    }
+  }, [userTimezone]);
 
   // Sync external zoomLevel changes smoothly to timeScale barSpacing
   useEffect(() => {

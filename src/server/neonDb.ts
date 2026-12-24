@@ -9,6 +9,7 @@ import {
 import { NEON_LEDGER_SCHEMA_STATEMENTS } from "../utils/neonLedgerEngine.ts";
 import { NEON_UNIFIED_SCHEMA_STATEMENTS } from "../utils/neonUnifiedEngine.ts";
 import { ADMIN_AUDIT_SCHEMA_STATEMENTS } from "../utils/adminInspectorEngine.ts";
+import { NEON_NOTIFICATION_AND_TIMEZONE_SCHEMA_STATEMENTS } from "../utils/notificationCenter.ts";
 
 dotenv.config();
 
@@ -161,6 +162,7 @@ export async function testAndInitNeonConnection(): Promise<{
         ...NEON_LEDGER_SCHEMA_STATEMENTS,
         ...NEON_UNIFIED_SCHEMA_STATEMENTS,
         ...ADMIN_AUDIT_SCHEMA_STATEMENTS,
+        ...NEON_NOTIFICATION_AND_TIMEZONE_SCHEMA_STATEMENTS,
       ]) {
         await queryNeon(stmt).catch((err) => {
           console.warn("[Neon Ledger Schema Notice]:", err?.message || err);
