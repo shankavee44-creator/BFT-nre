@@ -73,6 +73,7 @@ import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from '../utils/profile
 import { broadcastSyncEvent, subscribeToSyncEvents } from '../utils/crossTabSync';
 import { resolveTradeExecutionPrice } from '../utils/tradeChartOverlay';
 import { formatTradeCountdown } from '../utils/tradeCountdown';
+import { formatTimeHHMM } from '../utils/tradeRowFormatter';
 import { generateUniqueTradeId } from '../utils/tradeSettlementMath';
 import {
   isValidTradeDuration,
@@ -321,8 +322,7 @@ function formatTimerDisplay(seconds: number): string {
 }
 
 function getClockExpiry(seconds: number): string {
-  const d = new Date(Date.now() + seconds * 1000);
-  return d.toTimeString().split(' ')[0];
+  return formatTimeHHMM(getSynchronizedNowMs() + seconds * 1000);
 }
 
 
@@ -1795,6 +1795,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
         const livePriceFromFeed = liveMarketFeed.getLatestPrice(trade.asset);
         const tradeMarket = getAssetMarketState(trade.asset);
+        const tradeAssetMeta = findAssetBySymbol(trade.asset);
         const finalPrice =
           trade.asset === selectedAsset.symbol
             ? currentPriceVal
@@ -1804,7 +1805,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           trade,
           finalPrice,
           runningAccount.currentBalance,
-          now
+          now,
+          tradeAssetMeta?.pipDecimals
         );
 
         if (lockedSettlement.shouldSettleNow) {
@@ -1816,6 +1818,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             direction: trade.direction,
             strikePrice: trade.strikePrice,
             closePrice: finalPrice,
+            pipDecimals: tradeAssetMeta?.pipDecimals,
           });
 
           const isPersonalLive = isPersonalLiveAccount(runningAccount);
@@ -4966,7 +4969,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                         : 'text-[#9BA3AF]'
                     }`}
                   >
-                    <span>● Executed ({new Date(activeInspectedMarker.startTime).toLocaleTimeString()}):</span>
+                    <span>● Executed ({formatTimeHHMM(activeInspectedMarker.startTime)}):</span>
                     <span className="font-bold text-[#F5F7FA]">
                       {activeInspectedMarker.strikePrice.toFixed(selectedAsset.pipDecimals)}
                     </span>
@@ -4978,7 +4981,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                         : 'text-[#9BA3AF]'
                     }`}
                   >
-                    <span>◉ Settled ({new Date(activeInspectedMarker.endTime).toLocaleTimeString()}):</span>
+                    <span>◉ Settled ({formatTimeHHMM(activeInspectedMarker.endTime)}):</span>
                     <span className="font-bold text-[#F5F7FA]">
                       {activeInspectedMarker.closePrice.toFixed(selectedAsset.pipDecimals)}
                     </span>

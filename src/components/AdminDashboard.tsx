@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ShieldCheck,
   ShieldAlert,
@@ -99,6 +99,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [activeTab, setActiveTab] = useState<
     'inspector' | 'overview' | 'users' | 'deposits' | 'withdrawals' | 'kyc' | 'referrals' | 'partners' | 'audit'
   >('inspector');
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const isFetchingAdminRef = useRef(false);
+  const hasLoadedInitialAdminDataRef = useRef(false);
 
   // RBAC Access State
   const [isAdminAuthorized, setIsAdminAuthorized] = useState<boolean>(false);
@@ -284,26 +288,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  // 2. Fetch All Data
-  const fetchAllAdminData = async () => {
-    try {
-      // Load Country Manager applications & Social Link submissions immediately so they aren't blocked by other Supabase calls
-      Promise.all([
-        apiGetAdminAffiliateSocialSubmissions(),
-        apiGetAdminCountryManagerApplications('all'),
-      ])
-        .then(([socialSubsRes, countryManagerRes]) => {
-          if (socialSubsRes?.ok) setSocialSubmissionsList(socialSubsRes.submissions || []);
-          if (countryManagerRes?.ok) setCountryManagerApps(countryManagerRes.applications || []);
-        })
-        .catch(() => {});
+  // 2. Fetch All Data (scoped by active tab during background polling)
+  const fetchAllAdminData = async (opts?: { forceAll?: boolean }) => {
+    if (isFetchingAdminRef.current) return;
+    isFetchingAdminRef.current = true;
+    const currentTab = activeTabRef.current;
+    const includeAll = Boolean(opts?.forceAll || !hasLoadedInitialAdminDataRef.current);
 
-      // Load KYC audit queue from Neon immediately so it never waits on slow Supabase queries
-      apiGetAdminKyc()
-        .then((res) => {
-          if (res?.ok) setKycList(res.kycSubmissions || []);
-        })
-        .catch(() => {});
+    try {
+      const shouldFetchPartners = includeAll || currentTab === 'partners';
+      const shouldFetchKyc = includeAll || currentTab === 'kyc' || currentTab === 'overview';
+      const shouldFetchReferrals = includeAll || currentTab === 'referrals';
+      const shouldFetchAudit = includeAll || currentTab === 'audit' || currentTab === 'overview';
+      const shouldFetchUsers =
+        includeAll || currentTab === 'users' || currentTab === 'overview' || currentTab === 'withdrawals';
+
+      if (shouldFetchPartners) {
+        Promise.all([
+          apiGetAdminAffiliateSocialSubmissions(),
+          apiGetAdminCountryManagerApplications('all'),
+        ])
+          .then(([socialSubsRes, countryManagerRes]) => {
+            if (socialSubsRes?.ok) setSocialSubmissionsList(socialSubsRes.submissions || []);
+            if (countryManagerRes?.ok) setCountryManagerApps(countryManagerRes.applications || []);
+          })
+          .catch(() => {});
+      }
+
+      if (shouldFetchKyc) {
+        apiGetAdminKyc()
+          .then((res) => {
+            if (res?.ok) setKycList(res.kycSubmissions || []);
+          })
+          .catch(() => {});
+      }
 
       const [
         metricsRes,
@@ -315,22 +333,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         auditRes,
       ] = await Promise.all([
         apiGetAdminMetrics(),
-        apiGetAdminUsers(),
+        shouldFetchUsers ? apiGetAdminUsers() : Promise.resolve(null),
         apiGetAdminDeposits(),
         apiGetAdminWithdrawals(),
-        apiGetAdminReferralTree(),
-        apiGetAdminCommissions(100),
-        apiGetAdminAuditLogs(50),
+        shouldFetchReferrals ? apiGetAdminReferralTree() : Promise.resolve(null),
+        shouldFetchReferrals ? apiGetAdminCommissions(100) : Promise.resolve(null),
+        shouldFetchAudit ? apiGetAdminAuditLogs(50) : Promise.resolve(null),
       ]);
 
-      if (metricsRes.ok) setMetrics(metricsRes.metrics);
-      if (usersRes.ok) setUsersList(usersRes.users || []);
+      hasLoadedInitialAdminDataRef.current = true;
+      if (metricsRes?.ok) setMetrics(metricsRes.metrics);
+      if (usersRes?.ok) setUsersList(usersRes.users || []);
 
-      if (depositsRes.ok) {
+      if (depositsRes?.ok) {
         setDepositsList(Array.isArray(depositsRes.deposits) ? depositsRes.deposits : []);
       }
 
-      let mergedWds = withdrawalsRes.ok ? withdrawalsRes.withdrawals || [] : [];
+      let mergedWds = withdrawalsRes?.ok ? withdrawalsRes.withdrawals || [] : [];
 
       // Query central Supabase withdrawals table
       try {
@@ -341,7 +360,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         if (supaWds && supaWds.length > 0) {
           const existingIds = new Set(mergedWds.map((w: any) => w.id));
-          const usersSource = usersRes.ok && Array.isArray(usersRes.users) ? usersRes.users : [];
+          const usersSource = usersRes?.ok && Array.isArray(usersRes.users) ? usersRes.users : usersList;
           const userMap = new Map<string, any>(usersSource.map((u: any) => [String(u.id), u]));
 
           const mappedSupa = supaWds.map((row: any) => {
@@ -455,19 +474,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
 
       setWithdrawalsList(mergedWds);
-      if (referralsRes.ok) setReferralTree(referralsRes.tree || []);
-      if (commissionsRes.ok) setCommissionsList(commissionsRes.commissions || []);
-      if (auditRes.ok) setAuditLogs(auditRes.logs || []);
+      if (referralsRes?.ok) setReferralTree(referralsRes.tree || []);
+      if (commissionsRes?.ok) setCommissionsList(commissionsRes.commissions || []);
+      if (auditRes?.ok) setAuditLogs(auditRes.logs || []);
     } catch (err: any) {
       console.warn('Admin data load warning:', err);
+    } finally {
+      isFetchingAdminRef.current = false;
     }
   };
 
-  // Real-time subscription & polling for Admin Dashboard
+  // Real-time subscription & tab-aware polling for Admin Dashboard
   useEffect(() => {
     if (!isAdminAuthorized) return;
 
-    fetchAllAdminData();
+    fetchAllAdminData({ forceAll: true });
 
     const channel = supabase
       .channel(`admin-dashboard-realtime-${Date.now()}`)
@@ -534,20 +555,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           table: 'country_manager_applications',
         },
         () => {
-          fetchAllAdminData();
+          fetchAllAdminData({ forceAll: true });
         }
       )
       .subscribe();
 
     const pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (activeTabRef.current === 'inspector') return;
       fetchAllAdminData();
-    }, 4000);
+    }, 6000);
 
     return () => {
       clearInterval(pollTimer);
       supabase.removeChannel(channel);
     };
   }, [isAdminAuthorized]);
+
+  // Refresh data immediately when switching into a secondary tab
+  useEffect(() => {
+    if (!isAdminAuthorized) return;
+    if (activeTab === 'inspector') return;
+    fetchAllAdminData();
+  }, [activeTab, isAdminAuthorized]);
 
   const showFeedback = (type: 'success' | 'error', message: string) => {
     setActionFeedback({ type, message });
@@ -1187,7 +1217,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* Header Right Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
-            onClick={fetchAllAdminData}
+            onClick={() => {
+              void fetchAllAdminData({ forceAll: true });
+            }}
             title="Refresh All Records"
             aria-label="Refresh All Records"
             className="p-2 rounded-lg bg-[#090b0f] hover:bg-white/[0.06] border border-white/[0.08] text-slate-300 hover:text-white transition-colors cursor-pointer"

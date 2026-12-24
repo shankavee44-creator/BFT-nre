@@ -4,6 +4,7 @@ import {
   parseAccountIdFromSearch,
   buildTerminalUrlWithAccountId,
   isExplicitNonDemoAccountId,
+  isValidAccountLookupId,
   findMatchingAccount,
   mapPurchaseOrdersToAccounts,
   buildTradingAccountFromDbRow,
@@ -438,4 +439,20 @@ test('Network tree preserves multiple deposits sharing a wallet accountId and mu
   assert.equal(l3.hasActiveSelfCapitalDeposit, true);
   assert.equal(l3.selfCapitalDepositAmount, 1300);
 });
+
+test('isValidAccountLookupId and parseAccountIdFromSearch block malformed or email-concatenated IDs', () => {
+  assert.equal(isValidAccountLookupId('BFT-141_rader@gmail.com'), false);
+  assert.equal(isValidAccountLookupId('trader@example.com'), false);
+  assert.equal(isValidAccountLookupId('BFT-141_extra'), false);
+  assert.equal(isValidAccountLookupId('../admin'), false);
+  assert.equal(isExplicitNonDemoAccountId('BFT-141_rader@gmail.com'), false);
+  assert.equal(parseAccountIdFromSearch('?accountId=BFT-141_rader%40gmail.com'), null);
+
+  assert.equal(isValidAccountLookupId('11111111-1111-4111-a111-111111111102'), true);
+  assert.equal(isValidAccountLookupId('BFT-LIVE-ABC123'), true);
+  assert.equal(isValidAccountLookupId('self-usr_abc123'), true);
+  assert.equal(isExplicitNonDemoAccountId('BFT-LIVE-ABC123'), true);
+  assert.equal(parseAccountIdFromSearch('?accountId=BFT-LIVE-ABC123'), 'BFT-LIVE-ABC123');
+});
+
 

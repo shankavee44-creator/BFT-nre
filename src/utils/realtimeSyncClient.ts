@@ -31,7 +31,7 @@ function buildAuthHeaders(accept: string): Record<string, string> {
   const token = getStoredAuthToken();
   const headers: Record<string, string> = {
     Accept: accept,
-    "Cache-Control": "no-cache, no-store",
+    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
     Pragma: "no-cache",
   };
   if (token) {

@@ -223,14 +223,16 @@ export function mergeAuthoritativeNeonAccounts(
 function normalizeServerTradeRow(raw: Record<string, any>): BinaryTrade {
   const rawStatus = String(raw.status || raw.outcome || 'active').toLowerCase();
   const status = rawStatus === 'open' ? 'active' : rawStatus;
-  const rawPnl = raw.pnl ?? raw.netPnl ?? raw.profit_loss ?? 0;
+  const rawPnl = raw.pnl ?? raw.netPnl ?? raw.profit_loss ?? raw.profit ?? 0;
   const pnl = Number.isFinite(Number(rawPnl)) ? Number(rawPnl) : 0;
-  const startTime = Number(raw.startTime ?? (raw.opened_at ? Date.parse(String(raw.opened_at)) : 0)) || Date.now();
+  const startTime = Number(raw.startTime ?? raw.timestamp ?? (raw.opened_at ? Date.parse(String(raw.opened_at)) : 0) ?? (raw.createdAt ? Date.parse(String(raw.createdAt)) : 0)) || Date.now();
   const durationSeconds = Math.max(1, Number(raw.durationSeconds ?? raw.duration_seconds ?? 30));
   const endTime =
     Number(
       raw.endTime ??
+        raw.expiresAt ??
         (raw.closed_at ? Date.parse(String(raw.closed_at)) : 0) ??
+        (raw.closedAt ? Date.parse(String(raw.closedAt)) : 0) ??
         (raw.expires_at ? Date.parse(String(raw.expires_at)) : 0)
     ) || startTime + durationSeconds * 1000;
   return {
@@ -239,8 +241,8 @@ function normalizeServerTradeRow(raw: Record<string, any>): BinaryTrade {
     accountId: String(raw.accountId || raw.account_id || ''),
     asset: String(raw.asset || raw.asset_symbol || raw.symbol || ''),
     direction: String(raw.direction || 'CALL') as BinaryTrade['direction'],
-    investment: Math.max(0, Number(raw.investment ?? raw.stake_amount ?? 0)),
-    payoutPercentage: Number(raw.payoutPercentage ?? raw.payout_percentage ?? 92),
+    investment: Math.max(0, Number(raw.investment ?? raw.stake_amount ?? raw.amount ?? raw.stake ?? 0)),
+    payoutPercentage: Number(raw.payoutPercentage ?? raw.payout_percentage ?? raw.payoutPercent ?? 92),
     pnl,
     durationSeconds,
     startTime,

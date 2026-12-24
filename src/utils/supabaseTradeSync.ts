@@ -2,6 +2,8 @@ import { supabase } from './supabase.ts';
 import type { BinaryTrade, BinaryOptionDirection } from '../types/index.ts';
 import { liveMarketFeed } from './liveMarketFeed.ts';
 import { getAssetMarketState } from './priceFeedEngine.ts';
+import { findAssetBySymbol } from './storage.ts';
+import { evaluateHouseEdgeTradeSettlement } from './tradeSettlementMath.ts';
 
 /**
  * UUID validator utility (RFC 4122 standard).
@@ -354,20 +356,20 @@ export function resolveOptimisticTradeResult(
       ? Number(trade.currentPrice)
       : strike;
 
-  const priceDiff = exitPrice - strike;
-  const isTie = Math.abs(priceDiff) < 1e-7;
-  const isCall = trade.direction === 'CALL';
-  const isWin = !isTie && ((isCall && priceDiff > 0) || (!isCall && priceDiff < 0));
-  const status: 'won' | 'lost' | 'tie' = isTie ? 'tie' : isWin ? 'won' : 'lost';
-
+  const assetMeta = findAssetBySymbol(trade.asset);
   const stake = Number(trade.investment || 0);
   const payoutPct = Number(trade.payoutPercentage || 85);
-  const pnl = isWin
-    ? Number(((stake * payoutPct) / 100).toFixed(2))
-    : isTie
-    ? 0
-    : -stake;
+  const evaluated = evaluateHouseEdgeTradeSettlement({
+    stake,
+    payoutRate: payoutPct,
+    direction: trade.direction,
+    entryPrice: strike,
+    closePrice: exitPrice,
+    pipDecimals: assetMeta?.pipDecimals,
+  });
 
+  const status: 'won' | 'lost' | 'tie' = evaluated.isWin ? 'won' : 'lost';
+  const pnl = evaluated.pnl;
   const potentialPayout = Number(((stake * payoutPct) / 100).toFixed(2));
 
   return {

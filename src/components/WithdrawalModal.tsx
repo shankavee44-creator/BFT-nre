@@ -57,6 +57,7 @@ import {
   apiSubmitWithdrawal,
   apiCancelWithdrawal,
   apiGetWithdrawals,
+  apiGetDepositHistory,
   apiValidate2fa,
   safeJsonResponse,
 } from '../utils/apiClient';
@@ -80,7 +81,10 @@ import {
   commitProfileBalanceToSupabase,
 } from '../utils/supabaseRealtimeSync';
 import { computeUserTradingSummary, filterTradesForActiveAccount } from '../utils/supabaseTradeSync';
-import type { NormalizedPurchaseRecord } from '../config/directDeposit';
+import {
+  mapPurchaseRecord,
+  type NormalizedPurchaseRecord,
+} from '../config/directDeposit';
 
 
 interface WithdrawalModalProps {
@@ -233,17 +237,60 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
     return () => clearInterval(timer);
   }, []);
 
-  // Sync user's latest withdrawals from Neon PostgreSQL on mount
+  // Sync user's latest withdrawals & deposits/payments directly from Neon PostgreSQL
+  // on mount, focus, visibility return, network reconnect, and live snapshot events
   useEffect(() => {
     let isMounted = true;
+    const targetUserId = userProfile?.id || account?.ownerId;
+    const targetEmail = userProfile?.email;
 
-    apiGetWithdrawals({
-      userId: userProfile?.id || account?.ownerId,
-      email: userProfile?.email,
-    })
-      .then((res) => {
-        if (!isMounted || !res?.ok || !Array.isArray(res.withdrawals)) return;
-        for (const row of res.withdrawals) {
+    const mapNeonDepositsToPurchases = (rows: any[]): NormalizedPurchaseRecord[] =>
+      rows
+        .filter(Boolean)
+        .map((row: any) => {
+          const isDepositLike =
+            !row.tx_type ||
+            String(row.tx_type).toLowerCase() === 'deposit' ||
+            String(row.tx_type).toLowerCase() === 'funded_purchase' ||
+            String(row.entry_type || '').toLowerCase() === 'deposit';
+          if (!isDepositLike) return null;
+          const amt = Number(row.amount ?? row.price_amount ?? row.priceAmount ?? row.pay_amount ?? 0);
+          const currency = row.pay_currency ?? row.payCurrency;
+          const providerPid = row.provider_payment_id ?? row.providerPaymentId;
+          return mapPurchaseRecord({
+            id: String(row.id || row.order_id || row.orderId || providerPid || ''),
+            user_id: row.user_id || row.userId || targetUserId,
+            amount: amt,
+            package_amount: amt,
+            account_type: row.account_type || row.accountType || 'self_capital',
+            package_name:
+              row.package_name ||
+              row.description ||
+              row.account_label ||
+              `Live Deposit (${currency ? String(currency).toUpperCase() : 'USDT'})`,
+            status: row.status || 'pending',
+            network: row.network || currency || 'TRC-20',
+            payment_method: row.provider || 'nowpayments',
+            tx_hash: row.tx_hash || (providerPid ? `NOWPAYMENTS:${providerPid}` : null),
+            created_at: row.created_at_iso || row.created_at || row.createdAt,
+          });
+        })
+        .filter((x): x is NormalizedPurchaseRecord => Boolean(x));
+
+    const refreshPortalData = async () => {
+      if (!isMounted) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
+      const [wRes, depRes, fallbackRows] = await Promise.all([
+        apiGetWithdrawals({ userId: targetUserId, email: targetEmail }).catch(() => null),
+        apiGetDepositHistory({ userId: targetUserId, email: targetEmail, sync: false }).catch(() => null),
+        fetchSupabasePurchasesForUser({ userId: targetUserId, userEmail: targetEmail }).catch(() => []),
+      ]);
+
+      if (!isMounted) return;
+
+      if (wRes?.ok && Array.isArray(wRes.withdrawals)) {
+        for (const row of wRes.withdrawals) {
           const mapped = mapSupabaseWithdrawalToRequest(row);
           const exists = withdrawals.some((w) => String(w.id) === String(mapped.id));
           if (exists) {
@@ -252,31 +299,66 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
             onAddWithdrawal(mapped);
           }
         }
-      })
-      .catch(() => {});
-    return () => {
-      isMounted = false;
-    };
-  }, [userProfile?.id, userProfile?.email]);
+      }
 
-  // Sync user's latest crypto_deposits & funded_accounts from Supabase on mount
-  useEffect(() => {
-    let isMounted = true;
-    fetchSupabasePurchasesForUser({
-      userId: userProfile?.id || account?.ownerId,
-      userEmail: userProfile?.email,
-    })
-      .then((rows) => {
-        if (!isMounted) return;
-        if (Array.isArray(rows)) {
-          setUserPurchases(rows);
+      const combinedMap = new Map<string, NormalizedPurchaseRecord>();
+      if (Array.isArray(fallbackRows)) {
+        for (const r of fallbackRows) {
+          if (r && r.id) combinedMap.set(String(r.id), r as NormalizedPurchaseRecord);
         }
-      })
-      .catch(() => {});
+      }
+      if (depRes?.ok && Array.isArray(depRes.deposits)) {
+        for (const p of mapNeonDepositsToPurchases(depRes.deposits)) {
+          if (p.id) combinedMap.set(String(p.id), p);
+        }
+      }
+      setUserPurchases(Array.from(combinedMap.values()));
+    };
+
+    const onSnapshotOrPayments = (ev: Event) => {
+      if (!isMounted) return;
+      const detail = (ev as CustomEvent)?.detail;
+      const paymentRows = Array.isArray(detail?.deposits)
+        ? detail.deposits
+        : Array.isArray(detail?.payments)
+        ? detail.payments
+        : Array.isArray(detail)
+        ? detail
+        : null;
+      if (paymentRows) {
+        const mapped = mapNeonDepositsToPurchases(paymentRows);
+        setUserPurchases((prev) => {
+          const next = new Map<string, NormalizedPurchaseRecord>();
+          for (const p of prev) next.set(String(p.id), p);
+          for (const p of mapped) next.set(String(p.id), p);
+          return Array.from(next.values());
+        });
+      }
+    };
+
+    void refreshPortalData();
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', refreshPortalData);
+      window.addEventListener('online', refreshPortalData);
+      window.addEventListener('bft-realtime-snapshot', onSnapshotOrPayments);
+      window.addEventListener('bft-deposits-updated', onSnapshotOrPayments);
+      window.addEventListener('bft-payments-updated', onSnapshotOrPayments);
+      document.addEventListener('visibilitychange', refreshPortalData);
+    }
+
     return () => {
       isMounted = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', refreshPortalData);
+        window.removeEventListener('online', refreshPortalData);
+        window.removeEventListener('bft-realtime-snapshot', onSnapshotOrPayments);
+        window.removeEventListener('bft-deposits-updated', onSnapshotOrPayments);
+        window.removeEventListener('bft-payments-updated', onSnapshotOrPayments);
+        document.removeEventListener('visibilitychange', refreshPortalData);
+      }
     };
-  }, [userProfile?.id, userProfile?.email]);
+  }, [userProfile?.id, userProfile?.email, account?.ownerId]);
 
   const formatCountdownRemaining = (countdownEndsAtMs?: number): string => {
     if (!countdownEndsAtMs || !Number.isFinite(countdownEndsAtMs)) return '59:59';

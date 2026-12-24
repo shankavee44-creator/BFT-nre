@@ -41,7 +41,7 @@ import {
   verifyAndEnable2faAtomic,
 } from "../utils/neonUnifiedOperations.ts";
 import { verifyTotpCode } from "../utils/neonUnifiedEngine.ts";
-import { NO_CACHE_HEADERS, resolveAuthoritativeTwoFaFields } from "../utils/accountSync.ts";
+import { NO_CACHE_HEADERS, isValidAccountLookupId, resolveAuthoritativeTwoFaFields } from "../utils/accountSync.ts";
 import {
   SSE_REALTIME_HEADERS,
   buildAuthoritativeRealtimeSnapshot,
@@ -66,10 +66,13 @@ import {
 import { generateNodeLandingAiReply } from "./landingAiGemini.ts";
 import {
   getAdminTraderInspectorDetailFromNeon,
+  listAdminAffiliateSocialSubmissionsFromNeon,
+  listAdminCountryManagerApplicationsFromNeon,
   listAdminTraderTradesFromNeon,
   listAdminTradersFromNeon,
   recordAdminAuditEvent,
   syncTraderNowPaymentsFromNeon,
+  updateAdminCountryManagerApplicationInNeon,
 } from "../utils/neonAdminOperations.ts";
 import {
   classifyServerDatabaseError,
@@ -223,16 +226,19 @@ function getConfiguredAdminMasterKey(): string {
   return String(process.env.ADMIN_MASTER_KEY || "bft_admin_master_key_2026").trim();
 }
 
+function hasConfiguredAdminMasterKey(req?: Request): boolean {
+  if (!req) return false;
+  const headerKey = String(req.headers["x-admin-key"] || "").trim();
+  const authHeader = req.headers.authorization;
+  const bearer =
+    authHeader && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  const masterKey = getConfiguredAdminMasterKey();
+  return Boolean(masterKey && (headerKey === masterKey || bearer === masterKey));
+}
+
 function isNeonAdminUser(user: Record<string, any> | null, req?: Request): boolean {
-  if (req) {
-    const headerKey = String(req.headers["x-admin-key"] || "").trim();
-    const authHeader = req.headers.authorization;
-    const bearer =
-      authHeader && authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-    const masterKey = getConfiguredAdminMasterKey();
-    if (masterKey && (headerKey === masterKey || bearer === masterKey)) {
-      return true;
-    }
+  if (hasConfiguredAdminMasterKey(req)) {
+    return true;
   }
   if (!user) return false;
   if (Boolean(user.is_admin) || String(user.role || "").toLowerCase() === "admin") {
@@ -242,8 +248,17 @@ function isNeonAdminUser(user: Record<string, any> | null, req?: Request): boole
 }
 
 async function resolveAdminRequest(req: Request): Promise<Record<string, any> | null> {
-  const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
-  if (!isNeonAdminUser(user, req)) {
+  const hasMasterKey = hasConfiguredAdminMasterKey(req);
+  let user: Record<string, any> | null = null;
+  try {
+    user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+  } catch (err) {
+    if (!hasMasterKey) {
+      throw err;
+    }
+    user = null;
+  }
+  if (!hasMasterKey && !isNeonAdminUser(user, req)) {
     return null;
   }
   return (
@@ -1046,15 +1061,34 @@ export function registerNeonRoutes(
 
   app.get("/api/accounts/:id", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const targetId = String(req.params.id || "").trim();
+      if (!isValidAccountLookupId(targetId)) {
+        return res.status(400).json({
+          ok: false,
+          code: "INVALID_ACCOUNT_ID",
+          error: "Invalid account ID format.",
+        });
+      }
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
-      const matched = accounts.find((a) => String(a.id) === targetId);
+      const matched = accounts.find(
+        (a) =>
+          String(a.id || "").trim() === targetId ||
+          (a.supabaseAccountId && String(a.supabaseAccountId).trim() === targetId) ||
+          (a.loginId && String(a.loginId).trim() === targetId)
+      );
       if (!matched) {
         return res.status(404).json({ ok: false, error: "Account not found." });
       }
-      return res.json({ ok: true, account: matched, serverTime: Date.now() });
+      return res.json({
+        ok: true,
+        account: matched,
+        syncedAt: new Date().toISOString(),
+        source: "neon",
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
       return res.status(500).json({ ok: false, error: err?.message || "Account lookup error." });
     }
@@ -1062,9 +1096,16 @@ export function registerNeonRoutes(
 
   app.put("/api/accounts/:id", async (req, res) => {
     try {
+      const accountId = String(req.params.id || "").trim();
+      if (!isValidAccountLookupId(accountId)) {
+        return res.status(400).json({
+          ok: false,
+          code: "INVALID_ACCOUNT_ID",
+          error: "Invalid account ID format.",
+        });
+      }
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
-      const accountId = String(req.params.id || "").trim();
       const rawUpdated = await updateNeonAccountState(String(user.id), accountId, req.body || {});
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       const matched =
@@ -1272,7 +1313,7 @@ export function registerNeonRoutes(
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
 
       const tradeId = String(req.body?.tradeId || req.body?.id || "").trim();
-      const closePrice = Number(req.body?.closePrice ?? 1);
+      const closePrice = Number(req.body?.closePrice ?? 0);
       const statusOverride = req.body?.status ? String(req.body.status) : undefined;
       if (!tradeId) {
         return res.status(400).json({ ok: false, error: "Trade ID is required." });
@@ -1283,6 +1324,9 @@ export function registerNeonRoutes(
         tradeId,
         closePrice,
         statusOverride,
+        applyHouseEdge: true,
+        enforceExpiry: true,
+        useSharedFeedAnchor: true,
       });
 
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
@@ -2497,6 +2541,122 @@ export function registerNeonRoutes(
     }
   });
 
+  app.get("/api/admin/country-manager-applications", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const statusFilter = String(req.query.status || "all");
+      const applications = await listAdminCountryManagerApplicationsFromNeon(
+        queryNeon,
+        statusFilter
+      ).catch(() => []);
+      return res.set(NO_CACHE_HEADERS).json({
+        ok: true,
+        applications,
+        syncedAt: new Date().toISOString(),
+        source: "neon",
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      return res.set(NO_CACHE_HEADERS).json({
+        ok: true,
+        applications: [],
+        syncedAt: new Date().toISOString(),
+        serverTime: Date.now(),
+      });
+    }
+  });
+
+  app.post("/api/admin/country-manager-applications/:id/approve", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const appId = String(req.params.id || "").trim();
+      const application = await updateAdminCountryManagerApplicationInNeon(queryNeon, {
+        appId,
+        nextStatus: "approved",
+        notesOrReason: req.body?.notes ? String(req.body.notes) : undefined,
+        adminUser: { id: String(adminUser.id), email: adminUser.email },
+      }).catch(() => null);
+      return res.set(NO_CACHE_HEADERS).json({
+        ok: true,
+        application,
+        message: "Country Manager application approved.",
+        syncedAt: new Date().toISOString(),
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      return res.set(NO_CACHE_HEADERS).status(500).json({
+        ok: false,
+        code: "ADMIN_CM_APPROVE_ERROR",
+        error: redactDatabaseSecrets(String(err?.message || "Failed to approve application.")),
+      });
+    }
+  });
+
+  app.post("/api/admin/country-manager-applications/:id/reject", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const appId = String(req.params.id || "").trim();
+      const application = await updateAdminCountryManagerApplicationInNeon(queryNeon, {
+        appId,
+        nextStatus: "rejected",
+        notesOrReason: req.body?.reason ? String(req.body.reason) : undefined,
+        adminUser: { id: String(adminUser.id), email: adminUser.email },
+      }).catch(() => null);
+      return res.set(NO_CACHE_HEADERS).json({
+        ok: true,
+        application,
+        message: "Country Manager application rejected.",
+        syncedAt: new Date().toISOString(),
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      return res.set(NO_CACHE_HEADERS).status(500).json({
+        ok: false,
+        code: "ADMIN_CM_REJECT_ERROR",
+        error: redactDatabaseSecrets(String(err?.message || "Failed to reject application.")),
+      });
+    }
+  });
+
+  app.get("/api/admin/affiliate/social-submissions", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const submissions = await listAdminAffiliateSocialSubmissionsFromNeon(queryNeon).catch(
+        () => []
+      );
+      return res.set(NO_CACHE_HEADERS).json({
+        ok: true,
+        submissions,
+        syncedAt: new Date().toISOString(),
+        source: "neon",
+        serverTime: Date.now(),
+      });
+    } catch {
+      return res.set(NO_CACHE_HEADERS).json({
+        ok: true,
+        submissions: [],
+        syncedAt: new Date().toISOString(),
+        serverTime: Date.now(),
+      });
+    }
+  });
+
   // Trader Inspector Routes (Neon PostgreSQL + Admin RBAC + no-store)
   app.get("/api/admin/traders", async (req, res) => {
     try {
@@ -2512,9 +2672,18 @@ export function registerNeonRoutes(
         page: req.query.page,
         limit: req.query.limit,
       });
-      return res.set(NO_CACHE_HEADERS).json({ ok: true, ...result, serverTime: Date.now() });
+      return res.set(NO_CACHE_HEADERS).json({
+        ok: true,
+        ...result,
+        source: "neon",
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
-      return res.set(NO_CACHE_HEADERS).status(500).json({ ok: false, error: err?.message || "Failed to load traders." });
+      return res.set(NO_CACHE_HEADERS).status(500).json({
+        ok: false,
+        code: "ADMIN_TRADERS_QUERY_ERROR",
+        error: redactDatabaseSecrets(String(err?.message || "Failed to load traders.")),
+      });
     }
   });
 

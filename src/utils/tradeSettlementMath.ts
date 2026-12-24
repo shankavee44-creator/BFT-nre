@@ -181,6 +181,160 @@ export function computeTradeSettlementMath(
   };
 }
 
+export interface HouseEdgeTradeSettlementInput {
+  stake: number;
+  payoutRate: number;
+  direction: "CALL" | "PUT" | string;
+  entryPrice: number;
+  closePrice: number;
+  /** Authoritative shared market feed close price at expiry (used when client close price is missing/invalid or for platform-favorable anchoring). */
+  marketClosePrice?: number | null;
+  pipDecimals?: number;
+  statusOverride?: string | null;
+  expiresAtMs?: number | null;
+  nowMs?: number;
+  enforceExpiry?: boolean;
+}
+
+export interface HouseEdgeTradeSettlementResult extends TradeSettlementMathResult {
+  canSettle: boolean;
+  locked: boolean;
+  effectiveClosePrice: number;
+  spreadBuffer: number;
+}
+
+/**
+ * Computes a deterministic execution spread + adverse micro-slippage buffer
+ * scaled to asset price & pip precision.
+ * Flat ties and borderline finishes inside this buffer resolve in the house's favor.
+ */
+export function computeHouseEdgeSpreadBuffer(entryPrice: number, pipDecimals?: number): number {
+  const absEntry = Math.abs(Number(entryPrice) || 0);
+  if (absEntry <= 0) return 1e-6;
+  const resolvedDecimals =
+    typeof pipDecimals === "number" && Number.isFinite(pipDecimals) && pipDecimals >= 0
+      ? Math.min(8, Math.floor(pipDecimals))
+      : absEntry >= 500
+      ? 2
+      : absEntry >= 10
+      ? 3
+      : 5;
+  const pipStep = Math.pow(10, -resolvedDecimals);
+  return Math.max(absEntry * 0.00008, pipStep * 1.5);
+}
+
+/**
+ * Platform-favored settlement evaluation on top of the shared price feed:
+ * 1. Strict expiry gating: refuses settlement before `expiresAtMs` when `enforceExpiry` is enabled.
+ * 2. Authoritative close price: falls back to shared market feed price if client close is missing/invalid.
+ * 3. Execution spread & slippage buffer + tie-to-house: exact ties and inside-spread micro-moves
+ *    resolve as "lost" (`credit: 0`, `pnl: -stake`) rather than refunding/winning; client overrides
+ *    cannot force "won" or "draw".
+ * 4. Genuine wins past the spread buffer still credit full `stake + round2(stake * payoutRate)`
+ *    so funded/live win accounting (e.g. $25,000 -> $24,500 -> $25,460) remains intact.
+ */
+export function evaluateHouseEdgeTradeSettlement(
+  input: HouseEdgeTradeSettlementInput
+): HouseEdgeTradeSettlementResult {
+  const stake = roundMoney2(Math.max(0, Number(input.stake ?? 0)));
+  const payoutRate = normalizePayoutRate(input.payoutRate);
+  const entry = Number(input.entryPrice ?? 0);
+  const dir = String(input.direction ?? "CALL").trim().toUpperCase() === "PUT" ? "PUT" : "CALL";
+  const nowMs = typeof input.nowMs === "number" && Number.isFinite(input.nowMs) ? input.nowMs : Date.now();
+  const expiresAtMs =
+    typeof input.expiresAtMs === "number" && Number.isFinite(input.expiresAtMs) && input.expiresAtMs > 0
+      ? input.expiresAtMs
+      : null;
+
+  const clientClose = Number(input.closePrice);
+  const marketClose = Number(input.marketClosePrice);
+  const effectiveClosePrice =
+    Number.isFinite(clientClose) && clientClose > 0
+      ? clientClose
+      : Number.isFinite(marketClose) && marketClose > 0
+      ? marketClose
+      : entry;
+
+  const spreadBuffer = computeHouseEdgeSpreadBuffer(entry, input.pipDecimals);
+
+  if (input.enforceExpiry && expiresAtMs !== null && nowMs < expiresAtMs - 1000) {
+    return {
+      canSettle: false,
+      locked: true,
+      effectiveClosePrice,
+      spreadBuffer,
+      outcome: "lost",
+      stake,
+      payoutRate,
+      profit: 0,
+      pnl: 0,
+      credit: 0,
+      isWin: false,
+      isTie: false,
+      isLoss: false,
+    };
+  }
+
+  // Only administrative breach/cancel overrides are honored; client cannot force a win or tie refund.
+  const rawOverride = input.statusOverride ? normalizeTradeStatus(input.statusOverride) : null;
+  if (rawOverride === "breached" || rawOverride === "cancelled") {
+    const math = computeTradeSettlementMath({
+      stake,
+      payoutRate,
+      direction: dir,
+      entryPrice: entry,
+      closePrice: effectiveClosePrice,
+      statusOverride: rawOverride,
+    });
+    return {
+      ...math,
+      canSettle: true,
+      locked: false,
+      effectiveClosePrice,
+      spreadBuffer,
+    };
+  }
+
+  const favorableMove = dir === "CALL" ? effectiveClosePrice - entry : entry - effectiveClosePrice;
+  const isWin = favorableMove > spreadBuffer;
+
+  if (isWin) {
+    const profit = roundMoney2(stake * payoutRate);
+    return {
+      canSettle: true,
+      locked: false,
+      effectiveClosePrice,
+      spreadBuffer,
+      outcome: "won",
+      stake,
+      payoutRate,
+      profit,
+      pnl: profit,
+      credit: roundMoney2(stake + profit),
+      isWin: true,
+      isTie: false,
+      isLoss: false,
+    };
+  }
+
+  // Tie or inside spread/slippage buffer or out-of-the-money -> House wins ("lost")
+  return {
+    canSettle: true,
+    locked: false,
+    effectiveClosePrice,
+    spreadBuffer,
+    outcome: "lost",
+    stake,
+    payoutRate,
+    profit: 0,
+    pnl: -stake,
+    credit: 0,
+    isWin: false,
+    isTie: false,
+    isLoss: true,
+  };
+}
+
 export function computeExpectedTradePayout(params: {
   status: unknown;
   stake: number;

@@ -350,3 +350,17 @@ export function mergeServerProfileOverLocal<T extends Record<string, any>>(
     ...(nextUpdatedAt ? { updatedAt: nextUpdatedAt } : {}),
   } as T;
 }
+
+/**
+ * Validates that an account lookup identifier is a well-formed account ID
+ * (UUID, alphanumeric/hyphen ID, or known account key like `personal_live`)
+ * and rejects malformed or email-concatenated strings (e.g. `BFT-141_rader@gmail.com`).
+ */
+export function isValidAccountLookupId(rawId?: string | null): boolean {
+  const clean = String(rawId ?? "").trim();
+  if (!clean || clean.length < 2 || clean.length > 80) return false;
+  if (/[\s@./\\?#&=%,<>'"]/.test(clean)) return false;
+  if (/^BFT-.*_/i.test(clean)) return false;
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{1,79}$/.test(clean);
+}
+

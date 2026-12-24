@@ -235,6 +235,8 @@ export async function computeRealtimeSnapshotVersion(payload: {
       x.id,
       x.status,
       Number(x.pnl ?? x.netPnl ?? x.profit_loss ?? 0),
+      Number(x.closePrice ?? x.exit_price ?? 0),
+      x.closed_at ?? x.endTime ?? "",
       x.asset ?? x.asset_symbol ?? "",
       Number(x.investment ?? x.stake_amount ?? 0),
     ]),

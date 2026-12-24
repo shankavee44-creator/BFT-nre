@@ -1,6 +1,10 @@
 import type { BinaryTrade } from '../types';
 import { findAssetBySymbol, normalizeAssetSymbol } from './storage';
 import { formatTradeCountdown } from './tradeCountdown';
+import {
+  computeHouseEdgeSpreadBuffer,
+  evaluateHouseEdgeTradeSettlement,
+} from './tradeSettlementMath';
 
 export type MarketCategoryTab = 'Forex' | 'Crypto' | 'Stocks' | 'Commodities';
 
@@ -254,10 +258,9 @@ export function computeOrderLineState(
 ): OrderLineState {
   const isCall = trade.direction === 'CALL';
   const priceDiff = currentPrice - trade.strikePrice;
+  const spreadBuffer = computeHouseEdgeSpreadBuffer(trade.strikePrice, pipDecimals);
   const isTie = Math.abs(priceDiff) < 1e-7;
-  const isInTheMoney = isTie
-    ? isCall
-    : (isCall && priceDiff > 0) || (!isCall && priceDiff < 0);
+  const isInTheMoney = isCall ? priceDiff > spreadBuffer : priceDiff < -spreadBuffer;
 
   const statusLabel: 'ITM' | 'OTM' | 'TIED' = isTie ? 'TIED' : isInTheMoney ? 'ITM' : 'OTM';
   const lineColor: '#00e676' | '#ff334b' = isInTheMoney ? '#00e676' : '#ff334b';
@@ -336,7 +339,8 @@ export function evaluateLockedTradeSettlement(
   >,
   closePrice: number,
   currentBalance: number,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  pipDecimals?: number
 ): LockedTradeSettlementEvaluation {
   if (nowMs < trade.endTime) {
     return {
@@ -351,39 +355,27 @@ export function evaluateLockedTradeSettlement(
     };
   }
 
-  const diff = closePrice - trade.strikePrice;
-  const isTie = Math.abs(diff) < 1e-8;
-  const isWin =
-    !isTie &&
-    ((trade.direction === 'CALL' && diff > 0) ||
-      (trade.direction === 'PUT' && diff < 0));
+  const evaluated = evaluateHouseEdgeTradeSettlement({
+    stake: trade.investment,
+    payoutRate: trade.payoutPercentage,
+    direction: trade.direction,
+    entryPrice: trade.strikePrice,
+    closePrice,
+    pipDecimals,
+    expiresAtMs: trade.endTime,
+    nowMs,
+  });
 
-  if (isTie) {
-    const creditedAmount = Number(trade.investment.toFixed(2));
-    return {
-      isLocked: false,
-      canCloseEarly: false,
-      shouldSettleNow: true,
-      shouldRemoveOrderLine: true,
-      outcome: 'tie',
-      creditedAmount,
-      netPnl: 0,
-      updatedBalance: Number((currentBalance + creditedAmount).toFixed(2)),
-    };
-  }
-
-  if (isWin) {
-    const profit = Number(((trade.investment * trade.payoutPercentage) / 100).toFixed(2));
-    const creditedAmount = Number((trade.investment + profit).toFixed(2));
+  if (evaluated.isWin) {
     return {
       isLocked: false,
       canCloseEarly: false,
       shouldSettleNow: true,
       shouldRemoveOrderLine: true,
       outcome: 'won',
-      creditedAmount,
-      netPnl: profit,
-      updatedBalance: Number((currentBalance + creditedAmount).toFixed(2)),
+      creditedAmount: evaluated.credit,
+      netPnl: evaluated.pnl,
+      updatedBalance: Number((currentBalance + evaluated.credit).toFixed(2)),
     };
   }
 
@@ -394,7 +386,7 @@ export function evaluateLockedTradeSettlement(
     shouldRemoveOrderLine: true,
     outcome: 'lost',
     creditedAmount: 0,
-    netPnl: -Number(trade.investment.toFixed(2)),
+    netPnl: evaluated.pnl,
     updatedBalance: Number(currentBalance.toFixed(2)),
   };
 }

@@ -57,6 +57,7 @@ import {
   formatCryptoNetworkLabel,
   isValidNowPaymentsInvoiceData,
 } from './neonUnifiedEngine';
+import { isValidAccountLookupId } from './accountSync';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RAW_API_BASE = (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_API_BASE_URL) || '';
@@ -342,7 +343,7 @@ export async function apiGetMe(params?: {
       {
         headers: {
           ...getAuthHeaders(),
-          'Cache-Control': 'no-cache, no-store',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
           Pragma: 'no-cache',
         },
         credentials: 'include',
@@ -373,7 +374,7 @@ export async function apiGetSession(params?: {
       {
         headers: {
           ...getAuthHeaders(),
-          'Cache-Control': 'no-cache, no-store',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
           Pragma: 'no-cache',
         },
         credentials: 'include',
@@ -408,7 +409,7 @@ export async function apiGetAccounts(params?: {
     const res = await fetch(`${API_BASE}/api/accounts${qs}`, {
       headers: {
         ...getAuthHeaders(),
-        'Cache-Control': 'no-cache, no-store',
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
         Pragma: 'no-cache',
       },
       credentials: 'include',
@@ -587,7 +588,7 @@ export async function apiGetKycStatus(params?: { userId?: string; email?: string
       {
         headers: {
           ...getAuthHeaders(),
-          'Cache-Control': 'no-cache, no-store',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
           Pragma: 'no-cache',
         },
         credentials: 'include',
@@ -673,7 +674,7 @@ export async function apiGetWithdrawals(params?: { userId?: string; email?: stri
       {
         headers: {
           ...getAuthHeaders(),
-          'Cache-Control': 'no-cache, no-store',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
           Pragma: 'no-cache',
         },
         credentials: 'include',
@@ -1562,7 +1563,7 @@ export async function apiCreateNowPaymentsPayment(params: {
       cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
-        'Cache-Control': 'no-cache, no-store',
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
         Pragma: 'no-cache',
         ...(getAuthHeaders() as Record<string, string>),
       },
@@ -1629,7 +1630,11 @@ export async function apiGetUnifiedTransactions(params?: {
     const queryStr = qs.toString();
     const res = await fetch(`${API_BASE}/api/transactions${queryStr ? `?${queryStr}` : ''}`, {
       method: 'GET',
-      headers: getAuthHeaders(),
+      headers: {
+        ...getAuthHeaders(),
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        Pragma: 'no-cache',
+      },
       credentials: 'include',
       cache: 'no-store',
     });
@@ -1661,7 +1666,11 @@ export async function apiGetBonusHistory(): Promise<Record<string, any>> {
   try {
     const res = await fetch(`${API_BASE}/api/bonus/history`, {
       method: 'GET',
-      headers: getAuthHeaders(),
+      headers: {
+        ...getAuthHeaders(),
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        Pragma: 'no-cache',
+      },
       credentials: 'include',
       cache: 'no-store',
     });
@@ -1675,7 +1684,13 @@ export async function apiGetNowPaymentsPaymentStatus(paymentId: string) {
   try {
     const res = await fetch(`${API_BASE}/api/nowpayments/payment-status/${encodeURIComponent(paymentId)}`, {
       method: 'GET',
-      headers: getAuthHeaders(),
+      headers: {
+        ...getAuthHeaders(),
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        Pragma: 'no-cache',
+      },
+      credentials: 'include',
+      cache: 'no-store',
     });
     return await safeJsonResponse(res);
   } catch (err: any) {
@@ -1709,7 +1724,7 @@ export async function apiGetDepositHistory(params?: {
         method: 'GET',
         headers: {
           ...getAuthHeaders(),
-          'Cache-Control': 'no-cache, no-store',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
           Pragma: 'no-cache',
         },
         credentials: 'include',
@@ -1754,7 +1769,11 @@ export async function apiSyncNowPaymentsDeposits(): Promise<{
   try {
     const res = await fetch(`${API_BASE}/api/deposits/sync`, {
       method: 'GET',
-      headers: getAuthHeaders(),
+      headers: {
+        ...getAuthHeaders(),
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        Pragma: 'no-cache',
+      },
       credentials: 'include',
       cache: 'no-store',
     });
@@ -1877,8 +1896,8 @@ export async function apiUpdateAccountState(
     certificateId?: string;
   }
 ) {
-  if (!accountId) {
-    return { ok: false, error: 'Missing account ID' };
+  if (!accountId || !isValidAccountLookupId(accountId)) {
+    return { ok: false, error: 'Invalid account ID' };
   }
   try {
     const res = await fetch(`${API_BASE}/api/accounts/${encodeURIComponent(accountId)}`, {
@@ -2027,7 +2046,7 @@ export async function apiGetUserTrades(
       {
         headers: {
           ...getAuthHeaders(),
-          'Cache-Control': 'no-cache, no-store',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
           Pragma: 'no-cache',
         },
         credentials: 'include',
@@ -2447,7 +2466,11 @@ export async function apiGetAdminTraders(params?: {
     const queryStr = qs.toString() ? `?${qs.toString()}` : '';
 
     const res = await fetch(`${API_BASE}/api/admin/traders${queryStr}`, {
-      headers: getAuthHeaders(),
+      headers: {
+        ...getAuthHeaders(),
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        Pragma: 'no-cache',
+      },
       credentials: 'include',
       cache: 'no-store',
     });
@@ -2455,6 +2478,8 @@ export async function apiGetAdminTraders(params?: {
     if (!res.ok || !data?.ok) {
       return {
         ok: false,
+        status: res.status,
+        code: data?.code || null,
         traders: [],
         total: 0,
         page: 1,
@@ -2468,6 +2493,8 @@ export async function apiGetAdminTraders(params?: {
   } catch (e: any) {
     return {
       ok: false,
+      status: 0,
+      code: 'NETWORK_ERROR',
       traders: [],
       total: 0,
       page: 1,
@@ -3576,7 +3603,13 @@ export async function apiGetAdminAffiliateSocialSubmissions(): Promise<{
   const expressPromise = (async () => {
     try {
       const res = await fetch(`${API_BASE}/api/admin/affiliate/social-submissions`, {
-        headers: getAuthHeaders(),
+        headers: {
+          ...getAuthHeaders(),
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+          Pragma: 'no-cache',
+        },
+        credentials: 'include',
+        cache: 'no-store',
       });
       if (!res.ok) return [];
       const data = await safeJsonResponse(res, { submissions: [] });
@@ -3634,7 +3667,13 @@ export async function apiGetAdminCountryManagerApplications(
     try {
       const qs = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
       const res = await fetch(`${API_BASE}/api/admin/country-manager-applications${qs}`, {
-        headers: getAuthHeaders(),
+        headers: {
+          ...getAuthHeaders(),
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+          Pragma: 'no-cache',
+        },
+        credentials: 'include',
+        cache: 'no-store',
       });
       if (!res.ok) return [];
       const data = await safeJsonResponse(res, { applications: [] });

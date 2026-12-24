@@ -16,6 +16,7 @@ import { isTradeActiveOrOpen, resolveOptimisticTradeResult } from '../utils/supa
 import { AssetFlagIcon } from './CountryFlagIcon';
 import { soundEngine } from '../utils/soundEffects';
 import { formatTradeCountdown } from '../utils/tradeCountdown';
+import { formatTimeHHMM } from '../utils/tradeRowFormatter';
 
 export interface QuotexCompactTradeHistoryProps {
   trades: BinaryTrade[];
@@ -534,22 +535,14 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                               </div>
                               <div className="flex items-center justify-between">
                                 <span>Order Time:</span>
-                                <span className="text-slate-300">
-                                  {new Date(t.startTime).toLocaleTimeString([], {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                    second: '2-digit',
-                                  })}
+                                <span className="text-slate-300 font-mono tabular-nums">
+                                  {formatTimeHHMM(t.startTime)}
                                 </span>
                               </div>
                               <div className="flex items-center justify-between">
                                 <span>Expiration Time:</span>
-                                <span className="text-slate-300">
-                                  {new Date(t.endTime).toLocaleTimeString([], {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                    second: '2-digit',
-                                  })}
+                                <span className="text-slate-300 font-mono tabular-nums">
+                                  {formatTimeHHMM(t.endTime)}
                                 </span>
                               </div>
                               <div className="flex items-center gap-1.5 pt-1">

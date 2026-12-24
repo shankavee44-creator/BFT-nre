@@ -57,14 +57,37 @@ export async function recordAdminAuditEvent(
   }
 }
 
+const SENSITIVE_USER_COLUMNS = [
+  "password_hash",
+  "two_fa_secret",
+  "totp_secret",
+  "session_token_hash",
+  "recovery_codes",
+];
+
+function stripSensitiveUserFields<T extends Record<string, any>>(row: T): T {
+  if (!row || typeof row !== "object") return row;
+  const clean = { ...row };
+  for (const key of SENSITIVE_USER_COLUMNS) {
+    if (key in clean) {
+      delete (clean as Record<string, unknown>)[key];
+    }
+  }
+  return clean;
+}
+
 export async function getAdminKpiStripFromNeon(
   runQuery: SqlQueryFn
 ): Promise<AdminKpiStripMetrics> {
   const [
     traderCountRows,
-    activeFundedRows,
-    selfBalRows,
-    depositRows,
+    activeFundedCanonicalRows,
+    activeFundedLegacyRows,
+    selfBalCanonicalRows,
+    selfBalProfileRows,
+    walletDepositRows,
+    directDepositRows,
+    invoiceDepositRows,
     withdrawalRows,
     tradeRatioRows,
   ] = await Promise.all([
@@ -75,27 +98,35 @@ export async function getAdminKpiStripFromNeon(
       `SELECT COUNT(*)::int AS active_funded
        FROM trading_accounts
        WHERE account_type = 'live_funded' AND LOWER(COALESCE(status, 'active')) = 'active'`
-    ).catch(async () =>
-      runQuery(
-        `SELECT COUNT(*)::int AS active_funded
-         FROM funded_accounts
-         WHERE LOWER(COALESCE(status, 'active')) = 'active'`
-      ).catch(() => [{ active_funded: 0 }])
-    ),
+    ).catch(() => [{ active_funded: 0 }]),
+    runQuery(
+      `SELECT COUNT(*)::int AS active_funded
+       FROM funded_accounts
+       WHERE LOWER(COALESCE(status, 'active')) = 'active'`
+    ).catch(() => [{ active_funded: 0 }]),
     runQuery(
       `SELECT COALESCE(SUM(balance), 0)::numeric AS self_capital_balance
        FROM trading_accounts
        WHERE account_type = 'self_capital'`
-    ).catch(async () =>
-      runQuery(
-        `SELECT COALESCE(SUM(COALESCE(self_balance, 0)), 0)::numeric AS self_capital_balance
-         FROM user_profiles`
-      ).catch(() => [{ self_capital_balance: 0 }])
-    ),
+    ).catch(() => [{ self_capital_balance: 0 }]),
+    runQuery(
+      `SELECT COALESCE(SUM(COALESCE(self_balance, 0)), 0)::numeric AS self_capital_balance
+       FROM user_profiles`
+    ).catch(() => [{ self_capital_balance: 0 }]),
     runQuery(
       `SELECT COALESCE(SUM(amount), 0)::numeric AS total_deposits
        FROM wallet_transactions
        WHERE tx_type = 'deposit' AND LOWER(COALESCE(status, '')) IN ('completed', 'success', 'finished', 'approved')`
+    ).catch(() => [{ total_deposits: 0 }]),
+    runQuery(
+      `SELECT COALESCE(SUM(COALESCE(price_amount, amount, 0)), 0)::numeric AS total_deposits
+       FROM deposits
+       WHERE LOWER(COALESCE(status, '')) IN ('completed', 'success', 'finished', 'approved')`
+    ).catch(() => [{ total_deposits: 0 }]),
+    runQuery(
+      `SELECT COALESCE(SUM(price_amount), 0)::numeric AS total_deposits
+       FROM nowpayments_invoices
+       WHERE LOWER(COALESCE(status, '')) IN ('completed', 'success', 'finished')`
     ).catch(() => [{ total_deposits: 0 }]),
     runQuery(
       `SELECT COUNT(*)::int AS pending_withdrawals
@@ -110,11 +141,19 @@ export async function getAdminKpiStripFromNeon(
     ).catch(() => [{ won_count: 0, lost_count: 0 }]),
   ]);
 
+  const activeFundedCanonical = Number(activeFundedCanonicalRows[0]?.active_funded ?? 0);
+  const activeFundedLegacy = Number(activeFundedLegacyRows[0]?.active_funded ?? 0);
+  const selfBalCanonical = Number(selfBalCanonicalRows[0]?.self_capital_balance ?? 0);
+  const selfBalProfile = Number(selfBalProfileRows[0]?.self_capital_balance ?? 0);
+  const walletDepTotal = Number(walletDepositRows[0]?.total_deposits ?? 0);
+  const directDepTotal = Number(directDepositRows[0]?.total_deposits ?? 0);
+  const invoiceDepTotal = Number(invoiceDepositRows[0]?.total_deposits ?? 0);
+
   return computeAdminKpiStrip({
     totalTraders: Number(traderCountRows[0]?.total_traders ?? 0),
-    activeFunded: Number(activeFundedRows[0]?.active_funded ?? 0),
-    selfCapitalBalance: Number(selfBalRows[0]?.self_capital_balance ?? 0),
-    totalDeposits: Number(depositRows[0]?.total_deposits ?? 0),
+    activeFunded: activeFundedCanonical > 0 ? activeFundedCanonical : activeFundedLegacy,
+    selfCapitalBalance: selfBalCanonical > 0 ? selfBalCanonical : selfBalProfile,
+    totalDeposits: Math.max(walletDepTotal, directDepTotal, invoiceDepTotal),
     pendingWithdrawals: Number(withdrawalRows[0]?.pending_withdrawals ?? 0),
     wonTradesCount: Number(tradeRatioRows[0]?.won_count ?? 0),
     lostTradesCount: Number(tradeRatioRows[0]?.lost_count ?? 0),
@@ -141,7 +180,14 @@ async function resolveTraderIdentity(
      WHERE id = $1 OR LOWER(email) = LOWER($1)
      LIMIT 1`,
     [cleanId]
-  ).catch(() => []);
+  ).catch(async () =>
+    runQuery(
+      `SELECT * FROM user_profiles
+       WHERE id = $1 OR LOWER(email) = LOWER($1)
+       LIMIT 1`,
+      [cleanId]
+    ).catch(() => [])
+  );
 
   let canonicalRows = await runQuery(
     `SELECT id, email, full_name, role, is_admin, two_fa_enabled, two_fa_verified_at,
@@ -150,16 +196,18 @@ async function resolveTraderIdentity(
      WHERE ${UUID_REGEX.test(cleanId) ? "id = $1::uuid OR" : ""} LOWER(email) = LOWER($1)
      LIMIT 1`,
     [cleanId]
-  ).catch(() => []);
+  ).catch(async () =>
+    runQuery(
+      `SELECT * FROM users
+       WHERE ${UUID_REGEX.test(cleanId) ? "id = $1::uuid OR" : ""} LOWER(email) = LOWER($1)
+       LIMIT 1`,
+      [cleanId]
+    ).catch(() => [])
+  );
 
   if (!profileRows[0] && canonicalRows[0]?.email) {
     profileRows = await runQuery(
-      `SELECT id, email, full_name, numeric_id, role, is_admin, kyc_status, country,
-              referral_code, referred_by, self_balance, funded_balance, demo_balance,
-              affiliate_balance, total_referral_earnings, two_fa_enabled, two_fa_verified_at,
-              kyc_submitted_at, kyc_verified_at, kyc_reviewed_at, kyc_rejection_reason,
-              created_at, updated_at
-       FROM user_profiles
+      `SELECT * FROM user_profiles
        WHERE LOWER(email) = LOWER($1)
        LIMIT 1`,
       [String(canonicalRows[0].email)]
@@ -168,9 +216,7 @@ async function resolveTraderIdentity(
 
   if (!canonicalRows[0] && profileRows[0]?.email) {
     canonicalRows = await runQuery(
-      `SELECT id, email, full_name, role, is_admin, two_fa_enabled, two_fa_verified_at,
-              referral_code, referred_by_user_id, created_at, updated_at
-       FROM users
+      `SELECT * FROM users
        WHERE LOWER(email) = LOWER($1)
        LIMIT 1`,
       [String(profileRows[0].email)]
@@ -178,8 +224,8 @@ async function resolveTraderIdentity(
   }
 
   return {
-    profile: profileRows[0] || null,
-    canonicalUser: canonicalRows[0] || null,
+    profile: profileRows[0] ? stripSensitiveUserFields(profileRows[0]) : null,
+    canonicalUser: canonicalRows[0] ? stripSensitiveUserFields(canonicalRows[0]) : null,
   };
 }
 
@@ -188,12 +234,12 @@ export async function listAdminTradersFromNeon(
   rawQuery: Record<string, unknown>
 ) {
   const filters = parseAdminTradersQuery(rawQuery);
-  const searchPattern = filters.q ? `%${filters.q.toLowerCase()}%` : null;
+  const cleanSearch = filters.q.trim().toLowerCase();
+  const searchPattern = cleanSearch ? `%${cleanSearch}%` : null;
 
-  const [kpis, profileRows, canonicalUsers, taRows, fundedRows, selfRows, demoRows, tradeAggRows] =
-    await Promise.all([
-      getAdminKpiStripFromNeon(runQuery),
-      runQuery(
+  const queryProfileRowsSafe = async (): Promise<Array<Record<string, any>>> => {
+    try {
+      const rows = await runQuery(
         `SELECT id, email, full_name, numeric_id, role, is_admin, kyc_status, country,
                 referral_code, referred_by, self_balance, funded_balance, demo_balance,
                 affiliate_balance, total_referral_earnings, two_fa_enabled, two_fa_verified_at,
@@ -203,16 +249,49 @@ export async function listAdminTradersFromNeon(
            OR LOWER(COALESCE(email, '')) LIKE $1
            OR LOWER(COALESCE(full_name, '')) LIKE $1
            OR LOWER(COALESCE(id, '')) LIKE $1
-           OR LOWER(COALESCE(numeric_id, '')) LIKE $1
+           OR LOWER(COALESCE(numeric_id::text, '')) LIKE $1
            OR LOWER(COALESCE(referral_code, '')) LIKE $1)
          ORDER BY created_at DESC
          LIMIT 500`,
         [searchPattern]
-      ),
+      );
+      return rows.map(stripSensitiveUserFields);
+    } catch {
+      // Schema-resilient fallback when optional columns (e.g. numeric_id / two_fa_verified_at) differ
+      const rows = await runQuery(
+        "SELECT * FROM user_profiles ORDER BY created_at DESC LIMIT 1000"
+      ).catch(() => []);
+      return rows
+        .map(stripSensitiveUserFields)
+        .filter((p) => {
+          if (!cleanSearch) return true;
+          const haystack = [
+            p.email,
+            p.full_name,
+            p.id,
+            p.numeric_id,
+            p.referral_code,
+          ]
+            .map((v) => String(v ?? "").toLowerCase())
+            .join(" ");
+          return haystack.includes(cleanSearch);
+        })
+        .slice(0, 500);
+    }
+  };
+
+  const [kpis, profileRows, canonicalUsers, taRows, fundedRows, selfRows, demoRows, tradeAggRows] =
+    await Promise.all([
+      getAdminKpiStripFromNeon(runQuery),
+      queryProfileRowsSafe(),
       runQuery(
         `SELECT id, email, two_fa_enabled, two_fa_verified_at, referral_code
          FROM users`
-      ).catch(() => []),
+      ).catch(() =>
+        runQuery("SELECT * FROM users")
+          .then((rows) => rows.map(stripSensitiveUserFields))
+          .catch(() => [])
+      ),
       runQuery(
         `SELECT id, user_id, account_type, initial_balance, balance, status, breach_reason, updated_at
          FROM trading_accounts`
@@ -1064,3 +1143,177 @@ export async function syncTraderNowPaymentsFromNeon(
     syncedAt: new Date().toISOString(),
   };
 }
+
+function parseJsonStringArraySafe(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item || "").trim()).filter(Boolean);
+  }
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((item) => String(item || "").trim()).filter(Boolean);
+      }
+    } catch {
+      return raw
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
+    }
+  }
+  return [];
+}
+
+function normalizeCountryManagerAppRow(row: Record<string, any>) {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id || ""),
+    userEmail: row.user_email ? String(row.user_email) : "",
+    fullName: String(row.full_name || row.user_email || "Applicant"),
+    targetCountry: String(row.target_country || ""),
+    telegramHandle: String(row.telegram_handle || ""),
+    estimatedAudienceSize: String(row.estimated_audience_size || ""),
+    marketingStrategy: String(row.marketing_strategy || ""),
+    socialLinks: parseJsonStringArraySafe(row.social_links_json ?? row.social_links),
+    totalReferralsCount: Number(row.total_referrals_count ?? 0),
+    status: String(row.status || "pending").toLowerCase(),
+    adminNotes: row.admin_notes ? String(row.admin_notes) : "",
+    reviewedAt: row.reviewed_at ? new Date(row.reviewed_at).toISOString() : undefined,
+    createdAt: row.created_at
+      ? new Date(row.created_at).toISOString()
+      : new Date().toISOString(),
+  };
+}
+
+export async function listAdminCountryManagerApplicationsFromNeon(
+  runQuery: SqlQueryFn,
+  statusFilter?: string
+) {
+  const cleanStatus = String(statusFilter || "all").trim().toLowerCase();
+  const rows = await runQuery(
+    `SELECT id, user_id, user_email, full_name, target_country, telegram_handle,
+            estimated_audience_size, marketing_strategy, social_links_json,
+            total_referrals_count, status, admin_notes, reviewed_at, created_at
+     FROM country_manager_applications
+     WHERE ($1::text = 'all' OR LOWER(COALESCE(status, 'pending')) = $1)
+     ORDER BY created_at DESC
+     LIMIT 300`,
+    [cleanStatus || "all"]
+  ).catch(() => []);
+
+  return rows.map(normalizeCountryManagerAppRow);
+}
+
+export async function updateAdminCountryManagerApplicationInNeon(
+  runQuery: SqlQueryFn,
+  params: {
+    appId: string;
+    nextStatus: "approved" | "rejected";
+    notesOrReason?: string;
+    adminUser: { id: string; email?: string | null };
+  }
+) {
+  const cleanId = String(params.appId || "").trim();
+  const cleanNotes = String(params.notesOrReason || "").trim().slice(0, 600) || null;
+  if (!cleanId) {
+    return null;
+  }
+
+  const updated = await runQuery(
+    `UPDATE country_manager_applications
+     SET status = $1,
+         admin_notes = COALESCE($2, admin_notes),
+         reviewed_at = NOW(),
+         updated_at = NOW()
+     WHERE id = $3
+     RETURNING *`,
+    [params.nextStatus, cleanNotes, cleanId]
+  ).catch(() => []);
+
+  const row = updated[0];
+  if (row?.user_id) {
+    await runQuery(
+      `UPDATE user_profiles
+       SET country_manager_status = $1,
+           updated_at = NOW()
+       WHERE id = $2`,
+      [params.nextStatus, String(row.user_id)]
+    ).catch(() => {});
+  }
+
+  await recordAdminAuditEvent(runQuery, {
+    adminId: String(params.adminUser.id),
+    adminEmail: params.adminUser.email,
+    action: params.nextStatus === "approved" ? "APPROVE_COUNTRY_MANAGER" : "REJECT_COUNTRY_MANAGER",
+    targetUserId: row?.user_id ? String(row.user_id) : cleanId,
+    summary:
+      params.nextStatus === "approved"
+        ? `Approved Country Manager application ${cleanId}`
+        : `Rejected Country Manager application ${cleanId}`,
+  });
+
+  return row ? normalizeCountryManagerAppRow(row) : null;
+}
+
+export async function listAdminAffiliateSocialSubmissionsFromNeon(runQuery: SqlQueryFn) {
+  const [tableRows, profileRows] = await Promise.all([
+    runQuery(
+      `SELECT id, user_id, user_name, user_email, platform_type, social_links_json,
+              submitted_at, created_at
+       FROM affiliate_social_submissions
+       ORDER BY created_at DESC
+       LIMIT 300`
+    ).catch(() => []),
+    runQuery(
+      `SELECT id, full_name, email, affiliate_profile_locked,
+              social_platform_type, social_platform_links, updated_at, created_at
+       FROM user_profiles
+       WHERE affiliate_profile_locked = TRUE
+       ORDER BY updated_at DESC
+       LIMIT 300`
+    ).catch(() => []),
+  ]);
+
+  const byUserId = new Map<string, Record<string, any>>();
+  for (const r of tableRows) {
+    const uid = String(r.user_id || r.id || "");
+    if (!uid || byUserId.has(uid)) continue;
+    const links = parseJsonStringArraySafe(r.social_links_json);
+    byUserId.set(uid, {
+      userId: uid,
+      userName: String(r.user_name || r.user_email || uid),
+      userEmail: r.user_email ? String(r.user_email) : "",
+      platformType: String(r.platform_type || "Social Media"),
+      socialLinks: links,
+      locked: true,
+      submittedAt: r.submitted_at
+        ? new Date(r.submitted_at).toISOString()
+        : r.created_at
+        ? new Date(r.created_at).toISOString()
+        : new Date().toISOString(),
+    });
+  }
+
+  for (const p of profileRows) {
+    const uid = String(p.id || "");
+    if (!uid || byUserId.has(uid)) continue;
+    const links = parseJsonStringArraySafe(p.social_platform_links);
+    if (links.length === 0 && !p.social_platform_type) continue;
+    byUserId.set(uid, {
+      userId: uid,
+      userName: String(p.full_name || p.email || uid),
+      userEmail: p.email ? String(p.email) : "",
+      platformType: String(p.social_platform_type || "Social Media"),
+      socialLinks: links,
+      locked: true,
+      submittedAt: p.updated_at
+        ? new Date(p.updated_at).toISOString()
+        : p.created_at
+        ? new Date(p.created_at).toISOString()
+        : new Date().toISOString(),
+    });
+  }
+
+  return Array.from(byUserId.values());
+}
+

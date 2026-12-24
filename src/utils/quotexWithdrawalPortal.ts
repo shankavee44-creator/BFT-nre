@@ -249,15 +249,17 @@ export function formatQuotexDateAndTime(timestampMs: number | string): {
   combined: string;
 } {
   const d = typeof timestampMs === 'number' ? new Date(timestampMs) : new Date(timestampMs);
+  if (Number.isNaN(d.getTime())) {
+    return { dateFormatted: '--/--/----', timeFormatted: '--:--', combined: '--/--/---- --:--' };
+  }
   const day = String(d.getUTCDate()).padStart(2, '0');
   const month = String(d.getUTCMonth() + 1).padStart(2, '0');
   const year = d.getUTCFullYear();
   const hours = String(d.getUTCHours()).padStart(2, '0');
   const minutes = String(d.getUTCMinutes()).padStart(2, '0');
-  const seconds = String(d.getUTCSeconds()).padStart(2, '0');
 
   const dateFormatted = `${day}/${month}/${year}`;
-  const timeFormatted = `${hours}:${minutes}:${seconds}`;
+  const timeFormatted = `${hours}:${minutes}`;
   return {
     dateFormatted,
     timeFormatted,

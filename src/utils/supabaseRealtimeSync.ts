@@ -46,6 +46,7 @@ import {
   type PurchasedFundedWallet,
 } from './fundedWalletAnalytics.ts';
 import { mapFundedAccountRowToTradingAccount } from './fundedAccountsSync.ts';
+import { evaluateHouseEdgeTradeSettlement } from './tradeSettlementMath.ts';
 
 
 export {
@@ -383,6 +384,7 @@ export function computeAuthoritativeSettledBalance(params: {
   direction: 'CALL' | 'PUT';
   strikePrice: number;
   closePrice: number;
+  pipDecimals?: number;
 }): {
   status: 'won' | 'lost' | 'tie';
   pnl: number;
@@ -390,27 +392,18 @@ export function computeAuthoritativeSettledBalance(params: {
   finalBalance: number;
 } {
   const stake = Number(params.stake.toFixed(2));
-  const priceDiff = params.closePrice - params.strikePrice;
-  const isTie = Math.abs(priceDiff) < 1e-7;
-  const isWin =
-    !isTie &&
-    ((params.direction === 'CALL' && priceDiff > 0) ||
-      (params.direction === 'PUT' && priceDiff < 0));
+  const evaluated = evaluateHouseEdgeTradeSettlement({
+    stake,
+    payoutRate: params.payoutPercentage,
+    direction: params.direction,
+    entryPrice: params.strikePrice,
+    closePrice: params.closePrice,
+    pipDecimals: params.pipDecimals,
+  });
 
-  let status: 'won' | 'lost' | 'tie' = 'lost';
-  let pnl = -stake;
-  let creditedAmount = 0;
-
-  if (isTie) {
-    status = 'tie';
-    pnl = 0;
-    creditedAmount = stake;
-  } else if (isWin) {
-    status = 'won';
-    const profit = Number(((stake * params.payoutPercentage) / 100).toFixed(2));
-    pnl = profit;
-    creditedAmount = Number((stake + profit).toFixed(2));
-  }
+  const status: 'won' | 'lost' | 'tie' = evaluated.isWin ? 'won' : 'lost';
+  const pnl = evaluated.pnl;
+  const creditedAmount = evaluated.credit;
 
   const placementEntry = activeTradesLedger.get(params.tradeId);
   let baseBalanceAfterStakeDeduction = Number(params.currentAccountBalance.toFixed(2));
@@ -1891,9 +1884,10 @@ export async function fetchSupabasePurchasesForUser(params: {
  * Pure helper: maps a Supabase `withdrawals` row into a frontend `WithdrawalRequest`.
  */
 export function mapSupabaseWithdrawalToRequest(row: Record<string, any>): WithdrawalRequest {
-  const rawAccountType = String(row.account_type || 'self').toLowerCase();
+  const rawAccountType = String(row.account_type || row.accountType || 'self').toLowerCase();
   const isSelfAccount =
     rawAccountType === 'self' ||
+    rawAccountType === 'self_capital' ||
     rawAccountType === 'personal_live' ||
     rawAccountType === 'personal';
 
@@ -1902,10 +1896,13 @@ export function mapSupabaseWithdrawalToRequest(row: Record<string, any>): Withdr
   );
   const defaultFeeRate = isSelfAccount ? 0.03 : 0.1;
   const feeAmount = Number(
-    row.fee ?? row.fee_amount ?? Number((grossAmount * defaultFeeRate).toFixed(2))
+    row.fee ?? row.fee_amount ?? row.withdrawalFee ?? Number((grossAmount * defaultFeeRate).toFixed(2))
   );
   const netAmount = Number(
-    row.net_amount ?? row.net_payout ?? Math.max(0, Number((grossAmount - feeAmount).toFixed(2)))
+    row.net_amount ??
+      row.net_payout ??
+      row.netReceivedAmount ??
+      Math.max(0, Number((grossAmount - feeAmount).toFixed(2)))
   );
 
   const rawStatus = String(row.status || 'pending').toLowerCase();
@@ -1929,10 +1926,12 @@ export function mapSupabaseWithdrawalToRequest(row: Record<string, any>): Withdr
   }
 
   let requestedAtMs = Date.now();
-  if (typeof row.requested_at === 'number' && row.requested_at > 0) {
-    requestedAtMs = row.requested_at;
-  } else if (typeof row.created_at === 'string' && row.created_at) {
-    const parsed = Date.parse(row.created_at);
+  const rawReqAt = row.requested_at ?? row.requestedAt ?? row.created_at ?? row.createdAt;
+  if (typeof rawReqAt === 'number' && Number.isFinite(rawReqAt) && rawReqAt > 0) {
+    requestedAtMs = rawReqAt < 1e12 ? rawReqAt * 1000 : rawReqAt;
+  } else if (typeof rawReqAt === 'string' && rawReqAt.trim()) {
+    const num = Number(rawReqAt);
+    const parsed = Number.isFinite(num) && num > 0 ? (num < 1e12 ? num * 1000 : num) : Date.parse(rawReqAt);
     if (!Number.isNaN(parsed)) requestedAtMs = parsed;
   }
 
@@ -1997,20 +1996,20 @@ export function mapSupabaseWithdrawalToRequest(row: Record<string, any>): Withdr
 
   const walletOrBankDisplay = isBankMethod
     ? [bankNameVal, bankAccountNumberVal].filter(Boolean).join(' • ') ||
-      String(row.wallet_address || '')
-    : String(row.wallet_address || row.trc20_address || '');
+      String(row.wallet_address || row.trc20Address || row.address || '')
+    : String(row.wallet_address || row.trc20_address || row.trc20Address || row.address || '');
 
   const fallbackAccountId = isSelfAccount ? 'BFT-PERS-LIVE' : 'BFT-LIVE-001';
 
   return {
     id: String(row.id || `WD-${requestedAtMs}`),
-    userId: row.user_id ? String(row.user_id) : undefined,
-    accountId: String(row.account_id || fallbackAccountId),
+    userId: row.user_id || row.userId ? String(row.user_id || row.userId) : undefined,
+    accountId: String(row.account_id || row.accountId || fallbackAccountId),
     accountType: isSelfAccount ? 'self' : 'funded',
     amount: grossAmount,
     withdrawalFee: feeAmount,
     netReceivedAmount: netAmount,
-    profitSplitApplied: isSelfAccount ? 100 : 90,
+    profitSplitApplied: Number(row.profitSplitApplied ?? (isSelfAccount ? 100 : 90)),
     paymentMethod,
     payoutMethod,
     networkType: row.network_type ? String(row.network_type) : row.network ? String(row.network) : undefined,
@@ -3330,6 +3329,13 @@ export function resolveActiveTradingAccount(
 
   if (!matched) {
     matched =
+      accounts.find(
+        (acc) =>
+          !isDemoAccount(acc) &&
+          !isPersonalLiveAccount(acc) &&
+          acc.phase === 'funded' &&
+          getAuthoritativeAccountBalance(acc, userProfile) > 0
+      ) ||
       accounts.find((acc) => isPersonalLiveAccount(acc) && getAuthoritativeAccountBalance(acc, userProfile) > 0) ||
       accounts[0];
   }

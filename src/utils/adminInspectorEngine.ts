@@ -130,6 +130,34 @@ export const ADMIN_AUDIT_SCHEMA_STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created ON admin_audit_logs(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_target ON admin_audit_logs(target_user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS country_manager_applications (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    user_email TEXT,
+    full_name TEXT NOT NULL,
+    target_country TEXT NOT NULL,
+    telegram_handle TEXT NOT NULL,
+    estimated_audience_size TEXT NOT NULL DEFAULT '',
+    marketing_strategy TEXT NOT NULL DEFAULT '',
+    social_links_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    total_referrals_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    admin_notes TEXT,
+    reviewed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_cma_status_created ON country_manager_applications(status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS affiliate_social_submissions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    user_name TEXT,
+    user_email TEXT,
+    platform_type TEXT NOT NULL DEFAULT 'Social Media',
+    social_links_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
 ];
 
 export function formatCleanAccountTypeLabel(

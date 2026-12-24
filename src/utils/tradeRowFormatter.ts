@@ -13,6 +13,40 @@ export interface FormattedTradeRow {
   timestampLabel: string;
 }
 
+const MONTHS_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const MONTHS_TITLE = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Deterministic UTC 24-hour `HH:MM` formatter (never displays ticking seconds or drifts across browser locales).
+ */
+export function formatTimeHHMM(rawValue: number | string | Date | null | undefined): string {
+  if (rawValue === null || rawValue === undefined || rawValue === '') return '--:--';
+  const d = rawValue instanceof Date ? rawValue : new Date(rawValue);
+  if (Number.isNaN(d.getTime())) return '--:--';
+  const hours = String(d.getUTCHours()).padStart(2, '0');
+  const minutes = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+export function formatShortDateHHMM(rawValue: number | string | Date | null | undefined): string {
+  if (rawValue === null || rawValue === undefined || rawValue === '') return '-- --:--';
+  const d = rawValue instanceof Date ? rawValue : new Date(rawValue);
+  if (Number.isNaN(d.getTime())) return '-- --:--';
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  const month = MONTHS_UPPER[d.getUTCMonth()] || 'JAN';
+  return `${day} ${month} ${formatTimeHHMM(d)}`;
+}
+
+export function formatFullDateHHMM(rawValue: number | string | Date | null | undefined): string {
+  if (rawValue === null || rawValue === undefined || rawValue === '') return 'Just now';
+  const d = rawValue instanceof Date ? rawValue : new Date(rawValue);
+  if (Number.isNaN(d.getTime())) return String(rawValue);
+  const month = MONTHS_TITLE[d.getUTCMonth()] || 'Jan';
+  const day = d.getUTCDate();
+  const year = d.getUTCFullYear();
+  return `${month} ${day}, ${year} ${formatTimeHHMM(d)}`;
+}
+
 export function formatTradeDuration(durationSeconds?: number): string {
   if (typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) && durationSeconds > 0) {
     return `${Math.round(durationSeconds)}s`;
@@ -57,14 +91,6 @@ export function formatTradeRowDisplay(trade: BinaryTrade): FormattedTradeRow {
         : '$0.00';
 
   const rawTime = trade.endTime || trade.startTime;
-  const dateObj = new Date(rawTime);
-  const isValidDate = !Number.isNaN(dateObj.getTime());
-  const formattedDate = isValidDate
-    ? dateObj.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }).toUpperCase()
-    : '--';
-  const formattedTime = isValidDate
-    ? dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
-    : '--:--:--';
 
   return {
     isCall,
@@ -74,6 +100,6 @@ export function formatTradeRowDisplay(trade: BinaryTrade): FormattedTradeRow {
     outcomeLabel,
     outcomeTone,
     payoutFormatted,
-    timestampLabel: `${formattedDate} ${formattedTime}`,
+    timestampLabel: formatShortDateHHMM(rawTime),
   };
 }

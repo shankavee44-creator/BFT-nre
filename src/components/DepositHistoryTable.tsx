@@ -16,6 +16,7 @@ import {
   apiSyncNowPaymentsDeposits,
 } from '../utils/apiClient';
 import { formatCryptoNetworkLabel } from '../utils/neonUnifiedEngine';
+import { formatFullDateHHMM, formatTimeHHMM } from '../utils/tradeRowFormatter';
 
 interface DepositHistoryTableProps {
   userId?: string;
@@ -237,6 +238,10 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
       }
     };
 
+    const handleOnline = () => {
+      void fetchHistory({ silent: true });
+    };
+
     const pollId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void fetchHistory({ silent: true });
@@ -248,6 +253,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
       window.addEventListener('bft-payments-updated', handlePaymentEvent);
       window.addEventListener('bft-account-updated', handlePaymentEvent);
       window.addEventListener('focus', handlePaymentEvent);
+      window.addEventListener('online', handleOnline);
       document.addEventListener('visibilitychange', handleVisibility);
     }
 
@@ -258,6 +264,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
         window.removeEventListener('bft-payments-updated', handlePaymentEvent);
         window.removeEventListener('bft-account-updated', handlePaymentEvent);
         window.removeEventListener('focus', handlePaymentEvent);
+        window.removeEventListener('online', handleOnline);
         document.removeEventListener('visibilitychange', handleVisibility);
       }
     };
@@ -269,21 +276,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
     setTimeout(() => setCopiedId(null), 1800);
   };
 
-  const formatDate = (val: any) => {
-    if (!val) return 'Just now';
-    try {
-      const d = typeof val === 'number' ? new Date(val) : new Date(val);
-      return d.toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return String(val);
-    }
-  };
+  const formatDate = (val: any) => formatFullDateHHMM(val);
 
   const formatTypeLabel = (rawType: string) => {
     const t = String(rawType || 'deposit').toLowerCase();
@@ -374,11 +367,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                 data-testid="deposit-history-synced-at"
                 className="text-[10px] font-mono font-normal text-slate-400"
               >
-                · Synced{' '}
-                {new Date(lastSyncedAt).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
+                · Synced {formatTimeHHMM(lastSyncedAt)}
               </span>
             )}
           </h3>

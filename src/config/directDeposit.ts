@@ -233,13 +233,29 @@ export function normalizeCryptoDepositStatus(
     .trim()
     .toLowerCase();
   if (!s) return defaultStatus;
-  if (s === 'pending' || s === 'waiting' || s === 'check' || s === 'process' || s === 'confirm_check') {
+  if (
+    s === 'pending' ||
+    s === 'waiting' ||
+    s === 'confirming' ||
+    s === 'sending' ||
+    s === 'partially_paid' ||
+    s === 'check' ||
+    s === 'process' ||
+    s === 'confirm_check'
+  ) {
     return 'pending';
   }
   if (s === 'active') {
     return 'active';
   }
-  if (s === 'completed' || s === 'paid' || s === 'paid_over' || s === 'confirmed') {
+  if (
+    s === 'success' ||
+    s === 'finished' ||
+    s === 'completed' ||
+    s === 'paid' ||
+    s === 'paid_over' ||
+    s === 'confirmed'
+  ) {
     return 'completed';
   }
   if (s === 'approved') {
@@ -249,6 +265,7 @@ export function normalizeCryptoDepositStatus(
     s === 'failed' ||
     s === 'fail' ||
     s === 'expired' ||
+    s === 'refunded' ||
     s === 'cancel' ||
     s === 'cancelled' ||
     s === 'system_fail' ||
@@ -617,9 +634,9 @@ export function mapPurchaseRecord(
   expiryWindowMs: number = DEPOSIT_EXPIRY_MS
 ): NormalizedPurchaseRecord {
   const r = row && typeof row === 'object' ? row : {};
-  const rawAmount = Number(r.amount ?? r.package_amount ?? r.price ?? 0);
+  const rawAmount = Number(r.amount ?? r.price_amount ?? r.priceAmount ?? r.package_amount ?? r.price ?? 0);
   const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? Number(rawAmount.toFixed(2)) : 0;
-  const rawPkgAmount = Number(r.package_amount ?? r.size ?? r.amount ?? 0);
+  const rawPkgAmount = Number(r.package_amount ?? r.size ?? r.amount ?? r.price_amount ?? r.priceAmount ?? 0);
   const packageAmount =
     Number.isFinite(rawPkgAmount) && rawPkgAmount > 0 ? Number(rawPkgAmount.toFixed(2)) : amount;
 

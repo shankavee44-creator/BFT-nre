@@ -105,16 +105,28 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
     }
   }, [isOpen]);
 
-  // Escape key closes modal smoothly
+  // Re-sync deposit history on open, tab focus, visibility return, and reconnect
   useEffect(() => {
     if (!isOpen) return;
+    const triggerHistorySync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void syncNowPaymentsHistory({ sync: false });
+    };
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         handleClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('focus', triggerHistorySync);
+    window.addEventListener('online', triggerHistorySync);
+    document.addEventListener('visibilitychange', triggerHistorySync);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('focus', triggerHistorySync);
+      window.removeEventListener('online', triggerHistorySync);
+      document.removeEventListener('visibilitychange', triggerHistorySync);
+    };
   }, [isOpen, handleClose]);
 
   // Sync first-deposit bonus eligibility

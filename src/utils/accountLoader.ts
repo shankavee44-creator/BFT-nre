@@ -14,6 +14,9 @@ import {
   NormalizedPurchaseRecord,
 } from '../config/directDeposit';
 import { mapFundedAccountRowToTradingAccount } from './fundedAccountsSync';
+import { isValidAccountLookupId } from './accountSync';
+
+export { isValidAccountLookupId };
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -27,18 +30,19 @@ export function parseAccountIdFromSearch(search?: string | null): string | null 
     const params = new URLSearchParams(cleaned);
     const raw = params.get('accountId') || params.get('account_id') || params.get('account');
     const trimmed = raw ? raw.trim() : '';
-    return trimmed || null;
+    if (!trimmed || !isValidAccountLookupId(trimmed)) return null;
+    return trimmed;
   } catch {
     return null;
   }
 }
 
 /**
- * Returns true when `accountId` explicitly targets a non-demo real/challenge/funded account ID.
+ * Returns true when `accountId` explicitly targets a valid non-demo real/challenge/funded account ID.
  */
 export function isExplicitNonDemoAccountId(accountId?: string | null): boolean {
   const clean = String(accountId || '').trim();
-  if (!clean) return false;
+  if (!clean || !isValidAccountLookupId(clean)) return false;
   const lower = clean.toLowerCase();
   return lower !== 'demo' && lower !== 'bft-demo' && lower !== 'bft-demo-001';
 }
@@ -362,7 +366,9 @@ export async function fetchAccountByIdFromDatabase(
   opts?: { userId?: string; userEmail?: string }
 ): Promise<TradingAccount | null> {
   const cleanId = String(targetId || '').trim();
-  if (!cleanId || !isExplicitNonDemoAccountId(cleanId)) return null;
+  if (!cleanId || !isValidAccountLookupId(cleanId) || !isExplicitNonDemoAccountId(cleanId)) {
+    return null;
+  }
 
   // 1. Check backend Express API first (single account + user's accounts + user's purchases)
   try {

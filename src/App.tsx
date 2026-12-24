@@ -175,6 +175,7 @@ import {
   apiCaptureReferralCode,
   apiSettleTrade,
   apiGetUserTrades,
+  apiGetDepositHistory,
 } from './utils/apiClient';
 import {
   mergeAuthoritativeNeonAccounts,
@@ -762,12 +763,24 @@ export default function App() {
             saveAccounts(mappedAccounts);
             const explicitUrlAcc = parseAccountIdFromSearch(window.location.search);
             const storedActiveId = loadActiveAccountId();
+            const storedStillValid = Boolean(
+              storedActiveId && findMatchingAccount(mappedAccounts, storedActiveId)
+            );
             if (explicitUrlAcc) {
               setActiveAccountId(explicitUrlAcc);
               saveActiveAccountId(explicitUrlAcc);
-            } else if (!storedActiveId) {
-              const fundedAcc = mappedAccounts.find((a: TradingAccount) => a.currentBalance > 0);
-              const nextActiveId = fundedAcc?.id || 'BFT-DEMO-001';
+            } else if (!storedActiveId || !storedStillValid) {
+              const preferredAcc =
+                mappedAccounts.find(
+                  (a: TradingAccount) =>
+                    !isDemoAccount(a) &&
+                    !isPersonalLiveAccount(a) &&
+                    a.phase === 'funded' &&
+                    a.currentBalance > 0
+                ) ||
+                mappedAccounts.find((a: TradingAccount) => isPersonalLiveAccount(a) && a.currentBalance > 0) ||
+                mappedAccounts.find((a: TradingAccount) => a.currentBalance > 0);
+              const nextActiveId = preferredAcc?.id || 'BFT-DEMO-001';
               setActiveAccountId(nextActiveId);
               saveActiveAccountId(nextActiveId);
             }
@@ -790,51 +803,71 @@ export default function App() {
         apiGetWithdrawals()
           .then((wRes) => {
             if (mountSessionEpoch !== authSessionEpochRef.current || isLoggingOutRef.current) return;
-            if (wRes && wRes.ok && Array.isArray(wRes.withdrawals) && wRes.withdrawals.length > 0) {
+            if (wRes && wRes.ok && Array.isArray(wRes.withdrawals)) {
               const mappedW: WithdrawalRequest[] = wRes.withdrawals.map((row: any) => ({
                 id: row.id,
                 accountId: row.account_id,
-                amount: row.gross_amount,
-                withdrawalFee: row.fee_amount,
-                netReceivedAmount: row.net_payout,
+                amount: Number(row.gross_amount ?? row.amount ?? 0),
+                withdrawalFee: Number(row.fee_amount ?? row.fee ?? 0),
+                netReceivedAmount: Number(row.net_payout ?? row.net_amount ?? row.amount ?? 0),
                 profitSplitApplied: Math.round((row.profit_share_rate || 0.9) * 100),
                 paymentMethod: row.payment_method || 'crypto_trc20',
                 trc20Address: row.wallet_address,
                 referenceNumber: row.reference_number,
-                requestedAt: row.requested_at,
-                completedAt: row.processed_at,
+                requestedAt: row.requested_at || row.created_at,
+                completedAt: row.processed_at || row.completed_at,
                 status: row.status === 'completed' ? 'paid' : row.status,
                 txHash: row.tx_hash,
                 isDoublePayoutEligible: false,
                 timeElapsedSeconds: 92,
               }));
-              setWithdrawals((prev) => {
-                const existingIds = new Set(prev.map((w) => String(w.id)));
-                const merged = [...prev];
-                for (const item of mappedW) {
-                  if (!existingIds.has(String(item.id))) {
-                    merged.push(item);
-                  }
-                }
-                saveWithdrawals(merged);
-                return merged;
-              });
+              saveWithdrawals(mappedW);
+              setWithdrawals(mappedW);
             }
           })
           .catch(() => {});
 
-        apiGetUserPurchases({ userId: res.user.id, email: res.user.email })
-          .then((pRes) => {
+        Promise.all([
+          apiGetUserPurchases({ userId: res.user.id, email: res.user.email }).catch(() => null),
+          apiGetDepositHistory({ userId: res.user.id, email: res.user.email, sync: false }).catch(() => null),
+        ])
+          .then(([pRes, dRes]) => {
             if (mountSessionEpoch !== authSessionEpochRef.current || isLoggingOutRef.current) return;
-            if (pRes && pRes.ok && Array.isArray(pRes.purchases) && pRes.purchases.length > 0) {
-              setPurchases((prev) => {
-                let next = [...prev];
-                for (const row of pRes.purchases) {
-                  next = mergeRealtimePurchase(next, row, 'INSERT');
-                }
-                return next;
-              });
+            const hasServerPurchases = Boolean(pRes && pRes.ok && Array.isArray(pRes.purchases));
+            const hasServerDeposits = Boolean(dRes && dRes.ok && Array.isArray(dRes.deposits));
+            if (!hasServerPurchases && !hasServerDeposits) return;
+
+            let next: NormalizedPurchaseRecord[] = [];
+            if (hasServerPurchases) {
+              for (const row of pRes!.purchases) {
+                next = mergeRealtimePurchase(next, row, 'INSERT');
+              }
             }
+            if (hasServerDeposits) {
+              for (const dep of dRes!.deposits) {
+                next = mergeRealtimePurchase(
+                  next,
+                  {
+                    id: dep.id || dep.order_id || dep.provider_payment_id,
+                    user_id: dep.user_id || res.user.id,
+                    amount: Number(dep.amount ?? dep.price_amount ?? dep.priceAmount ?? dep.pay_amount ?? 0),
+                    package_amount: Number(dep.amount ?? dep.price_amount ?? dep.priceAmount ?? dep.pay_amount ?? 0),
+                    account_type: dep.account_type || dep.accountType || 'self_capital',
+                    package_name:
+                      dep.package_name ||
+                      dep.account_label ||
+                      `Live Deposit (${String(dep.pay_currency || dep.payCurrency || 'USDT').toUpperCase()})`,
+                    status: dep.status || 'pending',
+                    network: dep.network || dep.pay_currency || dep.payCurrency || 'TRC-20',
+                    payment_method: dep.provider || 'nowpayments',
+                    tx_hash: dep.tx_hash || (dep.provider_payment_id || dep.providerPaymentId ? `NOWPAYMENTS:${dep.provider_payment_id || dep.providerPaymentId}` : null),
+                    created_at: dep.created_at_iso || dep.created_at || dep.createdAt,
+                  },
+                  'INSERT'
+                );
+              }
+            }
+            setPurchases(next);
           })
           .catch(() => {});
       } else if (res && res.authenticated === false && !isAutostart) {
@@ -1715,7 +1748,9 @@ export default function App() {
       // Hydrate withdrawals authoritatively from Neon PostgreSQL when present.
       if (Array.isArray(payload.withdrawals)) {
         setWithdrawals((prev) => {
-          const incoming = payload.withdrawals as WithdrawalRequest[];
+          const incoming: WithdrawalRequest[] = payload.withdrawals.map((row: any) =>
+            mapSupabaseWithdrawalToRequest(row)
+          );
           if (
             prev.length === incoming.length &&
             prev.every((w, idx) => {
@@ -1724,7 +1759,8 @@ export default function App() {
                 inc &&
                 String(w.id) === String(inc.id) &&
                 String(w.status) === String(inc.status) &&
-                Math.abs(Number((w as any).gross_amount ?? w.amount ?? 0) - Number((inc as any).gross_amount ?? inc.amount ?? 0)) < 0.005
+                Number(w.requestedAt || 0) === Number(inc.requestedAt || 0) &&
+                Math.abs(Number(w.amount ?? 0) - Number(inc.amount ?? 0)) < 0.005
               );
             })
           ) {

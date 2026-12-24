@@ -25,6 +25,7 @@ import {
   apiGetAdminTraderTrades,
   apiGetAdminTraders,
   apiSyncAdminTraderDeposits,
+  getStoredAuthToken,
 } from '../utils/apiClient';
 import { startAuthenticatedRealtimeStream } from '../utils/realtimeSyncClient';
 import { soundEngine } from '../utils/soundEffects';
@@ -318,8 +319,12 @@ export const AdminTraderInspector: React.FC<AdminTraderInspectorProps> = ({
 
   const selectedTraderRef = useRef<string | null>(null);
   const drawerTabRef = useRef(drawerTab);
+  const listErrorRef = useRef<string | null>(null);
+  const lastFetchedDetailIdRef = useRef<string | null>(null);
+  const initialSseSnapshotSkippedRef = useRef<boolean>(false);
   selectedTraderRef.current = selectedTraderId;
   drawerTabRef.current = drawerTab;
+  listErrorRef.current = listError;
 
   // Debounce search input cleanly
   useEffect(() => {
@@ -399,30 +404,35 @@ export const AdminTraderInspector: React.FC<AdminTraderInspectorProps> = ({
     void fetchTraders();
   }, [fetchTraders]);
 
-  // Load drawer detail whenever opened or trader changes
+  // Load drawer detail when opened and fetch paginated trades when on 'trades' tab
   useEffect(() => {
     if (!selectedTraderId) {
+      lastFetchedDetailIdRef.current = null;
       setTraderDetail(null);
       setDepositSyncSummary(null);
       return;
     }
-    void fetchTraderDetail(selectedTraderId);
-  }, [selectedTraderId, fetchTraderDetail]);
-
-  // Refresh drawer data on tab switch & fetch paginated trades when on 'trades' tab
-  useEffect(() => {
-    if (!selectedTraderId) return;
-    void fetchTraderDetail(selectedTraderId, { silent: true });
+    const isInitialOpen = lastFetchedDetailIdRef.current !== selectedTraderId;
+    lastFetchedDetailIdRef.current = selectedTraderId;
+    void fetchTraderDetail(selectedTraderId, { silent: !isInitialOpen });
     if (drawerTab === 'trades') {
       void fetchTraderTrades(selectedTraderId, tradesPage);
     }
   }, [selectedTraderId, drawerTab, tradesPage, fetchTraderDetail, fetchTraderTrades]);
 
-  // Real-time Neon stream invalidation listener (no-store re-query)
+  // Real-time Neon stream invalidation listener (no-store re-query, guarded against error loops & key-only guest sessions)
   useEffect(() => {
+    if (!getStoredAuthToken()) {
+      return;
+    }
     const stopStream = startAuthenticatedRealtimeStream({
       onSnapshot: () => {
-        // Triggered on reconnect/delta; keep inspector synced silently
+        // Avoid duplicating initial mount fetch or hammering a failing endpoint in a retry loop
+        if (!initialSseSnapshotSkippedRef.current) {
+          initialSseSnapshotSkippedRef.current = true;
+          return;
+        }
+        if (listErrorRef.current) return;
         void fetchTraders({ silent: true });
       },
       onInvalidate: (eventName) => {
@@ -434,6 +444,7 @@ export const AdminTraderInspector: React.FC<AdminTraderInspectorProps> = ({
           eventName === 'kyc_updated' ||
           eventName === 'referral_updated'
         ) {
+          if (listErrorRef.current) return;
           void fetchTraders({ silent: true });
           const activeId = selectedTraderRef.current;
           if (activeId) {

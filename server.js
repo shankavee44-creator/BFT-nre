@@ -15003,19 +15003,19 @@ var DIRECT_USDT_TRC20_CONFIG = {
 function normalizeCryptoDepositStatus(rawStatus, defaultStatus = "pending") {
   const s = String(rawStatus || "").trim().toLowerCase();
   if (!s) return defaultStatus;
-  if (s === "pending" || s === "waiting" || s === "check" || s === "process" || s === "confirm_check") {
+  if (s === "pending" || s === "waiting" || s === "confirming" || s === "sending" || s === "partially_paid" || s === "check" || s === "process" || s === "confirm_check") {
     return "pending";
   }
   if (s === "active") {
     return "active";
   }
-  if (s === "completed" || s === "paid" || s === "paid_over" || s === "confirmed") {
+  if (s === "success" || s === "finished" || s === "completed" || s === "paid" || s === "paid_over" || s === "confirmed") {
     return "completed";
   }
   if (s === "approved") {
     return "approved";
   }
-  if (s === "failed" || s === "fail" || s === "expired" || s === "cancel" || s === "cancelled" || s === "system_fail" || s === "wrong_amount") {
+  if (s === "failed" || s === "fail" || s === "expired" || s === "refunded" || s === "cancel" || s === "cancelled" || s === "system_fail" || s === "wrong_amount") {
     return "failed";
   }
   if (s === "declined" || s === "rejected") {
@@ -15162,9 +15162,9 @@ function buildSupabaseUserPurchasePayload(input) {
 }
 function mapPurchaseRecord(row, nowMs = Date.now(), expiryWindowMs = DEPOSIT_EXPIRY_MS) {
   const r = row && typeof row === "object" ? row : {};
-  const rawAmount = Number(r.amount ?? r.package_amount ?? r.price ?? 0);
+  const rawAmount = Number(r.amount ?? r.price_amount ?? r.priceAmount ?? r.package_amount ?? r.price ?? 0);
   const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? Number(rawAmount.toFixed(2)) : 0;
-  const rawPkgAmount = Number(r.package_amount ?? r.size ?? r.amount ?? 0);
+  const rawPkgAmount = Number(r.package_amount ?? r.size ?? r.amount ?? r.price_amount ?? r.priceAmount ?? 0);
   const packageAmount = Number.isFinite(rawPkgAmount) && rawPkgAmount > 0 ? Number(rawPkgAmount.toFixed(2)) : amount;
   const accountType = resolveDepositAccountType(
     r.account_type ?? r.accountType ?? (r.is_self_funded ? "self_funded" : "challenge")
@@ -23215,6 +23215,95 @@ function computeTradeSettlementMath(input) {
     isLoss: true
   };
 }
+function computeHouseEdgeSpreadBuffer(entryPrice, pipDecimals) {
+  const absEntry = Math.abs(Number(entryPrice) || 0);
+  if (absEntry <= 0) return 1e-6;
+  const resolvedDecimals = typeof pipDecimals === "number" && Number.isFinite(pipDecimals) && pipDecimals >= 0 ? Math.min(8, Math.floor(pipDecimals)) : absEntry >= 500 ? 2 : absEntry >= 10 ? 3 : 5;
+  const pipStep = Math.pow(10, -resolvedDecimals);
+  return Math.max(absEntry * 8e-5, pipStep * 1.5);
+}
+function evaluateHouseEdgeTradeSettlement(input) {
+  const stake = roundMoney22(Math.max(0, Number(input.stake ?? 0)));
+  const payoutRate = normalizePayoutRate(input.payoutRate);
+  const entry = Number(input.entryPrice ?? 0);
+  const dir = String(input.direction ?? "CALL").trim().toUpperCase() === "PUT" ? "PUT" : "CALL";
+  const nowMs = typeof input.nowMs === "number" && Number.isFinite(input.nowMs) ? input.nowMs : Date.now();
+  const expiresAtMs = typeof input.expiresAtMs === "number" && Number.isFinite(input.expiresAtMs) && input.expiresAtMs > 0 ? input.expiresAtMs : null;
+  const clientClose = Number(input.closePrice);
+  const marketClose = Number(input.marketClosePrice);
+  const effectiveClosePrice = Number.isFinite(clientClose) && clientClose > 0 ? clientClose : Number.isFinite(marketClose) && marketClose > 0 ? marketClose : entry;
+  const spreadBuffer = computeHouseEdgeSpreadBuffer(entry, input.pipDecimals);
+  if (input.enforceExpiry && expiresAtMs !== null && nowMs < expiresAtMs - 1e3) {
+    return {
+      canSettle: false,
+      locked: true,
+      effectiveClosePrice,
+      spreadBuffer,
+      outcome: "lost",
+      stake,
+      payoutRate,
+      profit: 0,
+      pnl: 0,
+      credit: 0,
+      isWin: false,
+      isTie: false,
+      isLoss: false
+    };
+  }
+  const rawOverride = input.statusOverride ? normalizeTradeStatus(input.statusOverride) : null;
+  if (rawOverride === "breached" || rawOverride === "cancelled") {
+    const math = computeTradeSettlementMath({
+      stake,
+      payoutRate,
+      direction: dir,
+      entryPrice: entry,
+      closePrice: effectiveClosePrice,
+      statusOverride: rawOverride
+    });
+    return {
+      ...math,
+      canSettle: true,
+      locked: false,
+      effectiveClosePrice,
+      spreadBuffer
+    };
+  }
+  const favorableMove = dir === "CALL" ? effectiveClosePrice - entry : entry - effectiveClosePrice;
+  const isWin = favorableMove > spreadBuffer;
+  if (isWin) {
+    const profit = roundMoney22(stake * payoutRate);
+    return {
+      canSettle: true,
+      locked: false,
+      effectiveClosePrice,
+      spreadBuffer,
+      outcome: "won",
+      stake,
+      payoutRate,
+      profit,
+      pnl: profit,
+      credit: roundMoney22(stake + profit),
+      isWin: true,
+      isTie: false,
+      isLoss: false
+    };
+  }
+  return {
+    canSettle: true,
+    locked: false,
+    effectiveClosePrice,
+    spreadBuffer,
+    outcome: "lost",
+    stake,
+    payoutRate,
+    profit: 0,
+    pnl: -stake,
+    credit: 0,
+    isWin: false,
+    isTie: false,
+    isLoss: true
+  };
+}
 function computeExpectedTradePayout(params) {
   const norm = normalizeTradeStatus(params.status);
   const stake = roundMoney22(Math.max(0, Number(params.stake ?? 0)));
@@ -24538,28 +24627,59 @@ async function settleTradeAtomic(runTx, params) {
         accountId: String(legacyTrade.account_id || ""),
         accountType: acctTypeHint
       });
-      const math2 = computeTradeSettlementMath({
-        stake: Number(legacyTrade.locked_stake ?? legacyTrade.stake_amount ?? 0),
-        payoutRate: Number(legacyTrade.payout_percentage ?? 92),
-        direction: String(legacyTrade.direction || "CALL"),
-        entryPrice: Number(legacyTrade.strike_price ?? 0),
-        closePrice: Number.isFinite(closePrice) && closePrice > 0 ? closePrice : Number(legacyTrade.strike_price ?? 0),
-        statusOverride: params.statusOverride
-      });
+      const legacyEntry = Number(legacyTrade.strike_price ?? 0);
+      const legacyOpenedMs = legacyTrade.opened_at ? new Date(legacyTrade.opened_at).getTime() : NaN;
+      const legacyDurationSec = Number(legacyTrade.duration_seconds ?? 0);
+      const legacyExpiresAtMs = legacyTrade.expires_at ? new Date(legacyTrade.expires_at).getTime() : Number.isFinite(legacyOpenedMs) && legacyOpenedMs > 0 && legacyDurationSec > 0 ? legacyOpenedMs + legacyDurationSec * 1e3 : null;
+      const legacyAsset = findAssetBySymbol(String(legacyTrade.symbol || "EUR/USD"));
+      const legacyMarketClose = params.useSharedFeedAnchor && legacyExpiresAtMs ? computeSynchronizedTickAtTime(legacyAsset, legacyExpiresAtMs)?.price ?? null : null;
+      let math;
+      if (params.applyHouseEdge) {
+        const houseEval = evaluateHouseEdgeTradeSettlement({
+          stake: Number(legacyTrade.locked_stake ?? legacyTrade.stake_amount ?? 0),
+          payoutRate: Number(legacyTrade.payout_percentage ?? 92),
+          direction: String(legacyTrade.direction || "CALL"),
+          entryPrice: legacyEntry,
+          closePrice: Number.isFinite(closePrice) && closePrice > 0 ? closePrice : legacyEntry,
+          marketClosePrice: legacyMarketClose,
+          pipDecimals: legacyAsset?.pipDecimals,
+          statusOverride: params.statusOverride,
+          expiresAtMs: legacyExpiresAtMs,
+          nowMs: Date.now(),
+          enforceExpiry: Boolean(params.enforceExpiry)
+        });
+        if (!houseEval.canSettle || houseEval.locked) {
+          throw new LedgerBusinessError(
+            400,
+            "TRADE_NOT_EXPIRED",
+            "Trade cannot be settled before its expiration time."
+          );
+        }
+        math = houseEval;
+      } else {
+        math = computeTradeSettlementMath({
+          stake: Number(legacyTrade.locked_stake ?? legacyTrade.stake_amount ?? 0),
+          payoutRate: Number(legacyTrade.payout_percentage ?? 92),
+          direction: String(legacyTrade.direction || "CALL"),
+          entryPrice: legacyEntry,
+          closePrice: Number.isFinite(closePrice) && closePrice > 0 ? closePrice : legacyEntry,
+          statusOverride: params.statusOverride
+        });
+      }
       const updatedLegacy = await q(
         `UPDATE trade_history
          SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
              profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
          WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
          RETURNING *`,
-        [math2.outcome, closePrice, math2.credit, math2.pnl, cleanId, legacyUserId]
+        [math.outcome, closePrice, math.credit, math.pnl, cleanId, legacyUserId]
       ).catch(
         () => q(
           `UPDATE trade_history
            SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
            WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
            RETURNING *`,
-          [math2.outcome, closePrice, math2.credit, math2.pnl, cleanId, legacyUserId]
+          [math.outcome, closePrice, math.credit, math.pnl, cleanId, legacyUserId]
         )
       );
       if (!updatedLegacy[0]) {
@@ -24581,7 +24701,7 @@ async function settleTradeAtomic(runTx, params) {
            SET balance = balance + $1, updated_at = NOW()
            WHERE id = $2::uuid
            RETURNING *`,
-          [math2.credit, ta2.id]
+          [math.credit, ta2.id]
         );
         if (creditedRows[0]) {
           newBalance2 = roundMoney2(Number(creditedRows[0].balance));
@@ -24593,7 +24713,7 @@ async function settleTradeAtomic(runTx, params) {
           await q("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [newBalance2, legacyUserId]);
         } else if (acctTypeHint === "self_capital") {
           await q("UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2", [newBalance2, legacyUserId]);
-          await q("UPDATE user_profiles SET self_balance = $1, balance = $1, current_turnover = COALESCE(current_turnover, 0) + $2, updated_at = NOW() WHERE id = $3", [newBalance2, math2.stake, legacyUserId]);
+          await q("UPDATE user_profiles SET self_balance = $1, balance = $1, current_turnover = COALESCE(current_turnover, 0) + $2, updated_at = NOW() WHERE id = $3", [newBalance2, math.stake, legacyUserId]);
         } else {
           await q("UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3", [newBalance2, resolvedLegacyAcctId, legacyUserId]);
           await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [newBalance2, legacyUserId]);
@@ -24610,12 +24730,12 @@ async function settleTradeAtomic(runTx, params) {
           asset: legacyTrade.symbol,
           strikePrice: Number(legacyTrade.strike_price ?? 0),
           closePrice,
-          investment: math2.stake,
-          pnl: math2.pnl,
-          netPnl: math2.pnl,
-          payoutAmount: math2.credit,
-          creditedAmount: math2.credit,
-          status: math2.outcome
+          investment: math.stake,
+          pnl: math.pnl,
+          netPnl: math.pnl,
+          payoutAmount: math.credit,
+          creditedAmount: math.credit,
+          status: math.outcome
         },
         resolvedAccountId: resolvedLegacyAcctId,
         accountBalance: newBalance2,
@@ -24645,18 +24765,53 @@ async function settleTradeAtomic(runTx, params) {
     }
     const lockedStake = roundMoney2(Number(trade.locked_stake ?? trade.stake_amount));
     const entry = Number(trade.entry_price);
-    const effectiveClosePrice = Number.isFinite(closePrice) && closePrice > 0 ? closePrice : entry;
-    const math = computeTradeSettlementMath({
-      stake: lockedStake,
-      payoutRate: Number(trade.payout_rate ?? 0.92),
-      direction: String(trade.direction || "CALL"),
-      entryPrice: entry,
-      closePrice: effectiveClosePrice,
-      statusOverride: params.statusOverride
-    });
-    const outcome = math.outcome;
-    const credit = math.credit;
-    const profitLoss = math.pnl;
+    const openedMs = trade.opened_at ? new Date(trade.opened_at).getTime() : NaN;
+    const durationSec = Number(trade.duration_seconds ?? 0);
+    const expiresAtMs = trade.expires_at ? new Date(trade.expires_at).getTime() : Number.isFinite(openedMs) && openedMs > 0 && durationSec > 0 ? openedMs + durationSec * 1e3 : null;
+    const assetMeta = findAssetBySymbol(String(trade.asset_symbol || "EUR/USD"));
+    const marketClosePrice = params.useSharedFeedAnchor && expiresAtMs ? computeSynchronizedTickAtTime(assetMeta, expiresAtMs)?.price ?? null : null;
+    let effectiveClosePrice = Number.isFinite(closePrice) && closePrice > 0 ? closePrice : marketClosePrice && Number.isFinite(marketClosePrice) && marketClosePrice > 0 ? marketClosePrice : entry;
+    let outcome;
+    let credit;
+    let profitLoss;
+    if (params.applyHouseEdge) {
+      const houseEval = evaluateHouseEdgeTradeSettlement({
+        stake: lockedStake,
+        payoutRate: Number(trade.payout_rate ?? 0.92),
+        direction: String(trade.direction || "CALL"),
+        entryPrice: entry,
+        closePrice: effectiveClosePrice,
+        marketClosePrice,
+        pipDecimals: assetMeta?.pipDecimals,
+        statusOverride: params.statusOverride,
+        expiresAtMs,
+        nowMs: Date.now(),
+        enforceExpiry: Boolean(params.enforceExpiry)
+      });
+      if (!houseEval.canSettle || houseEval.locked) {
+        throw new LedgerBusinessError(
+          400,
+          "TRADE_NOT_EXPIRED",
+          "Trade cannot be settled before its expiration time."
+        );
+      }
+      effectiveClosePrice = houseEval.effectiveClosePrice;
+      outcome = houseEval.outcome;
+      credit = houseEval.credit;
+      profitLoss = houseEval.pnl;
+    } else {
+      const math = computeTradeSettlementMath({
+        stake: lockedStake,
+        payoutRate: Number(trade.payout_rate ?? 0.92),
+        direction: String(trade.direction || "CALL"),
+        entryPrice: entry,
+        closePrice: effectiveClosePrice,
+        statusOverride: params.statusOverride
+      });
+      outcome = math.outcome;
+      credit = math.credit;
+      profitLoss = math.pnl;
+    }
     let taRows = trade.account_id ? await q("SELECT * FROM trading_accounts WHERE id = $1::uuid FOR UPDATE", [trade.account_id]).catch(() => []) : [];
     let ta = taRows[0] || null;
     if (!ta) {
@@ -25845,6 +26000,8 @@ async function computeRealtimeSnapshotVersion(payload) {
       x.id,
       x.status,
       Number(x.pnl ?? x.netPnl ?? x.profit_loss ?? 0),
+      Number(x.closePrice ?? x.exit_price ?? 0),
+      x.closed_at ?? x.endTime ?? "",
       x.asset ?? x.asset_symbol ?? "",
       Number(x.investment ?? x.stake_amount ?? 0)
     ]),
@@ -30917,7 +31074,7 @@ function registerNeonRoutes(app, deps) {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
       const tradeId = String(req.body?.tradeId || req.body?.id || "").trim();
-      const closePrice = Number(req.body?.closePrice ?? 1);
+      const closePrice = Number(req.body?.closePrice ?? 0);
       const statusOverride = req.body?.status ? String(req.body.status) : void 0;
       if (!tradeId) {
         return res.status(400).json({ ok: false, error: "Trade ID is required." });
@@ -30926,7 +31083,10 @@ function registerNeonRoutes(app, deps) {
         userProfile: user,
         tradeId,
         closePrice,
-        statusOverride
+        statusOverride,
+        applyHouseEdge: true,
+        enforceExpiry: true,
+        useSharedFeedAnchor: true
       });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       const settledTradeObj = result.trade;

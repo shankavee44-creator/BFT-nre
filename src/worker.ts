@@ -51,7 +51,7 @@ import {
   syncPendingNowPaymentsDepositsForUser,
   verifyAndEnable2faAtomic,
 } from "./utils/neonUnifiedOperations";
-import { NO_CACHE_HEADERS, resolveAuthoritativeTwoFaFields } from "./utils/accountSync";
+import { NO_CACHE_HEADERS, isValidAccountLookupId, resolveAuthoritativeTwoFaFields } from "./utils/accountSync";
 import {
   SSE_REALTIME_HEADERS,
   buildAuthoritativeRealtimeSnapshot,
@@ -80,10 +80,13 @@ import {
 import { ADMIN_AUDIT_SCHEMA_STATEMENTS } from "./utils/adminInspectorEngine";
 import {
   getAdminTraderInspectorDetailFromNeon,
+  listAdminAffiliateSocialSubmissionsFromNeon,
+  listAdminCountryManagerApplicationsFromNeon,
   listAdminTraderTradesFromNeon,
   listAdminTradersFromNeon,
   recordAdminAuditEvent,
   syncTraderNowPaymentsFromNeon,
+  updateAdminCountryManagerApplicationInNeon,
 } from "./utils/neonAdminOperations";
 
 export interface WorkerR2Object {
@@ -621,8 +624,7 @@ async function getWorkerAdminMasterKey(env: WorkerEnv): Promise<string> {
   return String(envKey || "bft_admin_master_key_2026").trim();
 }
 
-async function isWorkerAdmin(
-  user: Record<string, any> | null,
+async function hasWorkerAdminMasterKey(
   request: Request,
   env: WorkerEnv
 ): Promise<boolean> {
@@ -630,7 +632,15 @@ async function isWorkerAdmin(
   const authHeader = request.headers.get("authorization") || "";
   const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
   const masterKey = await getWorkerAdminMasterKey(env);
-  if (masterKey && (headerKey === masterKey || bearer === masterKey)) {
+  return Boolean(masterKey && (headerKey === masterKey || bearer === masterKey));
+}
+
+async function isWorkerAdmin(
+  user: Record<string, any> | null,
+  request: Request,
+  env: WorkerEnv
+): Promise<boolean> {
+  if (await hasWorkerAdminMasterKey(request, env)) {
     return true;
   }
   if (!user) return false;
@@ -646,8 +656,17 @@ async function resolveWorkerAdminUser(
   query: ReturnType<typeof createQueryRunner>,
   body?: Record<string, any>
 ): Promise<Record<string, any> | null> {
-  const user = await resolveAuthUser(request, env, query, body);
-  if (await isWorkerAdmin(user, request, env)) {
+  const hasMasterKey = await hasWorkerAdminMasterKey(request, env);
+  let user: Record<string, any> | null = null;
+  try {
+    user = await resolveAuthUser(request, env, query, body);
+  } catch (err) {
+    if (!hasMasterKey) {
+      throw err;
+    }
+    user = null;
+  }
+  if (hasMasterKey || (await isWorkerAdmin(user, request, env))) {
     return (
       user || {
         id: "usr_admin_master",
@@ -680,8 +699,11 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
         npi: string | null;
         bh: string | null;
         kyc: string | null;
+        cma: string | null;
+        ass: string | null;
         has_provider_cols: boolean;
         has_deposit_cols: boolean;
+        has_profile_ext_cols: boolean;
       }>(
         `SELECT
           to_regclass('public.users')::text AS u,
@@ -691,6 +713,8 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
           to_regclass('public.nowpayments_invoices')::text AS npi,
           to_regclass('public.bonus_history')::text AS bh,
           to_regclass('public.kyc_verifications')::text AS kyc,
+          to_regclass('public.country_manager_applications')::text AS cma,
+          to_regclass('public.affiliate_social_submissions')::text AS ass,
           (
             SELECT COUNT(*)::int >= 3
             FROM information_schema.columns
@@ -704,7 +728,14 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
             WHERE table_schema = 'public'
               AND table_name = 'deposits'
               AND column_name IN ('provider_payment_id', 'order_id')
-          ) AS has_deposit_cols`
+          ) AS has_deposit_cols,
+          (
+            SELECT COUNT(*)::int >= 3
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'user_profiles'
+              AND column_name IN ('two_fa_verified_at', 'country_manager_status', 'affiliate_profile_locked')
+          ) AS has_profile_ext_cols`
       ).catch(() => []);
       const probe = probeRows[0];
       if (
@@ -716,8 +747,11 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
         probe.npi &&
         probe.bh &&
         probe.kyc &&
+        probe.cma &&
+        probe.ass &&
         probe.has_provider_cols &&
-        probe.has_deposit_cols
+        probe.has_deposit_cols &&
+        probe.has_profile_ext_cols
       ) {
         workerSchemaInitDone = true;
         return;
@@ -735,6 +769,11 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
       "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_type TEXT",
       "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_number TEXT",
       "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_submitted_at TIMESTAMPTZ",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS two_fa_verified_at TIMESTAMPTZ",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS country_manager_status TEXT",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS affiliate_profile_locked BOOLEAN DEFAULT FALSE",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS social_platform_type TEXT",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS social_platform_links JSONB DEFAULT '[]'::jsonb",
       `CREATE TABLE IF NOT EXISTS kyc_verifications (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -2441,8 +2480,46 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       });
     }
 
+    const accountGetMatch = rawPath.match(/^\/api\/accounts\/([^/]+)$/);
+    if (accountGetMatch && method === "GET") {
+      const targetId = decodeURIComponent(accountGetMatch[1]).trim();
+      if (!isValidAccountLookupId(targetId)) {
+        return jsonResponse(
+          request,
+          { ok: false, code: "INVALID_ACCOUNT_ID", error: "Invalid account ID format." },
+          400
+        );
+      }
+      const user = await resolveAuthUser(request, env, query);
+      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+      const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
+      const matched = accounts.find(
+        (a) =>
+          String(a.id || "").trim() === targetId ||
+          (a.supabaseAccountId && String(a.supabaseAccountId).trim() === targetId) ||
+          (a.loginId && String(a.loginId).trim() === targetId)
+      );
+      if (!matched) {
+        return jsonResponse(request, { ok: false, error: "Account not found." }, 404);
+      }
+      return jsonResponse(request, {
+        ok: true,
+        account: matched,
+        syncedAt: new Date().toISOString(),
+        source: "neon",
+        serverTime: Date.now(),
+      });
+    }
+
     if (rawPath.startsWith("/api/accounts/") && method === "PUT") {
       const accountId = decodeURIComponent(rawPath.slice("/api/accounts/".length)).trim();
+      if (!isValidAccountLookupId(accountId)) {
+        return jsonResponse(
+          request,
+          { ok: false, code: "INVALID_ACCOUNT_ID", error: "Invalid account ID format." },
+          400
+        );
+      }
       const body = await readJsonBody(request);
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
@@ -2663,8 +2740,11 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       const result = await settleTradeAtomic(runTx, {
         userProfile: user,
         tradeId,
-        closePrice: Number(body.closePrice ?? body.close_price ?? 1),
+        closePrice: Number(body.closePrice ?? body.close_price ?? 0),
         statusOverride: body.status ? String(body.status) : undefined,
+        applyHouseEdge: true,
+        enforceExpiry: true,
+        useSharedFeedAnchor: true,
       });
 
       const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
@@ -3656,126 +3736,251 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       return jsonResponse(request, { ok: true, logs: combined, serverTime: Date.now() });
     }
 
-    // Trader Inspector Routes (Neon PostgreSQL + Admin RBAC + no-store)
-    if (rawPath === "/api/admin/traders" && method === "GET") {
+    if (rawPath === "/api/admin/country-manager-applications" && method === "GET") {
       const adminUser = await resolveWorkerAdminUser(request, env, query);
       if (!adminUser) {
         return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
       }
-      const result = await listAdminTradersFromNeon(query, {
-        q: url.searchParams.get("q") || "",
-        accountState: url.searchParams.get("accountState") || "all",
-        status: url.searchParams.get("status") || "all",
-        page: url.searchParams.get("page") || "1",
-        limit: url.searchParams.get("limit") || "25",
-      });
+      const statusFilter = url.searchParams.get("status") || "all";
+      const applications = await listAdminCountryManagerApplicationsFromNeon(query, statusFilter).catch(
+        () => []
+      );
+      return jsonResponse(request, { ok: true, applications, serverTime: Date.now() });
+    }
+
+    const approveCmMatch = rawPath.match(
+      /^\/api\/admin\/country-manager-applications\/([^/]+)\/approve$/
+    );
+    if (approveCmMatch && method === "POST") {
+      const body = await readJsonBody(request);
+      const adminUser = await resolveWorkerAdminUser(request, env, query, body);
+      if (!adminUser) {
+        return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+      }
+      const appId = decodeURIComponent(approveCmMatch[1]).trim();
+      const application = await updateAdminCountryManagerApplicationInNeon(query, {
+        appId,
+        nextStatus: "approved",
+        notesOrReason: body?.notes ? String(body.notes) : undefined,
+        adminUser: { id: String(adminUser.id), email: adminUser.email },
+      }).catch(() => null);
       return jsonResponse(request, {
         ok: true,
-        ...result,
+        application,
+        message: "Country Manager application approved.",
         serverTime: Date.now(),
       });
+    }
+
+    const rejectCmMatch = rawPath.match(
+      /^\/api\/admin\/country-manager-applications\/([^/]+)\/reject$/
+    );
+    if (rejectCmMatch && method === "POST") {
+      const body = await readJsonBody(request);
+      const adminUser = await resolveWorkerAdminUser(request, env, query, body);
+      if (!adminUser) {
+        return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+      }
+      const appId = decodeURIComponent(rejectCmMatch[1]).trim();
+      const application = await updateAdminCountryManagerApplicationInNeon(query, {
+        appId,
+        nextStatus: "rejected",
+        notesOrReason: body?.reason ? String(body.reason) : undefined,
+        adminUser: { id: String(adminUser.id), email: adminUser.email },
+      }).catch(() => null);
+      return jsonResponse(request, {
+        ok: true,
+        application,
+        message: "Country Manager application rejected.",
+        serverTime: Date.now(),
+      });
+    }
+
+    if (rawPath === "/api/admin/affiliate/social-submissions" && method === "GET") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+      }
+      const submissions = await listAdminAffiliateSocialSubmissionsFromNeon(query).catch(() => []);
+      return jsonResponse(request, { ok: true, submissions, serverTime: Date.now() });
+    }
+
+    // Trader Inspector Routes (Neon PostgreSQL + Admin RBAC + no-store)
+    if (rawPath === "/api/admin/traders" && method === "GET") {
+      try {
+        const adminUser = await resolveWorkerAdminUser(request, env, query);
+        if (!adminUser) {
+          return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+        }
+        const result = await listAdminTradersFromNeon(query, {
+          q: url.searchParams.get("q") || "",
+          accountState: url.searchParams.get("accountState") || "all",
+          status: url.searchParams.get("status") || "all",
+          page: url.searchParams.get("page") || "1",
+          limit: url.searchParams.get("limit") || "25",
+        });
+        return jsonResponse(request, {
+          ok: true,
+          ...result,
+          serverTime: Date.now(),
+        });
+      } catch (err: any) {
+        const classified = classifyServerDatabaseError(err, databaseConfigured);
+        if (classified.code !== "INTERNAL_ERROR") {
+          return jsonResponse(
+            request,
+            { ok: false, code: classified.code, error: classified.error },
+            classified.status
+          );
+        }
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "ADMIN_TRADERS_QUERY_ERROR",
+            error: redactDatabaseSecrets(String(err?.message || "Failed to load traders from Neon PostgreSQL.")),
+          },
+          500
+        );
+      }
     }
 
     const traderSyncMatch = rawPath.match(/^\/api\/admin\/traders\/([^/]+)\/deposits\/sync$/);
     if (traderSyncMatch && method === "POST") {
-      const adminUser = await resolveWorkerAdminUser(request, env, query);
-      if (!adminUser) {
-        return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+      try {
+        const adminUser = await resolveWorkerAdminUser(request, env, query);
+        if (!adminUser) {
+          return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+        }
+        const traderId = decodeURIComponent(traderSyncMatch[1]);
+        const npApiKey = await resolveServerSecret(env, "NOWPAYMENTS_API_KEY");
+        const result = await syncTraderNowPaymentsFromNeon(query, runTx, traderId, npApiKey);
+        if (!result) {
+          return jsonResponse(request, { ok: false, error: "Trader not found." }, 404);
+        }
+        await recordAdminAuditEvent(query, {
+          adminId: String(adminUser.id),
+          adminEmail: adminUser.email,
+          action: "SYNC_DEPOSITS",
+          targetUserId: traderId,
+          summary: `Synced NOWPayments deposits for trader (${result.syncResult.updatedCount} updated, ${result.syncResult.creditedCount} credited)`,
+        });
+        return jsonResponse(request, {
+          ...result,
+          serverTime: Date.now(),
+        });
+      } catch (err: any) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "ADMIN_TRADER_SYNC_ERROR",
+            error: redactDatabaseSecrets(String(err?.message || "Failed to sync trader deposits.")),
+          },
+          500
+        );
       }
-      const traderId = decodeURIComponent(traderSyncMatch[1]);
-      const npApiKey = await resolveServerSecret(env, "NOWPAYMENTS_API_KEY");
-      const result = await syncTraderNowPaymentsFromNeon(query, runTx, traderId, npApiKey);
-      if (!result) {
-        return jsonResponse(request, { ok: false, error: "Trader not found." }, 404);
-      }
-      await recordAdminAuditEvent(query, {
-        adminId: String(adminUser.id),
-        adminEmail: adminUser.email,
-        action: "SYNC_DEPOSITS",
-        targetUserId: traderId,
-        summary: `Synced NOWPayments deposits for trader (${result.syncResult.updatedCount} updated, ${result.syncResult.creditedCount} credited)`,
-      });
-      return jsonResponse(request, {
-        ...result,
-        serverTime: Date.now(),
-      });
     }
 
     const traderTradesMatch = rawPath.match(/^\/api\/admin\/traders\/([^/]+)\/trades$/);
     if (traderTradesMatch && method === "GET") {
-      const adminUser = await resolveWorkerAdminUser(request, env, query);
-      if (!adminUser) {
-        return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
-      }
-      const traderId = decodeURIComponent(traderTradesMatch[1]);
-      const result = await listAdminTraderTradesFromNeon(query, traderId, {
-        accountType: url.searchParams.get("accountType") || "all",
-        status: url.searchParams.get("status") || "all",
-        from: url.searchParams.get("from") || "",
-        to: url.searchParams.get("to") || "",
-        cursor: url.searchParams.get("cursor") || "",
-        page: url.searchParams.get("page") || "1",
-        limit: url.searchParams.get("limit") || (url.searchParams.get("format") === "csv" ? "1000" : "25"),
-        format: url.searchParams.get("format") || "json",
-      });
-      if (!result) {
-        return jsonResponse(request, { ok: false, error: "Trader not found." }, 404);
-      }
-      await recordAdminAuditEvent(query, {
-        adminId: String(adminUser.id),
-        adminEmail: adminUser.email,
-        action: result.format === "csv" ? "EXPORT_TRADES_CSV" : "VIEW_TRADES",
-        targetUserId: traderId,
-        summary:
-          result.format === "csv"
-            ? `Exported ${result.total} trader trades to CSV`
-            : `Viewed trader trade history (${result.total} matching trades)`,
-      });
-      if (result.format === "csv") {
-        const corsHeaders = buildCorsHeaders(request);
-        const safeId = traderId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 36);
-        return new Response(result.csv, {
-          status: 200,
-          headers: {
-            "Content-Type": "text/csv; charset=utf-8",
-            "Content-Disposition": `attachment; filename="bft-trader-${safeId}-trades.csv"`,
-            ...NO_CACHE_HEADERS,
-            ...corsHeaders,
-            Vary: corsHeaders.Vary,
-          },
+      try {
+        const adminUser = await resolveWorkerAdminUser(request, env, query);
+        if (!adminUser) {
+          return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+        }
+        const traderId = decodeURIComponent(traderTradesMatch[1]);
+        const result = await listAdminTraderTradesFromNeon(query, traderId, {
+          accountType: url.searchParams.get("accountType") || "all",
+          status: url.searchParams.get("status") || "all",
+          from: url.searchParams.get("from") || "",
+          to: url.searchParams.get("to") || "",
+          cursor: url.searchParams.get("cursor") || "",
+          page: url.searchParams.get("page") || "1",
+          limit: url.searchParams.get("limit") || (url.searchParams.get("format") === "csv" ? "1000" : "25"),
+          format: url.searchParams.get("format") || "json",
         });
+        if (!result) {
+          return jsonResponse(request, { ok: false, error: "Trader not found." }, 404);
+        }
+        await recordAdminAuditEvent(query, {
+          adminId: String(adminUser.id),
+          adminEmail: adminUser.email,
+          action: result.format === "csv" ? "EXPORT_TRADES_CSV" : "VIEW_TRADES",
+          targetUserId: traderId,
+          summary:
+            result.format === "csv"
+              ? `Exported ${result.total} trader trades to CSV`
+              : `Viewed trader trade history (${result.total} matching trades)`,
+        });
+        if (result.format === "csv") {
+          const corsHeaders = buildCorsHeaders(request);
+          const safeId = traderId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 36);
+          return new Response(result.csv, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/csv; charset=utf-8",
+              "Content-Disposition": `attachment; filename="bft-trader-${safeId}-trades.csv"`,
+              ...NO_CACHE_HEADERS,
+              ...corsHeaders,
+              Vary: corsHeaders.Vary,
+            },
+          });
+        }
+        return jsonResponse(request, {
+          ok: true,
+          ...result,
+          serverTime: Date.now(),
+        });
+      } catch (err: any) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "ADMIN_TRADER_TRADES_ERROR",
+            error: redactDatabaseSecrets(String(err?.message || "Failed to load trader trades.")),
+          },
+          500
+        );
       }
-      return jsonResponse(request, {
-        ok: true,
-        ...result,
-        serverTime: Date.now(),
-      });
     }
 
     const traderDetailMatch = rawPath.match(/^\/api\/admin\/traders\/([^/]+)$/);
     if (traderDetailMatch && method === "GET") {
-      const adminUser = await resolveWorkerAdminUser(request, env, query);
-      if (!adminUser) {
-        return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+      try {
+        const adminUser = await resolveWorkerAdminUser(request, env, query);
+        if (!adminUser) {
+          return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+        }
+        const traderId = decodeURIComponent(traderDetailMatch[1]);
+        const detail = await getAdminTraderInspectorDetailFromNeon(query, traderId);
+        if (!detail) {
+          return jsonResponse(request, { ok: false, error: "Trader not found." }, 404);
+        }
+        await recordAdminAuditEvent(query, {
+          adminId: String(adminUser.id),
+          adminEmail: adminUser.email,
+          action: "INSPECT_TRADER",
+          targetUserId: detail.profile.id,
+          summary: `Inspected trader profile (${detail.profile.fullName})`,
+        });
+        return jsonResponse(request, {
+          ok: true,
+          trader: detail,
+          syncedAt: detail.syncedAt,
+          serverTime: Date.now(),
+        });
+      } catch (err: any) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "ADMIN_TRADER_DETAIL_ERROR",
+            error: redactDatabaseSecrets(String(err?.message || "Failed to load trader detail.")),
+          },
+          500
+        );
       }
-      const traderId = decodeURIComponent(traderDetailMatch[1]);
-      const detail = await getAdminTraderInspectorDetailFromNeon(query, traderId);
-      if (!detail) {
-        return jsonResponse(request, { ok: false, error: "Trader not found." }, 404);
-      }
-      await recordAdminAuditEvent(query, {
-        adminId: String(adminUser.id),
-        adminEmail: adminUser.email,
-        action: "INSPECT_TRADER",
-        targetUserId: detail.profile.id,
-        summary: `Inspected trader profile (${detail.profile.fullName})`,
-      });
-      return jsonResponse(request, {
-        ok: true,
-        trader: detail,
-        syncedAt: detail.syncedAt,
-        serverTime: Date.now(),
-      });
     }
 
     // Permanent Account Deletion (Password + 2FA TOTP + DELETE confirmation required)
