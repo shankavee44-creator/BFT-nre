@@ -256,3 +256,93 @@ test("validateDepositSubmissionInput normalizes USDTTRC20 to USDT (TRC-20) and r
     assert.equal(accepted.data.status, "pending");
   }
 });
+
+test("listUserDepositsFromNeon excludes trade_pnl/commission/withdrawal rows and avoids cross-user email LEFT JOIN leak", async () => {
+  const executedSql: string[] = [];
+  const mockQuery = async (sql: string) => {
+    executedSql.push(sql);
+    if (sql.includes("FROM wallet_transactions wt")) {
+      return [
+        {
+          id: "wt-dep-1",
+          user_id: "550e8400-e29b-41d4-a716-446655440000",
+          legacy_user_id: "usr_strict",
+          tx_type: "deposit",
+          provider: "nowpayments",
+          provider_payment_id: "NP-555",
+          order_id: "ORD-555",
+          amount: "300.00",
+          status: "pending",
+          created_at: "2026-12-24T10:00:00.000Z",
+        },
+        {
+          id: "wt-pnl-leak",
+          user_id: "550e8400-e29b-41d4-a716-446655440000",
+          legacy_user_id: "usr_strict",
+          tx_type: "trade_pnl",
+          amount: "92.00",
+          notes: "WON EUR/USD",
+          status: "completed",
+          created_at: "2026-12-24T10:05:00.000Z",
+        },
+        {
+          id: "wt-comm-leak",
+          user_id: "550e8400-e29b-41d4-a716-446655440000",
+          legacy_user_id: "usr_strict",
+          tx_type: "affiliate_commission",
+          amount: "15.00",
+          notes: "Tier 1 (10%) referral",
+          status: "completed",
+          created_at: "2026-12-24T10:06:00.000Z",
+        },
+      ];
+    }
+    if (sql.includes("FROM public.deposits d")) {
+      return [
+        {
+          id: "dep-legacy-1",
+          user_id: "usr_strict",
+          provider: "nowpayments",
+          provider_payment_id: "NP-777",
+          order_id: "ORD-777",
+          amount: "179.00",
+          account_type: "live_funded",
+          status: "finished",
+          created_at: "2026-12-24T09:00:00.000Z",
+        },
+        {
+          id: "dep-wd-leak",
+          user_id: "usr_strict",
+          type: "withdrawal",
+          amount: "250.00",
+          status: "pending",
+          created_at: "2026-12-24T09:30:00.000Z",
+        },
+      ];
+    }
+    return [];
+  };
+
+  const rows = await listUserDepositsFromNeon(mockQuery as any, {
+    id: "usr_strict",
+    email: "strict@example.com",
+  });
+
+  assert.equal(rows.length, 2);
+  assert.deepEqual(
+    rows.map((r) => r.order_id),
+    ["ORD-555", "ORD-777"]
+  );
+  assert.ok(
+    executedSql.some((s) => s.includes("FROM public.deposits d")),
+    "expected explicit public.deposits query"
+  );
+  for (const s of executedSql) {
+    assert.ok(
+      !s.includes("ON (up.id = wt.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))") &&
+        !s.includes("ON (up.id = npi.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))"),
+      "user_profiles LEFT JOIN must never match $2 directly across unrelated users"
+    );
+  }
+});
+

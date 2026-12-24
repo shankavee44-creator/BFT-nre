@@ -355,7 +355,7 @@ export function normalizeWalletDepositRow(
     account_id: row.account_id ? String(row.account_id) : null,
     account_label: accountLabel,
     account_type: isFunded ? "live_funded" : "self_capital",
-    tx_type: String(row.tx_type || "deposit"),
+    tx_type: String(row.tx_type || row.entry_type || row.type || "deposit"),
     provider: rawProvider,
     amount,
     price_amount: row.price_amount !== undefined && row.price_amount !== null ? roundMoney(Number(row.price_amount)) : amount,

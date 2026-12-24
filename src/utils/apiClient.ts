@@ -7,6 +7,7 @@
 import { supabase } from './supabase';
 import type { AffiliateSocialSubmission, CountryManagerApplication } from '../types';
 import { createNowPaymentsPayment } from './nowpaymentsGateway';
+import { filterStrictDepositRecords } from './depositModalHelpers';
 import {
   DIRECT_USDT_TRC20_CONFIG,
   DEPOSIT_EXPIRY_MS,
@@ -1744,7 +1745,7 @@ export async function apiGetDepositHistory(params?: {
     return {
       ...parsed,
       ok: true,
-      deposits: Array.isArray(parsed.deposits) ? parsed.deposits : [],
+      deposits: filterStrictDepositRecords(parsed.deposits),
       syncedAt: parsed.syncedAt || null,
     };
   } catch (err: any) {
@@ -1789,7 +1790,7 @@ export async function apiSyncNowPaymentsDeposits(): Promise<{
     return {
       ...parsed,
       ok: true,
-      deposits: Array.isArray(parsed.deposits) ? parsed.deposits : [],
+      deposits: filterStrictDepositRecords(parsed.deposits),
       syncedAt: parsed.syncedAt || null,
     };
   } catch (err: any) {
@@ -1821,7 +1822,7 @@ export async function syncNowPaymentsHistory(params?: {
       {
         method: 'GET',
         headers: {
-          'Cache-Control': 'no-cache, no-store',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
           Pragma: 'no-cache',
           ...(getAuthHeaders() as Record<string, string>),
         },
@@ -1839,7 +1840,7 @@ export async function syncNowPaymentsHistory(params?: {
         syncedAt: null,
       };
     }
-    const deposits = Array.isArray(parsed.deposits) ? parsed.deposits : [];
+    const deposits = filterStrictDepositRecords(parsed.deposits);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('bft-deposits-updated', { detail: { deposits, syncedAt: parsed.syncedAt || null } }));
     }

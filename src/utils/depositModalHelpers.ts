@@ -144,3 +144,156 @@ export function getDepositProgressStage(status?: string | null): DepositProgress
   }
   return 'awaiting';
 }
+
+const EXCLUDED_NON_DEPOSIT_TYPES = new Set([
+  'trade_pnl',
+  'trade',
+  'trades',
+  'commission',
+  'affiliate',
+  'affiliate_commission',
+  'referral_commission',
+  'adjustment',
+  'balance_adjustment',
+  'withdrawal',
+  'withdraw',
+  'payout',
+  'funded_purchase',
+  'challenge_purchase',
+  'purchase',
+  'bonus',
+]);
+
+export function isStrictDepositRecord(row: any): boolean {
+  if (!row || typeof row !== 'object') return false;
+
+  const candidateTypes = [row.tx_type, row.entry_type, row.type, row.category]
+    .map((v) => String(v || '').trim().toLowerCase())
+    .filter(Boolean);
+
+  for (const t of candidateTypes) {
+    if (EXCLUDED_NON_DEPOSIT_TYPES.has(t)) return false;
+  }
+
+  if (
+    row.pair ||
+    row.asset_pair ||
+    row.direction === 'CALL' ||
+    row.direction === 'PUT' ||
+    row.entry_price !== undefined ||
+    row.exit_price !== undefined
+  ) {
+    return false;
+  }
+
+  const notesLower = String(row.notes || row.note || row.package_name || '').toLowerCase();
+  if (
+    notesLower.startsWith('won ') ||
+    notesLower.startsWith('lost ') ||
+    notesLower.includes('tier 1 (10%)') ||
+    notesLower.includes('tier 2 (5%)') ||
+    notesLower.includes('tier 3 (8%)') ||
+    notesLower.includes('affiliate commission') ||
+    notesLower.includes('withdrawal request')
+  ) {
+    return false;
+  }
+
+  if (candidateTypes.some((t) => t === 'deposit' || t === 'crypto_deposit')) {
+    return true;
+  }
+
+  const provider = String(row.provider || '').trim().toLowerCase();
+  const txHash = String(row.tx_hash || '').toUpperCase();
+  return (
+    candidateTypes.length === 0 &&
+    (provider === 'nowpayments' ||
+      txHash.startsWith('NOWPAYMENTS:') ||
+      Boolean(row.provider_payment_id) ||
+      Boolean(row.pay_address))
+  );
+}
+
+export function filterStrictDepositRecords<T = any>(rows: T[] | null | undefined): T[] {
+  if (!Array.isArray(rows)) return [];
+  return rows.filter((row) => isStrictDepositRecord(row));
+}
+
+export function formatDepositAccountLabel(row: any): 'Live Account' | 'Funded Account' {
+  const acctType = String(
+    row?.account_type || row?.trading_account_type || row?.target_account || ''
+  )
+    .trim()
+    .toLowerCase();
+  const acctLabel = String(row?.account_label || '').trim().toLowerCase();
+  const isFunded =
+    acctType === 'live_funded' ||
+    acctType === 'funded' ||
+    acctType === 'challenge' ||
+    acctLabel.includes('funded');
+  return isFunded ? 'Funded Account' : 'Live Account';
+}
+
+export type NormalizedDepositHistoryStatus = 'Pending' | 'Success' | 'Failed';
+
+export function normalizeDepositHistoryStatus(
+  statusVal?: string | null,
+  providerStatusVal?: string | null
+): NormalizedDepositHistoryStatus {
+  const s = String(statusVal || '').trim().toLowerCase();
+  const ps = String(providerStatusVal || '').trim().toLowerCase();
+
+  if (
+    s === 'finished' ||
+    s === 'completed' ||
+    s === 'success' ||
+    s === 'credited' ||
+    s === 'paid' ||
+    ps === 'finished'
+  ) {
+    return 'Success';
+  }
+  if (
+    s === 'failed' ||
+    s === 'expired' ||
+    s === 'refunded' ||
+    s === 'rejected' ||
+    s === 'cancelled' ||
+    ps === 'failed' ||
+    ps === 'expired' ||
+    ps === 'refunded'
+  ) {
+    return 'Failed';
+  }
+  return 'Pending';
+}
+
+export function formatDepositMethodDisplay(row: any): {
+  methodTitle: string;
+  currencyLine: string;
+} {
+  const provider = String(row?.provider || '').trim().toLowerCase();
+  const txHash = String(row?.tx_hash || '').toUpperCase();
+  const isNowPayments =
+    provider === 'nowpayments' ||
+    txHash.startsWith('NOWPAYMENTS:') ||
+    Boolean(row?.provider_payment_id) ||
+    Boolean(row?.order_id) ||
+    Boolean(row?.pay_currency);
+
+  const methodTitle = isNowPayments
+    ? 'NOWPayments'
+    : String(row?.payment_method || row?.network || 'Crypto Deposit').trim() || 'Crypto Deposit';
+
+  const netMeta = getNetworkDisplayMeta(
+    row?.pay_currency || row?.network || row?.network_or_method || row?.payment_method || 'usdttrc20'
+  );
+  const payAmountNum = Number(row?.pay_amount);
+  const currencyLine =
+    Number.isFinite(payAmountNum) && payAmountNum > 0
+      ? `${formatCryptoSendAmount(payAmountNum, netMeta.code)} · ${netMeta.shortNetwork}`
+      : netMeta.pillLabel;
+
+  return { methodTitle, currencyLine };
+}
+

@@ -6,6 +6,11 @@ import {
   formatCryptoSendAmount,
   maskWalletAddress,
   getDepositProgressStage,
+  isStrictDepositRecord,
+  filterStrictDepositRecords,
+  formatDepositAccountLabel,
+  normalizeDepositHistoryStatus,
+  formatDepositMethodDisplay,
 } from './depositModalHelpers';
 
 describe('depositModalHelpers', () => {
@@ -63,4 +68,115 @@ describe('depositModalHelpers', () => {
     assert.equal(getDepositProgressStage('expired'), 'failed');
     assert.equal(getDepositProgressStage('failed'), 'failed');
   });
+
+  it('accepts strict deposit records and rejects trade PnL, commissions, withdrawals, bonuses, and adjustments', () => {
+    const validNowPayments = {
+      id: 'dep-1',
+      provider: 'nowpayments',
+      provider_payment_id: '55112233',
+      order_id: 'BFT-NP-1',
+      tx_type: 'deposit',
+      amount: 300,
+      status: 'pending',
+    };
+    const validProviderOnly = {
+      id: 'dep-2',
+      provider: 'nowpayments',
+      provider_payment_id: '55112234',
+      pay_address: 'TX1234',
+      amount: 179,
+      status: 'finished',
+    };
+    const tradePnlRow = {
+      id: 'tr-1',
+      tx_type: 'trade_pnl',
+      amount: 92,
+      notes: 'WON EUR/USD',
+    };
+    const untypedTradeRow = {
+      id: 'tr-2',
+      pair: 'EUR/USD',
+      direction: 'CALL',
+      entry_price: 1.085,
+      amount: 50,
+    };
+    const commissionRow = {
+      id: 'com-1',
+      entry_type: 'affiliate_commission',
+      notes: 'Tier 1 (10%) referral commission',
+      amount: 15,
+    };
+    const withdrawalRow = {
+      id: 'wd-1',
+      type: 'withdrawal',
+      amount: 250,
+    };
+    const adjustmentRow = {
+      id: 'adj-1',
+      type: 'adjustment',
+      amount: 100,
+    };
+    const purchaseRow = {
+      id: 'pur-1',
+      tx_type: 'funded_purchase',
+      amount: 179,
+    };
+    const bonusRow = {
+      id: 'bon-1',
+      tx_type: 'bonus',
+      amount: 50,
+    };
+
+    assert.equal(isStrictDepositRecord(validNowPayments), true);
+    assert.equal(isStrictDepositRecord(validProviderOnly), true);
+    assert.equal(isStrictDepositRecord(tradePnlRow), false);
+    assert.equal(isStrictDepositRecord(untypedTradeRow), false);
+    assert.equal(isStrictDepositRecord(commissionRow), false);
+    assert.equal(isStrictDepositRecord(withdrawalRow), false);
+    assert.equal(isStrictDepositRecord(adjustmentRow), false);
+    assert.equal(isStrictDepositRecord(purchaseRow), false);
+    assert.equal(isStrictDepositRecord(bonusRow), false);
+
+    const filtered = filterStrictDepositRecords([
+      validNowPayments,
+      tradePnlRow,
+      untypedTradeRow,
+      commissionRow,
+      withdrawalRow,
+      adjustmentRow,
+      purchaseRow,
+      bonusRow,
+      validProviderOnly,
+    ]);
+    assert.deepEqual(
+      filtered.map((r) => r.id),
+      ['dep-1', 'dep-2']
+    );
+  });
+
+  it('formats deposit account labels, normalized statuses, and NOWPayments method display', () => {
+    assert.equal(formatDepositAccountLabel({ account_type: 'self_capital' }), 'Live Account');
+    assert.equal(formatDepositAccountLabel({ account_type: 'live_funded' }), 'Funded Account');
+    assert.equal(formatDepositAccountLabel({ account_label: 'Funded Account' }), 'Funded Account');
+
+    assert.equal(normalizeDepositHistoryStatus('waiting', 'waiting'), 'Pending');
+    assert.equal(normalizeDepositHistoryStatus('confirming', 'confirming'), 'Pending');
+    assert.equal(normalizeDepositHistoryStatus('completed', 'finished'), 'Success');
+    assert.equal(normalizeDepositHistoryStatus('pending', 'finished'), 'Success');
+    assert.equal(normalizeDepositHistoryStatus('expired', 'expired'), 'Failed');
+    assert.equal(normalizeDepositHistoryStatus('failed', 'failed'), 'Failed');
+
+    assert.deepEqual(
+      formatDepositMethodDisplay({
+        provider: 'nowpayments',
+        pay_currency: 'usdttrc20',
+        pay_amount: 300.25,
+      }),
+      {
+        methodTitle: 'NOWPayments',
+        currencyLine: '300.25 USDT · TRC-20',
+      }
+    );
+  });
 });
+

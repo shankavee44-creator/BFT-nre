@@ -10,6 +10,7 @@ import {
   validateSelfCapitalPurchaseInput,
 } from "./neonLedgerEngine";
 import { calculateThreeTierCommissions, formatCryptoNetworkLabel } from "./neonUnifiedEngine";
+import { isStrictDepositRecord } from "./depositModalHelpers";
 
 export type SqlQueryFn = <T = Record<string, any>>(
   text: string,
@@ -1001,7 +1002,7 @@ export async function listUserDepositsFromNeon(
        FROM wallet_transactions wt
        LEFT JOIN users u ON u.id = wt.user_id
        LEFT JOIN user_profiles up
-         ON (up.id = wt.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))
+         ON (up.id = wt.legacy_user_id OR LOWER(up.email) = LOWER(COALESCE(u.email, '')))
        LEFT JOIN trading_accounts ta ON ta.id = wt.account_id
        LEFT JOIN nowpayments_invoices npi
          ON (npi.wallet_tx_id = wt.id OR (wt.tx_hash ILIKE 'NOWPAYMENTS:%' AND (npi.payment_id = SUBSTRING(wt.tx_hash FROM 13) OR npi.provider_payment_id = SUBSTRING(wt.tx_hash FROM 13))))
@@ -1026,7 +1027,7 @@ export async function listUserDepositsFromNeon(
          FROM wallet_transactions wt
          LEFT JOIN users u ON u.id = wt.user_id
          LEFT JOIN user_profiles up
-           ON (up.id = wt.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))
+           ON (up.id = wt.legacy_user_id OR LOWER(up.email) = LOWER(COALESCE(u.email, '')))
          LEFT JOIN trading_accounts ta ON ta.id = wt.account_id
          WHERE LOWER(wt.tx_type) = 'deposit'
            AND (
@@ -1050,7 +1051,7 @@ export async function listUserDepositsFromNeon(
        FROM nowpayments_invoices npi
        LEFT JOIN users u ON u.id = npi.user_id
        LEFT JOIN user_profiles up
-         ON (up.id = npi.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))
+         ON (up.id = npi.legacy_user_id OR LOWER(up.email) = LOWER(COALESCE(u.email, '')))
        LEFT JOIN trading_accounts ta ON ta.id = npi.account_id
        WHERE npi.legacy_user_id = $1
           OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
@@ -1062,7 +1063,7 @@ export async function listUserDepositsFromNeon(
     ).catch(() => []),
     runQuery(
       `SELECT d.*, up.email AS user_email, up.full_name AS user_name
-       FROM deposits d
+       FROM public.deposits d
        LEFT JOIN user_profiles up ON up.id = d.user_id
        WHERE d.user_id = $1
           OR d.user_id = $3
@@ -1133,9 +1134,11 @@ export async function listUserDepositsFromNeon(
   };
 
   for (const row of walletRows) {
+    if (!isStrictDepositRecord(row)) continue;
     registerRecord(normalizeWalletDepositRow(row, { forAdmin: false }), false);
   }
   for (const inv of npInvoiceRows) {
+    if (!isStrictDepositRecord({ ...inv, provider: inv.provider || "nowpayments" })) continue;
     registerRecord(
       normalizeWalletDepositRow(
         {
@@ -1164,12 +1167,13 @@ export async function listUserDepositsFromNeon(
     );
   }
   for (const row of legacyRows) {
+    if (!isStrictDepositRecord(row)) continue;
     registerRecord(normalizeWalletDepositRow(row, { forAdmin: false }), false);
   }
 
-  let results = Array.from(byId.values()).sort(
-    (a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0)
-  );
+  let results = Array.from(byId.values())
+    .filter((d) => isStrictDepositRecord(d))
+    .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
 
   const filterProvider = String(options?.provider || "").trim().toLowerCase();
   if (filterProvider === "nowpayments") {
