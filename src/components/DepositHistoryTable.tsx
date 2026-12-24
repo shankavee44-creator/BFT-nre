@@ -15,6 +15,7 @@ import {
   apiGetUnifiedTransactions,
   apiSyncNowPaymentsDeposits,
 } from '../utils/apiClient';
+import { formatCryptoNetworkLabel } from '../utils/neonUnifiedEngine';
 
 interface DepositHistoryTableProps {
   userId?: string;
@@ -423,10 +424,22 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
       {errorMessage && (
         <div
           data-testid="deposit-history-error"
-          className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/35 text-xs text-rose-300 flex items-center gap-2"
+          className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/35 text-xs text-rose-300 flex items-center justify-between gap-2"
         >
-          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-          <span>{errorMessage}</span>
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{errorMessage}</span>
+          </div>
+          <button
+            type="button"
+            data-testid="deposit-history-retry-btn"
+            onClick={() => void fetchHistory({ forceSync: true })}
+            disabled={isLoading || isSyncing}
+            className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 border border-rose-400/30 font-semibold cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3 h-3 ${isLoading || isSyncing ? 'animate-spin' : ''}`} />
+            Retry
+          </button>
         </div>
       )}
 
@@ -514,11 +527,12 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                       item.pay_amount && item.pay_currency
                         ? `${Number(item.pay_amount)} ${formatTicker(item.pay_currency)}`
                         : '';
+                    const formattedNet = item.network ? formatCryptoNetworkLabel(item.network) : '';
                     const detailsLabel =
                       item.note ||
                       item.notes ||
                       item.package_name ||
-                      item.network ||
+                      formattedNet ||
                       item.payment_method ||
                       'USDT (TRC-20)';
                     const providerStatus = item.provider_status || null;
@@ -618,11 +632,12 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                           item.pay_amount && item.pay_currency
                             ? `${Number(item.pay_amount)} ${formatTicker(item.pay_currency)}`
                             : '';
+                        const formattedNet = item.network ? formatCryptoNetworkLabel(item.network) : '';
                         const detailsLabel =
                           item.note ||
                           item.notes ||
                           item.package_name ||
-                          item.network ||
+                          formattedNet ||
                           item.payment_method ||
                           'USDT (TRC-20)';
                         const providerStatus = item.provider_status || null;

@@ -6,6 +6,9 @@ import {
   resolveServerDatabaseUrlSync,
   classifyServerDatabaseError,
   redactDatabaseSecrets,
+  preferNeonPoolerUrl,
+  isTransientDatabaseError,
+  runWithDatabaseRetry,
   ServerDatabaseConfigError,
   MISSING_DATABASE_URL_ERROR_CODE,
   DATABASE_CONNECTION_ERROR_CODE,
@@ -200,4 +203,62 @@ test("Worker handleApiRequest reads env.DATABASE_URL on /api/health and returns 
   } finally {
     process.env.DATABASE_URL = liveUrl;
   }
+});
+
+test("preferNeonPoolerUrl rewrites direct Neon compute hostnames to -pooler while preserving already-pooled and custom URLs", () => {
+  assert.equal(
+    preferNeonPoolerUrl("postgresql://user:pw@ep-icy-lake-123456.us-east-2.aws.neon.tech/neondb?sslmode=require"),
+    "postgresql://user:pw@ep-icy-lake-123456-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require"
+  );
+  assert.equal(
+    preferNeonPoolerUrl("postgresql://user:pw@ep-icy-lake-123456-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require"),
+    "postgresql://user:pw@ep-icy-lake-123456-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require"
+  );
+  assert.equal(
+    preferNeonPoolerUrl("postgresql://user:pw@localhost:5432/bft"),
+    "postgresql://user:pw@localhost:5432/bft"
+  );
+});
+
+test("isTransientDatabaseError distinguishes transient cold-start/timeout errors from permanent SQL/business errors", () => {
+  assert.equal(isTransientDatabaseError(new Error("connect ETIMEDOUT ep-neon.tech:5432")), true);
+  assert.equal(isTransientDatabaseError({ status: 503, message: "Service Unavailable" }), true);
+  assert.equal(isTransientDatabaseError({ code: "57P01", message: "terminating connection" }), true);
+  assert.equal(isTransientDatabaseError({ code: "42P01", message: "relation does not exist" }), false);
+  assert.equal(isTransientDatabaseError({ code: "23505", message: "duplicate key violation" }), false);
+  assert.equal(isTransientDatabaseError(new ServerDatabaseConfigError()), false);
+});
+
+test("runWithDatabaseRetry retries transient failures and stops immediately on permanent SQL errors", async () => {
+  let transientAttempts = 0;
+  const result = await runWithDatabaseRetry(
+    async () => {
+      transientAttempts += 1;
+      if (transientAttempts < 3) {
+        const err = new Error("socket hang up") as Error & { code?: string };
+        err.code = "ECONNRESET";
+        throw err;
+      }
+      return "ok-after-retry";
+    },
+    { maxAttempts: 3, baseDelayMs: 5 }
+  );
+  assert.equal(result, "ok-after-retry");
+  assert.equal(transientAttempts, 3);
+
+  let permanentAttempts = 0;
+  await assert.rejects(
+    () =>
+      runWithDatabaseRetry(
+        async () => {
+          permanentAttempts += 1;
+          const err = new Error("syntax error at or near SELECT") as Error & { code?: string };
+          err.code = "42601";
+          throw err;
+        },
+        { maxAttempts: 3, baseDelayMs: 5 }
+      ),
+    /syntax error/
+  );
+  assert.equal(permanentAttempts, 1);
 });

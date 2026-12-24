@@ -190,6 +190,16 @@ test("diffRealtimeSnapshotDomains emits exact invalidation events per changed do
     }),
     ["trade_updated"]
   );
+  const withOpenTrade: AuthoritativeRealtimeSnapshot = {
+    ...base,
+    trades: [{ id: "t-open", status: "open", pnl: 0, asset: "EUR/USD", investment: 500 }],
+  };
+  const settledEvents = diffRealtimeSnapshotDomains(withOpenTrade, {
+    ...withOpenTrade,
+    trades: [{ id: "t-open", status: "won", pnl: 460, asset: "EUR/USD", investment: 500 }],
+  });
+  assert.ok(settledEvents.includes("trade_updated"));
+  assert.ok(settledEvents.includes("trade_settled"));
   assert.deepEqual(
     diffRealtimeSnapshotDomains(base, {
       ...base,

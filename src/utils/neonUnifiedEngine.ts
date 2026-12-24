@@ -513,8 +513,69 @@ export function computeDrawdownMetrics(params: {
 }
 
 // ============================================================================
-// Unified Payment History Row Normalizer
+// Unified Payment History Row Normalizer & Crypto Network Formatter
 // ============================================================================
+
+export function formatCryptoNetworkLabel(raw: unknown): string {
+  const original = String(raw || "").trim();
+  if (!original) return "USDT (TRC-20)";
+  const upper = original.toUpperCase();
+  if (upper === "BONUS" || upper === "AFFILIATE" || upper === "USD" || upper === "SELF-CAPITAL") {
+    return upper;
+  }
+  const compact = original.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (
+    compact === "usdttrc20" ||
+    compact === "trc20" ||
+    compact === "usdtonline" ||
+    compact === "usdttrc"
+  ) {
+    return "USDT (TRC-20)";
+  }
+  if (compact === "usdtbsc" || compact === "usdtbep20" || compact === "bep20") {
+    return "USDT (BEP-20)";
+  }
+  if (compact === "usdtmatic" || compact === "usdtpolygon" || compact === "polygon") {
+    return "USDT (Polygon)";
+  }
+  if (compact === "usdterc20" || compact === "erc20") {
+    return "USDT (ERC-20)";
+  }
+  if (compact === "usdtsol" || compact === "solana") {
+    return "USDT (Solana)";
+  }
+  if (compact === "btc" || compact === "bitcoin" || compact === "btcusd") {
+    return "Bitcoin (BTC)";
+  }
+  if (compact === "eth" || compact === "ethereum" || compact === "ethusd") {
+    return "Ethereum (ETH)";
+  }
+  if (compact === "trx" || compact === "tron" || compact === "trxusd") {
+    return "TRON (TRX)";
+  }
+  if (compact === "usdc") {
+    return "USDC";
+  }
+  return original;
+}
+
+export function isValidNowPaymentsInvoiceData(payment: any): boolean {
+  if (!payment || typeof payment !== "object") return false;
+  const orderId = String(payment.order_id ?? payment.orderId ?? "").trim();
+  const paymentId = String(
+    payment.payment_id ?? payment.provider_payment_id ?? payment.paymentId ?? ""
+  ).trim();
+  const payAddress = String(
+    payment.pay_address ?? payment.payAddress ?? payment.wallet_address ?? ""
+  ).trim();
+  if (!orderId || !paymentId || !payAddress) return false;
+  if (/^PENDING-/i.test(paymentId) || /^NOWPAYMENTS:PENDING-/i.test(paymentId)) {
+    return false;
+  }
+  if (payAddress.length < 8) return false;
+  if (payment.is_live_invoice === false) return false;
+  return true;
+}
 
 export function normalizeUnifiedPaymentRow(row: Record<string, any>) {
   const createdRaw = row.created_at || row.createdAt || new Date().toISOString();
@@ -532,13 +593,19 @@ export function normalizeUnifiedPaymentRow(row: Record<string, any>) {
     displayStatus = "pending";
   }
 
+  const rawNetwork =
+    row.network ||
+    row.network_or_method ||
+    row.pay_currency ||
+    (txType === "bonus" ? "BONUS" : txType === "affiliate_commission" ? "AFFILIATE" : "USD");
+
   return {
     id: String(row.id || ""),
     tx_type: txType,
     entry_type: txType,
     amount: roundMoney2(Number(row.amount ?? 0)),
     currency: String(row.currency || "USD").toUpperCase(),
-    network: String(row.network || row.network_or_method || (txType === "bonus" ? "BONUS" : txType === "affiliate_commission" ? "AFFILIATE" : "USD")),
+    network: formatCryptoNetworkLabel(rawNetwork),
     tx_hash: row.tx_hash || row.reference_id || null,
     provider_payment_id: row.provider_payment_id || row.payment_id || null,
     payment_id: row.provider_payment_id || row.payment_id || null,
@@ -647,9 +714,20 @@ export const NEON_UNIFIED_SCHEMA_STATEMENTS: string[] = [
   END $$`,
   `ALTER TABLE trades ADD COLUMN IF NOT EXISTS legacy_trade_id TEXT`,
   `ALTER TABLE trades ADD COLUMN IF NOT EXISTS breach_reason TEXT`,
+  `ALTER TABLE trades ADD COLUMN IF NOT EXISTS exit_price NUMERIC`,
+  `ALTER TABLE trades ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ`,
+  `ALTER TABLE trades ADD COLUMN IF NOT EXISTS settled_at TIMESTAMPTZ`,
+  `ALTER TABLE trades ADD COLUMN IF NOT EXISTS locked_stake NUMERIC(18, 2)`,
+  `ALTER TABLE trades ADD COLUMN IF NOT EXISTS credited_amount NUMERIC(18, 2)`,
+  `ALTER TABLE trades ADD COLUMN IF NOT EXISTS payout_credited_at TIMESTAMPTZ`,
+  `ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS locked_stake NUMERIC(18, 2)`,
+  `ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS credited_amount NUMERIC(18, 2)`,
+  `ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS settled_at TIMESTAMPTZ`,
+  `ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS payout_credited_at TIMESTAMPTZ`,
   `CREATE INDEX IF NOT EXISTS idx_trades_legacy_id ON trades(legacy_trade_id)`,
   `CREATE INDEX IF NOT EXISTS idx_trades_user_opened ON trades(user_id, opened_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_trades_account_status ON trades(account_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_trades_uncredited_wins ON trades(status, payout_credited_at) WHERE payout_credited_at IS NULL`,
   `CREATE TABLE IF NOT EXISTS user_sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,

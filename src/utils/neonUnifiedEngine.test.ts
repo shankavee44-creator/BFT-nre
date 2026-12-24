@@ -6,7 +6,9 @@ import {
   computeHmacSha512Hex,
   computeTotpCode,
   evaluateLiveFundedOrderRules,
+  formatCryptoNetworkLabel,
   generateBase32Secret,
+  isValidNowPaymentsInvoiceData,
   normalizeNowPaymentsStatus,
   normalizeUnifiedPaymentRow,
   sortObjectKeysRecursively,
@@ -243,4 +245,55 @@ test("normalizeUnifiedPaymentRow maps deposit statuses strictly to pending/succe
     assert.equal(badDep.status, "failed", `expected ${s} -> failed`);
     assert.equal(badDep.provider_status, s);
   }
+});
+
+test("formatCryptoNetworkLabel fixes USDTTRC20 typos into clean readable labels", () => {
+  assert.equal(formatCryptoNetworkLabel("USDTTRC20"), "USDT (TRC-20)");
+  assert.equal(formatCryptoNetworkLabel("usdttrc20"), "USDT (TRC-20)");
+  assert.equal(formatCryptoNetworkLabel("USDT TRC-20"), "USDT (TRC-20)");
+  assert.equal(formatCryptoNetworkLabel("usdtbsc"), "USDT (BEP-20)");
+  assert.equal(formatCryptoNetworkLabel("usdtmatic"), "USDT (Polygon)");
+  assert.equal(formatCryptoNetworkLabel("usdterc20"), "USDT (ERC-20)");
+  assert.equal(formatCryptoNetworkLabel("btc"), "Bitcoin (BTC)");
+  assert.equal(formatCryptoNetworkLabel("trx"), "TRON (TRX)");
+  assert.equal(formatCryptoNetworkLabel("BONUS"), "BONUS");
+});
+
+test("isValidNowPaymentsInvoiceData rejects PENDING- IDs, missing pay_address, and non-live invoices", () => {
+  assert.equal(
+    isValidNowPaymentsInvoiceData({
+      order_id: "BFT-NP-123",
+      payment_id: "PENDING-BFT-NP-123",
+      pay_address: "TValidTronAddress123456",
+      is_live_invoice: true,
+    }),
+    false
+  );
+  assert.equal(
+    isValidNowPaymentsInvoiceData({
+      order_id: "BFT-NP-123",
+      payment_id: "590112233",
+      pay_address: "",
+      is_live_invoice: true,
+    }),
+    false
+  );
+  assert.equal(
+    isValidNowPaymentsInvoiceData({
+      order_id: "BFT-NP-123",
+      payment_id: "590112233",
+      pay_address: "TValidTronAddress123456",
+      is_live_invoice: false,
+    }),
+    false
+  );
+  assert.equal(
+    isValidNowPaymentsInvoiceData({
+      order_id: "BFT-NP-123",
+      payment_id: "590112233",
+      pay_address: "TValidTronAddress123456",
+      is_live_invoice: true,
+    }),
+    true
+  );
 });

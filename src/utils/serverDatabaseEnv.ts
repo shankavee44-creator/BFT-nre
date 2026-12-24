@@ -389,9 +389,10 @@ export function classifyServerDatabaseError(
       : String((err as { message?: unknown })?.message || "");
   const safeMsg = redactDatabaseSecrets(rawMsg).trim();
 
-  // Check for Neon / PostgreSQL connection, URL format, TLS, or auth errors
+  // Check for Neon / PostgreSQL connection, URL format, TLS, pooler, or transient errors
   const isConnectionOrDriverIssue =
-    /neon|postgres|pg|connect|econnrefused|enotfound|etimedout|timeout|socket|ssl|tls|password authentication failed|role .* does not exist|database .* does not exist|invalid url|connection string|fetch failed|network/i.test(
+    isTransientDatabaseError(err) ||
+    /neon|postgres|pg|connect|econnrefused|enotfound|etimedout|timeout|socket|ssl|tls|password authentication failed|role .* does not exist|database .* does not exist|invalid url|connection string|fetch failed|network|57p01|53300|too many connections|control plane/i.test(
       safeMsg
     );
 
@@ -429,4 +430,160 @@ export function classifyServerDatabaseError(
     databaseConfigured: true,
     error: "Authentication service encountered an unexpected server error. Please try again.",
   };
+}
+
+/**
+ * Rewrites direct Neon compute hostnames (`ep-xyz.region.neon.tech`) to the
+ * built-in PgBouncer pooler (`ep-xyz-pooler.region.neon.tech`) for WebSocket/PG
+ * Pool connections while leaving HTTP serverless URLs or non-Neon URLs untouched.
+ */
+export function preferNeonPoolerUrl(rawUrl: string): string {
+  const clean = normalizeDatabaseConnectionString(rawUrl);
+  if (!clean) return String(rawUrl || "").trim();
+  try {
+    const parsed = new URL(clean);
+    const host = parsed.hostname.toLowerCase();
+    if (host.endsWith(".neon.tech") && !host.includes("-pooler.")) {
+      const parts = parsed.hostname.split(".");
+      if (parts[0] && parts[0].startsWith("ep-") && !parts[0].endsWith("-pooler")) {
+        parts[0] = `${parts[0]}-pooler`;
+        parsed.hostname = parts.join(".");
+        return parsed.toString();
+      }
+    }
+  } catch {
+    // Keep original string if URL parsing fails
+  }
+  return clean;
+}
+
+/**
+ * Identifies transient network, Neon cold-start, pooler saturation, or gateway
+ * errors safe to retry idempotently. Never retries permanent SQL syntax, schema,
+ * constraint, or credential errors.
+ */
+export function isTransientDatabaseError(err: unknown): boolean {
+  if (!err || err instanceof ServerDatabaseConfigError) return false;
+  const anyErr = err as {
+    code?: unknown;
+    status?: unknown;
+    statusCode?: unknown;
+    name?: unknown;
+    message?: unknown;
+    cause?: unknown;
+  };
+  const errName = String(anyErr.name || "").trim();
+  if (errName === "LedgerBusinessError") return false;
+
+  const pgCode = String(anyErr.code || "").trim().toUpperCase();
+  if (
+    pgCode &&
+    (pgCode.startsWith("42") ||
+      pgCode.startsWith("23") ||
+      pgCode.startsWith("22") ||
+      pgCode.startsWith("28") ||
+      pgCode === "08P01")
+  ) {
+    return false;
+  }
+
+  const httpStatus = Number(anyErr.status ?? anyErr.statusCode ?? 0);
+  if ([408, 429, 502, 503, 504, 520, 521, 522, 523, 524].includes(httpStatus)) {
+    return true;
+  }
+
+  if (
+    [
+      "57P01",
+      "57P02",
+      "57P03",
+      "53300",
+      "53400",
+      "08000",
+      "08001",
+      "08003",
+      "08004",
+      "08006",
+      "40001",
+      "40P01",
+      "ETIMEDOUT",
+      "ECONNRESET",
+      "ECONNREFUSED",
+      "EPIPE",
+      "EHOSTUNREACH",
+      "ENETUNREACH",
+      "EAI_AGAIN",
+      "UND_ERR_CONNECT_TIMEOUT",
+      "UND_ERR_SOCKET",
+      "ABORT_ERR",
+    ].includes(pgCode)
+  ) {
+    return true;
+  }
+
+  const msg = String(anyErr.message || err || "");
+  if (
+    /etimedout|econnreset|econnrefused|epipe|eai_again|fetch failed|network|socket|timeout|timed out|terminated unexpectedly|connection terminated|connection closed|too many connections|control plane|endpoint is starting|endpoint is temporarily|subrequest|service unavailable|\b(502|503|504|429)\b/i.test(
+      msg
+    )
+  ) {
+    return true;
+  }
+
+  if (anyErr.cause && anyErr.cause !== err) {
+    return isTransientDatabaseError(anyErr.cause);
+  }
+  return false;
+}
+
+export async function runWithDatabaseRetry<T>(
+  operation: () => Promise<T>,
+  options?: {
+    maxAttempts?: number;
+    baseDelayMs?: number;
+    timeoutMs?: number;
+    shouldRetry?: (err: unknown) => boolean;
+  }
+): Promise<T> {
+  const maxAttempts = Math.max(1, Math.min(5, Math.floor(options?.maxAttempts ?? 3)));
+  const baseDelayMs = Math.max(0, Math.floor(options?.baseDelayMs ?? 150));
+  const timeoutMs = Math.max(0, Math.floor(options?.timeoutMs ?? 0));
+  const shouldRetry = options?.shouldRetry ?? isTransientDatabaseError;
+
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      if (timeoutMs > 0) {
+        let timerId: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([
+            operation(),
+            new Promise<never>((_resolve, reject) => {
+              timerId = setTimeout(() => {
+                const timeoutErr = new Error(
+                  `Database operation timed out after ${timeoutMs}ms`
+                ) as Error & { code?: string };
+                timeoutErr.code = "ETIMEDOUT";
+                reject(timeoutErr);
+              }, timeoutMs);
+            }),
+          ]);
+        } finally {
+          if (timerId !== undefined) clearTimeout(timerId);
+        }
+      }
+      return await operation();
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxAttempts || !shouldRetry(err)) {
+        throw err;
+      }
+      if (baseDelayMs > 0) {
+        const expDelay = Math.min(1500, baseDelayMs * Math.pow(2, attempt - 1));
+        const jitter = Math.floor(Math.random() * Math.max(20, Math.floor(expDelay * 0.25)));
+        await new Promise((resolve) => setTimeout(resolve, expDelay + jitter));
+      }
+    }
+  }
+  throw lastErr;
 }

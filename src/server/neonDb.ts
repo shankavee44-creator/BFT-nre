@@ -1,7 +1,9 @@
 import dotenv from "dotenv";
 import pkg from "pg";
 import {
+  preferNeonPoolerUrl,
   resolveServerDatabaseUrlSync,
+  runWithDatabaseRetry,
   ServerDatabaseConfigError,
 } from "../utils/serverDatabaseEnv.ts";
 import { NEON_LEDGER_SCHEMA_STATEMENTS } from "../utils/neonLedgerEngine.ts";
@@ -28,13 +30,13 @@ function requireDatabaseUrl(): string {
 
 export function getNeonPool(): InstanceType<typeof Pool> {
   if (!poolInstance) {
-    const connectionString = requireDatabaseUrl();
+    const connectionString = preferNeonPoolerUrl(requireDatabaseUrl());
     poolInstance = new Pool({
       connectionString,
       ssl: { rejectUnauthorized: false },
       max: 15,
       idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 10000,
+      connectionTimeoutMillis: 12000,
     });
 
     poolInstance.on("error", (err) => {
@@ -48,18 +50,28 @@ export async function queryNeon<T = Record<string, any>>(
   text: string,
   params: any[] = []
 ): Promise<T[]> {
-  const pool = getNeonPool();
-  const res = await pool.query(text, params);
-  return res.rows as T[];
+  return runWithDatabaseRetry(
+    async () => {
+      const pool = getNeonPool();
+      const res = await pool.query(text, params);
+      return res.rows as T[];
+    },
+    { maxAttempts: 3, baseDelayMs: 150, timeoutMs: 12_000 }
+  );
 }
 
 export async function queryNeonResult<T = Record<string, any>>(
   text: string,
   params: any[] = []
 ): Promise<{ rows: T[]; rowCount: number }> {
-  const pool = getNeonPool();
-  const res = await pool.query(text, params);
-  return { rows: res.rows as T[], rowCount: res.rowCount ?? res.rows.length };
+  return runWithDatabaseRetry(
+    async () => {
+      const pool = getNeonPool();
+      const res = await pool.query(text, params);
+      return { rows: res.rows as T[], rowCount: res.rowCount ?? res.rows.length };
+    },
+    { maxAttempts: 3, baseDelayMs: 150, timeoutMs: 12_000 }
+  );
 }
 
 export async function runNeonTransaction<T>(
@@ -68,7 +80,11 @@ export async function runNeonTransaction<T>(
   ) => Promise<T>
 ): Promise<T> {
   const pool = getNeonPool();
-  const client = await pool.connect();
+  const client = await runWithDatabaseRetry(() => pool.connect(), {
+    maxAttempts: 3,
+    baseDelayMs: 150,
+    timeoutMs: 12_000,
+  });
   try {
     await client.query("BEGIN");
     const txQuery = async <R = Record<string, any>>(

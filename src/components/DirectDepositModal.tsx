@@ -39,6 +39,10 @@ import {
 } from '../utils/nowpaymentsGateway';
 import { supabase } from '../utils/supabase';
 import { apiSubmitCryptoDeposit, apiCreateNowPaymentsPayment, syncNowPaymentsHistory } from '../utils/apiClient';
+import {
+  formatCryptoNetworkLabel,
+  isValidNowPaymentsInvoiceData,
+} from '../utils/neonUnifiedEngine';
 import { PaymentIcon } from './icons/PaymentLogos';
 import { NowPaymentsCheckout } from './NowPaymentsCheckout';
 import { DepositHistoryTable } from './DepositHistoryTable';
@@ -346,7 +350,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
           bonusCode: bonusApplied ? BFT100_BONUS_CODE : null,
         });
 
-        if (res && res.ok && res.payment) {
+        if (res && res.ok && res.payment && isValidNowPaymentsInvoiceData(res.payment)) {
           const createdId = res.deposit?.id || res.payment.wallet_tx_id || res.walletTransaction?.id;
           if (createdId) {
             setActiveDepositRowId(String(createdId));
@@ -355,12 +359,16 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
           // Immediately re-hydrate history so the pending record shows without waiting for a poll.
           void syncNowPaymentsHistory({ sync: false });
 
-          setNowPaymentsPayment(res.payment);
+          setNowPaymentsPayment({
+            ...res.payment,
+            network: formatCryptoNetworkLabel(res.payment.network || res.payment.pay_currency || selectedNowPaymentsCurrency),
+          });
           setRemainingSeconds(3600);
           setStep('payment');
         } else {
+          setNowPaymentsPayment(null);
           setSubmissionError(
-            res?.error || 'Failed to create NOWPayments deposit invoice. Please try again.'
+            res?.error || 'NOWPayments did not return a valid payment ID and wallet address. Please retry.'
           );
         }
       } catch (err: any) {
@@ -411,11 +419,21 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
       const selectedMeta = NOWPAYMENTS_CURRENCIES.find(
         (c) => c.code === selectedNowPaymentsCurrency
       );
-      const targetAddress =
-        nowPaymentsPayment?.pay_address || activeMethod.walletAddress || '';
+      const isGatewayDeposit = Boolean(activeMethod.isNowPaymentsGateway);
+      const targetAddress = String(
+        nowPaymentsPayment?.pay_address || (isGatewayDeposit ? '' : activeMethod.walletAddress) || ''
+      ).trim();
 
-      const networkDisplay =
-        selectedMeta?.network || activeMethod.networkLabel || activeMethod.name || 'USDT (TRC-20)';
+      if (isGatewayDeposit && !isValidNowPaymentsInvoiceData(nowPaymentsPayment)) {
+        setSubmissionError(
+          'A verified NOWPayments order ID, payment ID, and destination wallet address are required before submitting. Please regenerate the invoice.'
+        );
+        return;
+      }
+
+      const networkDisplay = formatCryptoNetworkLabel(
+        selectedMeta?.name || activeMethod.networkLabel || activeMethod.name || 'USDT (TRC-20)'
+      );
       const paymentMethodCode = selectedNowPaymentsCurrency || activeMethod.id || 'crypto';
 
       const bonusAmountGranted = bonusApplied ? numericAmount : 0;
@@ -444,6 +462,9 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
         network: networkDisplay,
         receiptUrl: receiptPreviewUrl || undefined,
         txHash: resolvedTxHash,
+        provider: isGatewayDeposit ? 'nowpayments' : undefined,
+        orderId: nowPaymentsPayment?.order_id || undefined,
+        providerPaymentId: nowPaymentsPayment?.payment_id || undefined,
         status: 'pending',
       });
 
@@ -720,7 +741,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                       {activeMethod.name}
                     </div>
                     <div className="text-[11px] text-slate-500 truncate">
-                      USDT TRC-20 & Multi-Chain Crypto
+                      USDT (TRC-20) &amp; Multi-Chain Crypto
                     </div>
                   </div>
                 </div>
@@ -1013,8 +1034,15 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                 </div>
 
                 {submissionError && (
-                  <div className="p-3 rounded-md bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300">
-                    {submissionError}
+                  <div className="p-3 rounded-md bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300 flex items-start justify-between gap-2">
+                    <span>{submissionError}</span>
+                    <button
+                      type="submit"
+                      disabled={isGeneratingInvoice}
+                      className="px-2 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 font-semibold text-[11px] shrink-0 cursor-pointer"
+                    >
+                      Retry
+                    </button>
                   </div>
                 )}
 
@@ -1140,13 +1168,15 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
 
                 <div className="flex items-center justify-between gap-3 pt-1">
                   <span className="text-[11px] text-[#9BA3AF]">
-                    Click to submit or update your crypto deposit record in Deposit History.
+                    {isValidNowPaymentsInvoiceData(nowPaymentsPayment)
+                      ? 'Click to submit or update your crypto deposit record in Deposit History.'
+                      : 'Valid NOWPayments order ID, payment ID, and wallet address are required to submit.'}
                   </span>
                   <button
                     type="submit"
                     data-testid="submit-deposit-proof-btn"
-                    disabled={isSubmitting}
-                    className="px-5 py-2 rounded-[5px] bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 text-[#07080A] font-bold text-xs transition-colors cursor-pointer shrink-0"
+                    disabled={isSubmitting || !isValidNowPaymentsInvoiceData(nowPaymentsPayment)}
+                    className="px-5 py-2 rounded-[5px] bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 disabled:cursor-not-allowed text-[#07080A] font-bold text-xs transition-colors cursor-pointer shrink-0"
                   >
                     {isSubmitting ? 'Submitting...' : 'Submit Crypto Deposit'}
                   </button>

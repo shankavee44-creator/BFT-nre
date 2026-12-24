@@ -5,6 +5,7 @@
  * `affiliate_commissions`) and legacy mirror tables (`user_profiles`,
  * `self_funded_accounts`, `funded_accounts`, `deposits`).
  */
+import { formatCryptoNetworkLabel } from "./neonUnifiedEngine";
 
 export const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -186,10 +187,11 @@ export function validateDepositSubmissionInput(
   const isFundedOrder =
     rawType === "challenge" || rawType === "funded" || rawType === "live_funded";
 
-  const network =
+  const rawNetworkInput =
     String(raw.network || raw.network_or_method || raw.paymentMethod || "USDT (TRC-20)")
       .trim()
       .slice(0, 80) || "USDT (TRC-20)";
+  const network = formatCryptoNetworkLabel(rawNetworkInput);
   const currency =
     String(raw.currency || "USDT")
       .trim()
@@ -201,6 +203,32 @@ export function validateDepositSubmissionInput(
   const walletAddress = walletAddressRaw
     ? String(walletAddressRaw).trim().slice(0, 180) || null
     : null;
+  const providerRaw = String(raw.provider || "").trim().toLowerCase();
+  const orderIdRaw = String(raw.orderId ?? raw.order_id ?? "").trim();
+  const providerPaymentIdRaw = String(
+    raw.providerPaymentId ?? raw.provider_payment_id ?? raw.paymentId ?? raw.payment_id ?? ""
+  ).trim();
+
+  if (
+    (txHash && (/^NOWPAYMENTS:PENDING-/i.test(txHash) || /^PENDING-/i.test(txHash))) ||
+    (providerPaymentIdRaw && /^PENDING-/i.test(providerPaymentIdRaw))
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_NOWPAYMENTS_DEPOSIT",
+      error: "Invalid temporary NOWPayments reference. Please generate a live payment invoice first.",
+    };
+  }
+  if (providerRaw === "nowpayments" && (!orderIdRaw || !providerPaymentIdRaw || !walletAddress)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_NOWPAYMENTS_DEPOSIT",
+      error: "NOWPayments submission requires valid order ID, payment ID, and destination wallet address.",
+    };
+  }
+
   const rawReceipt = raw.receiptUrl ?? raw.receipt_url ?? raw.screenshotUrl ?? null;
   // Cap receipt URL / data URL at 1.5MB to keep Neon rows fast & safe
   const receiptUrl =
@@ -282,7 +310,12 @@ export function normalizeWalletDepositRow(
   const createdAtIso = new Date(createdAtMs).toISOString();
 
   const amount = roundMoney(Number(row.amount ?? row.price_amount ?? 0));
-  const network = String(row.network || row.network_or_method || (row.pay_currency ? String(row.pay_currency).toUpperCase() : "USDT (TRC-20)"));
+  const rawNet =
+    row.network ||
+    row.network_or_method ||
+    row.pay_currency ||
+    "USDT (TRC-20)";
+  const network = formatCryptoNetworkLabel(rawNet);
   const accountTypeRaw = String(
     row.account_type || row.trading_account_type || "self_capital"
   ).toLowerCase();

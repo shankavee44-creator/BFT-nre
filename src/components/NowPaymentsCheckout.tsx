@@ -17,6 +17,7 @@ import {
   NOWPAYMENTS_CURRENCIES,
 } from '../utils/nowpaymentsGateway';
 import { apiGetNowPaymentsPaymentStatus, syncNowPaymentsHistory } from '../utils/apiClient';
+import { formatCryptoNetworkLabel } from '../utils/neonUnifiedEngine';
 
 interface NowPaymentsCheckoutProps {
   payment: NowPaymentsPaymentResponse;
@@ -148,16 +149,24 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
     }
   };
 
+  const rawCurrencyCode = String(payment.pay_currency || 'usdttrc20');
   const currencyMeta = NOWPAYMENTS_CURRENCIES.find(
-    (c) => c.code.toLowerCase() === payment.pay_currency.toLowerCase()
+    (c) => c.code.toLowerCase() === rawCurrencyCode.toLowerCase()
   ) || {
-    code: payment.pay_currency,
-    name: payment.pay_currency.toUpperCase(),
-    network: payment.network || 'Crypto Network',
-    symbol: payment.pay_currency.toUpperCase(),
+    code: rawCurrencyCode,
+    name: formatCryptoNetworkLabel(payment.network || rawCurrencyCode),
+    network: formatCryptoNetworkLabel(payment.network || rawCurrencyCode),
+    symbol: rawCurrencyCode.toLowerCase().startsWith('usdt')
+      ? 'USDT'
+      : rawCurrencyCode.toUpperCase(),
   };
 
-  const isTrc20 = payment.pay_currency.toLowerCase().includes('trc') || payment.pay_currency.toLowerCase() === 'trx';
+  const formattedPairLabel = formatCryptoNetworkLabel(payment.network || rawCurrencyCode);
+  const payAddress = String(payment.pay_address || '').trim();
+  const isTrc20 =
+    rawCurrencyCode.toLowerCase().includes('trc') || rawCurrencyCode.toLowerCase() === 'trx';
+  const isFailedStatus =
+    status === 'failed' || status === 'expired' || status === 'refunded';
 
   return (
     <div className="space-y-4" data-testid="nowpayments-checkout-view">
@@ -213,6 +222,8 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
             className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] uppercase flex items-center gap-1.5 ${
               isFinished
                 ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/30'
+                : isFailedStatus
+                ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
                 : status === 'confirming' || status === 'confirmed'
                 ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
                 : 'bg-white/[0.06] text-[#F5F7FA] border border-white/[0.12]'
@@ -222,6 +233,8 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
               className={`w-2 h-2 rounded-full ${
                 isFinished
                   ? 'bg-[#22C55E]'
+                  : isFailedStatus
+                  ? 'bg-rose-400'
                   : status === 'confirming'
                   ? 'bg-sky-400'
                   : 'bg-[#9BA3AF]'
@@ -229,11 +242,13 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
             />
             <span>
               {isFinished
-                ? 'Finished & Credited'
+                ? 'Success: Credited'
+                : isFailedStatus
+                ? `Failed (${status})`
                 : status === 'confirming'
-                ? 'Confirming on Chain'
+                ? 'Pending: Confirming'
                 : status === 'confirmed'
-                ? 'Confirmed'
+                ? 'Pending: Confirmed'
                 : 'Pending: Awaiting Payment'}
             </span>
           </span>
@@ -293,15 +308,22 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
           {/* QR Code Container */}
           <div className="bg-white p-3 rounded-lg shadow-xl shrink-0 flex flex-col items-center">
             <div data-testid="nowpayments-qr-code">
-              <QRCodeSVG
-                value={payment.pay_address}
-                size={148}
-                level="H"
-                includeMargin={false}
-              />
+              {payAddress ? (
+                <QRCodeSVG
+                  value={payAddress}
+                  size={148}
+                  level="H"
+                  includeMargin={false}
+                />
+              ) : (
+                <div className="w-[148px] h-[148px] flex flex-col items-center justify-center text-center bg-slate-100 rounded p-2 text-[11px] text-rose-600 font-semibold gap-1.5">
+                  <AlertTriangle className="w-6 h-6" />
+                  <span>Address unavailable. Please retry.</span>
+                </div>
+              )}
             </div>
             <span className="text-[10px] font-bold text-slate-700 uppercase mt-2 tracking-wider">
-              Scan to Pay
+              {payAddress ? 'Scan to Pay' : 'Retry Required'}
             </span>
           </div>
 
@@ -319,7 +341,7 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
                   className="font-mono font-bold text-base text-white tracking-wide truncate flex-1"
                 >
                   {payment.pay_amount || safeAmount}{' '}
-                  <span className="text-[#22C55E] uppercase">{payment.pay_currency}</span>
+                  <span className="text-[#22C55E]">{formattedPairLabel}</span>
                   <span className="text-[#9BA3AF] text-xs ml-2 font-normal">
                     (≈ ${safeAmount.toFixed(2)} USD)
                   </span>
@@ -358,21 +380,24 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
               <div className="flex items-center gap-2 bg-[#07080A] border border-white/[0.08] rounded-md px-3 py-2">
                 <div
                   data-testid="nowpayments-pay-address"
-                  className="font-mono font-bold text-xs text-[#F5F7FA] break-all leading-snug flex-1 select-all"
+                  className={`font-mono font-bold text-xs break-all leading-snug flex-1 select-all ${
+                    payAddress ? 'text-[#F5F7FA]' : 'text-rose-300'
+                  }`}
                 >
-                  {payment.pay_address}
+                  {payAddress || 'Destination wallet address unavailable — please go back and regenerate.'}
                 </div>
                 <button
                   type="button"
                   data-testid="nowpayments-copy-address-btn"
+                  disabled={!payAddress}
                   onClick={() =>
                     copyToClipboard(
-                      payment.pay_address,
+                      payAddress,
                       'address',
                       'Wallet address copied to clipboard!'
                     )
                   }
-                  className="px-2.5 py-1 rounded bg-[#22C55E] hover:bg-[#16A34A] text-xs font-semibold text-[#07080A] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  className="px-2.5 py-1 rounded bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-40 text-xs font-semibold text-[#07080A] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                   title="Copy Address"
                 >
                   {copiedField === 'address' ? (

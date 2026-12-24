@@ -1,6 +1,11 @@
 import crypto from "node:crypto";
 import { queryNeon, runNeonTransaction, testAndInitNeonConnection } from "./neonDb.ts";
 import { resolveAuthoritativeTwoFaFields } from "../utils/accountSync.ts";
+import {
+  computeTradeSettlementMath,
+  isOpenTradeStatus,
+  roundMoney2,
+} from "../utils/tradeSettlementMath.ts";
 
 const ADMIN_EMAILS = new Set([
   "shankavee44@gmail.com",
@@ -1412,6 +1417,20 @@ export async function updateNeonAccountState(
       `UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2`,
       [finalBal, userId]
     );
+    await queryNeon(
+      `UPDATE trading_accounts
+       SET balance = $1, status = $2, breach_reason = COALESCE($3, breach_reason), updated_at = NOW()
+       WHERE account_type = 'live_funded'
+         AND (legacy_account_id = $4 OR id::text = $4 OR ($5::uuid IS NOT NULL AND id = $5::uuid))`,
+      [finalBal, isBreached ? "breached" : finalStatus, breachReason || null, accountId, f.trading_account_uuid || null]
+    ).catch(() =>
+      queryNeon(
+        `UPDATE trading_accounts
+         SET balance = $1, status = $2, breach_reason = COALESCE($3, breach_reason), updated_at = NOW()
+         WHERE account_type = 'live_funded' AND legacy_account_id = $4`,
+        [finalBal, isBreached ? "breached" : finalStatus, breachReason || null, accountId]
+      )
+    );
     return updated[0];
   }
 
@@ -1445,6 +1464,12 @@ export async function updateNeonAccountState(
       `UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2`,
       [finalBal, userId]
     );
+    await queryNeon(
+      `UPDATE trading_accounts
+       SET balance = $1, status = $2, breach_reason = COALESCE($3, breach_reason), updated_at = NOW()
+       WHERE account_type = 'self_capital' AND legacy_account_id = $4`,
+      [finalBal, finalStatus, breachReason || null, String(s.id)]
+    ).catch(() => {});
     return updated[0];
   }
 
@@ -1477,6 +1502,12 @@ export async function updateNeonAccountState(
       `UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2`,
       [finalBal, userId]
     );
+    await queryNeon(
+      `UPDATE trading_accounts
+       SET balance = $1, status = $2, updated_at = NOW()
+       WHERE account_type = 'demo' AND legacy_account_id = $3`,
+      [finalBal, finalStatus, String(d.id)]
+    ).catch(() => {});
     return updated[0];
   }
 
@@ -1706,141 +1737,146 @@ export async function settleNeonTrade(params: {
   statusOverride?: string;
 }) {
   await testAndInitNeonConnection();
-  const rows = await queryNeon(
-    "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1",
-    [params.tradeId, params.userId]
-  );
-  const trade = rows[0];
-  if (!trade) {
-    throw new Error(`Trade ${params.tradeId} not found in Neon PostgreSQL.`);
-  }
-  if (trade.outcome !== "active" && trade.outcome !== "open") {
-    return { trade, alreadySettled: true };
-  }
+  return runNeonTransaction(async (txQuery) => {
+    const rows = await txQuery(
+      "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE",
+      [params.tradeId, params.userId]
+    );
+    const trade = rows[0];
+    if (!trade) {
+      throw new Error(`Trade ${params.tradeId} not found in Neon PostgreSQL.`);
+    }
+    if (!isOpenTradeStatus(trade.outcome)) {
+      return { trade, alreadySettled: true };
+    }
 
-  const stake = Number(trade.stake_amount);
-  const payoutPct = Number(trade.payout_percentage || 92);
-  const strike = Number(trade.strike_price || 0);
+    const math = computeTradeSettlementMath({
+      stake: Number(trade.locked_stake ?? trade.stake_amount ?? 0),
+      payoutRate: Number(trade.payout_percentage ?? 92),
+      direction: String(trade.direction || "CALL"),
+      entryPrice: Number(trade.strike_price || 0),
+      closePrice: Number(params.closePrice),
+      statusOverride: params.statusOverride,
+    });
+    const { outcome, credit, pnl: profitLoss, stake } = math;
 
-  let outcome: "won" | "lost" | "draw";
-  if (params.statusOverride === "won" || params.statusOverride === "lost" || params.statusOverride === "draw") {
-    outcome = params.statusOverride;
-  } else if (Math.abs(params.closePrice - strike) < 1e-9) {
-    outcome = "draw";
-  } else if (trade.direction === "CALL") {
-    outcome = params.closePrice > strike ? "won" : "lost";
-  } else {
-    outcome = params.closePrice < strike ? "won" : "lost";
-  }
+    const updatedTradeRows = await txQuery(
+      `
+      UPDATE trade_history SET
+        outcome = $1,
+        close_price = $2,
+        payout_amount = $3,
+        credited_amount = $3,
+        profit_loss = $4,
+        closed_at = NOW(),
+        settled_at = NOW(),
+        payout_credited_at = NOW()
+      WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('active', 'open', 'pending')
+      RETURNING *
+      `,
+      [outcome, params.closePrice, credit, profitLoss, params.tradeId, params.userId]
+    ).catch(() =>
+      txQuery(
+        `
+        UPDATE trade_history SET
+          outcome = $1,
+          close_price = $2,
+          payout_amount = $3,
+          profit_loss = $4,
+          closed_at = NOW()
+        WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('active', 'open', 'pending')
+        RETURNING *
+        `,
+        [outcome, params.closePrice, credit, profitLoss, params.tradeId, params.userId]
+      )
+    );
+    if (!updatedTradeRows[0]) {
+      return { trade, alreadySettled: true };
+    }
 
-  const credit =
-    outcome === "won"
-      ? Number((stake + stake * (payoutPct / 100)).toFixed(2))
-      : outcome === "draw"
-      ? stake
-      : 0;
-  const profitLoss =
-    outcome === "won"
-      ? Number((stake * (payoutPct / 100)).toFixed(2))
-      : outcome === "draw"
-      ? 0
-      : -stake;
-
-  const updatedTradeRows = await queryNeon(
-    `
-    UPDATE trade_history SET
-      outcome = $1,
-      close_price = $2,
-      payout_amount = $3,
-      profit_loss = $4,
-      closed_at = NOW()
-    WHERE id = $5 AND user_id = $6
-    RETURNING *
-    `,
-    [outcome, params.closePrice, credit, profitLoss, params.tradeId, params.userId]
-  );
-
-  let updatedBalance: number | null = null;
-  if (credit > 0) {
+    let updatedBalance: number | null = null;
     if (trade.account_type === "demo") {
-      const r = await queryNeon(
-        "UPDATE demo_accounts SET balance = balance + $1, updated_at = NOW() WHERE id = $2 RETURNING balance",
+      await txQuery("SELECT id FROM demo_accounts WHERE id = $1 FOR UPDATE", [trade.account_id]);
+      const r = await txQuery(
+        "UPDATE demo_accounts SET balance = ROUND((balance + $1)::numeric, 2), updated_at = NOW() WHERE id = $2 RETURNING balance",
         [credit, trade.account_id]
       );
       if (r[0]) {
-        updatedBalance = Number(r[0].balance);
-        await queryNeon(
+        updatedBalance = roundMoney2(Number(r[0].balance));
+        await txQuery(
           "UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2",
           [updatedBalance, params.userId]
         );
+        await txQuery(
+          "UPDATE trading_accounts SET balance = $1, updated_at = NOW() WHERE account_type = 'demo' AND legacy_account_id = $2",
+          [updatedBalance, String(trade.account_id)]
+        ).catch(() => {});
       }
     } else if (trade.account_type === "self_funded") {
-      const r = await queryNeon(
-        "UPDATE self_funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 RETURNING balance",
+      await txQuery("SELECT id FROM self_funded_accounts WHERE id = $1 FOR UPDATE", [trade.account_id]);
+      const r = await txQuery(
+        "UPDATE self_funded_accounts SET balance = ROUND((balance + $1)::numeric, 2), equity = ROUND((balance + $1)::numeric, 2), updated_at = NOW() WHERE id = $2 RETURNING balance",
         [credit, trade.account_id]
       );
       if (r[0]) {
-        updatedBalance = Number(r[0].balance);
-        await queryNeon(
+        updatedBalance = roundMoney2(Number(r[0].balance));
+        await txQuery(
           "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
           [updatedBalance, params.userId]
         );
+        await txQuery(
+          "UPDATE trading_accounts SET balance = $1, updated_at = NOW() WHERE account_type = 'self_capital' AND legacy_account_id = $2",
+          [updatedBalance, String(trade.account_id)]
+        ).catch(() => {});
       }
     } else {
-      const r = await queryNeon(
-        "UPDATE funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 RETURNING balance",
+      await txQuery("SELECT id FROM funded_accounts WHERE id = $1 FOR UPDATE", [trade.account_id]);
+      const r = await txQuery(
+        "UPDATE funded_accounts SET balance = ROUND((balance + $1)::numeric, 2), equity = ROUND((balance + $1)::numeric, 2), updated_at = NOW() WHERE id = $2 RETURNING balance",
         [credit, trade.account_id]
       );
       if (r[0]) {
-        updatedBalance = Number(r[0].balance);
-        await queryNeon(
+        updatedBalance = roundMoney2(Number(r[0].balance));
+        await txQuery(
           "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
           [updatedBalance, params.userId]
         );
+        await txQuery(
+          "UPDATE trading_accounts SET balance = $1, updated_at = NOW() WHERE account_type = 'live_funded' AND legacy_account_id = $2",
+          [updatedBalance, String(trade.account_id)]
+        ).catch(() => {});
       }
     }
-  } else {
-    // Always fetch authoritative current balance from Neon even on a loss
-    if (trade.account_type === "demo") {
-      const r = await queryNeon("SELECT balance FROM demo_accounts WHERE id = $1 LIMIT 1", [trade.account_id]);
-      if (r[0]) updatedBalance = Number(r[0].balance);
-    } else if (trade.account_type === "self_funded") {
-      const r = await queryNeon("SELECT balance FROM self_funded_accounts WHERE id = $1 LIMIT 1", [trade.account_id]);
-      if (r[0]) updatedBalance = Number(r[0].balance);
-    } else {
-      const r = await queryNeon("SELECT balance FROM funded_accounts WHERE id = $1 LIMIT 1", [trade.account_id]);
-      if (r[0]) updatedBalance = Number(r[0].balance);
+
+    // 5% self-capital turnover affiliate commission on settled self-funded trades
+    let affiliateCommission: Record<string, any> | null = null;
+    if (trade.account_type === "self_funded" && stake > 0) {
+      affiliateCommission = await creditNeonAffiliateCommission({
+        sourceUserId: params.userId,
+        commissionType: "self_capital_turnover",
+        baseAmount: stake,
+        referenceId: params.tradeId,
+      }).catch(() => null);
     }
-  }
 
-  // 5% self-capital turnover affiliate commission on settled self-funded trades
-  let affiliateCommission: Record<string, any> | null = null;
-  if (trade.account_type === "self_funded" && stake > 0) {
-    affiliateCommission = await creditNeonAffiliateCommission({
-      sourceUserId: params.userId,
-      commissionType: "self_capital_turnover",
-      baseAmount: stake,
+    await recordNeonTransaction({
+      userId: params.userId,
+      accountType: trade.account_type,
+      accountId: trade.account_id,
+      entryType: outcome === "won" ? "trade_win" : outcome === "draw" ? "trade_draw" : "trade_loss",
+      amount: credit,
+      balanceAfter: updatedBalance,
       referenceId: params.tradeId,
-    }).catch(() => null);
-  }
+      note: `Settled ${trade.symbol} (${outcome.toUpperCase()})`,
+    });
 
-  await recordNeonTransaction({
-    userId: params.userId,
-    accountType: trade.account_type,
-    accountId: trade.account_id,
-    entryType: outcome === "won" ? "trade_win" : outcome === "draw" ? "trade_draw" : "trade_loss",
-    amount: credit,
-    balanceAfter: updatedBalance,
-    referenceId: params.tradeId,
-    note: `Settled ${trade.symbol} (${outcome.toUpperCase()})`,
+    return {
+      trade: updatedTradeRows[0],
+      accountBalance: updatedBalance,
+      resolvedAccountId: trade.account_id,
+      affiliateCommission,
+    };
   });
-
-  return {
-    trade: updatedTradeRows[0],
-    accountBalance: updatedBalance,
-    resolvedAccountId: trade.account_id,
-    affiliateCommission,
-  };
 }
 
 export async function getNeonUserTrades(userId: string, accountId?: string) {

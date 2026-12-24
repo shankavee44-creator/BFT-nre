@@ -9,7 +9,7 @@ import {
   validateDepositSubmissionInput,
   validateSelfCapitalPurchaseInput,
 } from "./neonLedgerEngine";
-import { calculateThreeTierCommissions } from "./neonUnifiedEngine";
+import { calculateThreeTierCommissions, formatCryptoNetworkLabel } from "./neonUnifiedEngine";
 
 export type SqlQueryFn = <T = Record<string, any>>(
   text: string,
@@ -1150,7 +1150,7 @@ export async function listUserDepositsFromNeon(
           provider_status: inv.provider_status || inv.payment_status || "waiting",
           provider_payment_id: inv.provider_payment_id || inv.payment_id || null,
           payment_id: inv.provider_payment_id || inv.payment_id || null,
-          network: String(inv.pay_currency || "USDTTRC20").toUpperCase(),
+          network: formatCryptoNetworkLabel(inv.pay_currency || "USDT (TRC-20)"),
           currency: inv.price_currency || "USDT",
           tx_hash: inv.provider_payment_id || inv.payment_id
             ? `NOWPAYMENTS:${inv.provider_payment_id || inv.payment_id}`

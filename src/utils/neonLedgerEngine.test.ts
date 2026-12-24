@@ -212,6 +212,47 @@ test("listUserDepositsFromNeon includes unjoined nowpayments_invoices, deduplica
 
   assert.equal(rows[1].order_id, "ORD-100");
   assert.equal(rows[1].provider, "nowpayments");
+  assert.equal(rows[1].network, "USDT (TRC-20)");
   assert.equal(rows[1].status, "success");
   assert.equal(rows[1].provider_status, "finished");
+});
+
+test("validateDepositSubmissionInput normalizes USDTTRC20 to USDT (TRC-20) and rejects PENDING- references", () => {
+  const rejected = validateDepositSubmissionInput({
+    amount: 100,
+    provider: "nowpayments",
+    network: "USDTTRC20",
+    orderId: "BFT-NP-123",
+    providerPaymentId: "PENDING-BFT-NP-123",
+    txHash: "NOWPAYMENTS:PENDING-BFT-NP-123",
+  });
+  assert.equal(rejected.ok, false);
+  if (!rejected.ok) {
+    assert.equal(rejected.code, "INVALID_NOWPAYMENTS_DEPOSIT");
+  }
+
+  const missingAddr = validateDepositSubmissionInput({
+    amount: 100,
+    provider: "nowpayments",
+    network: "usdttrc20",
+    orderId: "BFT-NP-123",
+    providerPaymentId: "590123456",
+    walletAddress: "",
+  });
+  assert.equal(missingAddr.ok, false);
+
+  const accepted = validateDepositSubmissionInput({
+    amount: 100,
+    provider: "nowpayments",
+    network: "USDTTRC20",
+    orderId: "BFT-NP-123",
+    providerPaymentId: "590123456",
+    walletAddress: "TValidWalletAddress1234567890",
+    txHash: "NOWPAYMENTS:590123456",
+  });
+  assert.equal(accepted.ok, true);
+  if (accepted.ok) {
+    assert.equal(accepted.data.network, "USDT (TRC-20)");
+    assert.equal(accepted.data.status, "pending");
+  }
 });

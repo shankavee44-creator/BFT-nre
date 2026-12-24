@@ -27,6 +27,7 @@ import {
   calculateThreeTierCommissions,
   computeDrawdownMetrics,
   evaluateLiveFundedOrderRules,
+  formatCryptoNetworkLabel,
   generateBase32Secret,
   hashSessionTokenSha256,
   normalizeNowPaymentsStatus,
@@ -36,6 +37,14 @@ import {
   verifyTotpCode,
 } from "./neonUnifiedEngine";
 import { resolveAuthoritativeTwoFaFields } from "./accountSync";
+import {
+  computeExpectedTradePayout,
+  computeTradeSettlementMath,
+  evaluateMissedPayoutCandidate,
+  isOpenTradeStatus,
+  normalizePayoutRate,
+  normalizeTradeStatus,
+} from "./tradeSettlementMath";
 
 export async function ensureNeonUnifiedSchema(runQuery: SqlQueryFn): Promise<void> {
   for (const stmt of NEON_UNIFIED_SCHEMA_STATEMENTS) {
@@ -344,22 +353,32 @@ export async function createNowPaymentsInvoiceAtomic(
   }
 
   const payCurrency = String(params.payCurrency || "usdttrc20").trim().toLowerCase();
+  const networkLabel = formatCryptoNetworkLabel(payCurrency);
   const orderId = `BFT-NP-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
   const cleanBonus = params.bonusCode ? String(params.bonusCode).trim().toUpperCase() : null;
   const accountType = params.accountType === "challenge" || params.accountType === "live_funded"
     ? "live_funded"
     : "self_capital";
   const pkgName =
-    params.packageName || `Self-Capital Deposit via ${payCurrency.toUpperCase()} ($${amount.toFixed(2)} USD)`;
+    params.packageName || `Self-Capital Deposit via ${networkLabel} ($${amount.toFixed(2)} USD)`;
 
-  let livePayment: Record<string, any> | null = null;
   const apiKey = String(params.apiKey || "").trim();
-  const baseUrl = String(params.apiBaseUrl || "https://api.nowpayments.io/v1").replace(/\/+$/, "");
+  if (!apiKey) {
+    throw new LedgerBusinessError(
+      503,
+      "NOWPAYMENTS_NOT_CONFIGURED",
+      "NOWPayments gateway is not configured on the server. Please verify NOWPAYMENTS_API_KEY and try again."
+    );
+  }
 
-  if (apiKey) {
+  const baseUrl = String(params.apiBaseUrl || "https://api.nowpayments.io/v1").replace(/\/+$/, "");
+  let livePayment: Record<string, any> | null = null;
+  let lastProviderError = "";
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 10_000);
       const res = await fetch(`${baseUrl}/payment`, {
         method: "POST",
         headers: {
@@ -376,19 +395,53 @@ export async function createNowPaymentsInvoiceAtomic(
         }),
         signal: controller.signal,
       });
-      clearTimeout(timeout);
-      if (res.ok) {
-        livePayment = await res.json();
+      const rawText = await res.text().catch(() => "");
+      let parsed: Record<string, any> = {};
+      try {
+        parsed = rawText ? (JSON.parse(rawText) as Record<string, any>) : {};
+      } catch {
+        parsed = {};
       }
-    } catch {
-      livePayment = null;
+      if (res.ok && parsed && parsed.payment_id && parsed.pay_address) {
+        livePayment = parsed;
+        break;
+      }
+      lastProviderError =
+        String(parsed?.message || parsed?.error || "").trim() ||
+        `NOWPayments returned HTTP ${res.status || 502}`;
+      const isRetryableHttp = res.status >= 500 || res.status === 429 || res.status === 408;
+      if (!isRetryableHttp || attempt >= 2) {
+        break;
+      }
+    } catch (err: any) {
+      lastProviderError =
+        err?.name === "AbortError"
+          ? "NOWPayments request timed out."
+          : String(err?.message || "Network error contacting NOWPayments.");
+      if (attempt >= 2) {
+        break;
+      }
+    } finally {
+      clearTimeout(timeout);
     }
+    await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
   }
 
-  const paymentId = livePayment?.payment_id ? String(livePayment.payment_id) : `PENDING-${orderId}`;
-  const payAddress = livePayment?.pay_address ? String(livePayment.pay_address) : "";
-  const payAmount = livePayment?.pay_amount !== undefined ? Number(livePayment.pay_amount) : amount;
-  const statusNorm = normalizeNowPaymentsStatus(livePayment?.payment_status || "waiting");
+  const paymentId = livePayment?.payment_id ? String(livePayment.payment_id).trim() : "";
+  const payAddress = livePayment?.pay_address ? String(livePayment.pay_address).trim() : "";
+  if (!livePayment || !paymentId || !payAddress || /^PENDING-/i.test(paymentId)) {
+    throw new LedgerBusinessError(
+      502,
+      "NOWPAYMENTS_PROVIDER_ERROR",
+      lastProviderError
+        ? `Unable to generate NOWPayments deposit address: ${lastProviderError}. Please retry.`
+        : "NOWPayments did not return a valid payment ID and destination wallet address. Please retry."
+    );
+  }
+
+  const payAmountRaw = Number(livePayment.pay_amount);
+  const payAmount = Number.isFinite(payAmountRaw) && payAmountRaw > 0 ? payAmountRaw : amount;
+  const statusNorm = normalizeNowPaymentsStatus(livePayment.payment_status || "waiting");
 
   return runTx(async (q) => {
     const canonicalUser = await ensureCanonicalNeonUser(q, params.userProfile);
@@ -410,14 +463,14 @@ export async function createNowPaymentsInvoiceAtomic(
       [
         canonicalUserId,
         selfAccount.id,
-        payCurrency.toUpperCase(),
+        networkLabel,
         `NOWPAYMENTS:${paymentId}`,
         amount,
         statusNorm.walletTxStatus,
         `${pkgName} | Order: ${orderId}${cleanBonus ? ` | Bonus: ${cleanBonus}` : ""}`,
         accountType,
         pkgName,
-        payAddress || null,
+        payAddress,
         String(params.userProfile.id),
       ]
     );
@@ -435,7 +488,7 @@ export async function createNowPaymentsInvoiceAtomic(
         accountType === "live_funded" ? "funded" : "self_funded",
         String(selfAccount.legacy_account_id || selfAccount.id),
         amount,
-        `NOWPAYMENTS:${payCurrency.toUpperCase()}`,
+        `NOWPAYMENTS:${networkLabel}`,
         `NOWPAYMENTS:${paymentId}`,
       ]
     ).catch(() => {});
@@ -449,7 +502,7 @@ export async function createNowPaymentsInvoiceAtomic(
       ) VALUES (
         $1, $2, $2, 'nowpayments', $3::uuid, $4, $5::uuid, $6::uuid,
         $7, 'USD', $8, $9, $10,
-        $11, $12, $13, $14, $15, $16, $17,
+        $11, $12, $13, $14, $15, $16, TRUE,
         NOW(), NOW()
       ) RETURNING *`,
       [
@@ -462,14 +515,13 @@ export async function createNowPaymentsInvoiceAtomic(
         amount,
         payCurrency,
         payAmount,
-        payAddress || null,
+        payAddress,
         statusNorm.gatewayStatus,
         statusNorm.providerStatus,
         statusNorm.normalizedStatus,
         cleanBonus,
         accountType,
         pkgName,
-        Boolean(livePayment),
       ]
     ).catch(async () =>
       q(
@@ -481,7 +533,7 @@ export async function createNowPaymentsInvoiceAtomic(
         ) VALUES (
           $1, $2, $2, $3::uuid, $4, $5::uuid, $6::uuid,
           $7, 'USD', $8, $9, $10,
-          $11, $12, $13, $14, $15, $16, $17,
+          $11, $12, $13, $14, $15, $16, TRUE,
           NOW(), NOW()
         ) RETURNING *`,
         [
@@ -494,14 +546,13 @@ export async function createNowPaymentsInvoiceAtomic(
           amount,
           payCurrency,
           payAmount,
-          payAddress || null,
+          payAddress,
           statusNorm.gatewayStatus,
           statusNorm.providerStatus,
           statusNorm.normalizedStatus,
           cleanBonus,
           accountType,
           pkgName,
-          Boolean(livePayment),
         ]
       ).catch(async () =>
         q(
@@ -513,7 +564,7 @@ export async function createNowPaymentsInvoiceAtomic(
           ) VALUES (
             $1, $2, $3::uuid, $4, $5::uuid, $6::uuid,
             $7, 'USD', $8, $9, $10,
-            $11, $12, $13, $14, $15,
+            $11, $12, $13, $14, TRUE,
             NOW(), NOW()
           ) RETURNING *`,
           [
@@ -526,12 +577,11 @@ export async function createNowPaymentsInvoiceAtomic(
             amount,
             payCurrency,
             payAmount,
-            payAddress || null,
+            payAddress,
             statusNorm.gatewayStatus,
             cleanBonus,
             accountType,
             pkgName,
-            Boolean(livePayment),
           ]
         )
       )
@@ -559,10 +609,10 @@ export async function createNowPaymentsInvoiceAtomic(
       pay_amount: payAmount,
       pay_currency: payCurrency,
       currency: "USDT",
-      network: payCurrency.toUpperCase(),
-      payment_method: payCurrency.toUpperCase(),
+      network: networkLabel,
+      payment_method: networkLabel,
       tx_hash: `NOWPAYMENTS:${paymentId}`,
-      wallet_address: payAddress || "",
+      wallet_address: payAddress,
       package_name: pkgName,
       notes: `${pkgName} | Order: ${orderId}`,
       status: statusNorm.normalizedStatus,
@@ -575,6 +625,7 @@ export async function createNowPaymentsInvoiceAtomic(
 
     return {
       ok: true,
+      isLiveInvoice: true,
       invoice: inv,
       walletTransaction: walletTx,
       deposit: depositRecord,
@@ -590,15 +641,17 @@ export async function createNowPaymentsInvoiceAtomic(
         price_amount: amount,
         price_currency: "usd",
         pay_currency: payCurrency,
+        network: networkLabel,
         pay_amount: payAmount,
         pay_address: payAddress,
-        invoice_url: livePayment?.invoice_url || null,
-        is_live_invoice: Boolean(livePayment),
+        actually_paid: Number(livePayment.actually_paid ?? 0),
+        invoice_url: livePayment.invoice_url || null,
+        is_live_invoice: true,
         bonus_code: cleanBonus,
         wallet_tx_id: String(walletTx.id),
         created_at: createdAtIso,
       },
-      configured: Boolean(apiKey),
+      configured: true,
     };
   });
 }
@@ -991,18 +1044,27 @@ export async function openTradeAtomic(
     const canonicalUserId = String(canonicalUser.id);
     const legacyUserId = String(params.userProfile.id);
 
-    // Idempotency guard
+    // Idempotency guard — always return the committed balance from trading_accounts
     const existing = await q(
-      "SELECT * FROM trades WHERE legacy_trade_id = $1 AND user_id = $2::uuid LIMIT 1",
+      `SELECT t.*, ta.balance AS ta_balance, ta.legacy_account_id AS ta_legacy_account_id, ta.account_type AS ta_account_type
+       FROM trades t
+       LEFT JOIN trading_accounts ta ON ta.id = t.account_id
+       WHERE t.legacy_trade_id = $1 AND t.user_id = $2::uuid
+       LIMIT 1`,
       [legacyTradeId, canonicalUserId]
     );
     if (existing[0]) {
+      const ex = existing[0];
+      const existingBalance =
+        ex.ta_balance !== null && ex.ta_balance !== undefined
+          ? roundMoney2(Number(ex.ta_balance))
+          : null;
       return {
         ok: true,
         alreadyRecorded: true,
-        trade: existing[0],
-        resolvedAccountId: params.accountId,
-        accountBalance: null,
+        trade: ex,
+        resolvedAccountId: String(ex.ta_legacy_account_id || ex.account_id || params.accountId),
+        accountBalance: existingBalance,
         drawdown: { dailyDrawdownPct: 0, overallDrawdownPct: 0 },
       };
     }
@@ -1026,16 +1088,25 @@ export async function openTradeAtomic(
       const openRows = await q(
         `SELECT asset_symbol, direction, stake_amount
          FROM trades
-         WHERE account_id = $1::uuid AND status IN ('open', 'pending')`,
+         WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')`,
         [tradingAccount.id]
       );
       const lastSettledRows = await q(
-        `SELECT status, stake_amount
+        `SELECT status, COALESCE(locked_stake, stake_amount) AS stake_amount
          FROM trades
-         WHERE account_id = $1::uuid AND status IN ('won', 'lost', 'draw', 'breached')
-         ORDER BY closed_at DESC NULLS LAST, opened_at DESC
+         WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
+         ORDER BY COALESCE(settled_at, closed_at) DESC NULLS LAST, opened_at DESC
          LIMIT 1`,
         [tradingAccount.id]
+      ).catch(() =>
+        q(
+          `SELECT status, stake_amount
+           FROM trades
+           WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
+           ORDER BY closed_at DESC NULLS LAST, opened_at DESC
+           LIMIT 1`,
+          [tradingAccount.id]
+        )
       );
       const check = evaluateLiveFundedOrderRules({
         accountStatus: String(tradingAccount.status || "active"),
@@ -1068,11 +1139,11 @@ export async function openTradeAtomic(
       );
     }
 
-    // Atomic balance deduction with balance >= stake guard
+    // Atomic balance deduction with balance >= stake guard (row already locked FOR UPDATE)
     const deducted = await q(
       `UPDATE trading_accounts
        SET balance = balance - $1, updated_at = NOW()
-       WHERE id = $2::uuid AND balance >= $1 AND status = 'active'
+       WHERE id = $2::uuid AND balance >= $1 AND LOWER(COALESCE(status, 'active')) = 'active'
        RETURNING balance`,
       [stake, tradingAccount.id]
     );
@@ -1109,8 +1180,15 @@ export async function openTradeAtomic(
       await q(
         `UPDATE funded_accounts
          SET balance = $1, equity = $1, trades_count = COALESCE(trades_count, 0) + 1, updated_at = NOW()
-         WHERE id = $2 AND user_id = $3`,
-        [newBalance, resolvedLegacyAccountId, legacyUserId]
+         WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
+        [newBalance, resolvedLegacyAccountId, legacyUserId, tradingAccount.id]
+      ).catch(() =>
+        q(
+          `UPDATE funded_accounts
+           SET balance = $1, equity = $1, trades_count = COALESCE(trades_count, 0) + 1, updated_at = NOW()
+           WHERE id = $2 AND user_id = $3`,
+          [newBalance, resolvedLegacyAccountId, legacyUserId]
+        )
       );
       await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [
         newBalance,
@@ -1118,16 +1196,17 @@ export async function openTradeAtomic(
       ]);
     }
 
-    const potentialPayout = roundMoney2(stake + stake * (payoutPct / 100));
+    const payoutRateDecimal = normalizePayoutRate(payoutPct);
+    const potentialPayout = roundMoney2(stake + stake * payoutRateDecimal);
     const tradeRows = await q(
       `INSERT INTO trades (
-        account_id, user_id, asset_symbol, direction, stake_amount, payout_rate,
+        account_id, user_id, asset_symbol, direction, stake_amount, locked_stake, payout_rate,
         potential_payout, entry_price, duration_seconds, is_pending, status,
-        profit_loss, opened_at, expires_at, legacy_trade_id
+        profit_loss, credited_amount, opened_at, expires_at, legacy_trade_id
       ) VALUES (
-        $1::uuid, $2::uuid, $3, $4, $5, $6,
+        $1::uuid, $2::uuid, $3, $4, $5, $5, $6,
         $7, $8, $9::int, $10, $11,
-        0, NOW(), NOW() + ($9::int * interval '1 second'), $12
+        0, 0, NOW(), NOW() + ($9::int * interval '1 second'), $12
       ) RETURNING *`,
       [
         tradingAccount.id,
@@ -1135,7 +1214,7 @@ export async function openTradeAtomic(
         symbol,
         direction,
         stake,
-        roundMoney2(payoutPct / 100),
+        payoutRateDecimal,
         potentialPayout,
         strike,
         durationSec,
@@ -1143,6 +1222,32 @@ export async function openTradeAtomic(
         params.isPending ? "pending" : "open",
         legacyTradeId,
       ]
+    ).catch(() =>
+      q(
+        `INSERT INTO trades (
+          account_id, user_id, asset_symbol, direction, stake_amount, payout_rate,
+          potential_payout, entry_price, duration_seconds, is_pending, status,
+          profit_loss, opened_at, expires_at, legacy_trade_id
+        ) VALUES (
+          $1::uuid, $2::uuid, $3, $4, $5, $6,
+          $7, $8, $9::int, $10, $11,
+          0, NOW(), NOW() + ($9::int * interval '1 second'), $12
+        ) RETURNING *`,
+        [
+          tradingAccount.id,
+          canonicalUserId,
+          symbol,
+          direction,
+          stake,
+          payoutRateDecimal,
+          potentialPayout,
+          strike,
+          durationSec,
+          Boolean(params.isPending),
+          params.isPending ? "pending" : "open",
+          legacyTradeId,
+        ]
+      )
     );
     const tradeRow = tradeRows[0];
 
@@ -1237,146 +1342,376 @@ export async function settleTradeAtomic(
           [cleanId, canonicalUserId]
         );
 
-    const trade = rows[0];
+    let trade = rows[0] || null;
+    let isLegacyOnlyTrade = false;
+    let legacyTrade: Record<string, any> | null = null;
+
     if (!trade) {
-      throw new LedgerBusinessError(404, "TRADE_NOT_FOUND", `Trade ${cleanId} not found.`);
+      const legacyRows = await q(
+        "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE",
+        [cleanId, legacyUserId]
+      ).catch(() => []);
+      legacyTrade = legacyRows[0] || null;
+      if (!legacyTrade) {
+        throw new LedgerBusinessError(404, "TRADE_NOT_FOUND", `Trade ${cleanId} not found.`);
+      }
+      isLegacyOnlyTrade = true;
     }
 
-    if (trade.status !== "open" && trade.status !== "pending") {
+    // Legacy-only fallback path (atomic, FOR UPDATE, idempotent)
+    if (isLegacyOnlyTrade && legacyTrade) {
+      const rawStatus = legacyTrade.outcome ?? legacyTrade.status;
+      if (!isOpenTradeStatus(rawStatus) || legacyTrade.settled_at) {
+        const acctTypeHint: "demo" | "self_capital" | "live_funded" =
+          String(legacyTrade.account_type || "").toLowerCase() === "demo"
+            ? "demo"
+            : String(legacyTrade.account_type || "").toLowerCase().includes("self")
+            ? "self_capital"
+            : "live_funded";
+        const ta = await ensureCanonicalTradingAccount(q, {
+          canonicalUserId,
+          legacyUserId,
+          accountId: String(legacyTrade.account_id || ""),
+          accountType: acctTypeHint,
+        });
+        return {
+          ok: true,
+          alreadySettled: true,
+          trade: {
+            ...legacyTrade,
+            id: String(legacyTrade.id),
+            accountId: String(legacyTrade.account_id || ""),
+            accountType: acctTypeHint,
+            status: normalizeTradeStatus(rawStatus),
+          },
+          resolvedAccountId: String(ta?.legacy_account_id || legacyTrade.account_id || ""),
+          accountBalance: ta ? roundMoney2(Number(ta.balance)) : null,
+          affiliateCommissions: [],
+          drawdown: null,
+        };
+      }
+
+      const acctTypeHint: "demo" | "self_capital" | "live_funded" =
+        String(legacyTrade.account_type || "").toLowerCase() === "demo"
+          ? "demo"
+          : String(legacyTrade.account_type || "").toLowerCase().includes("self")
+          ? "self_capital"
+          : "live_funded";
+      const ta = await ensureCanonicalTradingAccount(q, {
+        canonicalUserId,
+        legacyUserId,
+        accountId: String(legacyTrade.account_id || ""),
+        accountType: acctTypeHint,
+      });
+
+      const math = computeTradeSettlementMath({
+        stake: Number(legacyTrade.locked_stake ?? legacyTrade.stake_amount ?? 0),
+        payoutRate: Number(legacyTrade.payout_percentage ?? 92),
+        direction: String(legacyTrade.direction || "CALL"),
+        entryPrice: Number(legacyTrade.strike_price ?? 0),
+        closePrice: Number.isFinite(closePrice) && closePrice > 0 ? closePrice : Number(legacyTrade.strike_price ?? 0),
+        statusOverride: params.statusOverride,
+      });
+
+      const updatedLegacy = await q(
+        `UPDATE trade_history
+         SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
+             profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
+         WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
+         RETURNING *`,
+        [math.outcome, closePrice, math.credit, math.pnl, cleanId, legacyUserId]
+      ).catch(() =>
+        q(
+          `UPDATE trade_history
+           SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
+           WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
+           RETURNING *`,
+          [math.outcome, closePrice, math.credit, math.pnl, cleanId, legacyUserId]
+        )
+      );
+      if (!updatedLegacy[0]) {
+        return {
+          ok: true,
+          alreadySettled: true,
+          trade: legacyTrade,
+          resolvedAccountId: String(ta?.legacy_account_id || legacyTrade.account_id || ""),
+          accountBalance: ta ? roundMoney2(Number(ta.balance)) : null,
+          affiliateCommissions: [],
+          drawdown: null,
+        };
+      }
+
+      let newBalance: number | null = ta ? roundMoney2(Number(ta.balance)) : null;
+      const resolvedLegacyAcctId = String(ta?.legacy_account_id || legacyTrade.account_id || "");
+      if (ta) {
+        const creditedRows = await q(
+          `UPDATE trading_accounts
+           SET balance = balance + $1, updated_at = NOW()
+           WHERE id = $2::uuid
+           RETURNING *`,
+          [math.credit, ta.id]
+        );
+        if (creditedRows[0]) {
+          newBalance = roundMoney2(Number(creditedRows[0].balance));
+        }
+      }
+
+      if (newBalance !== null) {
+        if (acctTypeHint === "demo") {
+          await q("UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE user_id = $2", [newBalance, legacyUserId]);
+          await q("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [newBalance, legacyUserId]);
+        } else if (acctTypeHint === "self_capital") {
+          await q("UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2", [newBalance, legacyUserId]);
+          await q("UPDATE user_profiles SET self_balance = $1, balance = $1, current_turnover = COALESCE(current_turnover, 0) + $2, updated_at = NOW() WHERE id = $3", [newBalance, math.stake, legacyUserId]);
+        } else {
+          await q("UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3", [newBalance, resolvedLegacyAcctId, legacyUserId]);
+          await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [newBalance, legacyUserId]);
+        }
+      }
+
+      return {
+        ok: true,
+        alreadySettled: false,
+        trade: {
+          ...updatedLegacy[0],
+          id: cleanId,
+          accountId: resolvedLegacyAcctId,
+          accountType: acctTypeHint,
+          asset: legacyTrade.symbol,
+          strikePrice: Number(legacyTrade.strike_price ?? 0),
+          closePrice,
+          investment: math.stake,
+          pnl: math.pnl,
+          netPnl: math.pnl,
+          payoutAmount: math.credit,
+          creditedAmount: math.credit,
+          status: math.outcome,
+        },
+        resolvedAccountId: resolvedLegacyAcctId,
+        accountBalance: newBalance,
+        drawdown: null,
+        affiliateCommissions: [],
+      };
+    }
+
+    // Canonical `trades` settlement path
+    if (!isOpenTradeStatus(trade.status) || trade.settled_at) {
+      const existingAcctRows = trade.account_id
+        ? await q("SELECT id, balance, legacy_account_id, account_type FROM trading_accounts WHERE id = $1::uuid LIMIT 1", [trade.account_id]).catch(() => [])
+        : [];
+      const existingAcct = existingAcctRows[0] || null;
       return {
         ok: true,
         alreadySettled: true,
-        trade,
-        accountBalance: null,
+        trade: {
+          ...trade,
+          id: String(trade.legacy_trade_id || trade.id),
+          canonicalId: String(trade.id),
+          accountId: String(existingAcct?.legacy_account_id || trade.account_id || ""),
+          accountType: existingAcct ? String(existingAcct.account_type) : undefined,
+          status: normalizeTradeStatus(trade.status),
+        },
+        resolvedAccountId: String(existingAcct?.legacy_account_id || trade.account_id || ""),
+        accountBalance: existingAcct ? roundMoney2(Number(existingAcct.balance)) : null,
         affiliateCommissions: [],
         drawdown: null,
       };
     }
 
-    const stake = roundMoney2(Number(trade.stake_amount));
+    const lockedStake = roundMoney2(Number(trade.locked_stake ?? trade.stake_amount));
     const entry = Number(trade.entry_price);
-    const payoutRate = Number(trade.payout_rate || 0.92);
-    const override = params.statusOverride ? String(params.statusOverride).toLowerCase() : "";
+    const effectiveClosePrice = Number.isFinite(closePrice) && closePrice > 0 ? closePrice : entry;
 
-    let outcome: "won" | "lost" | "draw" | "breached" | "cancelled";
-    if (["won", "lost", "draw", "breached", "cancelled"].includes(override)) {
-      outcome = override as typeof outcome;
-    } else if (override === "tie") {
-      outcome = "draw";
-    } else if (Math.abs(closePrice - entry) < 1e-9) {
-      outcome = "draw";
-    } else if (trade.direction === "CALL") {
-      outcome = closePrice > entry ? "won" : "lost";
-    } else {
-      outcome = closePrice < entry ? "won" : "lost";
+    const math = computeTradeSettlementMath({
+      stake: lockedStake,
+      payoutRate: Number(trade.payout_rate ?? 0.92),
+      direction: String(trade.direction || "CALL"),
+      entryPrice: entry,
+      closePrice: effectiveClosePrice,
+      statusOverride: params.statusOverride,
+    });
+    const outcome = math.outcome;
+    const credit = math.credit;
+    const profitLoss = math.pnl;
+
+    // Lock the authoritative trading_accounts row BEFORE updating trade/balance
+    let taRows = trade.account_id
+      ? await q("SELECT * FROM trading_accounts WHERE id = $1::uuid FOR UPDATE", [trade.account_id]).catch(() => [])
+      : [];
+    let ta: Record<string, any> | null = taRows[0] || null;
+
+    if (!ta) {
+      // Fallback: match account via trade_history mirror if account_id UUID was detached
+      const thRows = await q(
+        "SELECT account_id, account_type FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1",
+        [String(trade.legacy_trade_id || cleanId), legacyUserId]
+      ).catch(() => []);
+      const thAcctType: "demo" | "self_capital" | "live_funded" =
+        String(thRows[0]?.account_type || "").toLowerCase() === "demo"
+          ? "demo"
+          : String(thRows[0]?.account_type || "").toLowerCase().includes("self")
+          ? "self_capital"
+          : "live_funded";
+      ta = await ensureCanonicalTradingAccount(q, {
+        canonicalUserId,
+        legacyUserId,
+        accountId: String(thRows[0]?.account_id || ""),
+        accountType: thAcctType,
+      });
+    }
+    if (!ta) {
+      throw new LedgerBusinessError(
+        404,
+        "ACCOUNT_NOT_FOUND",
+        `Trading account not found for trade ${cleanId}.`
+      );
     }
 
-    const credit =
-      outcome === "won"
-        ? roundMoney2(stake + stake * payoutRate)
-        : outcome === "draw" || outcome === "cancelled"
-        ? stake
-        : 0;
-    const profitLoss =
-      outcome === "won"
-        ? roundMoney2(stake * payoutRate)
-        : outcome === "draw" || outcome === "cancelled"
-        ? 0
-        : -stake;
-
+    // Strict atomic idempotency guard: only transition from open/pending/active & unsettled
     const updatedTradeRows = await q(
       `UPDATE trades
-       SET status = $1, exit_price = $2, profit_loss = $3, closed_at = NOW()
-       WHERE id = $4::uuid AND status IN ('open', 'pending')
+       SET status = $1,
+           exit_price = $2,
+           profit_loss = $3,
+           credited_amount = $4,
+           account_id = $5::uuid,
+           closed_at = NOW(),
+           settled_at = NOW(),
+           payout_credited_at = NOW()
+       WHERE id = $6::uuid
+         AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')
+         AND settled_at IS NULL
        RETURNING *`,
-      [outcome, closePrice, profitLoss, trade.id]
+      [outcome, effectiveClosePrice, profitLoss, credit, ta.id, trade.id]
+    ).catch(() =>
+      q(
+        `UPDATE trades
+         SET status = $1,
+             exit_price = $2,
+             profit_loss = $3,
+             closed_at = NOW()
+         WHERE id = $4::uuid
+           AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')
+         RETURNING *`,
+        [outcome, effectiveClosePrice, profitLoss, trade.id]
+      )
     );
     const settledTrade = updatedTradeRows[0];
     if (!settledTrade) {
       throw new LedgerBusinessError(409, "ALREADY_SETTLED", "Trade was already settled.");
     }
 
-    // Update trading_accounts balance atomically
+    // Credit trading_accounts balance atomically (win: +stake+profit, draw/tie: +stake, loss: +0)
     const acctRows = await q(
       `UPDATE trading_accounts
-       SET balance = balance + $1, updated_at = NOW()
+       SET balance = ROUND((balance + $1)::numeric, 2), updated_at = NOW()
        WHERE id = $2::uuid
        RETURNING *`,
-      [credit, trade.account_id]
+      [credit, ta.id]
     );
-    const ta = acctRows[0];
-    const newBalance = ta ? roundMoney2(Number(ta.balance)) : null;
-    const acctType = ta ? String(ta.account_type) : "self_capital";
-    const resolvedLegacyAccountId = ta ? String(ta.legacy_account_id || ta.id) : "";
+    const updatedTa = acctRows[0] || ta;
+    const newBalance = roundMoney2(Number(updatedTa.balance));
+    const acctType = String(updatedTa.account_type || "self_capital");
+    const resolvedLegacyAccountId = String(updatedTa.legacy_account_id || updatedTa.id);
 
     // Evaluate real-time drawdown breach for live_funded accounts
     let drawdown: ReturnType<typeof computeDrawdownMetrics> | null = null;
-    if (ta) {
-      const ddLossRows = await q(
+    const ddLossRows = await q(
+      `SELECT COALESCE(SUM(ABS(profit_loss)), 0) AS loss_today
+       FROM trades
+       WHERE account_id = $1::uuid
+         AND LOWER(COALESCE(status, '')) IN ('lost', 'loss', 'breached')
+         AND COALESCE(settled_at, closed_at) >= DATE_TRUNC('day', NOW())`,
+      [updatedTa.id]
+    ).catch(() =>
+      q(
         `SELECT COALESCE(SUM(ABS(profit_loss)), 0) AS loss_today
          FROM trades
          WHERE account_id = $1::uuid
-           AND status IN ('lost', 'breached')
+           AND LOWER(COALESCE(status, '')) IN ('lost', 'loss', 'breached')
            AND closed_at >= DATE_TRUNC('day', NOW())`,
-        [ta.id]
-      );
-      drawdown = computeDrawdownMetrics({
-        initialBalance: Number(ta.initial_balance ?? 0),
-        currentBalance: Number(ta.balance ?? 0),
-        dailyRealizedLoss: Number(ddLossRows[0]?.loss_today ?? 0),
-      });
+        [updatedTa.id]
+      )
+    );
+    drawdown = computeDrawdownMetrics({
+      initialBalance: Number(updatedTa.initial_balance ?? 0),
+      currentBalance: newBalance,
+      dailyRealizedLoss: Number(ddLossRows[0]?.loss_today ?? 0),
+    });
 
-      if (acctType === "live_funded" && (drawdown.dailyBreached || drawdown.overallBreached)) {
-        await q(
-          `UPDATE trading_accounts
-           SET status = 'breached', breach_reason = $1, updated_at = NOW()
-           WHERE id = $2::uuid`,
-          [drawdown.breachReason, ta.id]
-        );
-        await q(
+    if (acctType === "live_funded" && (drawdown.dailyBreached || drawdown.overallBreached)) {
+      await q(
+        `UPDATE trading_accounts
+         SET status = 'breached', breach_reason = $1, updated_at = NOW()
+         WHERE id = $2::uuid`,
+        [drawdown.breachReason, updatedTa.id]
+      );
+      await q(
+        `UPDATE funded_accounts
+         SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
+         WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
+        [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
+      ).catch(() =>
+        q(
           `UPDATE funded_accounts
            SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
            WHERE id = $2 AND user_id = $3`,
           [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId]
-        );
-      }
+        )
+      );
+    }
 
-      if (acctType === "demo") {
-        await q("UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE user_id = $2", [
-          newBalance,
-          legacyUserId,
-        ]);
-        await q("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [
-          newBalance,
-          legacyUserId,
-        ]);
-      } else if (acctType === "self_capital") {
-        await q(
-          "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2",
-          [newBalance, legacyUserId]
-        );
-        await q(
-          "UPDATE user_profiles SET self_balance = $1, balance = $1, current_turnover = COALESCE(current_turnover, 0) + $2, updated_at = NOW() WHERE id = $3",
-          [newBalance, stake, legacyUserId]
-        );
-      } else {
-        await q(
+    // Keep all legacy mirror tables strictly consistent with committed trading_accounts.balance
+    if (acctType === "demo") {
+      await q("UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE user_id = $2", [
+        newBalance,
+        legacyUserId,
+      ]);
+      await q("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [
+        newBalance,
+        legacyUserId,
+      ]);
+    } else if (acctType === "self_capital") {
+      await q(
+        "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2",
+        [newBalance, legacyUserId]
+      );
+      await q(
+        "UPDATE user_profiles SET self_balance = $1, balance = $1, current_turnover = COALESCE(current_turnover, 0) + $2, updated_at = NOW() WHERE id = $3",
+        [newBalance, lockedStake, legacyUserId]
+      );
+    } else {
+      await q(
+        `UPDATE funded_accounts
+         SET balance = $1, equity = $1, updated_at = NOW()
+         WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
+        [newBalance, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
+      ).catch(() =>
+        q(
           "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
           [newBalance, resolvedLegacyAccountId, legacyUserId]
-        );
-        await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [
-          newBalance,
-          legacyUserId,
-        ]);
-      }
+        )
+      );
+      await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [
+        newBalance,
+        legacyUserId,
+      ]);
     }
 
     // Mirror to trade_history
     await q(
       `UPDATE trade_history
-       SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
+       SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
+           profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
        WHERE id = $5 AND user_id = $6`,
-      [outcome, closePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
+      [outcome, effectiveClosePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
+    ).catch(() =>
+      q(
+        `UPDATE trade_history
+         SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
+         WHERE id = $5 AND user_id = $6`,
+        [outcome, effectiveClosePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
+      )
     ).catch(() => {});
 
     // Log trade PnL in wallet_transactions when non-demo & non-zero amount
@@ -1392,7 +1727,7 @@ export async function settleTradeAtomic(
         ) RETURNING id`,
         [
           canonicalUserId,
-          trade.account_id,
+          updatedTa.id,
           String(trade.legacy_trade_id || cleanId),
           Math.abs(profitLoss),
           `${outcome.toUpperCase()} ${trade.asset_symbol} (${profitLoss >= 0 ? "+" : ""}$${profitLoss.toFixed(2)})`,
@@ -1405,13 +1740,13 @@ export async function settleTradeAtomic(
 
     // Credit 3-tier affiliate commissions (10% / 5% / 8%) on settled live self_capital turnover
     let affiliateCommissions: any[] = [];
-    if (acctType === "self_capital" && stake > 0) {
+    if (acctType === "self_capital" && lockedStake > 0) {
       affiliateCommissions = await creditThreeTierAffiliateCommissionsTx(q, {
         sourceUserId: canonicalUserId,
         sourceLegacyUserId: legacyUserId,
         sourceEmail: String(params.userProfile.email || ""),
         sourceTxId: pnlWalletTx?.id || null,
-        baseAmount: stake,
+        baseAmount: lockedStake,
         reasonLabel: "trade turnover",
         referenceId: String(trade.legacy_trade_id || cleanId),
       }).catch(() => []);
@@ -1428,16 +1763,258 @@ export async function settleTradeAtomic(
         accountType: acctType,
         asset: settledTrade.asset_symbol,
         strikePrice: Number(settledTrade.entry_price),
-        closePrice: Number(settledTrade.exit_price),
-        investment: stake,
+        closePrice: Number(settledTrade.exit_price ?? effectiveClosePrice),
+        investment: lockedStake,
+        lockedStake,
+        pnl: profitLoss,
         netPnl: profitLoss,
         payoutAmount: credit,
+        creditedAmount: credit,
         status: outcome,
+        settledAt: settledTrade.settled_at || settledTrade.closed_at || new Date().toISOString(),
       },
       resolvedAccountId: resolvedLegacyAccountId,
+      accountType: acctType,
       accountBalance: newBalance,
+      credit,
+      creditedAmount: credit,
+      pnl: profitLoss,
       drawdown,
       affiliateCommissions,
+    };
+  });
+}
+
+/**
+ * Safe, idempotent admin repair routine for historical `won` / `draw` trades whose
+ * payout was missed (defaults to `dryRun: true`). Uses `FOR UPDATE` row locking,
+ * stamps `payout_credited_at = NOW()` and `credited_amount = expectedCredit`, and
+ * writes an idempotent `wallet_transactions` audit marker (`REPAIR_PAYOUT:<trade_id>`)
+ * so re-running can never double-credit any valid settlement.
+ */
+export async function repairMissedTradePayoutsAtomic(
+  runTx: SqlTransactionRunner,
+  options?: {
+    dryRun?: boolean;
+    limit?: number;
+    userId?: string | null;
+    accountId?: string | null;
+  }
+): Promise<{
+  ok: true;
+  dryRun: boolean;
+  scannedCount: number;
+  candidateCount: number;
+  repairedCount: number;
+  totalShortfallCredited: number;
+  items: Array<{
+    tradeId: string;
+    legacyTradeId: string | null;
+    accountId: string;
+    accountType: string;
+    status: string;
+    stake: number;
+    expectedCredit: number;
+    creditedAmount: number;
+    shortfall: number;
+    reason: string;
+    repaired: boolean;
+    newBalance: number | null;
+  }>;
+}> {
+  const dryRun = options?.dryRun !== false;
+  const limit = Math.max(1, Math.min(500, Math.floor(Number(options?.limit ?? 200))));
+  const filterUserId = options?.userId ? String(options.userId).trim() : null;
+  const filterAccountId = options?.accountId ? String(options.accountId).trim() : null;
+
+  return runTx(async (q) => {
+    const candidateRows = await q(
+      `SELECT
+         t.id,
+         t.legacy_trade_id,
+         t.account_id,
+         t.user_id,
+         t.status,
+         t.stake_amount,
+         t.locked_stake,
+         t.payout_rate,
+         t.profit_loss,
+         t.credited_amount,
+         t.payout_credited_at,
+         ta.account_type,
+         ta.legacy_account_id,
+         ta.balance AS account_balance,
+         ta.initial_balance AS account_initial_balance,
+         th.payout_amount AS legacy_payout_amount,
+         up.id AS legacy_user_id,
+         EXISTS (
+           SELECT 1 FROM wallet_transactions wt
+           WHERE wt.tx_hash = ('REPAIR_PAYOUT:' || t.id::text)
+         ) AS has_repair_row
+       FROM trades t
+       JOIN trading_accounts ta ON ta.id = t.account_id
+       LEFT JOIN users u ON u.id = t.user_id
+       LEFT JOIN user_profiles up ON LOWER(up.email) = LOWER(u.email)
+       LEFT JOIN trade_history th ON th.id = t.legacy_trade_id
+       WHERE LOWER(COALESCE(t.status, '')) IN ('won', 'win', 'draw', 'tie', 'cancelled')
+         AND t.payout_credited_at IS NULL
+         AND ($1::text IS NULL OR t.user_id::text = $1 OR up.id = $1)
+         AND ($2::text IS NULL OR t.account_id::text = $2 OR ta.legacy_account_id = $2)
+       ORDER BY COALESCE(t.settled_at, t.closed_at, t.opened_at) ASC
+       LIMIT $3`,
+      [filterUserId, filterAccountId, limit]
+    ).catch(() => []);
+
+    const items: Array<{
+      tradeId: string;
+      legacyTradeId: string | null;
+      accountId: string;
+      accountType: string;
+      status: string;
+      stake: number;
+      expectedCredit: number;
+      creditedAmount: number;
+      shortfall: number;
+      reason: string;
+      repaired: boolean;
+      newBalance: number | null;
+    }> = [];
+
+    let repairedCount = 0;
+    let totalShortfallCredited = 0;
+
+    for (const row of candidateRows) {
+      const evaluation = evaluateMissedPayoutCandidate({
+        id: String(row.id),
+        status: row.status,
+        stakeAmount: Number(row.stake_amount ?? 0),
+        lockedStake: row.locked_stake !== null && row.locked_stake !== undefined ? Number(row.locked_stake) : null,
+        payoutRate: Number(row.payout_rate ?? 0.92),
+        profitLoss: row.profit_loss !== null && row.profit_loss !== undefined ? Number(row.profit_loss) : null,
+        creditedAmount: row.credited_amount !== null && row.credited_amount !== undefined ? Number(row.credited_amount) : null,
+        payoutCreditedAt: row.payout_credited_at || null,
+        legacyPayoutAmount:
+          row.legacy_payout_amount !== null && row.legacy_payout_amount !== undefined
+            ? Number(row.legacy_payout_amount)
+            : null,
+        hasRepairLedgerRow: Boolean(row.has_repair_row),
+      });
+
+      if (!evaluation.missed || evaluation.shortfall <= 0) continue;
+
+      let repaired = false;
+      let newBalance: number | null = null;
+      const acctType = String(row.account_type || "self_capital");
+      const legacyAcctId = String(row.legacy_account_id || row.account_id);
+      const legacyUserId = row.legacy_user_id ? String(row.legacy_user_id) : "";
+
+      if (!dryRun) {
+        const lockedTrade = await q(
+          `SELECT id, payout_credited_at FROM trades WHERE id = $1::uuid FOR UPDATE`,
+          [row.id]
+        );
+        if (lockedTrade[0] && !lockedTrade[0].payout_credited_at) {
+          const alreadyRepaired = await q(
+            `SELECT id FROM wallet_transactions WHERE tx_hash = $1 LIMIT 1`,
+            [`REPAIR_PAYOUT:${row.id}`]
+          );
+          if (!alreadyRepaired[0]) {
+            await q(`SELECT id FROM trading_accounts WHERE id = $1::uuid FOR UPDATE`, [row.account_id]);
+            const acctRes = await q(
+              `UPDATE trading_accounts
+               SET balance = ROUND((balance + $1)::numeric, 2), updated_at = NOW()
+               WHERE id = $2::uuid
+               RETURNING balance`,
+              [evaluation.shortfall, row.account_id]
+            );
+            newBalance = acctRes[0] ? roundMoney2(Number(acctRes[0].balance)) : null;
+
+            await q(
+              `UPDATE trades
+               SET credited_amount = $1,
+                   payout_credited_at = NOW(),
+                   settled_at = COALESCE(settled_at, closed_at, NOW())
+               WHERE id = $2::uuid`,
+              [evaluation.expectedCredit, row.id]
+            );
+
+            if (newBalance !== null && legacyUserId) {
+              if (acctType === "demo") {
+                await q("UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE user_id = $2", [newBalance, legacyUserId]);
+                await q("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [newBalance, legacyUserId]);
+              } else if (acctType === "self_capital") {
+                await q("UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2", [newBalance, legacyUserId]);
+                await q("UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2", [newBalance, legacyUserId]);
+              } else {
+                await q(
+                  "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
+                  [newBalance, legacyAcctId, legacyUserId]
+                );
+                await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [newBalance, legacyUserId]);
+              }
+            }
+
+            if (row.legacy_trade_id && legacyUserId) {
+              await q(
+                `UPDATE trade_history
+                 SET payout_amount = $1, credited_amount = $1, payout_credited_at = NOW()
+                 WHERE id = $2 AND user_id = $3`,
+                [evaluation.expectedCredit, String(row.legacy_trade_id), legacyUserId]
+              ).catch(() => {});
+            }
+
+            await q(
+              `INSERT INTO wallet_transactions (
+                user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
+                account_type, legacy_user_id, created_at, updated_at
+              ) VALUES (
+                $1::uuid, $2::uuid, 'trade_pnl', 'REPAIR', $3, $4, 'completed', $5,
+                $6, $7, NOW(), NOW()
+              )`,
+              [
+                row.user_id,
+                row.account_id,
+                `REPAIR_PAYOUT:${row.id}`,
+                evaluation.shortfall,
+                `Missed payout repair for ${evaluation.status.toUpperCase()} trade ${row.legacy_trade_id || row.id} (+$${evaluation.shortfall.toFixed(2)})`,
+                acctType,
+                legacyUserId || null,
+              ]
+            );
+
+            repaired = true;
+            repairedCount += 1;
+            totalShortfallCredited = roundMoney2(totalShortfallCredited + evaluation.shortfall);
+          }
+        }
+      } else {
+        totalShortfallCredited = roundMoney2(totalShortfallCredited + evaluation.shortfall);
+      }
+
+      items.push({
+        tradeId: String(row.id),
+        legacyTradeId: row.legacy_trade_id ? String(row.legacy_trade_id) : null,
+        accountId: legacyAcctId,
+        accountType: acctType,
+        status: evaluation.status,
+        stake: evaluation.stake,
+        expectedCredit: evaluation.expectedCredit,
+        creditedAmount: evaluation.creditedAmount,
+        shortfall: evaluation.shortfall,
+        reason: evaluation.reason,
+        repaired,
+        newBalance,
+      });
+    }
+
+    return {
+      ok: true,
+      dryRun,
+      scannedCount: candidateRows.length,
+      candidateCount: items.length,
+      repairedCount,
+      totalShortfallCredited,
+      items,
     };
   });
 }
@@ -1473,6 +2050,15 @@ export async function listUserTradesFromNeon(
     if (accountId && resolvedAcctId !== accountId && String(r.account_id) !== accountId) {
       continue;
     }
+    const normStatus = normalizeTradeStatus(r.status);
+    const stake = roundMoney2(Number(r.locked_stake ?? r.stake_amount ?? 0));
+    const payoutRate = normalizePayoutRate(r.payout_rate ?? 0.92);
+    const payoutAmount = computeExpectedTradePayout({
+      status: normStatus,
+      stake,
+      payoutRate,
+      potentialPayout: r.potential_payout !== null && r.potential_payout !== undefined ? Number(r.potential_payout) : null,
+    });
     combined.push({
       id,
       canonicalId: String(r.id),
@@ -1482,25 +2068,23 @@ export async function listUserTradesFromNeon(
       direction: r.direction,
       strikePrice: Number(r.entry_price ?? 0),
       closePrice: r.exit_price !== null && r.exit_price !== undefined ? Number(r.exit_price) : undefined,
-      investment: Number(r.stake_amount ?? 0),
-      payoutPercentage: Math.round(Number(r.payout_rate ?? 0.92) * 100),
-      payoutAmount:
-        r.status === "won"
-          ? Number(r.potential_payout ?? 0)
-          : r.status === "draw" || r.status === "cancelled"
-          ? Number(r.stake_amount ?? 0)
-          : 0,
+      investment: stake,
+      lockedStake: stake,
+      payoutPercentage: Math.round(payoutRate * 100),
+      payoutAmount,
+      creditedAmount: r.credited_amount !== null && r.credited_amount !== undefined ? roundMoney2(Number(r.credited_amount)) : payoutAmount,
       pnl: Number(r.profit_loss ?? 0),
       netPnl: Number(r.profit_loss ?? 0),
       durationSeconds: Number(r.duration_seconds ?? 30),
-      status: r.status,
+      status: normStatus,
       breachReason: r.breach_reason || undefined,
       startTime: r.opened_at ? new Date(r.opened_at).getTime() : Date.now(),
-      endTime: r.closed_at
-        ? new Date(r.closed_at).getTime()
+      endTime: r.settled_at || r.closed_at
+        ? new Date(r.settled_at || r.closed_at).getTime()
         : r.expires_at
         ? new Date(r.expires_at).getTime()
         : (r.opened_at ? new Date(r.opened_at).getTime() : Date.now()) + Number(r.duration_seconds ?? 30) * 1000,
+      settledAt: r.settled_at ? new Date(r.settled_at).toISOString() : r.closed_at ? new Date(r.closed_at).toISOString() : null,
     });
   }
 
@@ -1508,6 +2092,7 @@ export async function listUserTradesFromNeon(
     const id = String(r.id);
     if (seen.has(id)) continue;
     if (accountId && String(r.account_id) !== accountId) continue;
+    const normStatus = normalizeTradeStatus(r.outcome);
     combined.push({
       id,
       accountId: r.account_id,
@@ -1516,19 +2101,20 @@ export async function listUserTradesFromNeon(
       direction: r.direction,
       strikePrice: Number(r.strike_price ?? 0),
       closePrice: r.close_price !== null && r.close_price !== undefined ? Number(r.close_price) : undefined,
-      investment: Number(r.stake_amount ?? 0),
+      investment: Number(r.locked_stake ?? r.stake_amount ?? 0),
       payoutPercentage: Number(r.payout_percentage ?? 92),
       payoutAmount: Number(r.payout_amount ?? 0),
       pnl: Number(r.profit_loss ?? 0),
       netPnl: Number(r.profit_loss ?? 0),
       durationSeconds: Number(r.duration_seconds ?? 30),
-      status: r.outcome === "active" ? "open" : r.outcome,
+      status: normStatus,
       breachFlag: Boolean(r.breach_flag),
       breachReason: r.breach_reason || undefined,
       startTime: r.opened_at ? new Date(r.opened_at).getTime() : Date.now(),
-      endTime: r.closed_at
-        ? new Date(r.closed_at).getTime()
+      endTime: r.settled_at || r.closed_at
+        ? new Date(r.settled_at || r.closed_at).getTime()
         : (r.opened_at ? new Date(r.opened_at).getTime() : Date.now()) + Number(r.duration_seconds ?? 30) * 1000,
+      settledAt: r.settled_at ? new Date(r.settled_at).toISOString() : r.closed_at ? new Date(r.closed_at).toISOString() : null,
     });
   }
 
@@ -2143,7 +2729,7 @@ export async function listUnifiedPaymentHistoryFromNeon(
         pay_amount: inv.pay_amount,
         pay_currency: inv.pay_currency,
         currency: inv.price_currency || "USD",
-        network: String(inv.pay_currency || "USDTTRC20").toUpperCase(),
+        network: formatCryptoNetworkLabel(inv.pay_currency || "USDT (TRC-20)"),
         tx_hash: invPaymentId ? `NOWPAYMENTS:${invPaymentId}` : null,
         provider_payment_id: invPaymentId || null,
         payment_id: invPaymentId || null,

@@ -73,6 +73,7 @@ import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from '../utils/profile
 import { broadcastSyncEvent, subscribeToSyncEvents } from '../utils/crossTabSync';
 import { resolveTradeExecutionPrice } from '../utils/tradeChartOverlay';
 import { formatTradeCountdown } from '../utils/tradeCountdown';
+import { generateUniqueTradeId } from '../utils/tradeSettlementMath';
 import {
   isValidTradeDuration,
   isPositionSizeSpike,
@@ -1975,11 +1976,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 ) {
                   latestAcc = {
                     ...updatedAccount,
+                    currentBalance: accountRef.current?.currentBalance ?? updatedAccount.currentBalance,
+                    equity: accountRef.current?.equity ?? updatedAccount.equity,
                     tradingDaysCompleted: walletSync.wallet.completed_profitable_days,
                   };
                   runningAccount = latestAcc;
                   accountRef.current = latestAcc;
-                  onUpdateAccount(latestAcc);
+                  onUpdateAccount(latestAcc, { skipServerPersist: true });
                 }
                 if (walletSync.triggeredBreach === 'HARD_BREACH') {
                   const breachedAcc: TradingAccount = {
@@ -2323,7 +2326,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     soundEngine.playTradePlacement(direction);
     const startTimeMs = Date.now();
     const endTimeMs = startTimeMs + durationToUse * 1000;
-    const tradeId = `TRD-${startTimeMs.toString().slice(-6)}`;
+    const tradeId = generateUniqueTradeId(startTimeMs);
     const currentAuthoritativeBal = accountRef.current?.currentBalance ?? activeAcc.currentBalance;
     const balanceColumn = resolveAccountBalanceColumn(activeAcc);
     const isPersonalLive = isPersonalLiveAccount(activeAcc);

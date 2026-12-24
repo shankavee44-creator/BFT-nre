@@ -53,6 +53,10 @@ import {
   ensureTradeUuid,
 } from './supabaseTradeSync';
 import { insertPurchasedFundedWallet } from './fundedWalletAnalytics';
+import {
+  formatCryptoNetworkLabel,
+  isValidNowPaymentsInvoiceData,
+} from './neonUnifiedEngine';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RAW_API_BASE = (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_API_BASE_URL) || '';
@@ -104,6 +108,51 @@ const getAuthHeaders = (): HeadersInit => {
   }
   return headers;
 };
+
+const RETRYABLE_HTTP_STATUSES = new Set([502, 503, 504]);
+
+function isRetryableNetworkFailure(err: unknown): boolean {
+  if (!err) return false;
+  if ((err as { name?: string })?.name === 'AbortError') return false;
+  const msg = String((err as { message?: unknown })?.message || err || '');
+  return /failed to fetch|networkerror|err_network_changed|network request failed|load failed|fetch failed|econnreset/i.test(
+    msg
+  );
+}
+
+/**
+ * Bounded exponential-backoff fetch wrapper for idempotent GET requests.
+ * Smoothly recovers from transient Cloudflare/Neon cold-start 503s and ERR_NETWORK_CHANGED drops.
+ */
+export async function fetchWithTransientRetry(
+  input: string,
+  init?: RequestInit,
+  options?: { maxRetries?: number; baseDelayMs?: number }
+): Promise<Response> {
+  const maxRetries = Math.max(0, Math.min(3, options?.maxRetries ?? 2));
+  const baseDelayMs = Math.max(100, Math.min(2000, options?.baseDelayMs ?? 300));
+  let lastErr: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetch(input, init);
+      if (RETRYABLE_HTTP_STATUSES.has(res.status) && attempt < maxRetries && !init?.signal?.aborted) {
+        const delay = baseDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 120);
+        await new Promise((r) => setTimeout(r, delay));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxRetries || !isRetryableNetworkFailure(err) || init?.signal?.aborted) {
+        throw err;
+      }
+      const delay = baseDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 120);
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+  throw lastErr;
+}
 
 export function safeParseJsonText(
   rawText: string | null | undefined,
@@ -288,22 +337,30 @@ export async function apiGetMe(params?: {
   signal?: AbortSignal;
 }): Promise<Record<string, any>> {
   try {
-    const res = await fetch(`${API_BASE}/api/auth/me`, {
-      headers: {
-        ...getAuthHeaders(),
-        'Cache-Control': 'no-cache, no-store',
-        Pragma: 'no-cache',
+    const res = await fetchWithTransientRetry(
+      `${API_BASE}/api/auth/me`,
+      {
+        headers: {
+          ...getAuthHeaders(),
+          'Cache-Control': 'no-cache, no-store',
+          Pragma: 'no-cache',
+        },
+        credentials: 'include',
+        cache: 'no-store',
+        signal: params?.signal,
       },
-      credentials: 'include',
-      cache: 'no-store',
-      signal: params?.signal,
-    });
+      { maxRetries: 2, baseDelayMs: 300 }
+    );
     return await safeJsonResponse(res);
   } catch (e: any) {
     if (e?.name === 'AbortError') {
       return { ok: false, aborted: true, error: 'Request timed out' };
     }
-    return { ok: false, error: e?.message || 'Unauthenticated' };
+    return {
+      ok: false,
+      transientError: true,
+      error: 'Temporary connection issue while loading your account. Please retry.',
+    };
   }
 }
 
@@ -311,22 +368,30 @@ export async function apiGetSession(params?: {
   signal?: AbortSignal;
 }): Promise<Record<string, any>> {
   try {
-    const res = await fetch(`${API_BASE}/api/session`, {
-      headers: {
-        ...getAuthHeaders(),
-        'Cache-Control': 'no-cache, no-store',
-        Pragma: 'no-cache',
+    const res = await fetchWithTransientRetry(
+      `${API_BASE}/api/session`,
+      {
+        headers: {
+          ...getAuthHeaders(),
+          'Cache-Control': 'no-cache, no-store',
+          Pragma: 'no-cache',
+        },
+        credentials: 'include',
+        cache: 'no-store',
+        signal: params?.signal,
       },
-      credentials: 'include',
-      cache: 'no-store',
-      signal: params?.signal,
-    });
+      { maxRetries: 2, baseDelayMs: 300 }
+    );
     return await safeJsonResponse(res);
   } catch (e: any) {
     if (e?.name === 'AbortError') {
       return { ok: false, aborted: true, error: 'Request timed out' };
     }
-    return { ok: false, error: e?.message || 'Failed to load session' };
+    return {
+      ok: false,
+      transientError: true,
+      error: 'Temporary connection issue while loading session. Please retry.',
+    };
   }
 }
 
@@ -517,14 +582,26 @@ export async function apiGetKycStatus(params?: { userId?: string; email?: string
     if (params?.userId) query.set('userId', params.userId);
     if (params?.email) query.set('email', params.email);
     const qs = query.toString() ? `?${query.toString()}` : '';
-    const res = await fetch(`${API_BASE}/api/kyc/status${qs}`, {
-      headers: getAuthHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    });
+    const res = await fetchWithTransientRetry(
+      `${API_BASE}/api/kyc/status${qs}`,
+      {
+        headers: {
+          ...getAuthHeaders(),
+          'Cache-Control': 'no-cache, no-store',
+          Pragma: 'no-cache',
+        },
+        credentials: 'include',
+        cache: 'no-store',
+      },
+      { maxRetries: 2, baseDelayMs: 300 }
+    );
     return await safeJsonResponse(res);
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Failed to fetch KYC status' };
+    return {
+      ok: false,
+      transientError: true,
+      error: 'Unable to check verification status right now. Please retry.',
+    };
   }
 }
 
@@ -591,14 +668,27 @@ export async function apiGetWithdrawals(params?: { userId?: string; email?: stri
     if (params?.userId) qs.set('userId', params.userId);
     if (params?.email) qs.set('email', params.email);
     const query = qs.toString() ? `?${qs.toString()}` : '';
-    const res = await fetch(`${API_BASE}/api/withdrawals${query}`, {
-      headers: getAuthHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    });
+    const res = await fetchWithTransientRetry(
+      `${API_BASE}/api/withdrawals${query}`,
+      {
+        headers: {
+          ...getAuthHeaders(),
+          'Cache-Control': 'no-cache, no-store',
+          Pragma: 'no-cache',
+        },
+        credentials: 'include',
+        cache: 'no-store',
+      },
+      { maxRetries: 2, baseDelayMs: 300 }
+    );
     return await safeJsonResponse(res);
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Failed to fetch withdrawals' };
+    return {
+      ok: false,
+      transientError: true,
+      withdrawals: [],
+      error: 'Unable to load withdrawals right now. Please retry.',
+    };
   }
 }
 
@@ -1103,10 +1193,34 @@ export async function apiSubmitCryptoDeposit(params: {
   receiptUrl?: string;
   txHash?: string;
   status?: string;
+  provider?: string;
+  orderId?: string;
+  providerPaymentId?: string;
+  paymentId?: string;
   autoVerify?: boolean;
 }): Promise<Record<string, any>> {
   try {
     const cleanTxHash = params.txHash ? String(params.txHash).trim() : '';
+    const cleanOrderId = params.orderId ? String(params.orderId).trim() : '';
+    const cleanProviderPaymentId = String(params.providerPaymentId || params.paymentId || '').trim();
+    const cleanWalletAddress = params.walletAddress ? String(params.walletAddress).trim() : '';
+    const isNowPayments =
+      String(params.provider || '').toLowerCase() === 'nowpayments' ||
+      Boolean(cleanTxHash && /^NOWPAYMENTS:/i.test(cleanTxHash)) ||
+      Boolean(cleanOrderId || cleanProviderPaymentId);
+
+    if (
+      isNowPayments &&
+      (!cleanOrderId || !cleanProviderPaymentId || /^PENDING-/i.test(cleanProviderPaymentId) || !cleanWalletAddress)
+    ) {
+      return {
+        ok: false,
+        verified: false,
+        status: 'failed',
+        error: 'Valid NOWPayments order ID, payment ID, and destination wallet address are required. Please regenerate the invoice.',
+      };
+    }
+
     const rawType = String(params.accountType || 'self_capital').toLowerCase();
     const resolvedAccountType =
       rawType === 'challenge' || rawType === 'funded' || rawType === 'live_funded'
@@ -1127,10 +1241,13 @@ export async function apiSubmitCryptoDeposit(params: {
         sku: params.sku,
         accountType: resolvedAccountType,
         accountId: params.accountId,
-        walletAddress: params.walletAddress || DIRECT_USDT_TRC20_CONFIG.walletAddress,
-        network: params.network || 'USDT (TRC-20)',
+        walletAddress: cleanWalletAddress || (isNowPayments ? '' : DIRECT_USDT_TRC20_CONFIG.walletAddress),
+        network: formatCryptoNetworkLabel(params.network || 'USDT (TRC-20)'),
         receiptUrl: params.receiptUrl,
         txHash: cleanTxHash || undefined,
+        provider: isNowPayments ? 'nowpayments' : params.provider,
+        orderId: cleanOrderId || undefined,
+        providerPaymentId: cleanProviderPaymentId || undefined,
         status: params.status || 'pending',
       }),
     });
@@ -1469,6 +1586,14 @@ export async function apiCreateNowPaymentsPayment(params: {
 
     const data = await safeJsonResponse(res);
     if (res.ok && data && data.ok && data.payment) {
+      if (!isValidNowPaymentsInvoiceData(data.payment)) {
+        return {
+          ok: false,
+          code: 'NOWPAYMENTS_INCOMPLETE_INVOICE',
+          error: 'NOWPayments did not return a valid payment ID and wallet address. Please retry.',
+        };
+      }
+      data.payment.network = formatCryptoNetworkLabel(data.payment.network || data.payment.pay_currency || payCurrency);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('bft-deposits-updated', { detail: data.deposit || data.payment })
@@ -1487,6 +1612,7 @@ export async function apiCreateNowPaymentsPayment(params: {
   } catch (err: any) {
     return {
       ok: false,
+      transientError: true,
       error: err?.message || 'Unable to reach payment gateway server. Please try again.',
     };
   }
@@ -1577,12 +1703,20 @@ export async function apiGetDepositHistory(params?: {
     if (params?.accountId) qs.set('accountId', params.accountId);
     if (params?.sync === false) qs.set('sync', '0');
     const queryStr = qs.toString();
-    const res = await fetch(`${API_BASE}/api/deposits/history${queryStr ? `?${queryStr}` : ''}`, {
-      method: 'GET',
-      headers: getAuthHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    });
+    const res = await fetchWithTransientRetry(
+      `${API_BASE}/api/deposits/history${queryStr ? `?${queryStr}` : ''}`,
+      {
+        method: 'GET',
+        headers: {
+          ...getAuthHeaders(),
+          'Cache-Control': 'no-cache, no-store',
+          Pragma: 'no-cache',
+        },
+        credentials: 'include',
+        cache: 'no-store',
+      },
+      { maxRetries: 2, baseDelayMs: 300 }
+    );
     const parsed = await safeJsonResponse(res);
     if (!res.ok || !parsed?.ok) {
       return {
@@ -1663,7 +1797,7 @@ export async function syncNowPaymentsHistory(params?: {
     const qs = new URLSearchParams();
     if (params?.sync === false) qs.set('sync', '0');
     const queryStr = qs.toString();
-    const res = await fetch(
+    const res = await fetchWithTransientRetry(
       `${API_BASE}/api/deposits/nowpayments/history${queryStr ? `?${queryStr}` : ''}`,
       {
         method: 'GET',
@@ -1674,7 +1808,8 @@ export async function syncNowPaymentsHistory(params?: {
         },
         credentials: 'include',
         cache: 'no-store',
-      }
+      },
+      { maxRetries: 2, baseDelayMs: 300 }
     );
     const parsed = await safeJsonResponse(res);
     if (!res.ok || !parsed?.ok) {
@@ -1887,14 +2022,27 @@ export async function apiGetUserTrades(
       if (params.email) qs.set('email', params.email);
     }
     const query = qs.toString() ? `?${qs.toString()}` : '';
-    const res = await fetch(`${API_BASE}/api/trades${query}`, {
-      headers: getAuthHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    });
+    const res = await fetchWithTransientRetry(
+      `${API_BASE}/api/trades${query}`,
+      {
+        headers: {
+          ...getAuthHeaders(),
+          'Cache-Control': 'no-cache, no-store',
+          Pragma: 'no-cache',
+        },
+        credentials: 'include',
+        cache: 'no-store',
+      },
+      { maxRetries: 2, baseDelayMs: 300 }
+    );
     return await safeJsonResponse(res);
   } catch (e: any) {
-    return { ok: false, trades: [], error: e?.message || 'Failed to fetch trades' };
+    return {
+      ok: false,
+      transientError: true,
+      trades: [],
+      error: 'Unable to load trades right now. Please retry.',
+    };
   }
 }
 

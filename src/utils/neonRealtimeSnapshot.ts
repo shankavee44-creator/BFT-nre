@@ -48,6 +48,7 @@ export const REALTIME_INVALIDATION_EVENTS = [
   "account_updated",
   "deposit_updated",
   "trade_updated",
+  "trade_settled",
   "auth_updated",
   "kyc_updated",
   "referral_updated",
@@ -371,6 +372,21 @@ export function diffRealtimeSnapshotDomains(
   );
   if (prevTradeSig !== nextTradeSig) {
     events.push("trade_updated");
+    const isOpen = (s: unknown) => {
+      const n = String(s ?? "").trim().toLowerCase();
+      return n === "open" || n === "pending" || n === "active";
+    };
+    const prevStatusById = new Map(prev.trades.map((t) => [String(t.id), String(t.status ?? "")]));
+    const anyNewlySettled = next.trades.some((t) => {
+      const id = String(t.id);
+      const nextStatus = String(t.status ?? "");
+      if (isOpen(nextStatus)) return false;
+      const prevStatus = prevStatusById.get(id);
+      return prevStatus !== undefined ? isOpen(prevStatus) : true;
+    });
+    if (anyNewlySettled) {
+      events.push("trade_settled");
+    }
   }
 
   const authChanged =

@@ -33,6 +33,7 @@ import {
   processNowPaymentsWebhookOrStatusAtomic,
   readAuthoritativeTwoFaStatus,
   recordNeonUserSession,
+  repairMissedTradePayoutsAtomic,
   revokeNeonUserSession,
   settleTradeAtomic,
   setupUser2faAtomic,
@@ -281,10 +282,16 @@ export function registerNeonRoutes(
     const databaseConfigured = isNeonDatabaseConfigured();
     try {
       const dbStatus = await testAndInitNeonConnection();
+      const npApiKey = String(process.env.NOWPAYMENTS_API_KEY || "").trim();
+      const npIpnSecret = String(
+        process.env.NOWPAYMENTS_IPN_SECRET || process.env.NOWPAYMENTS_IPN_SECRET_KEY || ""
+      ).trim();
       return res.status(200).json({
         ok: true,
         status: "healthy",
         databaseConfigured: true,
+        nowpaymentsConfigured: Boolean(npApiKey),
+        nowpaymentsIpnConfigured: Boolean(npIpnSecret),
         database: "neon_postgresql",
         dbName: dbStatus.database,
         serverTime: dbStatus.serverTime,
@@ -944,9 +951,14 @@ export function registerNeonRoutes(
         kycSubmission: latestKyc || null,
       });
     } catch (err: any) {
-      return res.status(500).json({
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured());
+      return res.status(classified.status === 503 ? 503 : 500).json({
         ok: false,
-        error: err?.message || "Failed to fetch KYC status from Neon PostgreSQL.",
+        code: classified.code,
+        error:
+          classified.status === 503
+            ? classified.error
+            : err?.message || "Failed to fetch KYC status from Neon PostgreSQL.",
       });
     }
   });
@@ -1210,8 +1222,10 @@ export function registerNeonRoutes(
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       const matchedAccount = accounts.find((a) => a.id === result.resolvedAccountId) || null;
 
-      return res.json({
+      return res.set(NO_CACHE_HEADERS).json({
         ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
         trade: result.trade,
         alreadyRecorded: result.alreadyRecorded,
         drawdown: result.drawdown,
@@ -1224,7 +1238,7 @@ export function registerNeonRoutes(
       });
     } catch (err: any) {
       if (err instanceof LedgerBusinessError) {
-        return res.status(err.status).json({
+        return res.set(NO_CACHE_HEADERS).status(err.status).json({
           ok: false,
           code: err.code,
           error: err.message,
@@ -1232,7 +1246,7 @@ export function registerNeonRoutes(
         });
       }
       console.error("[POST /api/trades] Neon error:", err?.message || err);
-      return res.status(500).json({
+      return res.set(NO_CACHE_HEADERS).status(500).json({
         ok: false,
         error: err?.message || "Failed to save trade to Neon PostgreSQL.",
       });
@@ -1241,6 +1255,7 @@ export function registerNeonRoutes(
 
   app.post("/api/trades/settle", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
 
@@ -1263,9 +1278,11 @@ export function registerNeonRoutes(
       const resolvedId = result.resolvedAccountId || settledTradeObj?.accountId || settledTradeObj?.account_id;
       const matchedAccount = accounts.find((a) => a.id === resolvedId) || null;
 
-      return res.json({
+      return res.set(NO_CACHE_HEADERS).json({
         ...result,
         ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
         affiliateCommission: result.affiliateCommissions?.[0] || null,
         account: matchedAccount,
         accounts,
@@ -1275,14 +1292,14 @@ export function registerNeonRoutes(
       });
     } catch (err: any) {
       if (err instanceof LedgerBusinessError) {
-        return res.status(err.status).json({
+        return res.set(NO_CACHE_HEADERS).status(err.status).json({
           ok: false,
           code: err.code,
           error: err.message,
         });
       }
       console.error("[POST /api/trades/settle] Neon error:", err?.message || err);
-      return res.status(500).json({
+      return res.set(NO_CACHE_HEADERS).status(500).json({
         ok: false,
         error: err?.message || "Failed to settle trade in Neon PostgreSQL.",
       });
@@ -1291,13 +1308,27 @@ export function registerNeonRoutes(
 
   app.get("/api/trades", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
-      if (!user) return res.json({ ok: true, trades: [] });
+      if (!user) {
+        return res.status(200).json({
+          ok: true,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+          trades: [],
+        });
+      }
       const accountId = req.query.accountId ? String(req.query.accountId).trim() : undefined;
       const trades = await listUserTradesFromNeon(queryNeon, user, accountId);
-      return res.json({ ok: true, trades, serverTime: Date.now() });
+      return res.set(NO_CACHE_HEADERS).json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        trades,
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
-      return res.status(500).json({
+      return res.set(NO_CACHE_HEADERS).status(500).json({
         ok: false,
         error: err?.message || "Failed to load trade history from Neon PostgreSQL.",
       });
@@ -1312,9 +1343,14 @@ export function registerNeonRoutes(
       const withdrawals = await getNeonUserWithdrawals(String(user.id));
       return res.json({ ok: true, withdrawals });
     } catch (err: any) {
-      return res.status(500).json({
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured());
+      return res.status(classified.status === 503 ? 503 : 500).json({
         ok: false,
-        error: err?.message || "Failed to load withdrawals from Neon PostgreSQL.",
+        code: classified.code,
+        error:
+          classified.status === 503
+            ? classified.error
+            : err?.message || "Failed to load withdrawals from Neon PostgreSQL.",
       });
     }
   });
@@ -1969,9 +2005,49 @@ export function registerNeonRoutes(
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
       }
       const metrics = await getAdminMetricsFromNeon(queryNeon);
-      return res.json({ ok: true, metrics, serverTime: Date.now() });
+      return res.set(NO_CACHE_HEADERS).json({ ok: true, metrics, serverTime: Date.now() });
     } catch (err: any) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to load admin metrics." });
+    }
+  });
+
+  app.post("/api/admin/trades/repair-missed-payouts", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const dryRun = req.body?.dryRun !== false;
+      const limit = req.body?.limit !== undefined ? Number(req.body.limit) : undefined;
+      const userId = req.body?.userId ? String(req.body.userId).trim() : null;
+      const accountId = req.body?.accountId ? String(req.body.accountId).trim() : null;
+
+      const report = await repairMissedTradePayoutsAtomic(runNeonTransaction, {
+        dryRun,
+        limit,
+        userId,
+        accountId,
+      });
+      return res.set(NO_CACHE_HEADERS).json({
+        ...report,
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.set(NO_CACHE_HEADERS).status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message,
+        });
+      }
+      return res.set(NO_CACHE_HEADERS).status(500).json({
+        ok: false,
+        error: err?.message || "Failed to repair missed trade payouts.",
+      });
     }
   });
 

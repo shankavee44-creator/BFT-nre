@@ -1876,6 +1876,9 @@ export default function App() {
         if ((eventName === 'deposit_updated' || eventName === 'account_updated') && typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('bft-deposits-updated', { detail: { type: eventName } }));
         }
+        if ((eventName === 'trade_settled' || eventName === 'trade_updated') && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('bft-trade-settled', { detail: { type: eventName } }));
+        }
         void hydrateAllFromDB(true);
       },
       onStatusChange: (connected) => {
@@ -1905,6 +1908,7 @@ export default function App() {
     window.addEventListener('bft-deposit-completed', handleImmediateSync);
     window.addEventListener('bft-realtime-profile-update', handleImmediateSync);
     window.addEventListener('bft-user-notification-received', handleImmediateSync);
+    window.addEventListener('bft-trade-settled', handleImmediateSync);
     window.addEventListener(ACCOUNT_STATE_SYNC_EVENT, handleImmediateSync);
 
     return () => {
@@ -1921,6 +1925,7 @@ export default function App() {
       window.removeEventListener('bft-deposit-completed', handleImmediateSync);
       window.removeEventListener('bft-realtime-profile-update', handleImmediateSync);
       window.removeEventListener('bft-user-notification-received', handleImmediateSync);
+      window.removeEventListener('bft-trade-settled', handleImmediateSync);
       window.removeEventListener(ACCOUNT_STATE_SYNC_EVENT, handleImmediateSync);
     };
   }, [
@@ -2040,6 +2045,7 @@ export default function App() {
                 })
               );
             }
+            requestAccountStateSync('trade_rejected');
           }
           return res;
         })
@@ -2132,11 +2138,26 @@ export default function App() {
               accountId: trade.accountId,
               accountBalance: res.accountBalance ?? res.updatedBalance,
             });
-            dispatchBalanceSyncEvent({ reason: 'trade_settled', accountId: trade.accountId });
           }
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('bft-trade-settled', {
+                detail: {
+                  tradeId: trade.id,
+                  accountId: trade.accountId,
+                  status: settleStatus,
+                  ok: Boolean(res?.ok),
+                },
+              })
+            );
+          }
+          dispatchBalanceSyncEvent({ reason: 'trade_settled', accountId: trade.accountId });
+          requestAccountStateSync('trade_settled');
         })
         .catch(() => {
           clearAccountMutationInFlight(trade.accountId);
+          dispatchBalanceSyncEvent({ reason: 'trade_settled_retry', accountId: trade.accountId });
+          requestAccountStateSync('trade_settled_retry');
         });
     }
   };

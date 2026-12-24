@@ -20033,7 +20033,7 @@ function classifyServerDatabaseError(err, databaseConfigured) {
   }
   const rawMsg = err instanceof Error ? err.message : typeof err === "string" ? err : String(err?.message || "");
   const safeMsg = redactDatabaseSecrets(rawMsg).trim();
-  const isConnectionOrDriverIssue = /neon|postgres|pg|connect|econnrefused|enotfound|etimedout|timeout|socket|ssl|tls|password authentication failed|role .* does not exist|database .* does not exist|invalid url|connection string|fetch failed|network/i.test(
+  const isConnectionOrDriverIssue = isTransientDatabaseError(err) || /neon|postgres|pg|connect|econnrefused|enotfound|etimedout|timeout|socket|ssl|tls|password authentication failed|role .* does not exist|database .* does not exist|invalid url|connection string|fetch failed|network|57p01|53300|too many connections|control plane/i.test(
     safeMsg
   );
   if (isConnectionOrDriverIssue) {
@@ -20067,200 +20067,116 @@ function classifyServerDatabaseError(err, databaseConfigured) {
     error: "Authentication service encountered an unexpected server error. Please try again."
   };
 }
-
-// src/utils/neonLedgerEngine.ts
-var UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-var LIVE_FUNDED_ACCOUNT_RULES = Object.freeze({
-  accountType: "live_funded",
-  status: "active",
-  minTradeSeconds: 30,
-  allowMartingale: false,
-  allowHedging: false
-});
-var AFFILIATE_COMMISSION_RATES = Object.freeze({
-  funded_purchase: 0.1,
-  self_capital_turnover: 0.05,
-  funded_withdrawal: 0.08
-});
-function isValidUuid(value) {
-  return typeof value === "string" && UUID_PATTERN.test(value.trim());
-}
-function deterministicUuidFromSeed(seed) {
-  const clean = String(seed || "").trim();
-  if (isValidUuid(clean)) return clean.toLowerCase();
-  const normalized = clean || "bft-default-user";
-  let h1 = 2166136261;
-  let h2 = 2654435761;
-  let h3 = 2246822507;
-  let h4 = 3266489909;
-  for (let i = 0; i < normalized.length; i++) {
-    const ch = normalized.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 16777619) >>> 0;
-    h2 = Math.imul(h2 ^ ch + i * 31, 2246822507) >>> 0;
-    h3 = Math.imul(h3 ^ ch * 17 + i, 3266489909) >>> 0;
-    h4 = Math.imul(h4 ^ (ch << 5 ^ i), 668265263) >>> 0;
-  }
-  const hex = h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0") + h3.toString(16).padStart(8, "0") + h4.toString(16).padStart(8, "0");
-  const part1 = hex.slice(0, 8);
-  const part2 = hex.slice(8, 12);
-  const part3 = "4" + hex.slice(13, 16);
-  const variantNibble = (parseInt(hex.slice(16, 17), 16) & 3 | 8).toString(16);
-  const part4 = variantNibble + hex.slice(17, 20);
-  const part5 = hex.slice(20, 32);
-  return `${part1}-${part2}-${part3}-${part4}-${part5}`;
-}
-function roundMoney(value) {
-  return Number((Number.isFinite(value) ? value : 0).toFixed(2));
-}
-function validateSelfCapitalPurchaseInput(body) {
-  const raw = body && typeof body === "object" ? body : {};
-  const size = Number(raw.size ?? raw.accountSize ?? 1e4);
-  const price = roundMoney(Number(raw.price ?? raw.paidAmount ?? 0));
-  if (!Number.isFinite(price) || price <= 0 || price > 5e5) {
-    return {
-      ok: false,
-      status: 400,
-      code: "INVALID_PRICE",
-      error: "A valid funded account purchase price greater than $0.00 is required."
-    };
-  }
-  if (!Number.isFinite(size) || size < 1e3 || size > 5e6) {
-    return {
-      ok: false,
-      status: 400,
-      code: "INVALID_ACCOUNT_SIZE",
-      error: "A valid funded account size (minimum $1,000) is required."
-    };
-  }
-  const tier = String(raw.tier || "instant").trim().slice(0, 48) || "instant";
-  const tierName = String(raw.tierName || raw.planName || `$${size.toLocaleString("en-US")} Direct Live Funded`).trim().slice(0, 120) || `$${size.toLocaleString("en-US")} Direct Live Funded`;
-  return {
-    ok: true,
-    data: {
-      tier,
-      tierName,
-      size: roundMoney(size),
-      price,
-      dailyWithdrawalsUnlocked: Boolean(raw.dailyWithdrawalsUnlocked)
+function preferNeonPoolerUrl(rawUrl) {
+  const clean = normalizeDatabaseConnectionString(rawUrl);
+  if (!clean) return String(rawUrl || "").trim();
+  try {
+    const parsed = new URL(clean);
+    const host = parsed.hostname.toLowerCase();
+    if (host.endsWith(".neon.tech") && !host.includes("-pooler.")) {
+      const parts2 = parsed.hostname.split(".");
+      if (parts2[0] && parts2[0].startsWith("ep-") && !parts2[0].endsWith("-pooler")) {
+        parts2[0] = `${parts2[0]}-pooler`;
+        parsed.hostname = parts2.join(".");
+        return parsed.toString();
+      }
     }
-  };
-}
-function validateDepositSubmissionInput(body, options) {
-  const raw = body && typeof body === "object" ? body : {};
-  const amount = roundMoney(Number(raw.amount ?? 0));
-  const minAmount = options?.minAmount ?? 1;
-  if (!Number.isFinite(amount) || amount < minAmount || amount > 1e6) {
-    return {
-      ok: false,
-      status: 400,
-      code: "INVALID_AMOUNT",
-      error: minAmount >= 10 ? `Minimum deposit is $${minAmount.toFixed(2)} USDT.` : "A valid deposit amount greater than $0.00 is required."
-    };
+  } catch {
   }
-  const rawType = String(raw.accountType || raw.account_type || "self_capital").trim().toLowerCase();
-  const isFundedOrder = rawType === "challenge" || rawType === "funded" || rawType === "live_funded";
-  const network = String(raw.network || raw.network_or_method || raw.paymentMethod || "USDT (TRC-20)").trim().slice(0, 80) || "USDT (TRC-20)";
-  const currency = String(raw.currency || "USDT").trim().toUpperCase().slice(0, 16) || "USDT";
-  const txHashRaw = raw.txHash ?? raw.tx_hash ?? null;
-  const txHash = txHashRaw ? String(txHashRaw).trim().slice(0, 180) || null : null;
-  const walletAddressRaw = raw.walletAddress ?? raw.wallet_address ?? null;
-  const walletAddress = walletAddressRaw ? String(walletAddressRaw).trim().slice(0, 180) || null : null;
-  const rawReceipt = raw.receiptUrl ?? raw.receipt_url ?? raw.screenshotUrl ?? null;
-  const receiptUrl = rawReceipt && String(rawReceipt).trim().length <= 15e5 ? String(rawReceipt).trim() : null;
-  const packageName = String(
-    raw.packageName || raw.package_name || (isFundedOrder ? `Live Funded Order ($${amount.toFixed(2)} ${currency})` : `Self-Capital Deposit via ${network} ($${amount.toFixed(2)} ${currency})`)
-  ).trim().slice(0, 200);
-  const requestedStatus = String(raw.status || "pending").trim().toLowerCase();
-  const status = options?.allowCompleted && (requestedStatus === "completed" || requestedStatus === "approved" || requestedStatus === "finished") ? "completed" : "pending";
-  const notes = String(
-    raw.notes || `${packageName}${txHash ? ` | Ref: ${txHash}` : ""}`
-  ).trim().slice(0, 500);
-  return {
-    ok: true,
-    data: {
-      amount,
-      currency,
-      network,
-      txHash,
-      accountType: isFundedOrder ? "live_funded" : "self_capital",
-      legacyAccountType: isFundedOrder ? "funded" : "self_funded",
-      accountId: raw.accountId ? String(raw.accountId).trim().slice(0, 120) : null,
-      packageName,
-      walletAddress,
-      receiptUrl,
-      status,
-      notes
+  return clean;
+}
+function isTransientDatabaseError(err) {
+  if (!err || err instanceof ServerDatabaseConfigError) return false;
+  const anyErr = err;
+  const errName = String(anyErr.name || "").trim();
+  if (errName === "LedgerBusinessError") return false;
+  const pgCode = String(anyErr.code || "").trim().toUpperCase();
+  if (pgCode && (pgCode.startsWith("42") || pgCode.startsWith("23") || pgCode.startsWith("22") || pgCode.startsWith("28") || pgCode === "08P01")) {
+    return false;
+  }
+  const httpStatus = Number(anyErr.status ?? anyErr.statusCode ?? 0);
+  if ([408, 429, 502, 503, 504, 520, 521, 522, 523, 524].includes(httpStatus)) {
+    return true;
+  }
+  if ([
+    "57P01",
+    "57P02",
+    "57P03",
+    "53300",
+    "53400",
+    "08000",
+    "08001",
+    "08003",
+    "08004",
+    "08006",
+    "40001",
+    "40P01",
+    "ETIMEDOUT",
+    "ECONNRESET",
+    "ECONNREFUSED",
+    "EPIPE",
+    "EHOSTUNREACH",
+    "ENETUNREACH",
+    "EAI_AGAIN",
+    "UND_ERR_CONNECT_TIMEOUT",
+    "UND_ERR_SOCKET",
+    "ABORT_ERR"
+  ].includes(pgCode)) {
+    return true;
+  }
+  const msg = String(anyErr.message || err || "");
+  if (/etimedout|econnreset|econnrefused|epipe|eai_again|fetch failed|network|socket|timeout|timed out|terminated unexpectedly|connection terminated|connection closed|too many connections|control plane|endpoint is starting|endpoint is temporarily|subrequest|service unavailable|\b(502|503|504|429)\b/i.test(
+    msg
+  )) {
+    return true;
+  }
+  if (anyErr.cause && anyErr.cause !== err) {
+    return isTransientDatabaseError(anyErr.cause);
+  }
+  return false;
+}
+async function runWithDatabaseRetry(operation, options) {
+  const maxAttempts = Math.max(1, Math.min(5, Math.floor(options?.maxAttempts ?? 3)));
+  const baseDelayMs = Math.max(0, Math.floor(options?.baseDelayMs ?? 150));
+  const timeoutMs = Math.max(0, Math.floor(options?.timeoutMs ?? 0));
+  const shouldRetry = options?.shouldRetry ?? isTransientDatabaseError;
+  let lastErr;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      if (timeoutMs > 0) {
+        let timerId;
+        try {
+          return await Promise.race([
+            operation(),
+            new Promise((_resolve, reject) => {
+              timerId = setTimeout(() => {
+                const timeoutErr = new Error(
+                  `Database operation timed out after ${timeoutMs}ms`
+                );
+                timeoutErr.code = "ETIMEDOUT";
+                reject(timeoutErr);
+              }, timeoutMs);
+            })
+          ]);
+        } finally {
+          if (timerId !== void 0) clearTimeout(timerId);
+        }
+      }
+      return await operation();
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxAttempts || !shouldRetry(err)) {
+        throw err;
+      }
+      if (baseDelayMs > 0) {
+        const expDelay = Math.min(1500, baseDelayMs * Math.pow(2, attempt - 1));
+        const jitter = Math.floor(Math.random() * Math.max(20, Math.floor(expDelay * 0.25)));
+        await new Promise((resolve) => setTimeout(resolve, expDelay + jitter));
+      }
     }
-  };
+  }
+  throw lastErr;
 }
-function normalizeWalletDepositRow(row, options) {
-  const rawStatus = String(row.status || "pending").trim().toLowerCase();
-  const adminStatus = rawStatus === "completed" || rawStatus === "approved" || rawStatus === "finished" ? "approved" : rawStatus === "failed" || rawStatus === "cancelled" || rawStatus === "declined" || rawStatus === "rejected" ? "declined" : "pending";
-  const userStatus = rawStatus === "approved" || rawStatus === "finished" || rawStatus === "completed" || rawStatus === "success" ? "success" : rawStatus === "declined" || rawStatus === "rejected" || rawStatus === "expired" || rawStatus === "cancelled" || rawStatus === "refunded" || rawStatus === "failed" ? "failed" : "pending";
-  const createdAtDate = row.created_at ? new Date(row.created_at) : /* @__PURE__ */ new Date();
-  const createdAtMs = Number.isNaN(createdAtDate.getTime()) ? Date.now() : createdAtDate.getTime();
-  const createdAtIso = new Date(createdAtMs).toISOString();
-  const amount = roundMoney(Number(row.amount ?? 0));
-  const network = String(row.network || row.network_or_method || "USDT (TRC-20)");
-  const accountTypeRaw = String(
-    row.account_type || row.trading_account_type || "self_capital"
-  ).toLowerCase();
-  const isFunded = accountTypeRaw === "live_funded" || accountTypeRaw === "funded" || accountTypeRaw === "challenge";
-  const userEmail = row.user_email || row.profile_email || row.email || "";
-  const userName = row.user_name || row.full_name || row.profile_full_name || userEmail || "";
-  const accountLabel = row.account_label || (isFunded ? "Funded Account" : "Self Capital");
-  const txHashStr = String(row.tx_hash || "");
-  const fallbackPid = txHashStr.startsWith("NOWPAYMENTS:") ? txHashStr.slice("NOWPAYMENTS:".length).trim() : null;
-  const providerPaymentId = row.provider_payment_id || row.payment_id || fallbackPid || null;
-  const providerStatus = row.provider_status || row.payment_status || null;
-  return {
-    id: String(row.id),
-    user_id: String(row.legacy_user_id || row.profile_id || row.user_id || ""),
-    canonical_user_id: String(row.user_id || ""),
-    user_email: userEmail,
-    user_name: userName,
-    account_id: row.account_id ? String(row.account_id) : null,
-    account_label: accountLabel,
-    account_type: isFunded ? "live_funded" : "self_capital",
-    tx_type: String(row.tx_type || "deposit"),
-    amount,
-    price_amount: row.price_amount !== void 0 && row.price_amount !== null ? roundMoney(Number(row.price_amount)) : amount,
-    pay_amount: row.pay_amount !== void 0 && row.pay_amount !== null ? Number(row.pay_amount) : null,
-    pay_currency: row.pay_currency ? String(row.pay_currency).toLowerCase() : null,
-    currency: String(row.currency || "USDT"),
-    network,
-    network_or_method: network,
-    payment_method: network,
-    tx_hash: txHashStr,
-    provider_payment_id: providerPaymentId,
-    payment_id: providerPaymentId,
-    order_id: row.order_id || null,
-    provider_status: providerStatus,
-    wallet_address: row.wallet_address || "",
-    receipt_url: row.receipt_url || null,
-    package_name: row.package_name || row.notes || `${isFunded ? "Funded Account" : "Self Capital"} Deposit (${network})`,
-    notes: row.notes || "",
-    status: options?.forAdmin ? adminStatus : userStatus,
-    db_status: rawStatus,
-    created_at: options?.forAdmin ? createdAtMs : createdAtIso,
-    created_at_iso: createdAtIso,
-    createdAt: createdAtMs
-  };
-}
-var NEON_LEDGER_SCHEMA_STATEMENTS = [
-  `ALTER TABLE wallet_transactions DROP CONSTRAINT IF EXISTS wallet_transactions_tx_type_check`,
-  `ALTER TABLE wallet_transactions ADD CONSTRAINT wallet_transactions_tx_type_check CHECK (tx_type IN ('deposit', 'withdrawal', 'trade_pnl', 'affiliate_commission', 'funded_purchase'))`,
-  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS account_type TEXT`,
-  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS package_name TEXT`,
-  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS wallet_address TEXT`,
-  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS receipt_url TEXT`,
-  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS legacy_user_id TEXT`,
-  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`,
-  `ALTER TABLE trading_accounts DROP CONSTRAINT IF EXISTS trading_accounts_initial_balance_check`,
-  `ALTER TABLE trading_accounts ADD CONSTRAINT trading_accounts_initial_balance_check CHECK (initial_balance >= 0)`,
-  `ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS legacy_account_id TEXT`,
-  `ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS trading_account_uuid UUID`
-];
 
 // src/utils/neonUnifiedEngine.ts
 var THREE_TIER_COMMISSION_RATES = [
@@ -20592,6 +20508,43 @@ function computeDrawdownMetrics(params) {
     breachReason
   };
 }
+function formatCryptoNetworkLabel(raw) {
+  const original = String(raw || "").trim();
+  if (!original) return "USDT (TRC-20)";
+  const upper = original.toUpperCase();
+  if (upper === "BONUS" || upper === "AFFILIATE" || upper === "USD" || upper === "SELF-CAPITAL") {
+    return upper;
+  }
+  const compact = original.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (compact === "usdttrc20" || compact === "trc20" || compact === "usdtonline" || compact === "usdttrc") {
+    return "USDT (TRC-20)";
+  }
+  if (compact === "usdtbsc" || compact === "usdtbep20" || compact === "bep20") {
+    return "USDT (BEP-20)";
+  }
+  if (compact === "usdtmatic" || compact === "usdtpolygon" || compact === "polygon") {
+    return "USDT (Polygon)";
+  }
+  if (compact === "usdterc20" || compact === "erc20") {
+    return "USDT (ERC-20)";
+  }
+  if (compact === "usdtsol" || compact === "solana") {
+    return "USDT (Solana)";
+  }
+  if (compact === "btc" || compact === "bitcoin" || compact === "btcusd") {
+    return "Bitcoin (BTC)";
+  }
+  if (compact === "eth" || compact === "ethereum" || compact === "ethusd") {
+    return "Ethereum (ETH)";
+  }
+  if (compact === "trx" || compact === "tron" || compact === "trxusd") {
+    return "TRON (TRX)";
+  }
+  if (compact === "usdc") {
+    return "USDC";
+  }
+  return original;
+}
 function normalizeUnifiedPaymentRow(row) {
   const createdRaw = row.created_at || row.createdAt || (/* @__PURE__ */ new Date()).toISOString();
   const createdMs = new Date(createdRaw).getTime();
@@ -20606,17 +20559,19 @@ function normalizeUnifiedPaymentRow(row) {
   } else if (rawStatus === "waiting" || rawStatus === "confirming" || rawStatus === "confirmed" || rawStatus === "sending" || rawStatus === "partially_paid") {
     displayStatus = "pending";
   }
+  const rawNetwork = row.network || row.network_or_method || row.pay_currency || (txType === "bonus" ? "BONUS" : txType === "affiliate_commission" ? "AFFILIATE" : "USD");
   return {
     id: String(row.id || ""),
     tx_type: txType,
     entry_type: txType,
     amount: roundMoney2(Number(row.amount ?? 0)),
     currency: String(row.currency || "USD").toUpperCase(),
-    network: String(row.network || row.network_or_method || (txType === "bonus" ? "BONUS" : txType === "affiliate_commission" ? "AFFILIATE" : "USD")),
+    network: formatCryptoNetworkLabel(rawNetwork),
     tx_hash: row.tx_hash || row.reference_id || null,
     provider_payment_id: row.provider_payment_id || row.payment_id || null,
     payment_id: row.provider_payment_id || row.payment_id || null,
     order_id: row.order_id || null,
+    provider: row.provider ? String(row.provider).trim().toLowerCase() : String(row.tx_hash || "").toUpperCase().startsWith("NOWPAYMENTS:") || row.payment_id || row.provider_payment_id || row.order_id ? "nowpayments" : null,
     pay_currency: row.pay_currency || null,
     pay_amount: row.pay_amount !== void 0 && row.pay_amount !== null ? Number(row.pay_amount) : null,
     price_amount: row.price_amount !== void 0 && row.price_amount !== null ? Number(row.price_amount) : null,
@@ -20659,12 +20614,14 @@ var NEON_UNIFIED_SCHEMA_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_user_id ON nowpayments_invoices(user_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_payment_id ON nowpayments_invoices(payment_id)`,
+  `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'nowpayments'`,
   `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS provider_payment_id TEXT`,
   `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS provider_status TEXT`,
   `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending'`,
   `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS credited_at TIMESTAMPTZ`,
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_status ON nowpayments_invoices(status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_provider_pid ON nowpayments_invoices(provider_payment_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_order_id ON nowpayments_invoices(order_id)`,
   `CREATE TABLE IF NOT EXISTS bonus_history (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -20709,9 +20666,20 @@ var NEON_UNIFIED_SCHEMA_STATEMENTS = [
   END $$`,
   `ALTER TABLE trades ADD COLUMN IF NOT EXISTS legacy_trade_id TEXT`,
   `ALTER TABLE trades ADD COLUMN IF NOT EXISTS breach_reason TEXT`,
+  `ALTER TABLE trades ADD COLUMN IF NOT EXISTS exit_price NUMERIC`,
+  `ALTER TABLE trades ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ`,
+  `ALTER TABLE trades ADD COLUMN IF NOT EXISTS settled_at TIMESTAMPTZ`,
+  `ALTER TABLE trades ADD COLUMN IF NOT EXISTS locked_stake NUMERIC(18, 2)`,
+  `ALTER TABLE trades ADD COLUMN IF NOT EXISTS credited_amount NUMERIC(18, 2)`,
+  `ALTER TABLE trades ADD COLUMN IF NOT EXISTS payout_credited_at TIMESTAMPTZ`,
+  `ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS locked_stake NUMERIC(18, 2)`,
+  `ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS credited_amount NUMERIC(18, 2)`,
+  `ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS settled_at TIMESTAMPTZ`,
+  `ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS payout_credited_at TIMESTAMPTZ`,
   `CREATE INDEX IF NOT EXISTS idx_trades_legacy_id ON trades(legacy_trade_id)`,
   `CREATE INDEX IF NOT EXISTS idx_trades_user_opened ON trades(user_id, opened_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_trades_account_status ON trades(account_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_trades_uncredited_wins ON trades(status, payout_credited_at) WHERE payout_credited_at IS NULL`,
   `CREATE TABLE IF NOT EXISTS user_sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -20755,6 +20723,226 @@ async function hashSessionTokenSha256(token) {
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// src/utils/neonLedgerEngine.ts
+var UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+var LIVE_FUNDED_ACCOUNT_RULES = Object.freeze({
+  accountType: "live_funded",
+  status: "active",
+  minTradeSeconds: 30,
+  allowMartingale: false,
+  allowHedging: false
+});
+var AFFILIATE_COMMISSION_RATES = Object.freeze({
+  funded_purchase: 0.1,
+  self_capital_turnover: 0.05,
+  funded_withdrawal: 0.08
+});
+function isValidUuid(value) {
+  return typeof value === "string" && UUID_PATTERN.test(value.trim());
+}
+function deterministicUuidFromSeed(seed) {
+  const clean = String(seed || "").trim();
+  if (isValidUuid(clean)) return clean.toLowerCase();
+  const normalized = clean || "bft-default-user";
+  let h1 = 2166136261;
+  let h2 = 2654435761;
+  let h3 = 2246822507;
+  let h4 = 3266489909;
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 16777619) >>> 0;
+    h2 = Math.imul(h2 ^ ch + i * 31, 2246822507) >>> 0;
+    h3 = Math.imul(h3 ^ ch * 17 + i, 3266489909) >>> 0;
+    h4 = Math.imul(h4 ^ (ch << 5 ^ i), 668265263) >>> 0;
+  }
+  const hex = h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0") + h3.toString(16).padStart(8, "0") + h4.toString(16).padStart(8, "0");
+  const part1 = hex.slice(0, 8);
+  const part2 = hex.slice(8, 12);
+  const part3 = "4" + hex.slice(13, 16);
+  const variantNibble = (parseInt(hex.slice(16, 17), 16) & 3 | 8).toString(16);
+  const part4 = variantNibble + hex.slice(17, 20);
+  const part5 = hex.slice(20, 32);
+  return `${part1}-${part2}-${part3}-${part4}-${part5}`;
+}
+function roundMoney(value) {
+  return Number((Number.isFinite(value) ? value : 0).toFixed(2));
+}
+function validateSelfCapitalPurchaseInput(body) {
+  const raw = body && typeof body === "object" ? body : {};
+  const size = Number(raw.size ?? raw.accountSize ?? 1e4);
+  const price = roundMoney(Number(raw.price ?? raw.paidAmount ?? 0));
+  if (!Number.isFinite(price) || price <= 0 || price > 5e5) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_PRICE",
+      error: "A valid funded account purchase price greater than $0.00 is required."
+    };
+  }
+  if (!Number.isFinite(size) || size < 1e3 || size > 5e6) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_ACCOUNT_SIZE",
+      error: "A valid funded account size (minimum $1,000) is required."
+    };
+  }
+  const tier = String(raw.tier || "instant").trim().slice(0, 48) || "instant";
+  const tierName = String(raw.tierName || raw.planName || `$${size.toLocaleString("en-US")} Direct Live Funded`).trim().slice(0, 120) || `$${size.toLocaleString("en-US")} Direct Live Funded`;
+  return {
+    ok: true,
+    data: {
+      tier,
+      tierName,
+      size: roundMoney(size),
+      price,
+      dailyWithdrawalsUnlocked: Boolean(raw.dailyWithdrawalsUnlocked)
+    }
+  };
+}
+function validateDepositSubmissionInput(body, options) {
+  const raw = body && typeof body === "object" ? body : {};
+  const amount = roundMoney(Number(raw.amount ?? 0));
+  const minAmount = options?.minAmount ?? 1;
+  if (!Number.isFinite(amount) || amount < minAmount || amount > 1e6) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_AMOUNT",
+      error: minAmount >= 10 ? `Minimum deposit is $${minAmount.toFixed(2)} USDT.` : "A valid deposit amount greater than $0.00 is required."
+    };
+  }
+  const rawType = String(raw.accountType || raw.account_type || "self_capital").trim().toLowerCase();
+  const isFundedOrder = rawType === "challenge" || rawType === "funded" || rawType === "live_funded";
+  const rawNetworkInput = String(raw.network || raw.network_or_method || raw.paymentMethod || "USDT (TRC-20)").trim().slice(0, 80) || "USDT (TRC-20)";
+  const network = formatCryptoNetworkLabel(rawNetworkInput);
+  const currency = String(raw.currency || "USDT").trim().toUpperCase().slice(0, 16) || "USDT";
+  const txHashRaw = raw.txHash ?? raw.tx_hash ?? null;
+  const txHash = txHashRaw ? String(txHashRaw).trim().slice(0, 180) || null : null;
+  const walletAddressRaw = raw.walletAddress ?? raw.wallet_address ?? null;
+  const walletAddress = walletAddressRaw ? String(walletAddressRaw).trim().slice(0, 180) || null : null;
+  const providerRaw = String(raw.provider || "").trim().toLowerCase();
+  const orderIdRaw = String(raw.orderId ?? raw.order_id ?? "").trim();
+  const providerPaymentIdRaw = String(
+    raw.providerPaymentId ?? raw.provider_payment_id ?? raw.paymentId ?? raw.payment_id ?? ""
+  ).trim();
+  if (txHash && (/^NOWPAYMENTS:PENDING-/i.test(txHash) || /^PENDING-/i.test(txHash)) || providerPaymentIdRaw && /^PENDING-/i.test(providerPaymentIdRaw)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_NOWPAYMENTS_DEPOSIT",
+      error: "Invalid temporary NOWPayments reference. Please generate a live payment invoice first."
+    };
+  }
+  if (providerRaw === "nowpayments" && (!orderIdRaw || !providerPaymentIdRaw || !walletAddress)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_NOWPAYMENTS_DEPOSIT",
+      error: "NOWPayments submission requires valid order ID, payment ID, and destination wallet address."
+    };
+  }
+  const rawReceipt = raw.receiptUrl ?? raw.receipt_url ?? raw.screenshotUrl ?? null;
+  const receiptUrl = rawReceipt && String(rawReceipt).trim().length <= 15e5 ? String(rawReceipt).trim() : null;
+  const packageName = String(
+    raw.packageName || raw.package_name || (isFundedOrder ? `Live Funded Order ($${amount.toFixed(2)} ${currency})` : `Self-Capital Deposit via ${network} ($${amount.toFixed(2)} ${currency})`)
+  ).trim().slice(0, 200);
+  const requestedStatus = String(raw.status || "pending").trim().toLowerCase();
+  const status = options?.allowCompleted && (requestedStatus === "completed" || requestedStatus === "approved" || requestedStatus === "finished") ? "completed" : "pending";
+  const notes = String(
+    raw.notes || `${packageName}${txHash ? ` | Ref: ${txHash}` : ""}`
+  ).trim().slice(0, 500);
+  return {
+    ok: true,
+    data: {
+      amount,
+      currency,
+      network,
+      txHash,
+      accountType: isFundedOrder ? "live_funded" : "self_capital",
+      legacyAccountType: isFundedOrder ? "funded" : "self_funded",
+      accountId: raw.accountId ? String(raw.accountId).trim().slice(0, 120) : null,
+      packageName,
+      walletAddress,
+      receiptUrl,
+      status,
+      notes
+    }
+  };
+}
+function normalizeWalletDepositRow(row, options) {
+  const rawStatus = String(row.status || "pending").trim().toLowerCase();
+  const adminStatus = rawStatus === "completed" || rawStatus === "approved" || rawStatus === "finished" ? "approved" : rawStatus === "failed" || rawStatus === "cancelled" || rawStatus === "declined" || rawStatus === "rejected" ? "declined" : "pending";
+  const userStatus = rawStatus === "approved" || rawStatus === "finished" || rawStatus === "completed" || rawStatus === "success" ? "success" : rawStatus === "declined" || rawStatus === "rejected" || rawStatus === "expired" || rawStatus === "cancelled" || rawStatus === "refunded" || rawStatus === "failed" ? "failed" : "pending";
+  const createdAtDate = row.created_at ? new Date(row.created_at) : /* @__PURE__ */ new Date();
+  const createdAtMs = Number.isNaN(createdAtDate.getTime()) ? Date.now() : createdAtDate.getTime();
+  const createdAtIso = new Date(createdAtMs).toISOString();
+  const amount = roundMoney(Number(row.amount ?? row.price_amount ?? 0));
+  const rawNet = row.network || row.network_or_method || row.pay_currency || "USDT (TRC-20)";
+  const network = formatCryptoNetworkLabel(rawNet);
+  const accountTypeRaw = String(
+    row.account_type || row.trading_account_type || "self_capital"
+  ).toLowerCase();
+  const isFunded = accountTypeRaw === "live_funded" || accountTypeRaw === "funded" || accountTypeRaw === "challenge";
+  const userEmail = row.user_email || row.profile_email || row.email || "";
+  const userName = row.user_name || row.full_name || row.profile_full_name || userEmail || "";
+  const accountLabel = row.account_label || (isFunded ? "Funded Account" : "Self Capital");
+  const txHashStr = String(row.tx_hash || "");
+  const fallbackPid = txHashStr.toUpperCase().startsWith("NOWPAYMENTS:") ? txHashStr.slice("NOWPAYMENTS:".length).trim() : null;
+  const providerPaymentId = row.provider_payment_id || row.payment_id || fallbackPid || null;
+  const providerStatus = row.provider_status || row.payment_status || null;
+  const rawProvider = row.provider ? String(row.provider).trim().toLowerCase() : fallbackPid || row.payment_id || row.provider_payment_id || row.order_id ? "nowpayments" : null;
+  return {
+    id: String(row.id),
+    wallet_tx_id: row.wallet_tx_id ? String(row.wallet_tx_id) : null,
+    user_id: String(row.legacy_user_id || row.profile_id || row.user_id || ""),
+    canonical_user_id: String(row.user_id || ""),
+    user_email: userEmail,
+    user_name: userName,
+    account_id: row.account_id ? String(row.account_id) : null,
+    account_label: accountLabel,
+    account_type: isFunded ? "live_funded" : "self_capital",
+    tx_type: String(row.tx_type || "deposit"),
+    provider: rawProvider,
+    amount,
+    price_amount: row.price_amount !== void 0 && row.price_amount !== null ? roundMoney(Number(row.price_amount)) : amount,
+    pay_amount: row.pay_amount !== void 0 && row.pay_amount !== null ? Number(row.pay_amount) : null,
+    pay_currency: row.pay_currency ? String(row.pay_currency).toLowerCase() : null,
+    currency: String(row.currency || row.price_currency || "USDT"),
+    network,
+    network_or_method: network,
+    payment_method: network,
+    tx_hash: txHashStr || (providerPaymentId ? `NOWPAYMENTS:${providerPaymentId}` : ""),
+    provider_payment_id: providerPaymentId,
+    payment_id: providerPaymentId,
+    order_id: row.order_id || null,
+    provider_status: providerStatus,
+    wallet_address: row.wallet_address || row.pay_address || "",
+    receipt_url: row.receipt_url || null,
+    package_name: row.package_name || row.notes || `${isFunded ? "Funded Account" : "Self Capital"} Deposit (${network})`,
+    notes: row.notes || "",
+    status: options?.forAdmin ? adminStatus : userStatus,
+    db_status: rawStatus,
+    created_at: options?.forAdmin ? createdAtMs : createdAtIso,
+    created_at_iso: createdAtIso,
+    createdAt: createdAtMs
+  };
+}
+var NEON_LEDGER_SCHEMA_STATEMENTS = [
+  `ALTER TABLE wallet_transactions DROP CONSTRAINT IF EXISTS wallet_transactions_tx_type_check`,
+  `ALTER TABLE wallet_transactions ADD CONSTRAINT wallet_transactions_tx_type_check CHECK (tx_type IN ('deposit', 'withdrawal', 'trade_pnl', 'affiliate_commission', 'funded_purchase'))`,
+  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS account_type TEXT`,
+  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS package_name TEXT`,
+  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS wallet_address TEXT`,
+  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS receipt_url TEXT`,
+  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS legacy_user_id TEXT`,
+  `ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`,
+  `ALTER TABLE trading_accounts DROP CONSTRAINT IF EXISTS trading_accounts_initial_balance_check`,
+  `ALTER TABLE trading_accounts ADD CONSTRAINT trading_accounts_initial_balance_check CHECK (initial_balance >= 0)`,
+  `ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS legacy_account_id TEXT`,
+  `ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS trading_account_uuid UUID`
+];
+
 // src/server/neonDb.ts
 dotenv.config();
 var { Pool } = pkg;
@@ -20772,13 +20960,13 @@ function requireDatabaseUrl() {
 }
 function getNeonPool() {
   if (!poolInstance) {
-    const connectionString = requireDatabaseUrl();
+    const connectionString = preferNeonPoolerUrl(requireDatabaseUrl());
     poolInstance = new Pool({
       connectionString,
       ssl: { rejectUnauthorized: false },
       max: 15,
       idleTimeoutMillis: 3e4,
-      connectionTimeoutMillis: 1e4
+      connectionTimeoutMillis: 12e3
     });
     poolInstance.on("error", (err) => {
       console.error("[Neon PostgreSQL] Unexpected idle client error:", err?.message || err);
@@ -20787,13 +20975,22 @@ function getNeonPool() {
   return poolInstance;
 }
 async function queryNeon(text, params = []) {
-  const pool = getNeonPool();
-  const res = await pool.query(text, params);
-  return res.rows;
+  return runWithDatabaseRetry(
+    async () => {
+      const pool = getNeonPool();
+      const res = await pool.query(text, params);
+      return res.rows;
+    },
+    { maxAttempts: 3, baseDelayMs: 150, timeoutMs: 12e3 }
+  );
 }
 async function runNeonTransaction(fn) {
   const pool = getNeonPool();
-  const client = await pool.connect();
+  const client = await runWithDatabaseRetry(() => pool.connect(), {
+    maxAttempts: 3,
+    baseDelayMs: 150,
+    timeoutMs: 12e3
+  });
   try {
     await client.query("BEGIN");
     const txQuery = async (text, params = []) => {
@@ -21622,11 +21819,11 @@ async function recordDepositAtomic(runTx, params) {
     };
   });
 }
-async function listUserDepositsFromNeon(runQuery, userProfile) {
+async function listUserDepositsFromNeon(runQuery, userProfile, options) {
   const legacyId = String(userProfile.id || "").trim();
   const email = String(userProfile.email || "").trim().toLowerCase();
   const deterministicUuid = deterministicUuidFromSeed(legacyId || email);
-  const [walletRows, legacyRows] = await Promise.all([
+  const [walletRows, npInvoiceRows, legacyRows] = await Promise.all([
     runQuery(
       `SELECT wt.*,
               COALESCE(up.email, u.email) AS user_email,
@@ -21636,6 +21833,7 @@ async function listUserDepositsFromNeon(runQuery, userProfile) {
               ta.account_type AS trading_account_type,
               npi.order_id,
               COALESCE(npi.provider_payment_id, npi.payment_id) AS provider_payment_id,
+              COALESCE(NULLIF(LOWER(npi.provider), ''), CASE WHEN npi.id IS NOT NULL OR wt.tx_hash ILIKE 'NOWPAYMENTS:%' THEN 'nowpayments' ELSE NULL END) AS provider,
               npi.pay_currency,
               npi.pay_amount,
               npi.price_amount,
@@ -21643,19 +21841,19 @@ async function listUserDepositsFromNeon(runQuery, userProfile) {
        FROM wallet_transactions wt
        LEFT JOIN users u ON u.id = wt.user_id
        LEFT JOIN user_profiles up
-         ON (up.id = wt.legacy_user_id OR LOWER(up.email) = LOWER(u.email))
+         ON (up.id = wt.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))
        LEFT JOIN trading_accounts ta ON ta.id = wt.account_id
        LEFT JOIN nowpayments_invoices npi
-         ON (npi.wallet_tx_id = wt.id OR (wt.tx_hash LIKE 'NOWPAYMENTS:%' AND npi.payment_id = SUBSTRING(wt.tx_hash FROM 13)))
-       WHERE wt.tx_type = 'deposit'
+         ON (npi.wallet_tx_id = wt.id OR (wt.tx_hash ILIKE 'NOWPAYMENTS:%' AND (npi.payment_id = SUBSTRING(wt.tx_hash FROM 13) OR npi.provider_payment_id = SUBSTRING(wt.tx_hash FROM 13))))
+       WHERE LOWER(wt.tx_type) = 'deposit'
          AND (
            wt.legacy_user_id = $1
-           OR LOWER(COALESCE(u.email, '')) = LOWER($2)
-           OR LOWER(COALESCE(up.email, '')) = LOWER($2)
+           OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
+           OR ($2 <> '' AND LOWER(COALESCE(up.email, '')) = LOWER($2))
            OR wt.user_id = $3::uuid
          )
        ORDER BY wt.created_at DESC
-       LIMIT 150`,
+       LIMIT 200`,
       [legacyId, email, deterministicUuid]
     ).catch(
       () => runQuery(
@@ -21668,44 +21866,143 @@ async function listUserDepositsFromNeon(runQuery, userProfile) {
          FROM wallet_transactions wt
          LEFT JOIN users u ON u.id = wt.user_id
          LEFT JOIN user_profiles up
-           ON (up.id = wt.legacy_user_id OR LOWER(up.email) = LOWER(u.email))
+           ON (up.id = wt.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))
          LEFT JOIN trading_accounts ta ON ta.id = wt.account_id
-         WHERE wt.tx_type = 'deposit'
+         WHERE LOWER(wt.tx_type) = 'deposit'
            AND (
              wt.legacy_user_id = $1
-             OR LOWER(COALESCE(u.email, '')) = LOWER($2)
-             OR LOWER(COALESCE(up.email, '')) = LOWER($2)
+             OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
+             OR ($2 <> '' AND LOWER(COALESCE(up.email, '')) = LOWER($2))
              OR wt.user_id = $3::uuid
            )
          ORDER BY wt.created_at DESC
-         LIMIT 150`,
+         LIMIT 200`,
         [legacyId, email, deterministicUuid]
       ).catch(() => [])
     ),
+    runQuery(
+      `SELECT npi.*,
+              COALESCE(up.email, u.email) AS user_email,
+              COALESCE(up.full_name, u.full_name) AS user_name,
+              up.id AS profile_id,
+              ta.account_label,
+              ta.account_type AS trading_account_type
+       FROM nowpayments_invoices npi
+       LEFT JOIN users u ON u.id = npi.user_id
+       LEFT JOIN user_profiles up
+         ON (up.id = npi.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))
+       LEFT JOIN trading_accounts ta ON ta.id = npi.account_id
+       WHERE npi.legacy_user_id = $1
+          OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
+          OR ($2 <> '' AND LOWER(COALESCE(up.email, '')) = LOWER($2))
+          OR npi.user_id = $3::uuid
+       ORDER BY npi.created_at DESC
+       LIMIT 200`,
+      [legacyId, email, deterministicUuid]
+    ).catch(() => []),
     runQuery(
       `SELECT d.*, up.email AS user_email, up.full_name AS user_name
        FROM deposits d
        LEFT JOIN user_profiles up ON up.id = d.user_id
        WHERE d.user_id = $1
+          OR d.user_id = $3
+          OR ($2 <> '' AND LOWER(COALESCE(up.email, '')) = LOWER($2))
        ORDER BY d.created_at DESC
-       LIMIT 100`,
-      [legacyId]
+       LIMIT 150`,
+      [legacyId, email, deterministicUuid]
     ).catch(() => [])
   ]);
   const byId = /* @__PURE__ */ new Map();
+  const orderToId = /* @__PURE__ */ new Map();
+  const pidToId = /* @__PURE__ */ new Map();
+  const registerRecord = (norm, preferIncomingMeta) => {
+    const idKey = String(norm.id);
+    const walletKey = norm.wallet_tx_id ? String(norm.wallet_tx_id) : "";
+    const orderKey = norm.order_id ? String(norm.order_id) : "";
+    const pidKey = norm.provider_payment_id ? String(norm.provider_payment_id) : "";
+    const existingKey = walletKey && byId.has(walletKey) && walletKey || byId.has(idKey) && idKey || orderKey && orderToId.get(orderKey) || pidKey && pidToId.get(pidKey) || "";
+    if (existingKey && byId.has(existingKey)) {
+      const prev = byId.get(existingKey);
+      const merged = preferIncomingMeta ? {
+        ...prev,
+        ...norm,
+        id: prev.id,
+        provider: norm.provider || prev.provider,
+        order_id: norm.order_id || prev.order_id,
+        provider_payment_id: norm.provider_payment_id || prev.provider_payment_id,
+        payment_id: norm.payment_id || prev.payment_id,
+        provider_status: norm.provider_status || prev.provider_status,
+        pay_currency: norm.pay_currency || prev.pay_currency,
+        pay_amount: norm.pay_amount ?? prev.pay_amount,
+        price_amount: norm.price_amount ?? prev.price_amount,
+        status: norm.status || prev.status
+      } : {
+        ...norm,
+        ...prev,
+        provider: prev.provider || norm.provider,
+        order_id: prev.order_id || norm.order_id,
+        provider_payment_id: prev.provider_payment_id || norm.provider_payment_id,
+        payment_id: prev.payment_id || norm.payment_id,
+        provider_status: prev.provider_status || norm.provider_status,
+        pay_currency: prev.pay_currency || norm.pay_currency,
+        pay_amount: prev.pay_amount ?? norm.pay_amount,
+        price_amount: prev.price_amount ?? norm.price_amount
+      };
+      byId.set(existingKey, merged);
+      if (merged.order_id) orderToId.set(String(merged.order_id), existingKey);
+      if (merged.provider_payment_id) pidToId.set(String(merged.provider_payment_id), existingKey);
+      return;
+    }
+    const finalKey = walletKey || idKey;
+    const finalRow = walletKey ? { ...norm, id: walletKey } : norm;
+    byId.set(finalKey, finalRow);
+    if (orderKey) orderToId.set(orderKey, finalKey);
+    if (pidKey) pidToId.set(pidKey, finalKey);
+  };
   for (const row of walletRows) {
-    const norm = normalizeWalletDepositRow(row, { forAdmin: false });
-    byId.set(String(norm.id), norm);
+    registerRecord(normalizeWalletDepositRow(row, { forAdmin: false }), false);
+  }
+  for (const inv of npInvoiceRows) {
+    registerRecord(
+      normalizeWalletDepositRow(
+        {
+          ...inv,
+          id: inv.wallet_tx_id || inv.id,
+          wallet_tx_id: inv.wallet_tx_id || null,
+          tx_type: "deposit",
+          provider: "nowpayments",
+          amount: inv.price_amount,
+          price_amount: inv.price_amount,
+          status: inv.status || inv.payment_status || "pending",
+          provider_status: inv.provider_status || inv.payment_status || "waiting",
+          provider_payment_id: inv.provider_payment_id || inv.payment_id || null,
+          payment_id: inv.provider_payment_id || inv.payment_id || null,
+          network: formatCryptoNetworkLabel(inv.pay_currency || "USDT (TRC-20)"),
+          currency: inv.price_currency || "USDT",
+          tx_hash: inv.provider_payment_id || inv.payment_id ? `NOWPAYMENTS:${inv.provider_payment_id || inv.payment_id}` : "",
+          wallet_address: inv.pay_address || "",
+          notes: inv.package_name || (inv.order_id ? `Order: ${inv.order_id}` : "")
+        },
+        { forAdmin: false }
+      ),
+      true
+    );
   }
   for (const row of legacyRows) {
-    if (!byId.has(String(row.id))) {
-      const norm = normalizeWalletDepositRow(row, { forAdmin: false });
-      byId.set(String(norm.id), norm);
-    }
+    registerRecord(normalizeWalletDepositRow(row, { forAdmin: false }), false);
   }
-  return Array.from(byId.values()).sort(
+  let results = Array.from(byId.values()).sort(
     (a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0)
   );
+  const filterProvider = String(options?.provider || "").trim().toLowerCase();
+  if (filterProvider === "nowpayments") {
+    results = results.filter((d) => {
+      const p = String(d.provider || "").trim().toLowerCase();
+      const tx = String(d.tx_hash || "").toUpperCase();
+      return p === "nowpayments" || tx.startsWith("NOWPAYMENTS:") || Boolean(d.order_id) || Boolean(d.provider_payment_id) || Boolean(d.payment_id);
+    });
+  }
+  return results;
 }
 async function listAdminDepositsFromNeon(runQuery, statusFilter) {
   const [walletRows, legacyRows] = await Promise.all([
@@ -22406,6 +22703,195 @@ function resolveAuthoritativeTwoFaFields(profileRow, canonicalUserRow) {
   };
 }
 
+// src/utils/tradeSettlementMath.ts
+function roundMoney22(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+function normalizeTradeStatus(raw) {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (s === "win" || s === "won" || s === "itm" || s === "in_the_money") return "won";
+  if (s === "loss" || s === "lost" || s === "otm" || s === "out_of_the_money") return "lost";
+  if (s === "tie" || s === "draw" || s === "atm" || s === "refund" || s === "refunded") return "draw";
+  if (s === "breach" || s === "breached" || s === "hard_breached" || s === "hard-breached") return "breached";
+  if (s === "cancel" || s === "cancelled" || s === "canceled" || s === "void") return "cancelled";
+  if (s === "pending") return "pending";
+  return "open";
+}
+function isOpenTradeStatus(raw) {
+  const s = String(raw ?? "").trim().toLowerCase();
+  return s === "open" || s === "pending" || s === "active";
+}
+function normalizePayoutRate(rawRate, fallback = 0.92) {
+  const n = Number(rawRate);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  const decimal = n > 2 ? n / 100 : n;
+  return Math.max(0.01, Math.min(2, Math.round((decimal + Number.EPSILON) * 1e4) / 1e4));
+}
+function computeTradeSettlementMath(input) {
+  const stake = roundMoney22(Math.max(0, Number(input.stake ?? 0)));
+  const payoutRate = normalizePayoutRate(input.payoutRate);
+  const entry = Number(input.entryPrice ?? 0);
+  const close = Number(input.closePrice ?? entry);
+  const dir = String(input.direction ?? "CALL").trim().toUpperCase() === "PUT" ? "PUT" : "CALL";
+  const rawOverride = input.statusOverride ? String(input.statusOverride).trim().toLowerCase() : "";
+  let outcome;
+  if (rawOverride) {
+    const norm = normalizeTradeStatus(rawOverride);
+    if (norm === "won" || norm === "lost" || norm === "draw" || norm === "breached" || norm === "cancelled") {
+      outcome = norm;
+    } else if (Math.abs(close - entry) < 1e-9) {
+      outcome = "draw";
+    } else if (dir === "CALL") {
+      outcome = close > entry ? "won" : "lost";
+    } else {
+      outcome = close < entry ? "won" : "lost";
+    }
+  } else if (Math.abs(close - entry) < 1e-9) {
+    outcome = "draw";
+  } else if (dir === "CALL") {
+    outcome = close > entry ? "won" : "lost";
+  } else {
+    outcome = close < entry ? "won" : "lost";
+  }
+  if (outcome === "won") {
+    const profit = roundMoney22(stake * payoutRate);
+    return {
+      outcome: "won",
+      stake,
+      payoutRate,
+      profit,
+      pnl: profit,
+      credit: roundMoney22(stake + profit),
+      isWin: true,
+      isTie: false,
+      isLoss: false
+    };
+  }
+  if (outcome === "draw" || outcome === "cancelled") {
+    return {
+      outcome,
+      stake,
+      payoutRate,
+      profit: 0,
+      pnl: 0,
+      credit: stake,
+      isWin: false,
+      isTie: true,
+      isLoss: false
+    };
+  }
+  return {
+    outcome,
+    stake,
+    payoutRate,
+    profit: 0,
+    pnl: -stake,
+    credit: 0,
+    isWin: false,
+    isTie: false,
+    isLoss: true
+  };
+}
+function computeExpectedTradePayout(params) {
+  const norm = normalizeTradeStatus(params.status);
+  const stake = roundMoney22(Math.max(0, Number(params.stake ?? 0)));
+  if (norm === "draw" || norm === "cancelled") return stake;
+  if (norm === "won") {
+    const rate = normalizePayoutRate(params.payoutRate);
+    const computed = roundMoney22(stake + stake * rate);
+    const potential = Number(params.potentialPayout ?? 0);
+    return Number.isFinite(potential) && potential >= stake ? roundMoney22(potential) : computed;
+  }
+  return 0;
+}
+function evaluateMissedPayoutCandidate(input) {
+  const status = normalizeTradeStatus(input.status);
+  const stake = roundMoney22(Math.max(0, Number(input.lockedStake ?? input.stakeAmount ?? 0)));
+  const expectedCredit = status === "won" ? roundMoney22(stake + stake * normalizePayoutRate(input.payoutRate)) : status === "draw" || status === "cancelled" ? stake : 0;
+  if (expectedCredit <= 0) {
+    return {
+      missed: false,
+      status,
+      stake,
+      expectedCredit: 0,
+      creditedAmount: 0,
+      shortfall: 0,
+      reason: "Non-crediting trade status."
+    };
+  }
+  if (input.hasRepairLedgerRow) {
+    return {
+      missed: false,
+      status,
+      stake,
+      expectedCredit,
+      creditedAmount: expectedCredit,
+      shortfall: 0,
+      reason: "Already repaired in ledger."
+    };
+  }
+  if (input.payoutCreditedAt) {
+    return {
+      missed: false,
+      status,
+      stake,
+      expectedCredit,
+      creditedAmount: roundMoney22(Number(input.creditedAmount ?? expectedCredit)),
+      shortfall: 0,
+      reason: "payout_credited_at already stamped."
+    };
+  }
+  const hasExplicitCredited = input.creditedAmount !== null && input.creditedAmount !== void 0;
+  const creditedAmount = hasExplicitCredited ? roundMoney22(Number(input.creditedAmount)) : 0;
+  const legacyPaid = input.legacyPayoutAmount !== null && input.legacyPayoutAmount !== void 0 ? roundMoney22(Number(input.legacyPayoutAmount)) : null;
+  if (hasExplicitCredited && creditedAmount < expectedCredit - 0.01) {
+    const shortfall = roundMoney22(expectedCredit - creditedAmount);
+    return {
+      missed: true,
+      status,
+      stake,
+      expectedCredit,
+      creditedAmount,
+      shortfall,
+      reason: `Explicit credited_amount ($${creditedAmount.toFixed(2)}) < expected payout ($${expectedCredit.toFixed(2)}).`
+    };
+  }
+  if (!hasExplicitCredited && legacyPaid !== null && legacyPaid < stake - 0.01) {
+    const shortfall = roundMoney22(expectedCredit - Math.max(0, legacyPaid));
+    return {
+      missed: true,
+      status,
+      stake,
+      expectedCredit,
+      creditedAmount: Math.max(0, legacyPaid),
+      shortfall,
+      reason: `trade_history.payout_amount ($${legacyPaid.toFixed(2)}) < expected payout ($${expectedCredit.toFixed(2)}).`
+    };
+  }
+  if (!hasExplicitCredited && typeof input.accountShortfall === "number" && Number.isFinite(input.accountShortfall) && input.accountShortfall >= expectedCredit - 0.01) {
+    return {
+      missed: true,
+      status,
+      stake,
+      expectedCredit,
+      creditedAmount: 0,
+      shortfall: expectedCredit,
+      reason: `Account balance shortfall ($${input.accountShortfall.toFixed(2)}) matches missing payout ($${expectedCredit.toFixed(2)}).`
+    };
+  }
+  return {
+    missed: false,
+    status,
+    stake,
+    expectedCredit,
+    creditedAmount: hasExplicitCredited ? creditedAmount : legacyPaid ?? expectedCredit,
+    shortfall: 0,
+    reason: "No verifiable missing payout evidence; skipped to prevent double-credit."
+  };
+}
+
 // src/utils/neonUnifiedOperations.ts
 async function ensureCanonicalTradingAccount(q, params) {
   if (isValidUuid(params.accountId)) {
@@ -22619,17 +23105,26 @@ async function createNowPaymentsInvoiceAtomic(runTx, params) {
     throw new LedgerBusinessError(400, "INVALID_AMOUNT", "Deposit amount must be at least $1.00 USD.");
   }
   const payCurrency = String(params.payCurrency || "usdttrc20").trim().toLowerCase();
+  const networkLabel = formatCryptoNetworkLabel(payCurrency);
   const orderId = `BFT-NP-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
   const cleanBonus = params.bonusCode ? String(params.bonusCode).trim().toUpperCase() : null;
   const accountType = params.accountType === "challenge" || params.accountType === "live_funded" ? "live_funded" : "self_capital";
-  const pkgName = params.packageName || `Self-Capital Deposit via ${payCurrency.toUpperCase()} ($${amount.toFixed(2)} USD)`;
-  let livePayment = null;
+  const pkgName = params.packageName || `Self-Capital Deposit via ${networkLabel} ($${amount.toFixed(2)} USD)`;
   const apiKey = String(params.apiKey || "").trim();
+  if (!apiKey) {
+    throw new LedgerBusinessError(
+      503,
+      "NOWPAYMENTS_NOT_CONFIGURED",
+      "NOWPayments gateway is not configured on the server. Please verify NOWPAYMENTS_API_KEY and try again."
+    );
+  }
   const baseUrl = String(params.apiBaseUrl || "https://api.nowpayments.io/v1").replace(/\/+$/, "");
-  if (apiKey) {
+  let livePayment = null;
+  let lastProviderError = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12e3);
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 1e4);
       const res = await fetch(`${baseUrl}/payment`, {
         method: "POST",
         headers: {
@@ -22646,18 +23141,44 @@ async function createNowPaymentsInvoiceAtomic(runTx, params) {
         }),
         signal: controller.signal
       });
-      clearTimeout(timeout);
-      if (res.ok) {
-        livePayment = await res.json();
+      const rawText = await res.text().catch(() => "");
+      let parsed = {};
+      try {
+        parsed = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        parsed = {};
       }
-    } catch {
-      livePayment = null;
+      if (res.ok && parsed && parsed.payment_id && parsed.pay_address) {
+        livePayment = parsed;
+        break;
+      }
+      lastProviderError = String(parsed?.message || parsed?.error || "").trim() || `NOWPayments returned HTTP ${res.status || 502}`;
+      const isRetryableHttp = res.status >= 500 || res.status === 429 || res.status === 408;
+      if (!isRetryableHttp || attempt >= 2) {
+        break;
+      }
+    } catch (err) {
+      lastProviderError = err?.name === "AbortError" ? "NOWPayments request timed out." : String(err?.message || "Network error contacting NOWPayments.");
+      if (attempt >= 2) {
+        break;
+      }
+    } finally {
+      clearTimeout(timeout);
     }
+    await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
   }
-  const paymentId = livePayment?.payment_id ? String(livePayment.payment_id) : `PENDING-${orderId}`;
-  const payAddress = livePayment?.pay_address ? String(livePayment.pay_address) : "";
-  const payAmount = livePayment?.pay_amount !== void 0 ? Number(livePayment.pay_amount) : amount;
-  const statusNorm = normalizeNowPaymentsStatus(livePayment?.payment_status || "waiting");
+  const paymentId = livePayment?.payment_id ? String(livePayment.payment_id).trim() : "";
+  const payAddress = livePayment?.pay_address ? String(livePayment.pay_address).trim() : "";
+  if (!livePayment || !paymentId || !payAddress || /^PENDING-/i.test(paymentId)) {
+    throw new LedgerBusinessError(
+      502,
+      "NOWPAYMENTS_PROVIDER_ERROR",
+      lastProviderError ? `Unable to generate NOWPayments deposit address: ${lastProviderError}. Please retry.` : "NOWPayments did not return a valid payment ID and destination wallet address. Please retry."
+    );
+  }
+  const payAmountRaw = Number(livePayment.pay_amount);
+  const payAmount = Number.isFinite(payAmountRaw) && payAmountRaw > 0 ? payAmountRaw : amount;
+  const statusNorm = normalizeNowPaymentsStatus(livePayment.payment_status || "waiting");
   return runTx(async (q) => {
     const canonicalUser = await ensureCanonicalNeonUser(q, params.userProfile);
     const canonicalUserId = String(canonicalUser.id);
@@ -22677,14 +23198,14 @@ async function createNowPaymentsInvoiceAtomic(runTx, params) {
       [
         canonicalUserId,
         selfAccount.id,
-        payCurrency.toUpperCase(),
+        networkLabel,
         `NOWPAYMENTS:${paymentId}`,
         amount,
         statusNorm.walletTxStatus,
         `${pkgName} | Order: ${orderId}${cleanBonus ? ` | Bonus: ${cleanBonus}` : ""}`,
         accountType,
         pkgName,
-        payAddress || null,
+        payAddress,
         String(params.userProfile.id)
       ]
     );
@@ -22701,21 +23222,21 @@ async function createNowPaymentsInvoiceAtomic(runTx, params) {
         accountType === "live_funded" ? "funded" : "self_funded",
         String(selfAccount.legacy_account_id || selfAccount.id),
         amount,
-        `NOWPAYMENTS:${payCurrency.toUpperCase()}`,
+        `NOWPAYMENTS:${networkLabel}`,
         `NOWPAYMENTS:${paymentId}`
       ]
     ).catch(() => {
     });
     const invRows = await q(
       `INSERT INTO nowpayments_invoices (
-        order_id, payment_id, provider_payment_id, user_id, legacy_user_id, account_id, wallet_tx_id,
+        order_id, payment_id, provider_payment_id, provider, user_id, legacy_user_id, account_id, wallet_tx_id,
         price_amount, price_currency, pay_currency, pay_amount, pay_address,
         payment_status, provider_status, status, bonus_code, account_type, package_name, is_live_invoice,
         created_at, updated_at
       ) VALUES (
-        $1, $2, $2, $3::uuid, $4, $5::uuid, $6::uuid,
+        $1, $2, $2, 'nowpayments', $3::uuid, $4, $5::uuid, $6::uuid,
         $7, 'USD', $8, $9, $10,
-        $11, $12, $13, $14, $15, $16, $17,
+        $11, $12, $13, $14, $15, $16, TRUE,
         NOW(), NOW()
       ) RETURNING *`,
       [
@@ -22728,26 +23249,25 @@ async function createNowPaymentsInvoiceAtomic(runTx, params) {
         amount,
         payCurrency,
         payAmount,
-        payAddress || null,
+        payAddress,
         statusNorm.gatewayStatus,
         statusNorm.providerStatus,
         statusNorm.normalizedStatus,
         cleanBonus,
         accountType,
-        pkgName,
-        Boolean(livePayment)
+        pkgName
       ]
     ).catch(
       async () => q(
         `INSERT INTO nowpayments_invoices (
-          order_id, payment_id, user_id, legacy_user_id, account_id, wallet_tx_id,
+          order_id, payment_id, provider_payment_id, user_id, legacy_user_id, account_id, wallet_tx_id,
           price_amount, price_currency, pay_currency, pay_amount, pay_address,
-          payment_status, bonus_code, account_type, package_name, is_live_invoice,
+          payment_status, provider_status, status, bonus_code, account_type, package_name, is_live_invoice,
           created_at, updated_at
         ) VALUES (
-          $1, $2, $3::uuid, $4, $5::uuid, $6::uuid,
+          $1, $2, $2, $3::uuid, $4, $5::uuid, $6::uuid,
           $7, 'USD', $8, $9, $10,
-          $11, $12, $13, $14, $15,
+          $11, $12, $13, $14, $15, $16, TRUE,
           NOW(), NOW()
         ) RETURNING *`,
         [
@@ -22760,36 +23280,108 @@ async function createNowPaymentsInvoiceAtomic(runTx, params) {
           amount,
           payCurrency,
           payAmount,
-          payAddress || null,
+          payAddress,
           statusNorm.gatewayStatus,
+          statusNorm.providerStatus,
+          statusNorm.normalizedStatus,
           cleanBonus,
           accountType,
-          pkgName,
-          Boolean(livePayment)
+          pkgName
         ]
+      ).catch(
+        async () => q(
+          `INSERT INTO nowpayments_invoices (
+            order_id, payment_id, user_id, legacy_user_id, account_id, wallet_tx_id,
+            price_amount, price_currency, pay_currency, pay_amount, pay_address,
+            payment_status, bonus_code, account_type, package_name, is_live_invoice,
+            created_at, updated_at
+          ) VALUES (
+            $1, $2, $3::uuid, $4, $5::uuid, $6::uuid,
+            $7, 'USD', $8, $9, $10,
+            $11, $12, $13, $14, TRUE,
+            NOW(), NOW()
+          ) RETURNING *`,
+          [
+            orderId,
+            paymentId,
+            canonicalUserId,
+            String(params.userProfile.id),
+            selfAccount.id,
+            walletTx.id,
+            amount,
+            payCurrency,
+            payAmount,
+            payAddress,
+            statusNorm.gatewayStatus,
+            cleanBonus,
+            accountType,
+            pkgName
+          ]
+        )
       )
     );
+    const inv = invRows[0];
+    const createdAtIso = inv?.created_at ? new Date(inv.created_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString();
+    const depositRecord = {
+      id: String(walletTx.id),
+      wallet_tx_id: String(walletTx.id),
+      user_id: String(params.userProfile.id),
+      canonical_user_id: canonicalUserId,
+      account_id: String(selfAccount.id),
+      account_type: accountType,
+      account_label: accountType === "live_funded" ? "Funded Account" : "Self Capital",
+      tx_type: "deposit",
+      provider: "nowpayments",
+      payment_id: paymentId,
+      provider_payment_id: paymentId,
+      order_id: orderId,
+      amount,
+      price_amount: amount,
+      pay_amount: payAmount,
+      pay_currency: payCurrency,
+      currency: "USDT",
+      network: networkLabel,
+      payment_method: networkLabel,
+      tx_hash: `NOWPAYMENTS:${paymentId}`,
+      wallet_address: payAddress,
+      package_name: pkgName,
+      notes: `${pkgName} | Order: ${orderId}`,
+      status: statusNorm.normalizedStatus,
+      provider_status: statusNorm.providerStatus,
+      db_status: statusNorm.gatewayStatus,
+      created_at: createdAtIso,
+      created_at_iso: createdAtIso,
+      createdAt: new Date(createdAtIso).getTime()
+    };
     return {
       ok: true,
-      invoice: invRows[0],
+      isLiveInvoice: true,
+      invoice: inv,
       walletTransaction: walletTx,
+      deposit: depositRecord,
       payment: {
         payment_id: paymentId,
         provider_payment_id: paymentId,
+        provider: "nowpayments",
         order_id: orderId,
+        account_type: accountType,
         payment_status: statusNorm.gatewayStatus,
         provider_status: statusNorm.providerStatus,
         status: statusNorm.normalizedStatus,
         price_amount: amount,
         price_currency: "usd",
         pay_currency: payCurrency,
+        network: networkLabel,
         pay_amount: payAmount,
         pay_address: payAddress,
-        is_live_invoice: Boolean(livePayment),
+        actually_paid: Number(livePayment.actually_paid ?? 0),
+        invoice_url: livePayment.invoice_url || null,
+        is_live_invoice: true,
         bonus_code: cleanBonus,
-        wallet_tx_id: String(walletTx.id)
+        wallet_tx_id: String(walletTx.id),
+        created_at: createdAtIso
       },
-      configured: Boolean(apiKey)
+      configured: true
     };
   });
 }
@@ -23085,16 +23677,22 @@ async function openTradeAtomic(runTx, params) {
     const canonicalUserId = String(canonicalUser.id);
     const legacyUserId = String(params.userProfile.id);
     const existing = await q(
-      "SELECT * FROM trades WHERE legacy_trade_id = $1 AND user_id = $2::uuid LIMIT 1",
+      `SELECT t.*, ta.balance AS ta_balance, ta.legacy_account_id AS ta_legacy_account_id, ta.account_type AS ta_account_type
+       FROM trades t
+       LEFT JOIN trading_accounts ta ON ta.id = t.account_id
+       WHERE t.legacy_trade_id = $1 AND t.user_id = $2::uuid
+       LIMIT 1`,
       [legacyTradeId, canonicalUserId]
     );
     if (existing[0]) {
+      const ex = existing[0];
+      const existingBalance = ex.ta_balance !== null && ex.ta_balance !== void 0 ? roundMoney2(Number(ex.ta_balance)) : null;
       return {
         ok: true,
         alreadyRecorded: true,
-        trade: existing[0],
-        resolvedAccountId: params.accountId,
-        accountBalance: null,
+        trade: ex,
+        resolvedAccountId: String(ex.ta_legacy_account_id || ex.account_id || params.accountId),
+        accountBalance: existingBalance,
         drawdown: { dailyDrawdownPct: 0, overallDrawdownPct: 0 }
       };
     }
@@ -23114,16 +23712,25 @@ async function openTradeAtomic(runTx, params) {
       const openRows = await q(
         `SELECT asset_symbol, direction, stake_amount
          FROM trades
-         WHERE account_id = $1::uuid AND status IN ('open', 'pending')`,
+         WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')`,
         [tradingAccount.id]
       );
       const lastSettledRows = await q(
-        `SELECT status, stake_amount
+        `SELECT status, COALESCE(locked_stake, stake_amount) AS stake_amount
          FROM trades
-         WHERE account_id = $1::uuid AND status IN ('won', 'lost', 'draw', 'breached')
-         ORDER BY closed_at DESC NULLS LAST, opened_at DESC
+         WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
+         ORDER BY COALESCE(settled_at, closed_at) DESC NULLS LAST, opened_at DESC
          LIMIT 1`,
         [tradingAccount.id]
+      ).catch(
+        () => q(
+          `SELECT status, stake_amount
+           FROM trades
+           WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
+           ORDER BY closed_at DESC NULLS LAST, opened_at DESC
+           LIMIT 1`,
+          [tradingAccount.id]
+        )
       );
       const check = evaluateLiveFundedOrderRules({
         accountStatus: String(tradingAccount.status || "active"),
@@ -23156,7 +23763,7 @@ async function openTradeAtomic(runTx, params) {
     const deducted = await q(
       `UPDATE trading_accounts
        SET balance = balance - $1, updated_at = NOW()
-       WHERE id = $2::uuid AND balance >= $1 AND status = 'active'
+       WHERE id = $2::uuid AND balance >= $1 AND LOWER(COALESCE(status, 'active')) = 'active'
        RETURNING balance`,
       [stake, tradingAccount.id]
     );
@@ -23191,24 +23798,32 @@ async function openTradeAtomic(runTx, params) {
       await q(
         `UPDATE funded_accounts
          SET balance = $1, equity = $1, trades_count = COALESCE(trades_count, 0) + 1, updated_at = NOW()
-         WHERE id = $2 AND user_id = $3`,
-        [newBalance, resolvedLegacyAccountId, legacyUserId]
+         WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
+        [newBalance, resolvedLegacyAccountId, legacyUserId, tradingAccount.id]
+      ).catch(
+        () => q(
+          `UPDATE funded_accounts
+           SET balance = $1, equity = $1, trades_count = COALESCE(trades_count, 0) + 1, updated_at = NOW()
+           WHERE id = $2 AND user_id = $3`,
+          [newBalance, resolvedLegacyAccountId, legacyUserId]
+        )
       );
       await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [
         newBalance,
         legacyUserId
       ]);
     }
-    const potentialPayout = roundMoney2(stake + stake * (payoutPct / 100));
+    const payoutRateDecimal = normalizePayoutRate(payoutPct);
+    const potentialPayout = roundMoney2(stake + stake * payoutRateDecimal);
     const tradeRows = await q(
       `INSERT INTO trades (
-        account_id, user_id, asset_symbol, direction, stake_amount, payout_rate,
+        account_id, user_id, asset_symbol, direction, stake_amount, locked_stake, payout_rate,
         potential_payout, entry_price, duration_seconds, is_pending, status,
-        profit_loss, opened_at, expires_at, legacy_trade_id
+        profit_loss, credited_amount, opened_at, expires_at, legacy_trade_id
       ) VALUES (
-        $1::uuid, $2::uuid, $3, $4, $5, $6,
+        $1::uuid, $2::uuid, $3, $4, $5, $5, $6,
         $7, $8, $9::int, $10, $11,
-        0, NOW(), NOW() + ($9::int * interval '1 second'), $12
+        0, 0, NOW(), NOW() + ($9::int * interval '1 second'), $12
       ) RETURNING *`,
       [
         tradingAccount.id,
@@ -23216,7 +23831,7 @@ async function openTradeAtomic(runTx, params) {
         symbol,
         direction,
         stake,
-        roundMoney2(payoutPct / 100),
+        payoutRateDecimal,
         potentialPayout,
         strike,
         durationSec,
@@ -23224,6 +23839,32 @@ async function openTradeAtomic(runTx, params) {
         params.isPending ? "pending" : "open",
         legacyTradeId
       ]
+    ).catch(
+      () => q(
+        `INSERT INTO trades (
+          account_id, user_id, asset_symbol, direction, stake_amount, payout_rate,
+          potential_payout, entry_price, duration_seconds, is_pending, status,
+          profit_loss, opened_at, expires_at, legacy_trade_id
+        ) VALUES (
+          $1::uuid, $2::uuid, $3, $4, $5, $6,
+          $7, $8, $9::int, $10, $11,
+          0, NOW(), NOW() + ($9::int * interval '1 second'), $12
+        ) RETURNING *`,
+        [
+          tradingAccount.id,
+          canonicalUserId,
+          symbol,
+          direction,
+          stake,
+          payoutRateDecimal,
+          potentialPayout,
+          strike,
+          durationSec,
+          Boolean(params.isPending),
+          params.isPending ? "pending" : "open",
+          legacyTradeId
+        ]
+      )
     );
     const tradeRow = tradeRows[0];
     const legacyAcctType = acctType === "self_capital" ? "self_funded" : acctType === "live_funded" ? "funded" : "demo";
@@ -23300,44 +23941,221 @@ async function settleTradeAtomic(runTx, params) {
       "SELECT * FROM trades WHERE legacy_trade_id = $1 AND user_id = $2::uuid LIMIT 1 FOR UPDATE",
       [cleanId, canonicalUserId]
     );
-    const trade = rows[0];
+    let trade = rows[0] || null;
+    let isLegacyOnlyTrade = false;
+    let legacyTrade = null;
     if (!trade) {
-      throw new LedgerBusinessError(404, "TRADE_NOT_FOUND", `Trade ${cleanId} not found.`);
+      const legacyRows = await q(
+        "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE",
+        [cleanId, legacyUserId]
+      ).catch(() => []);
+      legacyTrade = legacyRows[0] || null;
+      if (!legacyTrade) {
+        throw new LedgerBusinessError(404, "TRADE_NOT_FOUND", `Trade ${cleanId} not found.`);
+      }
+      isLegacyOnlyTrade = true;
     }
-    if (trade.status !== "open" && trade.status !== "pending") {
+    if (isLegacyOnlyTrade && legacyTrade) {
+      const rawStatus = legacyTrade.outcome ?? legacyTrade.status;
+      if (!isOpenTradeStatus(rawStatus) || legacyTrade.settled_at) {
+        const acctTypeHint2 = String(legacyTrade.account_type || "").toLowerCase() === "demo" ? "demo" : String(legacyTrade.account_type || "").toLowerCase().includes("self") ? "self_capital" : "live_funded";
+        const ta3 = await ensureCanonicalTradingAccount(q, {
+          canonicalUserId,
+          legacyUserId,
+          accountId: String(legacyTrade.account_id || ""),
+          accountType: acctTypeHint2
+        });
+        return {
+          ok: true,
+          alreadySettled: true,
+          trade: {
+            ...legacyTrade,
+            id: String(legacyTrade.id),
+            accountId: String(legacyTrade.account_id || ""),
+            accountType: acctTypeHint2,
+            status: normalizeTradeStatus(rawStatus)
+          },
+          resolvedAccountId: String(ta3?.legacy_account_id || legacyTrade.account_id || ""),
+          accountBalance: ta3 ? roundMoney2(Number(ta3.balance)) : null,
+          affiliateCommissions: [],
+          drawdown: null
+        };
+      }
+      const acctTypeHint = String(legacyTrade.account_type || "").toLowerCase() === "demo" ? "demo" : String(legacyTrade.account_type || "").toLowerCase().includes("self") ? "self_capital" : "live_funded";
+      const ta2 = await ensureCanonicalTradingAccount(q, {
+        canonicalUserId,
+        legacyUserId,
+        accountId: String(legacyTrade.account_id || ""),
+        accountType: acctTypeHint
+      });
+      const math2 = computeTradeSettlementMath({
+        stake: Number(legacyTrade.locked_stake ?? legacyTrade.stake_amount ?? 0),
+        payoutRate: Number(legacyTrade.payout_percentage ?? 92),
+        direction: String(legacyTrade.direction || "CALL"),
+        entryPrice: Number(legacyTrade.strike_price ?? 0),
+        closePrice: Number.isFinite(closePrice) && closePrice > 0 ? closePrice : Number(legacyTrade.strike_price ?? 0),
+        statusOverride: params.statusOverride
+      });
+      const updatedLegacy = await q(
+        `UPDATE trade_history
+         SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
+             profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
+         WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
+         RETURNING *`,
+        [math2.outcome, closePrice, math2.credit, math2.pnl, cleanId, legacyUserId]
+      ).catch(
+        () => q(
+          `UPDATE trade_history
+           SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
+           WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
+           RETURNING *`,
+          [math2.outcome, closePrice, math2.credit, math2.pnl, cleanId, legacyUserId]
+        )
+      );
+      if (!updatedLegacy[0]) {
+        return {
+          ok: true,
+          alreadySettled: true,
+          trade: legacyTrade,
+          resolvedAccountId: String(ta2?.legacy_account_id || legacyTrade.account_id || ""),
+          accountBalance: ta2 ? roundMoney2(Number(ta2.balance)) : null,
+          affiliateCommissions: [],
+          drawdown: null
+        };
+      }
+      let newBalance2 = ta2 ? roundMoney2(Number(ta2.balance)) : null;
+      const resolvedLegacyAcctId = String(ta2?.legacy_account_id || legacyTrade.account_id || "");
+      if (ta2) {
+        const creditedRows = await q(
+          `UPDATE trading_accounts
+           SET balance = balance + $1, updated_at = NOW()
+           WHERE id = $2::uuid
+           RETURNING *`,
+          [math2.credit, ta2.id]
+        );
+        if (creditedRows[0]) {
+          newBalance2 = roundMoney2(Number(creditedRows[0].balance));
+        }
+      }
+      if (newBalance2 !== null) {
+        if (acctTypeHint === "demo") {
+          await q("UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE user_id = $2", [newBalance2, legacyUserId]);
+          await q("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [newBalance2, legacyUserId]);
+        } else if (acctTypeHint === "self_capital") {
+          await q("UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2", [newBalance2, legacyUserId]);
+          await q("UPDATE user_profiles SET self_balance = $1, balance = $1, current_turnover = COALESCE(current_turnover, 0) + $2, updated_at = NOW() WHERE id = $3", [newBalance2, math2.stake, legacyUserId]);
+        } else {
+          await q("UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3", [newBalance2, resolvedLegacyAcctId, legacyUserId]);
+          await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [newBalance2, legacyUserId]);
+        }
+      }
+      return {
+        ok: true,
+        alreadySettled: false,
+        trade: {
+          ...updatedLegacy[0],
+          id: cleanId,
+          accountId: resolvedLegacyAcctId,
+          accountType: acctTypeHint,
+          asset: legacyTrade.symbol,
+          strikePrice: Number(legacyTrade.strike_price ?? 0),
+          closePrice,
+          investment: math2.stake,
+          pnl: math2.pnl,
+          netPnl: math2.pnl,
+          payoutAmount: math2.credit,
+          creditedAmount: math2.credit,
+          status: math2.outcome
+        },
+        resolvedAccountId: resolvedLegacyAcctId,
+        accountBalance: newBalance2,
+        drawdown: null,
+        affiliateCommissions: []
+      };
+    }
+    if (!isOpenTradeStatus(trade.status) || trade.settled_at) {
+      const existingAcctRows = trade.account_id ? await q("SELECT id, balance, legacy_account_id, account_type FROM trading_accounts WHERE id = $1::uuid LIMIT 1", [trade.account_id]).catch(() => []) : [];
+      const existingAcct = existingAcctRows[0] || null;
       return {
         ok: true,
         alreadySettled: true,
-        trade,
-        accountBalance: null,
+        trade: {
+          ...trade,
+          id: String(trade.legacy_trade_id || trade.id),
+          canonicalId: String(trade.id),
+          accountId: String(existingAcct?.legacy_account_id || trade.account_id || ""),
+          accountType: existingAcct ? String(existingAcct.account_type) : void 0,
+          status: normalizeTradeStatus(trade.status)
+        },
+        resolvedAccountId: String(existingAcct?.legacy_account_id || trade.account_id || ""),
+        accountBalance: existingAcct ? roundMoney2(Number(existingAcct.balance)) : null,
         affiliateCommissions: [],
         drawdown: null
       };
     }
-    const stake = roundMoney2(Number(trade.stake_amount));
+    const lockedStake = roundMoney2(Number(trade.locked_stake ?? trade.stake_amount));
     const entry = Number(trade.entry_price);
-    const payoutRate = Number(trade.payout_rate || 0.92);
-    const override = params.statusOverride ? String(params.statusOverride).toLowerCase() : "";
-    let outcome;
-    if (["won", "lost", "draw", "breached", "cancelled"].includes(override)) {
-      outcome = override;
-    } else if (override === "tie") {
-      outcome = "draw";
-    } else if (Math.abs(closePrice - entry) < 1e-9) {
-      outcome = "draw";
-    } else if (trade.direction === "CALL") {
-      outcome = closePrice > entry ? "won" : "lost";
-    } else {
-      outcome = closePrice < entry ? "won" : "lost";
+    const effectiveClosePrice = Number.isFinite(closePrice) && closePrice > 0 ? closePrice : entry;
+    const math = computeTradeSettlementMath({
+      stake: lockedStake,
+      payoutRate: Number(trade.payout_rate ?? 0.92),
+      direction: String(trade.direction || "CALL"),
+      entryPrice: entry,
+      closePrice: effectiveClosePrice,
+      statusOverride: params.statusOverride
+    });
+    const outcome = math.outcome;
+    const credit = math.credit;
+    const profitLoss = math.pnl;
+    let taRows = trade.account_id ? await q("SELECT * FROM trading_accounts WHERE id = $1::uuid FOR UPDATE", [trade.account_id]).catch(() => []) : [];
+    let ta = taRows[0] || null;
+    if (!ta) {
+      const thRows = await q(
+        "SELECT account_id, account_type FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1",
+        [String(trade.legacy_trade_id || cleanId), legacyUserId]
+      ).catch(() => []);
+      const thAcctType = String(thRows[0]?.account_type || "").toLowerCase() === "demo" ? "demo" : String(thRows[0]?.account_type || "").toLowerCase().includes("self") ? "self_capital" : "live_funded";
+      ta = await ensureCanonicalTradingAccount(q, {
+        canonicalUserId,
+        legacyUserId,
+        accountId: String(thRows[0]?.account_id || ""),
+        accountType: thAcctType
+      });
     }
-    const credit = outcome === "won" ? roundMoney2(stake + stake * payoutRate) : outcome === "draw" || outcome === "cancelled" ? stake : 0;
-    const profitLoss = outcome === "won" ? roundMoney2(stake * payoutRate) : outcome === "draw" || outcome === "cancelled" ? 0 : -stake;
+    if (!ta) {
+      throw new LedgerBusinessError(
+        404,
+        "ACCOUNT_NOT_FOUND",
+        `Trading account not found for trade ${cleanId}.`
+      );
+    }
     const updatedTradeRows = await q(
       `UPDATE trades
-       SET status = $1, exit_price = $2, profit_loss = $3, closed_at = NOW()
-       WHERE id = $4::uuid AND status IN ('open', 'pending')
+       SET status = $1,
+           exit_price = $2,
+           profit_loss = $3,
+           credited_amount = $4,
+           account_id = $5::uuid,
+           closed_at = NOW(),
+           settled_at = NOW(),
+           payout_credited_at = NOW()
+       WHERE id = $6::uuid
+         AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')
+         AND settled_at IS NULL
        RETURNING *`,
-      [outcome, closePrice, profitLoss, trade.id]
+      [outcome, effectiveClosePrice, profitLoss, credit, ta.id, trade.id]
+    ).catch(
+      () => q(
+        `UPDATE trades
+         SET status = $1,
+             exit_price = $2,
+             profit_loss = $3,
+             closed_at = NOW()
+         WHERE id = $4::uuid
+           AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')
+         RETURNING *`,
+        [outcome, effectiveClosePrice, profitLoss, trade.id]
+      )
     );
     const settledTrade = updatedTradeRows[0];
     if (!settledTrade) {
@@ -23345,78 +24163,107 @@ async function settleTradeAtomic(runTx, params) {
     }
     const acctRows = await q(
       `UPDATE trading_accounts
-       SET balance = balance + $1, updated_at = NOW()
+       SET balance = ROUND((balance + $1)::numeric, 2), updated_at = NOW()
        WHERE id = $2::uuid
        RETURNING *`,
-      [credit, trade.account_id]
+      [credit, ta.id]
     );
-    const ta = acctRows[0];
-    const newBalance = ta ? roundMoney2(Number(ta.balance)) : null;
-    const acctType = ta ? String(ta.account_type) : "self_capital";
-    const resolvedLegacyAccountId = ta ? String(ta.legacy_account_id || ta.id) : "";
+    const updatedTa = acctRows[0] || ta;
+    const newBalance = roundMoney2(Number(updatedTa.balance));
+    const acctType = String(updatedTa.account_type || "self_capital");
+    const resolvedLegacyAccountId = String(updatedTa.legacy_account_id || updatedTa.id);
     let drawdown = null;
-    if (ta) {
-      const ddLossRows = await q(
+    const ddLossRows = await q(
+      `SELECT COALESCE(SUM(ABS(profit_loss)), 0) AS loss_today
+       FROM trades
+       WHERE account_id = $1::uuid
+         AND LOWER(COALESCE(status, '')) IN ('lost', 'loss', 'breached')
+         AND COALESCE(settled_at, closed_at) >= DATE_TRUNC('day', NOW())`,
+      [updatedTa.id]
+    ).catch(
+      () => q(
         `SELECT COALESCE(SUM(ABS(profit_loss)), 0) AS loss_today
          FROM trades
          WHERE account_id = $1::uuid
-           AND status IN ('lost', 'breached')
+           AND LOWER(COALESCE(status, '')) IN ('lost', 'loss', 'breached')
            AND closed_at >= DATE_TRUNC('day', NOW())`,
-        [ta.id]
+        [updatedTa.id]
+      )
+    );
+    drawdown = computeDrawdownMetrics({
+      initialBalance: Number(updatedTa.initial_balance ?? 0),
+      currentBalance: newBalance,
+      dailyRealizedLoss: Number(ddLossRows[0]?.loss_today ?? 0)
+    });
+    if (acctType === "live_funded" && (drawdown.dailyBreached || drawdown.overallBreached)) {
+      await q(
+        `UPDATE trading_accounts
+         SET status = 'breached', breach_reason = $1, updated_at = NOW()
+         WHERE id = $2::uuid`,
+        [drawdown.breachReason, updatedTa.id]
       );
-      drawdown = computeDrawdownMetrics({
-        initialBalance: Number(ta.initial_balance ?? 0),
-        currentBalance: Number(ta.balance ?? 0),
-        dailyRealizedLoss: Number(ddLossRows[0]?.loss_today ?? 0)
-      });
-      if (acctType === "live_funded" && (drawdown.dailyBreached || drawdown.overallBreached)) {
-        await q(
-          `UPDATE trading_accounts
-           SET status = 'breached', breach_reason = $1, updated_at = NOW()
-           WHERE id = $2::uuid`,
-          [drawdown.breachReason, ta.id]
-        );
-        await q(
+      await q(
+        `UPDATE funded_accounts
+         SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
+         WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
+        [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
+      ).catch(
+        () => q(
           `UPDATE funded_accounts
            SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
            WHERE id = $2 AND user_id = $3`,
           [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId]
-        );
-      }
-      if (acctType === "demo") {
-        await q("UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE user_id = $2", [
-          newBalance,
-          legacyUserId
-        ]);
-        await q("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [
-          newBalance,
-          legacyUserId
-        ]);
-      } else if (acctType === "self_capital") {
-        await q(
-          "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2",
-          [newBalance, legacyUserId]
-        );
-        await q(
-          "UPDATE user_profiles SET self_balance = $1, balance = $1, current_turnover = COALESCE(current_turnover, 0) + $2, updated_at = NOW() WHERE id = $3",
-          [newBalance, stake, legacyUserId]
-        );
-      } else {
-        await q(
+        )
+      );
+    }
+    if (acctType === "demo") {
+      await q("UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE user_id = $2", [
+        newBalance,
+        legacyUserId
+      ]);
+      await q("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [
+        newBalance,
+        legacyUserId
+      ]);
+    } else if (acctType === "self_capital") {
+      await q(
+        "UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2",
+        [newBalance, legacyUserId]
+      );
+      await q(
+        "UPDATE user_profiles SET self_balance = $1, balance = $1, current_turnover = COALESCE(current_turnover, 0) + $2, updated_at = NOW() WHERE id = $3",
+        [newBalance, lockedStake, legacyUserId]
+      );
+    } else {
+      await q(
+        `UPDATE funded_accounts
+         SET balance = $1, equity = $1, updated_at = NOW()
+         WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
+        [newBalance, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
+      ).catch(
+        () => q(
           "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
           [newBalance, resolvedLegacyAccountId, legacyUserId]
-        );
-        await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [
-          newBalance,
-          legacyUserId
-        ]);
-      }
+        )
+      );
+      await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [
+        newBalance,
+        legacyUserId
+      ]);
     }
     await q(
       `UPDATE trade_history
-       SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
+       SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
+           profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
        WHERE id = $5 AND user_id = $6`,
-      [outcome, closePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
+      [outcome, effectiveClosePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
+    ).catch(
+      () => q(
+        `UPDATE trade_history
+         SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
+         WHERE id = $5 AND user_id = $6`,
+        [outcome, effectiveClosePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
+      )
     ).catch(() => {
     });
     let pnlWalletTx = null;
@@ -23431,7 +24278,7 @@ async function settleTradeAtomic(runTx, params) {
         ) RETURNING id`,
         [
           canonicalUserId,
-          trade.account_id,
+          updatedTa.id,
           String(trade.legacy_trade_id || cleanId),
           Math.abs(profitLoss),
           `${outcome.toUpperCase()} ${trade.asset_symbol} (${profitLoss >= 0 ? "+" : ""}$${profitLoss.toFixed(2)})`,
@@ -23442,13 +24289,13 @@ async function settleTradeAtomic(runTx, params) {
       pnlWalletTx = wt[0] || null;
     }
     let affiliateCommissions = [];
-    if (acctType === "self_capital" && stake > 0) {
+    if (acctType === "self_capital" && lockedStake > 0) {
       affiliateCommissions = await creditThreeTierAffiliateCommissionsTx(q, {
         sourceUserId: canonicalUserId,
         sourceLegacyUserId: legacyUserId,
         sourceEmail: String(params.userProfile.email || ""),
         sourceTxId: pnlWalletTx?.id || null,
-        baseAmount: stake,
+        baseAmount: lockedStake,
         reasonLabel: "trade turnover",
         referenceId: String(trade.legacy_trade_id || cleanId)
       }).catch(() => []);
@@ -23464,16 +24311,192 @@ async function settleTradeAtomic(runTx, params) {
         accountType: acctType,
         asset: settledTrade.asset_symbol,
         strikePrice: Number(settledTrade.entry_price),
-        closePrice: Number(settledTrade.exit_price),
-        investment: stake,
+        closePrice: Number(settledTrade.exit_price ?? effectiveClosePrice),
+        investment: lockedStake,
+        lockedStake,
+        pnl: profitLoss,
         netPnl: profitLoss,
         payoutAmount: credit,
-        status: outcome
+        creditedAmount: credit,
+        status: outcome,
+        settledAt: settledTrade.settled_at || settledTrade.closed_at || (/* @__PURE__ */ new Date()).toISOString()
       },
       resolvedAccountId: resolvedLegacyAccountId,
+      accountType: acctType,
       accountBalance: newBalance,
+      credit,
+      creditedAmount: credit,
+      pnl: profitLoss,
       drawdown,
       affiliateCommissions
+    };
+  });
+}
+async function repairMissedTradePayoutsAtomic(runTx, options) {
+  const dryRun = options?.dryRun !== false;
+  const limit = Math.max(1, Math.min(500, Math.floor(Number(options?.limit ?? 200))));
+  const filterUserId = options?.userId ? String(options.userId).trim() : null;
+  const filterAccountId = options?.accountId ? String(options.accountId).trim() : null;
+  return runTx(async (q) => {
+    const candidateRows = await q(
+      `SELECT
+         t.id,
+         t.legacy_trade_id,
+         t.account_id,
+         t.user_id,
+         t.status,
+         t.stake_amount,
+         t.locked_stake,
+         t.payout_rate,
+         t.profit_loss,
+         t.credited_amount,
+         t.payout_credited_at,
+         ta.account_type,
+         ta.legacy_account_id,
+         ta.balance AS account_balance,
+         ta.initial_balance AS account_initial_balance,
+         th.payout_amount AS legacy_payout_amount,
+         up.id AS legacy_user_id,
+         EXISTS (
+           SELECT 1 FROM wallet_transactions wt
+           WHERE wt.tx_hash = ('REPAIR_PAYOUT:' || t.id::text)
+         ) AS has_repair_row
+       FROM trades t
+       JOIN trading_accounts ta ON ta.id = t.account_id
+       LEFT JOIN users u ON u.id = t.user_id
+       LEFT JOIN user_profiles up ON LOWER(up.email) = LOWER(u.email)
+       LEFT JOIN trade_history th ON th.id = t.legacy_trade_id
+       WHERE LOWER(COALESCE(t.status, '')) IN ('won', 'win', 'draw', 'tie', 'cancelled')
+         AND t.payout_credited_at IS NULL
+         AND ($1::text IS NULL OR t.user_id::text = $1 OR up.id = $1)
+         AND ($2::text IS NULL OR t.account_id::text = $2 OR ta.legacy_account_id = $2)
+       ORDER BY COALESCE(t.settled_at, t.closed_at, t.opened_at) ASC
+       LIMIT $3`,
+      [filterUserId, filterAccountId, limit]
+    ).catch(() => []);
+    const items = [];
+    let repairedCount = 0;
+    let totalShortfallCredited = 0;
+    for (const row of candidateRows) {
+      const evaluation = evaluateMissedPayoutCandidate({
+        id: String(row.id),
+        status: row.status,
+        stakeAmount: Number(row.stake_amount ?? 0),
+        lockedStake: row.locked_stake !== null && row.locked_stake !== void 0 ? Number(row.locked_stake) : null,
+        payoutRate: Number(row.payout_rate ?? 0.92),
+        profitLoss: row.profit_loss !== null && row.profit_loss !== void 0 ? Number(row.profit_loss) : null,
+        creditedAmount: row.credited_amount !== null && row.credited_amount !== void 0 ? Number(row.credited_amount) : null,
+        payoutCreditedAt: row.payout_credited_at || null,
+        legacyPayoutAmount: row.legacy_payout_amount !== null && row.legacy_payout_amount !== void 0 ? Number(row.legacy_payout_amount) : null,
+        hasRepairLedgerRow: Boolean(row.has_repair_row)
+      });
+      if (!evaluation.missed || evaluation.shortfall <= 0) continue;
+      let repaired = false;
+      let newBalance = null;
+      const acctType = String(row.account_type || "self_capital");
+      const legacyAcctId = String(row.legacy_account_id || row.account_id);
+      const legacyUserId = row.legacy_user_id ? String(row.legacy_user_id) : "";
+      if (!dryRun) {
+        const lockedTrade = await q(
+          `SELECT id, payout_credited_at FROM trades WHERE id = $1::uuid FOR UPDATE`,
+          [row.id]
+        );
+        if (lockedTrade[0] && !lockedTrade[0].payout_credited_at) {
+          const alreadyRepaired = await q(
+            `SELECT id FROM wallet_transactions WHERE tx_hash = $1 LIMIT 1`,
+            [`REPAIR_PAYOUT:${row.id}`]
+          );
+          if (!alreadyRepaired[0]) {
+            await q(`SELECT id FROM trading_accounts WHERE id = $1::uuid FOR UPDATE`, [row.account_id]);
+            const acctRes = await q(
+              `UPDATE trading_accounts
+               SET balance = ROUND((balance + $1)::numeric, 2), updated_at = NOW()
+               WHERE id = $2::uuid
+               RETURNING balance`,
+              [evaluation.shortfall, row.account_id]
+            );
+            newBalance = acctRes[0] ? roundMoney2(Number(acctRes[0].balance)) : null;
+            await q(
+              `UPDATE trades
+               SET credited_amount = $1,
+                   payout_credited_at = NOW(),
+                   settled_at = COALESCE(settled_at, closed_at, NOW())
+               WHERE id = $2::uuid`,
+              [evaluation.expectedCredit, row.id]
+            );
+            if (newBalance !== null && legacyUserId) {
+              if (acctType === "demo") {
+                await q("UPDATE demo_accounts SET balance = $1, updated_at = NOW() WHERE user_id = $2", [newBalance, legacyUserId]);
+                await q("UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2", [newBalance, legacyUserId]);
+              } else if (acctType === "self_capital") {
+                await q("UPDATE self_funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE user_id = $2", [newBalance, legacyUserId]);
+                await q("UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2", [newBalance, legacyUserId]);
+              } else {
+                await q(
+                  "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
+                  [newBalance, legacyAcctId, legacyUserId]
+                );
+                await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [newBalance, legacyUserId]);
+              }
+            }
+            if (row.legacy_trade_id && legacyUserId) {
+              await q(
+                `UPDATE trade_history
+                 SET payout_amount = $1, credited_amount = $1, payout_credited_at = NOW()
+                 WHERE id = $2 AND user_id = $3`,
+                [evaluation.expectedCredit, String(row.legacy_trade_id), legacyUserId]
+              ).catch(() => {
+              });
+            }
+            await q(
+              `INSERT INTO wallet_transactions (
+                user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
+                account_type, legacy_user_id, created_at, updated_at
+              ) VALUES (
+                $1::uuid, $2::uuid, 'trade_pnl', 'REPAIR', $3, $4, 'completed', $5,
+                $6, $7, NOW(), NOW()
+              )`,
+              [
+                row.user_id,
+                row.account_id,
+                `REPAIR_PAYOUT:${row.id}`,
+                evaluation.shortfall,
+                `Missed payout repair for ${evaluation.status.toUpperCase()} trade ${row.legacy_trade_id || row.id} (+$${evaluation.shortfall.toFixed(2)})`,
+                acctType,
+                legacyUserId || null
+              ]
+            );
+            repaired = true;
+            repairedCount += 1;
+            totalShortfallCredited = roundMoney2(totalShortfallCredited + evaluation.shortfall);
+          }
+        }
+      } else {
+        totalShortfallCredited = roundMoney2(totalShortfallCredited + evaluation.shortfall);
+      }
+      items.push({
+        tradeId: String(row.id),
+        legacyTradeId: row.legacy_trade_id ? String(row.legacy_trade_id) : null,
+        accountId: legacyAcctId,
+        accountType: acctType,
+        status: evaluation.status,
+        stake: evaluation.stake,
+        expectedCredit: evaluation.expectedCredit,
+        creditedAmount: evaluation.creditedAmount,
+        shortfall: evaluation.shortfall,
+        reason: evaluation.reason,
+        repaired,
+        newBalance
+      });
+    }
+    return {
+      ok: true,
+      dryRun,
+      scannedCount: candidateRows.length,
+      candidateCount: items.length,
+      repairedCount,
+      totalShortfallCredited,
+      items
     };
   });
 }
@@ -23501,6 +24524,15 @@ async function listUserTradesFromNeon(runQuery, userProfile, accountId) {
     if (accountId && resolvedAcctId !== accountId && String(r.account_id) !== accountId) {
       continue;
     }
+    const normStatus = normalizeTradeStatus(r.status);
+    const stake = roundMoney2(Number(r.locked_stake ?? r.stake_amount ?? 0));
+    const payoutRate = normalizePayoutRate(r.payout_rate ?? 0.92);
+    const payoutAmount = computeExpectedTradePayout({
+      status: normStatus,
+      stake,
+      payoutRate,
+      potentialPayout: r.potential_payout !== null && r.potential_payout !== void 0 ? Number(r.potential_payout) : null
+    });
     combined.push({
       id,
       canonicalId: String(r.id),
@@ -23510,22 +24542,26 @@ async function listUserTradesFromNeon(runQuery, userProfile, accountId) {
       direction: r.direction,
       strikePrice: Number(r.entry_price ?? 0),
       closePrice: r.exit_price !== null && r.exit_price !== void 0 ? Number(r.exit_price) : void 0,
-      investment: Number(r.stake_amount ?? 0),
-      payoutPercentage: Math.round(Number(r.payout_rate ?? 0.92) * 100),
-      payoutAmount: r.status === "won" ? Number(r.potential_payout ?? 0) : r.status === "draw" || r.status === "cancelled" ? Number(r.stake_amount ?? 0) : 0,
+      investment: stake,
+      lockedStake: stake,
+      payoutPercentage: Math.round(payoutRate * 100),
+      payoutAmount,
+      creditedAmount: r.credited_amount !== null && r.credited_amount !== void 0 ? roundMoney2(Number(r.credited_amount)) : payoutAmount,
       pnl: Number(r.profit_loss ?? 0),
       netPnl: Number(r.profit_loss ?? 0),
       durationSeconds: Number(r.duration_seconds ?? 30),
-      status: r.status,
+      status: normStatus,
       breachReason: r.breach_reason || void 0,
       startTime: r.opened_at ? new Date(r.opened_at).getTime() : Date.now(),
-      endTime: r.closed_at ? new Date(r.closed_at).getTime() : r.expires_at ? new Date(r.expires_at).getTime() : (r.opened_at ? new Date(r.opened_at).getTime() : Date.now()) + Number(r.duration_seconds ?? 30) * 1e3
+      endTime: r.settled_at || r.closed_at ? new Date(r.settled_at || r.closed_at).getTime() : r.expires_at ? new Date(r.expires_at).getTime() : (r.opened_at ? new Date(r.opened_at).getTime() : Date.now()) + Number(r.duration_seconds ?? 30) * 1e3,
+      settledAt: r.settled_at ? new Date(r.settled_at).toISOString() : r.closed_at ? new Date(r.closed_at).toISOString() : null
     });
   }
   for (const r of legacyRows) {
     const id = String(r.id);
     if (seen.has(id)) continue;
     if (accountId && String(r.account_id) !== accountId) continue;
+    const normStatus = normalizeTradeStatus(r.outcome);
     combined.push({
       id,
       accountId: r.account_id,
@@ -23534,17 +24570,18 @@ async function listUserTradesFromNeon(runQuery, userProfile, accountId) {
       direction: r.direction,
       strikePrice: Number(r.strike_price ?? 0),
       closePrice: r.close_price !== null && r.close_price !== void 0 ? Number(r.close_price) : void 0,
-      investment: Number(r.stake_amount ?? 0),
+      investment: Number(r.locked_stake ?? r.stake_amount ?? 0),
       payoutPercentage: Number(r.payout_percentage ?? 92),
       payoutAmount: Number(r.payout_amount ?? 0),
       pnl: Number(r.profit_loss ?? 0),
       netPnl: Number(r.profit_loss ?? 0),
       durationSeconds: Number(r.duration_seconds ?? 30),
-      status: r.outcome === "active" ? "open" : r.outcome,
+      status: normStatus,
       breachFlag: Boolean(r.breach_flag),
       breachReason: r.breach_reason || void 0,
       startTime: r.opened_at ? new Date(r.opened_at).getTime() : Date.now(),
-      endTime: r.closed_at ? new Date(r.closed_at).getTime() : (r.opened_at ? new Date(r.opened_at).getTime() : Date.now()) + Number(r.duration_seconds ?? 30) * 1e3
+      endTime: r.settled_at || r.closed_at ? new Date(r.settled_at || r.closed_at).getTime() : (r.opened_at ? new Date(r.opened_at).getTime() : Date.now()) + Number(r.duration_seconds ?? 30) * 1e3,
+      settledAt: r.settled_at ? new Date(r.settled_at).toISOString() : r.closed_at ? new Date(r.closed_at).toISOString() : null
     });
   }
   combined.sort((a, b) => Number(b.startTime || 0) - Number(a.startTime || 0));
@@ -23967,11 +25004,12 @@ async function disableUser2faAtomic(runTx, params) {
 async function listUnifiedPaymentHistoryFromNeon(runQuery, userProfile, filterType) {
   const email = String(userProfile.email || "").trim();
   const userId = String(userProfile.id || "").trim();
-  const [walletTx, bonusRows, legacyTx] = await Promise.all([
+  const [walletTx, npInvoices, bonusRows, legacyTx] = await Promise.all([
     runQuery(
       `SELECT wt.*,
               npi.order_id,
               COALESCE(npi.provider_payment_id, npi.payment_id) AS provider_payment_id,
+              COALESCE(NULLIF(LOWER(npi.provider), ''), CASE WHEN npi.id IS NOT NULL OR wt.tx_hash ILIKE 'NOWPAYMENTS:%' THEN 'nowpayments' ELSE NULL END) AS provider,
               npi.pay_currency,
               npi.pay_amount,
               npi.price_amount,
@@ -23979,8 +25017,9 @@ async function listUnifiedPaymentHistoryFromNeon(runQuery, userProfile, filterTy
        FROM wallet_transactions wt
        LEFT JOIN users u ON u.id = wt.user_id
        LEFT JOIN nowpayments_invoices npi
-         ON (npi.wallet_tx_id = wt.id OR (wt.tx_hash LIKE 'NOWPAYMENTS:%' AND npi.payment_id = SUBSTRING(wt.tx_hash FROM 13)))
-       WHERE wt.legacy_user_id = $1 OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
+         ON (npi.wallet_tx_id = wt.id OR (wt.tx_hash ILIKE 'NOWPAYMENTS:%' AND (npi.payment_id = SUBSTRING(wt.tx_hash FROM 13) OR npi.provider_payment_id = SUBSTRING(wt.tx_hash FROM 13))))
+       WHERE wt.legacy_user_id = $1
+          OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
        ORDER BY wt.created_at DESC
        LIMIT 200`,
       [userId, email]
@@ -23996,6 +25035,16 @@ async function listUnifiedPaymentHistoryFromNeon(runQuery, userProfile, filterTy
       ).catch(() => [])
     ),
     runQuery(
+      `SELECT npi.*, u.email AS user_email
+       FROM nowpayments_invoices npi
+       LEFT JOIN users u ON u.id = npi.user_id
+       WHERE npi.legacy_user_id = $1
+          OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
+       ORDER BY npi.created_at DESC
+       LIMIT 200`,
+      [userId, email]
+    ).catch(() => []),
+    runQuery(
       `SELECT bh.*
        FROM bonus_history bh
        LEFT JOIN users u ON u.id = bh.user_id
@@ -24010,11 +25059,52 @@ async function listUnifiedPaymentHistoryFromNeon(runQuery, userProfile, filterTy
     ).catch(() => [])
   ]);
   const seen = /* @__PURE__ */ new Set();
+  const seenOrderIds = /* @__PURE__ */ new Set();
+  const seenPaymentIds = /* @__PURE__ */ new Set();
   const items = [];
   for (const w of walletTx) {
     const key = String(w.id);
     seen.add(key);
-    items.push(normalizeUnifiedPaymentRow(w));
+    const norm = normalizeUnifiedPaymentRow(w);
+    if (norm.order_id) seenOrderIds.add(String(norm.order_id));
+    if (norm.provider_payment_id) seenPaymentIds.add(String(norm.provider_payment_id));
+    items.push(norm);
+  }
+  for (const inv of npInvoices) {
+    const invWalletTxId = inv.wallet_tx_id ? String(inv.wallet_tx_id) : "";
+    const invOrderId = inv.order_id ? String(inv.order_id) : "";
+    const invPaymentId = String(inv.provider_payment_id || inv.payment_id || "");
+    if (invWalletTxId && seen.has(invWalletTxId) || invOrderId && seenOrderIds.has(invOrderId) || invPaymentId && seenPaymentIds.has(invPaymentId) || seen.has(String(inv.id))) {
+      continue;
+    }
+    seen.add(String(inv.id));
+    if (invOrderId) seenOrderIds.add(invOrderId);
+    if (invPaymentId) seenPaymentIds.add(invPaymentId);
+    items.push(
+      normalizeUnifiedPaymentRow({
+        id: invWalletTxId || String(inv.id),
+        tx_type: "deposit",
+        provider: "nowpayments",
+        amount: inv.price_amount,
+        price_amount: inv.price_amount,
+        pay_amount: inv.pay_amount,
+        pay_currency: inv.pay_currency,
+        currency: inv.price_currency || "USD",
+        network: formatCryptoNetworkLabel(inv.pay_currency || "USDT (TRC-20)"),
+        tx_hash: invPaymentId ? `NOWPAYMENTS:${invPaymentId}` : null,
+        provider_payment_id: invPaymentId || null,
+        payment_id: invPaymentId || null,
+        order_id: invOrderId || null,
+        provider_status: inv.provider_status || inv.payment_status || "waiting",
+        wallet_address: inv.pay_address || null,
+        account_type: inv.account_type || "self_capital",
+        account_id: inv.account_id || null,
+        package_name: inv.package_name || null,
+        notes: inv.package_name || (invOrderId ? `Order: ${invOrderId}` : ""),
+        status: inv.status || inv.payment_status || "pending",
+        created_at: inv.created_at
+      })
+    );
   }
   for (const b of bonusRows) {
     const ref = String(b.reference_id || b.id);
@@ -24121,7 +25211,9 @@ var SSE_REALTIME_HEADERS = {
 };
 var REALTIME_INVALIDATION_EVENTS = [
   "account_updated",
+  "deposit_updated",
   "trade_updated",
+  "trade_settled",
   "auth_updated",
   "kyc_updated",
   "referral_updated"
@@ -24264,9 +25356,7 @@ function diffRealtimeSnapshotDomains(prev, next) {
       Number(x.currentBalance ?? x.balance ?? 0),
       Number(x.equity ?? 0)
     ]),
-    p: prev.payments.length,
-    ps: prev.payments[0]?.id ?? "",
-    pst: prev.payments[0]?.status ?? "",
+    p: prev.payments.map((x) => [x.id, x.status, x.provider_payment_id ?? x.payment_id ?? ""]),
     w: prev.withdrawals.map((x) => [x.id, x.status, Number(x.gross_amount ?? x.amount ?? 0)]),
     b: prev.bonuses.length,
     c: prev.commissions.map((x) => [x.id, x.status, Number(x.commission_amount ?? x.amount ?? 0)])
@@ -24287,15 +25377,22 @@ function diffRealtimeSnapshotDomains(prev, next) {
       Number(x.currentBalance ?? x.balance ?? 0),
       Number(x.equity ?? 0)
     ]),
-    p: next.payments.length,
-    ps: next.payments[0]?.id ?? "",
-    pst: next.payments[0]?.status ?? "",
+    p: next.payments.map((x) => [x.id, x.status, x.provider_payment_id ?? x.payment_id ?? ""]),
     w: next.withdrawals.map((x) => [x.id, x.status, Number(x.gross_amount ?? x.amount ?? 0)]),
     b: next.bonuses.length,
     c: next.commissions.map((x) => [x.id, x.status, Number(x.commission_amount ?? x.amount ?? 0)])
   });
   if (prevAccountSig !== nextAccountSig) {
     events.push("account_updated");
+  }
+  const prevDepSig = JSON.stringify(
+    prev.payments.filter((x) => String(x.tx_type || x.entry_type || "deposit").toLowerCase() === "deposit").map((x) => [x.id, x.order_id ?? "", x.provider_payment_id ?? x.payment_id ?? "", x.status])
+  );
+  const nextDepSig = JSON.stringify(
+    next.payments.filter((x) => String(x.tx_type || x.entry_type || "deposit").toLowerCase() === "deposit").map((x) => [x.id, x.order_id ?? "", x.provider_payment_id ?? x.payment_id ?? "", x.status])
+  );
+  if (prevDepSig !== nextDepSig) {
+    events.push("deposit_updated");
   }
   const prevTradeSig = JSON.stringify(
     prev.trades.map((x) => [
@@ -24317,6 +25414,21 @@ function diffRealtimeSnapshotDomains(prev, next) {
   );
   if (prevTradeSig !== nextTradeSig) {
     events.push("trade_updated");
+    const isOpen = (s) => {
+      const n = String(s ?? "").trim().toLowerCase();
+      return n === "open" || n === "pending" || n === "active";
+    };
+    const prevStatusById = new Map(prev.trades.map((t) => [String(t.id), String(t.status ?? "")]));
+    const anyNewlySettled = next.trades.some((t) => {
+      const id = String(t.id);
+      const nextStatus = String(t.status ?? "");
+      if (isOpen(nextStatus)) return false;
+      const prevStatus = prevStatusById.get(id);
+      return prevStatus !== void 0 ? isOpen(prevStatus) : true;
+    });
+    if (anyNewlySettled) {
+      events.push("trade_settled");
+    }
   }
   const authChanged = Boolean(prev.twoFactor?.two_fa_enabled) !== Boolean(next.twoFactor?.two_fa_enabled) || (prev.twoFactor?.two_fa_verified_at ?? null) !== (next.twoFactor?.two_fa_verified_at ?? null) || String(prev.user.role || "") !== String(next.user.role || "") || Boolean(prev.user.detailsConfirmed) !== Boolean(next.user.detailsConfirmed);
   if (authChanged) {
@@ -27163,6 +28275,20 @@ async function updateNeonAccountState(userId, accountId, patch) {
       `UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2`,
       [finalBal, userId]
     );
+    await queryNeon(
+      `UPDATE trading_accounts
+       SET balance = $1, status = $2, breach_reason = COALESCE($3, breach_reason), updated_at = NOW()
+       WHERE account_type = 'live_funded'
+         AND (legacy_account_id = $4 OR id::text = $4 OR ($5::uuid IS NOT NULL AND id = $5::uuid))`,
+      [finalBal, isBreached ? "breached" : finalStatus, breachReason || null, accountId, f.trading_account_uuid || null]
+    ).catch(
+      () => queryNeon(
+        `UPDATE trading_accounts
+         SET balance = $1, status = $2, breach_reason = COALESCE($3, breach_reason), updated_at = NOW()
+         WHERE account_type = 'live_funded' AND legacy_account_id = $4`,
+        [finalBal, isBreached ? "breached" : finalStatus, breachReason || null, accountId]
+      )
+    );
     return updated[0];
   }
   const accountTypeHint = resolveNeonAccountType(accountId, patch.accountType || patch.tier);
@@ -27192,6 +28318,13 @@ async function updateNeonAccountState(userId, accountId, patch) {
       `UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2`,
       [finalBal, userId]
     );
+    await queryNeon(
+      `UPDATE trading_accounts
+       SET balance = $1, status = $2, breach_reason = COALESCE($3, breach_reason), updated_at = NOW()
+       WHERE account_type = 'self_capital' AND legacy_account_id = $4`,
+      [finalBal, finalStatus, breachReason || null, String(s.id)]
+    ).catch(() => {
+    });
     return updated[0];
   }
   if (accountTypeHint === "demo") {
@@ -27220,6 +28353,13 @@ async function updateNeonAccountState(userId, accountId, patch) {
       `UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2`,
       [finalBal, userId]
     );
+    await queryNeon(
+      `UPDATE trading_accounts
+       SET balance = $1, status = $2, updated_at = NOW()
+       WHERE account_type = 'demo' AND legacy_account_id = $3`,
+      [finalBal, finalStatus, String(d.id)]
+    ).catch(() => {
+    });
     return updated[0];
   }
   throw new Error(`Account ${accountId} not found for user ${userId} in Neon PostgreSQL.`);
@@ -27497,10 +28637,16 @@ function registerNeonRoutes(app, deps) {
     const databaseConfigured = isNeonDatabaseConfigured();
     try {
       const dbStatus = await testAndInitNeonConnection();
+      const npApiKey = String(process.env.NOWPAYMENTS_API_KEY || "").trim();
+      const npIpnSecret = String(
+        process.env.NOWPAYMENTS_IPN_SECRET || process.env.NOWPAYMENTS_IPN_SECRET_KEY || ""
+      ).trim();
       return res.status(200).json({
         ok: true,
         status: "healthy",
         databaseConfigured: true,
+        nowpaymentsConfigured: Boolean(npApiKey),
+        nowpaymentsIpnConfigured: Boolean(npIpnSecret),
         database: "neon_postgresql",
         dbName: dbStatus.database,
         serverTime: dbStatus.serverTime,
@@ -28070,9 +29216,11 @@ function registerNeonRoutes(app, deps) {
         kycSubmission: latestKyc || null
       });
     } catch (err) {
-      return res.status(500).json({
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured());
+      return res.status(classified.status === 503 ? 503 : 500).json({
         ok: false,
-        error: err?.message || "Failed to fetch KYC status from Neon PostgreSQL."
+        code: classified.code,
+        error: classified.status === 503 ? classified.error : err?.message || "Failed to fetch KYC status from Neon PostgreSQL."
       });
     }
   });
@@ -28305,8 +29453,10 @@ function registerNeonRoutes(app, deps) {
       });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       const matchedAccount = accounts.find((a) => a.id === result.resolvedAccountId) || null;
-      return res.json({
+      return res.set(NO_CACHE_HEADERS).json({
         ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
         trade: result.trade,
         alreadyRecorded: result.alreadyRecorded,
         drawdown: result.drawdown,
@@ -28319,7 +29469,7 @@ function registerNeonRoutes(app, deps) {
       });
     } catch (err) {
       if (err instanceof LedgerBusinessError) {
-        return res.status(err.status).json({
+        return res.set(NO_CACHE_HEADERS).status(err.status).json({
           ok: false,
           code: err.code,
           error: err.message,
@@ -28327,7 +29477,7 @@ function registerNeonRoutes(app, deps) {
         });
       }
       console.error("[POST /api/trades] Neon error:", err?.message || err);
-      return res.status(500).json({
+      return res.set(NO_CACHE_HEADERS).status(500).json({
         ok: false,
         error: err?.message || "Failed to save trade to Neon PostgreSQL."
       });
@@ -28335,6 +29485,7 @@ function registerNeonRoutes(app, deps) {
   });
   app.post("/api/trades/settle", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
       const tradeId = String(req.body?.tradeId || req.body?.id || "").trim();
@@ -28353,9 +29504,11 @@ function registerNeonRoutes(app, deps) {
       const settledTradeObj = result.trade;
       const resolvedId = result.resolvedAccountId || settledTradeObj?.accountId || settledTradeObj?.account_id;
       const matchedAccount = accounts.find((a) => a.id === resolvedId) || null;
-      return res.json({
+      return res.set(NO_CACHE_HEADERS).json({
         ...result,
         ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
         affiliateCommission: result.affiliateCommissions?.[0] || null,
         account: matchedAccount,
         accounts,
@@ -28365,14 +29518,14 @@ function registerNeonRoutes(app, deps) {
       });
     } catch (err) {
       if (err instanceof LedgerBusinessError) {
-        return res.status(err.status).json({
+        return res.set(NO_CACHE_HEADERS).status(err.status).json({
           ok: false,
           code: err.code,
           error: err.message
         });
       }
       console.error("[POST /api/trades/settle] Neon error:", err?.message || err);
-      return res.status(500).json({
+      return res.set(NO_CACHE_HEADERS).status(500).json({
         ok: false,
         error: err?.message || "Failed to settle trade in Neon PostgreSQL."
       });
@@ -28380,13 +29533,27 @@ function registerNeonRoutes(app, deps) {
   });
   app.get("/api/trades", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
-      if (!user) return res.json({ ok: true, trades: [] });
+      if (!user) {
+        return res.status(200).json({
+          ok: true,
+          source: "neon",
+          syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          trades: []
+        });
+      }
       const accountId = req.query.accountId ? String(req.query.accountId).trim() : void 0;
       const trades = await listUserTradesFromNeon(queryNeon, user, accountId);
-      return res.json({ ok: true, trades, serverTime: Date.now() });
+      return res.set(NO_CACHE_HEADERS).json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        trades,
+        serverTime: Date.now()
+      });
     } catch (err) {
-      return res.status(500).json({
+      return res.set(NO_CACHE_HEADERS).status(500).json({
         ok: false,
         error: err?.message || "Failed to load trade history from Neon PostgreSQL."
       });
@@ -28399,9 +29566,11 @@ function registerNeonRoutes(app, deps) {
       const withdrawals = await getNeonUserWithdrawals(String(user.id));
       return res.json({ ok: true, withdrawals });
     } catch (err) {
-      return res.status(500).json({
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured());
+      return res.status(classified.status === 503 ? 503 : 500).json({
         ok: false,
-        error: err?.message || "Failed to load withdrawals from Neon PostgreSQL."
+        code: classified.code,
+        error: classified.status === 503 ? classified.error : err?.message || "Failed to load withdrawals from Neon PostgreSQL."
       });
     }
   });
@@ -28524,48 +29693,57 @@ function registerNeonRoutes(app, deps) {
       });
     }
   });
-  app.get(["/api/deposit/history", "/api/deposits/history"], async (req, res) => {
-    res.set(NO_CACHE_HEADERS);
-    try {
-      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
-      if (!user) {
-        return res.status(401).json({
+  app.get(
+    ["/api/deposit/history", "/api/deposits/history", "/api/deposits/nowpayments/history"],
+    async (req, res) => {
+      res.set(NO_CACHE_HEADERS);
+      try {
+        const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+        if (!user) {
+          return res.status(401).json({
+            ok: false,
+            source: "neon",
+            syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+            error: "Unauthenticated",
+            deposits: []
+          });
+        }
+        const shouldSync = String(req.query.sync || "") !== "0";
+        let syncSummary = { syncedCount: 0, updatedCount: 0, creditedCount: 0 };
+        if (shouldSync && process.env.NOWPAYMENTS_API_KEY) {
+          syncSummary = await syncPendingNowPaymentsDepositsForUser(
+            queryNeon,
+            runNeonTransaction,
+            user,
+            process.env.NOWPAYMENTS_API_KEY
+          ).catch(() => syncSummary);
+        }
+        const isNowPaymentsRoute = req.path === "/api/deposits/nowpayments/history";
+        const providerQuery = String(req.query.provider || "").trim().toLowerCase();
+        const deposits = await listUserDepositsFromNeon(
+          queryNeon,
+          user,
+          isNowPaymentsRoute || providerQuery === "nowpayments" ? { provider: "nowpayments" } : void 0
+        );
+        return res.json({
+          ok: true,
+          source: "neon",
+          syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          sync: syncSummary,
+          deposits,
+          serverTime: Date.now()
+        });
+      } catch (err) {
+        console.error("[GET /api/deposits/history] Neon error:", err?.message || err);
+        return res.status(500).json({
           ok: false,
           source: "neon",
           syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
-          error: "Unauthenticated",
-          deposits: []
+          error: err?.message || "Failed to load deposit history from Neon PostgreSQL."
         });
       }
-      const shouldSync = String(req.query.sync || "") !== "0";
-      let syncSummary = { syncedCount: 0, updatedCount: 0, creditedCount: 0 };
-      if (shouldSync && process.env.NOWPAYMENTS_API_KEY) {
-        syncSummary = await syncPendingNowPaymentsDepositsForUser(
-          queryNeon,
-          runNeonTransaction,
-          user,
-          process.env.NOWPAYMENTS_API_KEY
-        ).catch(() => syncSummary);
-      }
-      const deposits = await listUserDepositsFromNeon(queryNeon, user);
-      return res.json({
-        ok: true,
-        source: "neon",
-        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
-        sync: syncSummary,
-        deposits,
-        serverTime: Date.now()
-      });
-    } catch (err) {
-      console.error("[GET /api/deposits/history] Neon error:", err?.message || err);
-      return res.status(500).json({
-        ok: false,
-        source: "neon",
-        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
-        error: err?.message || "Failed to load deposit history from Neon PostgreSQL."
-      });
     }
-  });
+  );
   app.get("/api/deposits/sync", async (req, res) => {
     res.set(NO_CACHE_HEADERS);
     try {
@@ -28614,15 +29792,32 @@ function registerNeonRoutes(app, deps) {
     }
   });
   app.get("/api/transactions", async (req, res) => {
+    res.set(NO_CACHE_HEADERS);
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
-      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated", transactions: [] });
+      if (!user) {
+        return res.status(401).json({
+          ok: false,
+          source: "neon",
+          syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          error: "Unauthenticated",
+          transactions: []
+        });
+      }
       const filterType = req.query.type ? String(req.query.type) : void 0;
       const transactions = await listUnifiedPaymentHistoryFromNeon(queryNeon, user, filterType);
-      return res.json({ ok: true, transactions, serverTime: Date.now() });
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        transactions,
+        serverTime: Date.now()
+      });
     } catch (err) {
       return res.status(500).json({
         ok: false,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
         error: err?.message || "Failed to load transaction history from Neon PostgreSQL."
       });
     }
@@ -28995,9 +30190,47 @@ function registerNeonRoutes(app, deps) {
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
       }
       const metrics = await getAdminMetricsFromNeon(queryNeon);
-      return res.json({ ok: true, metrics, serverTime: Date.now() });
+      return res.set(NO_CACHE_HEADERS).json({ ok: true, metrics, serverTime: Date.now() });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to load admin metrics." });
+    }
+  });
+  app.post("/api/admin/trades/repair-missed-payouts", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const dryRun = req.body?.dryRun !== false;
+      const limit = req.body?.limit !== void 0 ? Number(req.body.limit) : void 0;
+      const userId = req.body?.userId ? String(req.body.userId).trim() : null;
+      const accountId = req.body?.accountId ? String(req.body.accountId).trim() : null;
+      const report = await repairMissedTradePayoutsAtomic(runNeonTransaction, {
+        dryRun,
+        limit,
+        userId,
+        accountId
+      });
+      return res.set(NO_CACHE_HEADERS).json({
+        ...report,
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        serverTime: Date.now()
+      });
+    } catch (err) {
+      if (err instanceof LedgerBusinessError) {
+        return res.set(NO_CACHE_HEADERS).status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message
+        });
+      }
+      return res.set(NO_CACHE_HEADERS).status(500).json({
+        ok: false,
+        error: err?.message || "Failed to repair missed trade payouts."
+      });
     }
   });
   app.get("/api/admin/users", async (req, res) => {

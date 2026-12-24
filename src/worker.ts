@@ -4,6 +4,8 @@ import {
   resolveServerSecret,
   classifyServerDatabaseError,
   redactDatabaseSecrets,
+  preferNeonPoolerUrl,
+  runWithDatabaseRetry,
   ServerDatabaseConfigError,
   type RuntimeDatabaseEnv,
 } from "./utils/serverDatabaseEnv";
@@ -42,6 +44,7 @@ import {
   processNowPaymentsWebhookOrStatusAtomic,
   readAuthoritativeTwoFaStatus,
   recordNeonUserSession,
+  repairMissedTradePayoutsAtomic,
   revokeNeonUserSession,
   settleTradeAtomic,
   setupUser2faAtomic,
@@ -554,10 +557,15 @@ function createQueryRunner(dbUrl: string) {
   if (!cleanUrl) {
     throw new ServerDatabaseConfigError();
   }
-  const sql = neon(cleanUrl);
+  const sql = neon(cleanUrl, { fetchOptions: { cache: "no-store" } });
   return async <T = Record<string, any>>(text: string, params: any[] = []): Promise<T[]> => {
-    const rows = await sql.query(text, params);
-    return rows as T[];
+    return runWithDatabaseRetry(
+      async () => {
+        const rows = await sql.query(text, params);
+        return rows as T[];
+      },
+      { maxAttempts: 3, baseDelayMs: 150, timeoutMs: 10_000 }
+    );
   };
 }
 
@@ -566,13 +574,18 @@ function createWorkerTransactionRunner(dbUrl: string): SqlTransactionRunner {
   if (!cleanUrl) {
     throw new ServerDatabaseConfigError();
   }
+  const pooledUrl = preferNeonPoolerUrl(cleanUrl);
   return async <T>(
     fn: (
       txQuery: <R = Record<string, any>>(text: string, params?: any[]) => Promise<R[]>
     ) => Promise<T>
   ): Promise<T> => {
-    const pool = new Pool({ connectionString: cleanUrl });
-    const client = await pool.connect();
+    const pool = new Pool({ connectionString: pooledUrl });
+    const client = await runWithDatabaseRetry(() => pool.connect(), {
+      maxAttempts: 3,
+      baseDelayMs: 150,
+      timeoutMs: 10_000,
+    });
     try {
       await client.query("BEGIN");
       const txQuery = async <R = Record<string, any>>(
@@ -641,47 +654,103 @@ async function resolveWorkerAdminUser(
 }
 
 let workerSchemaInitForDbUrl: string | null = null;
+let workerSchemaInitPromise: Promise<void> | null = null;
 
 async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, dbUrlKey?: string) {
   if (workerSchemaInitDone && (!dbUrlKey || workerSchemaInitForDbUrl === dbUrlKey)) return;
-  const statements = [
-    "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS address TEXT",
-    "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS date_of_birth TEXT",
-    "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS telegram_handle TEXT",
-    "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS password_hash TEXT",
-    "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'trader'",
-    "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_type TEXT",
-    "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_number TEXT",
-    "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_submitted_at TIMESTAMPTZ",
-    `CREATE TABLE IF NOT EXISTS kyc_verifications (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      full_name TEXT,
-      date_of_birth DATE,
-      document_type TEXT,
-      document_number TEXT,
-      document_front_url TEXT,
-      document_back_url TEXT,
-      selfie_url TEXT,
-      front_file_name TEXT,
-      back_file_name TEXT,
-      selfie_file_name TEXT,
-      status TEXT NOT NULL DEFAULT 'pending',
-      submitted_at TIMESTAMPTZ DEFAULT NOW(),
-      reviewed_at TIMESTAMPTZ
-    )`,
-    "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS front_file_name TEXT",
-    "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS back_file_name TEXT",
-    "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS selfie_file_name TEXT",
-    "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ",
-    ...NEON_LEDGER_SCHEMA_STATEMENTS,
-    ...NEON_UNIFIED_SCHEMA_STATEMENTS,
-  ];
-  for (const stmt of statements) {
-    await query(stmt).catch(() => {});
+  if (workerSchemaInitPromise && (!dbUrlKey || workerSchemaInitForDbUrl === dbUrlKey)) {
+    return workerSchemaInitPromise;
   }
-  workerSchemaInitDone = true;
   workerSchemaInitForDbUrl = dbUrlKey || "configured";
+  workerSchemaInitPromise = (async () => {
+    try {
+      const probeRows = await query<{
+        u: string | null;
+        up: string | null;
+        ta: string | null;
+        wt: string | null;
+        npi: string | null;
+        bh: string | null;
+        kyc: string | null;
+        has_provider_cols: boolean;
+      }>(
+        `SELECT
+          to_regclass('public.users')::text AS u,
+          to_regclass('public.user_profiles')::text AS up,
+          to_regclass('public.trading_accounts')::text AS ta,
+          to_regclass('public.wallet_transactions')::text AS wt,
+          to_regclass('public.nowpayments_invoices')::text AS npi,
+          to_regclass('public.bonus_history')::text AS bh,
+          to_regclass('public.kyc_verifications')::text AS kyc,
+          (
+            SELECT COUNT(*)::int >= 3
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'nowpayments_invoices'
+              AND column_name IN ('provider', 'provider_payment_id', 'status')
+          ) AS has_provider_cols`
+      ).catch(() => []);
+      const probe = probeRows[0];
+      if (
+        probe &&
+        probe.u &&
+        probe.up &&
+        probe.ta &&
+        probe.wt &&
+        probe.npi &&
+        probe.bh &&
+        probe.kyc &&
+        probe.has_provider_cols
+      ) {
+        workerSchemaInitDone = true;
+        return;
+      }
+    } catch {
+      // Proceed to idempotent DDL below if probe fails
+    }
+
+    const statements = [
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS address TEXT",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS date_of_birth TEXT",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS telegram_handle TEXT",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS password_hash TEXT",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'trader'",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_type TEXT",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_document_number TEXT",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS kyc_submitted_at TIMESTAMPTZ",
+      `CREATE TABLE IF NOT EXISTS kyc_verifications (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        full_name TEXT,
+        date_of_birth DATE,
+        document_type TEXT,
+        document_number TEXT,
+        document_front_url TEXT,
+        document_back_url TEXT,
+        selfie_url TEXT,
+        front_file_name TEXT,
+        back_file_name TEXT,
+        selfie_file_name TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        submitted_at TIMESTAMPTZ DEFAULT NOW(),
+        reviewed_at TIMESTAMPTZ
+      )`,
+      "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS front_file_name TEXT",
+      "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS back_file_name TEXT",
+      "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS selfie_file_name TEXT",
+      "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ",
+      ...NEON_LEDGER_SCHEMA_STATEMENTS,
+      ...NEON_UNIFIED_SCHEMA_STATEMENTS,
+    ];
+    for (const stmt of statements) {
+      await query(stmt).catch(() => {});
+    }
+    workerSchemaInitDone = true;
+  })().finally(() => {
+    workerSchemaInitPromise = null;
+  });
+
+  return workerSchemaInitPromise;
 }
 
 function formatUserProfile(
@@ -1431,13 +1500,20 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
 
     // 1. Health — verify live Neon PostgreSQL connectivity using resolved server env
     if ((rawPath === "/api/health" || rawPath === "/healthz") && method === "GET") {
-      const check = await query<{ db_name: string; server_time: string }>(
-        "SELECT current_database() AS db_name, NOW()::text AS server_time"
-      );
+      const [check, npApiKey, npIpnSecret, npIpnSecretAlt] = await Promise.all([
+        query<{ db_name: string; server_time: string }>(
+          "SELECT current_database() AS db_name, NOW()::text AS server_time"
+        ),
+        resolveServerSecret(env, "NOWPAYMENTS_API_KEY"),
+        resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET"),
+        resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET_KEY"),
+      ]);
       return jsonResponse(request, {
         ok: true,
         status: "healthy",
         databaseConfigured: true,
+        nowpaymentsConfigured: Boolean(npApiKey),
+        nowpaymentsIpnConfigured: Boolean(npIpnSecret || npIpnSecretAlt),
         database: "neon_postgresql",
         dbName: check[0]?.db_name || "neondb",
         serverTime: check[0]?.server_time || new Date().toISOString(),
@@ -2382,6 +2458,16 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
               "UPDATE user_profiles SET demo_balance = $1, updated_at = NOW() WHERE id = $2",
               [balance, user.id]
             );
+            await query(
+              `UPDATE trading_accounts
+               SET balance = $1,
+                   status = COALESCE($2, status),
+                   updated_at = NOW()
+               WHERE (legacy_account_id = $3 OR id::text = $3)
+                 AND account_type = 'demo'
+                 AND (legacy_user_id = $4 OR user_id IN (SELECT id FROM users WHERE LOWER(email) = LOWER($5)))`,
+              [balance, status, resolvedId, String(user.id), String(user.email || "")]
+            ).catch(() => {});
           }
         }
       } else if (accType === "self_funded") {
@@ -2407,9 +2493,20 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
               [balance, user.id]
             );
           }
+          await query(
+            `UPDATE trading_accounts
+             SET balance = COALESCE($1, balance),
+                 status = COALESCE($2, status),
+                 updated_at = NOW()
+             WHERE (legacy_account_id = $3 OR id::text = $3)
+               AND account_type = 'self_capital'
+               AND (legacy_user_id = $4 OR user_id IN (SELECT id FROM users WHERE LOWER(email) = LOWER($5)))`,
+            [balance !== null && Number.isFinite(balance) ? balance : null, status, resolvedId, String(user.id), String(user.email || "")]
+          ).catch(() => {});
         }
       } else {
         const isBreached = status === "breached" || status === "hard-breached";
+        const normalizedFundedStatus = isBreached ? "breached" : status;
         await query(
           `UPDATE funded_accounts
            SET balance = COALESCE($1, balance),
@@ -2421,11 +2518,11 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
                win_rate = COALESCE($7, win_rate),
                starting_day_equity = COALESCE($8, starting_day_equity),
                updated_at = NOW()
-           WHERE id = $9 AND user_id = $10`,
+           WHERE (id = $9 OR trading_account_uuid::text = $9) AND user_id = $10`,
           [
             balance,
             equity,
-            isBreached ? "breached" : status,
+            normalizedFundedStatus,
             breachReason,
             isBreached,
             body.tradesCount !== undefined ? Number(body.tradesCount) : null,
@@ -2441,11 +2538,29 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
             [balance, user.id]
           );
         }
+        await query(
+          `UPDATE trading_accounts
+           SET balance = COALESCE($1, balance),
+               status = COALESCE($2, status),
+               updated_at = NOW()
+           WHERE (legacy_account_id = $3 OR id::text = $3)
+             AND account_type = 'live_funded'
+             AND (legacy_user_id = $4 OR user_id IN (SELECT id FROM users WHERE LOWER(email) = LOWER($5)))`,
+          [
+            balance !== null && Number.isFinite(balance) ? balance : null,
+            normalizedFundedStatus,
+            accountId,
+            String(user.id),
+            String(user.email || ""),
+          ]
+        ).catch(() => {});
       }
       const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
       const updated = accounts.find((a) => a.id === resolvedId || a.id === accountId) || null;
       return jsonResponse(request, {
         ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
         account: updated,
         accounts,
         updatedBalance: updated?.currentBalance ?? balance,
@@ -2460,7 +2575,13 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       const urlObj = new URL(request.url);
       const accountId = urlObj.searchParams.get("accountId")?.trim() || undefined;
       const trades = await listUserTradesFromNeon(query, user, accountId);
-      return jsonResponse(request, { ok: true, trades, serverTime: Date.now() });
+      return jsonResponse(request, {
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        trades,
+        serverTime: Date.now(),
+      });
     }
 
     if (rawPath === "/api/trades" && method === "POST") {
@@ -2496,6 +2617,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         request,
         {
           ok: true,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
           trade: result.trade,
           alreadyRecorded: result.alreadyRecorded,
           drawdown: result.drawdown,
@@ -2533,6 +2656,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       return jsonResponse(request, {
         ...result,
         ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
         affiliateCommission: result.affiliateCommissions?.[0] || null,
         account: matchedAccount,
         accounts,
@@ -3122,6 +3247,32 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       }
       const metrics = await getAdminMetricsFromNeon(query);
       return jsonResponse(request, { ok: true, metrics, serverTime: Date.now() });
+    }
+
+    if (rawPath === "/api/admin/trades/repair-missed-payouts" && method === "POST") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+      }
+      const body = await readJsonBody(request);
+      const dryRun = body.dryRun !== false;
+      const limit = body.limit !== undefined ? Number(body.limit) : undefined;
+      const userId = body.userId ? String(body.userId).trim() : null;
+      const accountId = body.accountId ? String(body.accountId).trim() : null;
+
+      const report = await repairMissedTradePayoutsAtomic(runTx, {
+        dryRun,
+        limit,
+        userId,
+        accountId,
+      });
+      return jsonResponse(request, {
+        ...report,
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        serverTime: Date.now(),
+      });
     }
 
     if (rawPath === "/api/admin/users" && method === "GET") {
