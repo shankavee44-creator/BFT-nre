@@ -267,6 +267,16 @@ import {
   resolveTradingViewSymbol,
   evaluateLockedTradeSettlement,
 } from '../utils/tradingViewOrderLineEngine';
+import {
+  CLOCK_QUICK_PRESETS,
+  MIN_CLOCK_EXPIRY_BUFFER_SECONDS,
+  formatClockSlotHHMM,
+  getNextValidClockSlot,
+  mapTimerDurationToClockInterval,
+  resolveActiveClockExpirySlot,
+  resolveTradeExpiryTiming,
+  stepClockExpirySlot,
+} from '../utils/clockExpiry';
 
 interface TradingTerminalProps {
   account?: TradingAccount | null;
@@ -319,10 +329,6 @@ function formatTimerDisplay(seconds: number): string {
     return `${hours < 10 ? '0' : ''}${hours}:${minutes < 10 ? '0' : ''}${minutes}:${secs < 10 ? '0' : ''}${secs}`;
   }
   return `00:${minutes < 10 ? '0' : ''}${minutes}:${secs < 10 ? '0' : ''}${secs}`;
-}
-
-function getClockExpiry(seconds: number): string {
-  return formatTimeHHMM(getSynchronizedNowMs() + seconds * 1000);
 }
 
 
@@ -739,13 +745,99 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const dragStartXRef = useRef<number>(0);
   const initialPanOffsetRef = useRef<number>(0);
 
-  // Dual-Mode Expiry: 'timer' (duration) vs 'time' (clock expiry)
+  // Dual-Mode Expiry: 'timer' (duration) vs 'time' (authoritative UTC fixed-clock expiry)
   const [expiryMode, setExpiryMode] = useState<'timer' | 'time'>('timer');
   const [duration, setDuration] = useState<number>(60);
+  const [clockBoundaryNowMs, setClockBoundaryNowMs] = useState<number>(() =>
+    getSynchronizedNowMs()
+  );
+  const [clockExpiryMs, setClockExpiryMs] = useState<number>(() =>
+    getNextValidClockSlot(getSynchronizedNowMs(), 60, MIN_CLOCK_EXPIRY_BUFFER_SECONDS)
+  );
   const [isTimeSelectorOpen, setIsTimeSelectorOpen] = useState<boolean>(false);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
+
+  // Auto-rollover selected fixed-clock expiry slot when synced UTC clock enters the 30s cutoff window
+  useEffect(() => {
+    if (expiryMode !== 'time') return;
+    const syncAndRollover = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const nowMs = getSynchronizedNowMs();
+      setClockBoundaryNowMs(nowMs);
+      setClockExpiryMs((prev) =>
+        resolveActiveClockExpirySlot(prev, nowMs, MIN_CLOCK_EXPIRY_BUFFER_SECONDS)
+      );
+    };
+    syncAndRollover();
+    const interval = setInterval(syncAndRollover, 1000);
+    return () => clearInterval(interval);
+  }, [expiryMode]);
+
+  const resolvedClockExpiryMs = React.useMemo(
+    () =>
+      resolveActiveClockExpirySlot(
+        clockExpiryMs,
+        clockBoundaryNowMs,
+        MIN_CLOCK_EXPIRY_BUFFER_SECONDS
+      ),
+    [clockExpiryMs, clockBoundaryNowMs]
+  );
+
+  const clockExpiryDisplayHHMM = React.useMemo(
+    () => formatClockSlotHHMM(resolvedClockExpiryMs),
+    [resolvedClockExpiryMs]
+  );
+
+  const activeClockIntervalSeconds = React.useMemo(() => {
+    const matched = CLOCK_QUICK_PRESETS.find(
+      (preset) =>
+        getNextValidClockSlot(
+          clockBoundaryNowMs,
+          preset.intervalSeconds,
+          MIN_CLOCK_EXPIRY_BUFFER_SECONDS
+        ) === resolvedClockExpiryMs
+    );
+    return matched ? matched.intervalSeconds : null;
+  }, [clockBoundaryNowMs, resolvedClockExpiryMs]);
+
+  const effectiveChartDurationSeconds = React.useMemo(() => {
+    if (expiryMode === 'time') {
+      return Math.max(
+        MIN_CLOCK_EXPIRY_BUFFER_SECONDS,
+        Math.round((resolvedClockExpiryMs - clockBoundaryNowMs) / 1000)
+      );
+    }
+    return duration;
+  }, [expiryMode, resolvedClockExpiryMs, clockBoundaryNowMs, duration]);
+
+  const handleChangeExpiryMode = useCallback(
+    (nextMode: 'timer' | 'time') => {
+      if (nextMode === 'time') {
+        const nowMs = getSynchronizedNowMs();
+        const snappedInterval = mapTimerDurationToClockInterval(duration);
+        setClockBoundaryNowMs(nowMs);
+        setClockExpiryMs(
+          getNextValidClockSlot(nowMs, snappedInterval, MIN_CLOCK_EXPIRY_BUFFER_SECONDS)
+        );
+      }
+      setExpiryMode(nextMode);
+    },
+    [duration]
+  );
+
+  const handleToggleExpiryMode = useCallback(() => {
+    handleChangeExpiryMode(expiryMode === 'timer' ? 'time' : 'timer');
+  }, [expiryMode, handleChangeExpiryMode]);
+
+  const handleSelectClockInterval = useCallback((intervalSeconds: number) => {
+    const nowMs = getSynchronizedNowMs();
+    setClockBoundaryNowMs(nowMs);
+    setClockExpiryMs(
+      getNextValidClockSlot(nowMs, intervalSeconds, MIN_CLOCK_EXPIRY_BUFFER_SECONDS)
+    );
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -865,12 +957,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const [selectedTradeMarker, setSelectedTradeMarker] = useState<TradeChartMarkerPoint | null>(null);
   const tradeMarkersRef = useRef<TradeChartMarkerPoint[]>([]);
 
-  // Tick interval for trade expiration & countdown precision (paused when tab is hidden)
-  const [terminalTick, setTerminalTick] = useState(() => Date.now());
+  // Tick interval for trade expiration & countdown precision (authoritative synchronized clock, paused when tab is hidden)
+  const [terminalTick, setTerminalTick] = useState(() => getSynchronizedNowMs());
   useEffect(() => {
     const openTrades = trades.filter((t) => isTradeActiveOrOpen(t));
     if (openTrades.length === 0) return;
-    const nowInit = Date.now();
+    const nowInit = getSynchronizedNowMs();
+    setTerminalTick(nowInit);
     const soonestRemaining = openTrades.reduce(
       (min, t) => Math.min(min, Math.max(0, t.endTime - nowInit)),
       Infinity
@@ -878,7 +971,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     const cadenceMs = soonestRemaining <= 3500 ? 250 : 500;
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      setTerminalTick(Date.now());
+      setTerminalTick(getSynchronizedNowMs());
     }, cadenceMs);
     return () => clearInterval(interval);
   }, [trades]);
@@ -1784,7 +1877,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
   useEffect(() => {
     const timer = setInterval(() => {
-      const now = Date.now();
+      const now = getSynchronizedNowMs();
       const currentPriceVal = currentPriceRef.current;
       const tradesList = activeTradesRef.current;
       let runningAccount = accountRef.current;
@@ -2144,7 +2237,16 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     }
 
     const assetToTrade = targetAsset || selectedAsset;
-    const durationToUse = targetDuration || duration;
+    const syncedExecutionNowMs = getSynchronizedNowMs();
+    const expiryTiming = resolveTradeExpiryTiming({
+      expiryMode,
+      syncedNowMs: syncedExecutionNowMs,
+      timerDurationSeconds: duration,
+      selectedClockExpiryMs: clockExpiryMs,
+      explicitTargetDurationSeconds: targetDuration,
+      minClockBufferSeconds: MIN_CLOCK_EXPIRY_BUFFER_SECONDS,
+    });
+    const durationToUse = expiryTiming.durationSeconds;
     const stakeToUse = customInvestment || effectiveInvestment;
 
     setTradeError(null);
@@ -2331,8 +2433,14 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
     // Atomic balance deduction on trade placement (local state + Supabase profiles table)
     soundEngine.playTradePlacement(direction);
-    const startTimeMs = Date.now();
-    const endTimeMs = startTimeMs + durationToUse * 1000;
+    const startTimeMs = expiryTiming.startTimeMs;
+    const endTimeMs = expiryTiming.endTimeMs;
+    if (expiryMode === 'time' && !targetDuration) {
+      setClockBoundaryNowMs(startTimeMs);
+      if (endTimeMs !== clockExpiryMs) {
+        setClockExpiryMs(endTimeMs);
+      }
+    }
     const tradeId = generateUniqueTradeId(startTimeMs);
     const currentAuthoritativeBal = accountRef.current?.currentBalance ?? activeAcc.currentBalance;
     const balanceColumn = resolveAccountBalanceColumn(activeAcc);
@@ -2534,9 +2642,17 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     handleTriggerTradeRef.current(direction);
   }, []);
 
-  // Step duration up or down through presets (5s to 4h) while respecting Funded <30s rule
+  // Step duration (Timer Mode) or fixed wall-clock expiry slots (Clock Mode)
   const handleStepDuration = (dir: 'up' | 'down') => {
     soundEngine.playUiClick();
+    if (expiryMode === 'time') {
+      const nowMs = getSynchronizedNowMs();
+      setClockBoundaryNowMs(nowMs);
+      setClockExpiryMs((prev) =>
+        stepClockExpirySlot(prev, dir, nowMs, MIN_CLOCK_EXPIRY_BUFFER_SECONDS)
+      );
+      return;
+    }
     if (dir === 'up') {
       const nextPreset = EXPIRY_PRESETS.find((p) => p > duration);
       const target = nextPreset ?? EXPIRY_PRESETS[EXPIRY_PRESETS.length - 1];
@@ -2548,6 +2664,25 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       handleSelectDuration(target);
     }
   };
+
+  // Stable ref-backed mobile dock callbacks so memoized QuotexMobileDock always invokes the latest closure
+  const handleStepDurationRef = useRef(handleStepDuration);
+  handleStepDurationRef.current = handleStepDuration;
+  const handleMobileStepDuration = useCallback((dir: 'up' | 'down') => {
+    handleStepDurationRef.current(dir);
+  }, []);
+
+  const handleToggleExpiryModeRef = useRef(handleToggleExpiryMode);
+  handleToggleExpiryModeRef.current = handleToggleExpiryMode;
+  const handleMobileToggleExpiryMode = useCallback(() => {
+    handleToggleExpiryModeRef.current();
+  }, []);
+
+  const handleSelectClockIntervalRef = useRef(handleSelectClockInterval);
+  handleSelectClockIntervalRef.current = handleSelectClockInterval;
+  const handleMobileSelectClockInterval = useCallback((intervalSeconds: number) => {
+    handleSelectClockIntervalRef.current(intervalSeconds);
+  }, []);
 
   // 4. Global Keyboard Shortcuts ('B' for Buy/Higher, 'S' for Sell/Lower, '1-5' for Timeframe)
   useEffect(() => {
@@ -3470,7 +3605,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         ctx.restore();
 
         // 4. Responsive compact badge displaying trade direction (PUT/CALL), amount, and live countdown timer
-        const secondsLeft = Math.max(0, Math.ceil((trade.endTime - Date.now()) / 1000));
+        const secondsLeft = Math.max(
+          0,
+          Math.ceil((trade.endTime - getSynchronizedNowMs()) / 1000)
+        );
         const timeFormatted = formatTradeCountdown(secondsLeft);
         const dirLabel = isCall ? '▲ CALL' : '▼ PUT';
 
@@ -4698,7 +4836,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               indicators={indicators}
               onRemoveIndicator={handleRemoveIndicator}
               zoomLevel={zoomLevel}
-              tradeDurationSeconds={duration}
+              tradeDurationSeconds={effectiveChartDurationSeconds}
+              clockExpiryLabel={expiryMode === 'time' ? clockExpiryDisplayHHMM : null}
               onHoverCandle={setHoveredCandle}
               drawings={drawings}
               activeDrawingTool={activeDrawingTool}
@@ -5094,8 +5233,15 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             onClose={() => setIsTimeSelectorOpen(false)}
             duration={duration}
             expiryMode={expiryMode}
-            onChangeExpiryMode={(m) => setExpiryMode(m)}
+            clockExpiryMs={resolvedClockExpiryMs}
+            syncedNowMs={clockBoundaryNowMs}
+            onChangeExpiryMode={handleChangeExpiryMode}
             onChangeDuration={(sec: number) => handleSelectDuration(sec)}
+            onSelectClockExpiry={(ms: number) => {
+              setClockBoundaryNowMs(getSynchronizedNowMs());
+              setClockExpiryMs(ms);
+            }}
+            onSelectClockInterval={handleSelectClockInterval}
             isFundedRestricted={false}
             onNotifyViolation={(msg) => {
               soundEngine.playTradeLoss();
@@ -5187,10 +5333,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               )}
             </div>
 
-            {/* 2. Streamlined Timer Section */}
+            {/* 2. Streamlined Timer / Fixed Clock Expiry Section */}
             <div className="relative pb-3 border-b border-white/[0.08]">
               <div className="flex items-center justify-between mb-1.5">
-                <span className="text-[12px] font-medium text-[#9BA3AF]">
+                <span
+                  data-testid="expiry-mode-label"
+                  className="text-[12px] font-medium text-[#9BA3AF]"
+                >
                   {expiryMode === 'timer' ? 'Timer' : 'Time'}
                 </span>
                 <button
@@ -5198,11 +5347,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   data-testid="switch-time-btn"
                   onClick={() => {
                     soundEngine.playUiClick();
-                    setExpiryMode((prev) => (prev === 'timer' ? 'time' : 'timer'));
+                    handleToggleExpiryMode();
                   }}
                   className="text-[11.5px] font-medium text-[#8B94A3] hover:text-white cursor-pointer transition-colors duration-200"
                 >
-                  Switch Time
+                  {expiryMode === 'timer' ? 'Switch Time' : 'Switch Timer'}
                 </button>
               </div>
 
@@ -5212,7 +5361,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   data-testid="time-step-down-btn"
                   onClick={() => handleStepDuration('down')}
                   className="w-7 h-7 rounded-md bg-[#161b24] hover:bg-[#1e2531] text-[#E5E7EB] hover:text-white font-medium text-sm flex items-center justify-center cursor-pointer transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-95"
-                  title="Decrease Expiry Time"
+                  title={
+                    expiryMode === 'time' ? 'Previous Fixed Clock Slot' : 'Decrease Expiry Time'
+                  }
                   aria-label="Decrease Expiry Time"
                 >
                   −
@@ -5220,21 +5371,27 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 <button
                   type="button"
                   data-testid="quotex-time-display"
+                  data-expiry-mode={expiryMode}
+                  data-clock-expiry-ms={expiryMode === 'time' ? String(resolvedClockExpiryMs) : ''}
                   onClick={() => {
                     soundEngine.playUiClick();
                     setIsTimeSelectorOpen((prev) => !prev);
                   }}
                   className="flex-1 mx-1.5 h-7 rounded-md hover:bg-white/[0.04] text-center font-mono font-semibold text-white text-[14.5px] tracking-wider tabular-nums cursor-pointer transition-colors flex items-center justify-center"
-                  title="Click to open Custom Time & Timer Selector (5s – 4h)"
+                  title={
+                    expiryMode === 'time'
+                      ? `Fixed UTC Clock Expiry (${clockExpiryDisplayHHMM}) — click to pick slot`
+                      : 'Click to open Custom Time & Timer Selector (5s – 4h)'
+                  }
                 >
-                  {expiryMode === 'timer' ? formatTimerDisplay(duration) : getClockExpiry(duration)}
+                  {expiryMode === 'timer' ? formatTimerDisplay(duration) : clockExpiryDisplayHHMM}
                 </button>
                 <button
                   type="button"
                   data-testid="time-step-up-btn"
                   onClick={() => handleStepDuration('up')}
                   className="w-7 h-7 rounded-md bg-[#161b24] hover:bg-[#1e2531] text-[#E5E7EB] hover:text-white font-medium text-sm flex items-center justify-center cursor-pointer transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-95"
-                  title="Increase Expiry Time"
+                  title={expiryMode === 'time' ? 'Next Fixed Clock Slot' : 'Increase Expiry Time'}
                   aria-label="Increase Expiry Time"
                 >
                   +
@@ -5242,32 +5399,54 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               </div>
 
               <div className="grid grid-cols-4 gap-1.5">
-                {[
-                  { label: '5s', val: 5 },
-                  { label: '30s', val: 30 },
-                  { label: '1m', val: 60 },
-                  { label: '5m', val: 300 },
-                ].map((p) => {
-                  const isActive = duration === p.val;
-                  return (
-                    <button
-                      key={p.val}
-                      type="button"
-                      data-testid={`quick-duration-${p.val}s`}
-                      onClick={() => {
-                        soundEngine.playUiClick();
-                        handleSelectDuration(p.val);
-                      }}
-                      className={`h-7 rounded-md border font-mono text-[11px] tabular-nums cursor-pointer transition-[transform,opacity,colors] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.97] flex items-center justify-center ${
-                        isActive
-                          ? 'bg-[#1ECB7B]/12 border-[#1ECB7B]/75 text-[#1ECB7B] font-semibold'
-                          : 'bg-[#0d1016] border-white/10 text-[#9BA3AF] hover:text-white hover:border-white/20 font-medium'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  );
-                })}
+                {expiryMode === 'time'
+                  ? CLOCK_QUICK_PRESETS.map((p) => {
+                      const isActive = activeClockIntervalSeconds === p.intervalSeconds;
+                      return (
+                        <button
+                          key={p.label}
+                          type="button"
+                          data-testid={`quick-clock-${p.label}`}
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            handleSelectClockInterval(p.intervalSeconds);
+                          }}
+                          className={`h-7 rounded-md border font-mono text-[11px] tabular-nums cursor-pointer transition-[transform,opacity,colors] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.97] flex items-center justify-center ${
+                            isActive
+                              ? 'bg-sky-400/15 border-sky-300/70 text-sky-300 font-semibold'
+                              : 'bg-[#0d1016] border-white/10 text-[#9BA3AF] hover:text-white hover:border-white/20 font-medium'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })
+                  : [
+                      { label: '5s', val: 5 },
+                      { label: '30s', val: 30 },
+                      { label: '1m', val: 60 },
+                      { label: '5m', val: 300 },
+                    ].map((p) => {
+                      const isActive = duration === p.val;
+                      return (
+                        <button
+                          key={p.val}
+                          type="button"
+                          data-testid={`quick-duration-${p.val}s`}
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            handleSelectDuration(p.val);
+                          }}
+                          className={`h-7 rounded-md border font-mono text-[11px] tabular-nums cursor-pointer transition-[transform,opacity,colors] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.97] flex items-center justify-center ${
+                            isActive
+                              ? 'bg-[#1ECB7B]/12 border-[#1ECB7B]/75 text-[#1ECB7B] font-semibold'
+                              : 'bg-[#0d1016] border-white/10 text-[#9BA3AF] hover:text-white hover:border-white/20 font-medium'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
               </div>
 
               {!isMobileViewport && (
@@ -5276,8 +5455,15 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   onClose={() => setIsTimeSelectorOpen(false)}
                   duration={duration}
                   expiryMode={expiryMode}
-                  onChangeExpiryMode={(m) => setExpiryMode(m)}
+                  clockExpiryMs={resolvedClockExpiryMs}
+                  syncedNowMs={clockBoundaryNowMs}
+                  onChangeExpiryMode={handleChangeExpiryMode}
                   onChangeDuration={(sec: number) => handleSelectDuration(sec)}
+                  onSelectClockExpiry={(ms: number) => {
+                    setClockBoundaryNowMs(getSynchronizedNowMs());
+                    setClockExpiryMs(ms);
+                  }}
+                  onSelectClockInterval={handleSelectClockInterval}
                   isFundedRestricted={false}
                   onNotifyViolation={(msg) => {
                     soundEngine.playTradeLoss();
@@ -5601,6 +5787,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         currentPrice={currentPrice}
         effectiveInvestment={effectiveInvestment}
         duration={duration}
+        expiryMode={expiryMode}
+        clockExpiryMs={resolvedClockExpiryMs}
+        clockExpiryLabel={clockExpiryDisplayHHMM}
+        activeClockIntervalSeconds={activeClockIntervalSeconds}
         investment={investment}
         investmentMode={investmentMode}
         pendingOrderEnabled={pendingOrderEnabled}
@@ -5625,7 +5815,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           setPendingOrderEnabled((prev) => !prev);
         }}
         onChangeDuration={(sec) => handleSelectDuration(sec)}
-        onStepDuration={handleStepDuration}
+        onToggleExpiryMode={handleMobileToggleExpiryMode}
+        onSelectClockInterval={handleMobileSelectClockInterval}
+        onStepDuration={handleMobileStepDuration}
         onOpenTimeSelector={() => setIsTimeSelectorOpen(true)}
         onChangeInvestment={(amt) => handleChangeInvestmentAmount(amt)}
         onToggleInvestmentMode={() => {
@@ -5637,7 +5829,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             setInvestment(50);
           }
         }}
-        onTriggerTrade={(dir) => handleTriggerTrade(dir)}
+        onTriggerTrade={handleMobileTriggerTrade}
         onToggleTradesDrawer={() => setIsTradesDrawerOpen((prev) => !prev)}
         onSelectTradesTab={(tab) => {
           const next = resolveMobileTradesDrawerAction(isTradesDrawerOpen, mobileTradesTab, tab);
@@ -5830,7 +6022,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             <h4 className="text-base font-bold text-white mb-2 font-display">Confirm Binary Option Order</h4>
             <p className="text-xs text-[#9BA3AF] mb-4">
               Place <strong className="text-white">{pendingTradeDirection}</strong> on <strong className="text-white">{selectedAsset.symbol}</strong> for{' '}
-              <strong className="text-[#22C55E]">${investment}</strong> with {duration}s expiry?
+              <strong className="text-[#22C55E]">${investment}</strong>{' '}
+              {expiryMode === 'time'
+                ? `expiring at ${clockExpiryDisplayHHMM} UTC?`
+                : `with ${duration}s expiry?`}
             </p>
             <div className="flex gap-2">
               <button

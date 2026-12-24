@@ -83,6 +83,7 @@ export interface LightweightTradingChartProps {
   onCompleteDrawingTool?: () => void;
   onLoadMoreHistory?: () => void;
   tradeDurationSeconds?: number;
+  clockExpiryLabel?: string | null;
   onRemoveIndicator?: (key: IndicatorToggleKey) => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
@@ -202,6 +203,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   onCompleteDrawingTool,
   onLoadMoreHistory,
   tradeDurationSeconds = 60,
+  clockExpiryLabel = null,
   onRemoveIndicator,
   onZoomIn,
   onZoomOut,
@@ -2814,6 +2816,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           <div className="absolute top-7 sm:top-2.5 left-1.5 text-left leading-[1.15] font-sans text-[9.5px] font-medium tracking-wide text-white/35 whitespace-nowrap">
             <div>Trade</div>
             <div>end</div>
+            {clockExpiryLabel && (
+              <div className="mt-0.5 font-mono text-[9px] font-semibold text-sky-300/75 tabular-nums">
+                {clockExpiryLabel}
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -17,12 +17,17 @@ import { soundEngine } from '../utils/soundEffects';
 import { MobileTradesTab } from '../utils/quotexMobile';
 import { AssetFlagIcon } from './CountryFlagIcon';
 import { MAX_SINGLE_TRADE_INVESTMENT_USD } from '../utils/propRules';
+import { CLOCK_QUICK_PRESETS } from '../utils/clockExpiry';
 
 interface QuotexMobileDockProps {
   selectedAsset: AssetInfo;
   currentPrice: number;
   effectiveInvestment: number;
   duration: number;
+  expiryMode?: 'timer' | 'time';
+  clockExpiryMs?: number | null;
+  clockExpiryLabel?: string;
+  activeClockIntervalSeconds?: number | null;
   investment: number;
   investmentMode: 'usd' | 'percent';
   pendingOrderEnabled: boolean;
@@ -42,6 +47,8 @@ interface QuotexMobileDockProps {
   onOpenAssetModal: () => void;
   onTogglePendingTrade: () => void;
   onChangeDuration: (duration: number) => void;
+  onToggleExpiryMode?: () => void;
+  onSelectClockInterval?: (intervalSeconds: number) => void;
   onStepDuration?: (dir: 'up' | 'down') => void;
   onOpenTimeSelector?: () => void;
   onChangeInvestment: (investment: number) => void;
@@ -71,6 +78,9 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
     selectedAsset,
     effectiveInvestment,
     duration,
+    expiryMode = 'timer',
+    clockExpiryLabel = '--:--',
+    activeClockIntervalSeconds = null,
     investment,
     investmentMode,
     pendingOrderEnabled,
@@ -90,6 +100,8 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
     onOpenAssetModal,
     onTogglePendingTrade,
     onChangeDuration,
+    onToggleExpiryMode,
+    onSelectClockInterval,
     onStepDuration,
     onOpenTimeSelector,
     onChangeInvestment,
@@ -230,34 +242,69 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
 
         {/* 2. Tight Two-Column Duration & Investment Row */}
         <div className="grid grid-cols-2 gap-2">
-          {/* Left Column: Duration */}
+          {/* Left Column: Duration / Fixed Clock Expiry */}
           <div className="space-y-1 min-w-0">
             <div className="flex items-center justify-between gap-1 text-[10px] leading-none">
-              <span className="text-[#9BA3AF] font-mono font-medium shrink-0">
-                {formatShortDurationBadge(duration)}
-              </span>
+              <button
+                type="button"
+                data-testid="mobile-switch-time-btn"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onToggleExpiryMode?.();
+                }}
+                title={expiryMode === 'timer' ? 'Switch to Clock Mode' : 'Switch to Timer Mode'}
+                className={`font-mono font-medium shrink-0 cursor-pointer transition-colors ${
+                  expiryMode === 'time'
+                    ? 'text-sky-300 hover:text-sky-200'
+                    : 'text-[#9BA3AF] hover:text-white'
+                }`}
+              >
+                {expiryMode === 'time' ? 'Clock' : formatShortDurationBadge(duration)}
+              </button>
               <div className="flex items-center gap-0.5">
-                {[5, 30, 60, 300].map((s) => {
-                  const isActive = duration === s;
-                  return (
-                    <button
-                      key={s}
-                      type="button"
-                      data-testid={`mobile-quick-duration-${s}s`}
-                      onClick={() => {
-                        soundEngine.playUiClick();
-                        onChangeDuration(s);
-                      }}
-                      className={`px-1.5 py-[3px] rounded border font-mono text-[9.5px] tabular-nums cursor-pointer transition-colors flex items-center ${
-                        isActive
-                          ? 'bg-[#1c222d] border-white/25 text-white font-semibold'
-                          : 'bg-[#0d1016] border-white/[0.08] text-[#8B94A3] hover:text-white'
-                      }`}
-                    >
-                      <span>{s >= 60 ? `${s / 60}m` : `${s}s`}</span>
-                    </button>
-                  );
-                })}
+                {expiryMode === 'time'
+                  ? CLOCK_QUICK_PRESETS.map((preset) => {
+                      const isActive = activeClockIntervalSeconds === preset.intervalSeconds;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          data-testid={`mobile-quick-clock-${preset.label}`}
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            onSelectClockInterval?.(preset.intervalSeconds);
+                          }}
+                          className={`px-1.5 py-[3px] rounded border font-mono text-[9.5px] tabular-nums cursor-pointer transition-colors flex items-center ${
+                            isActive
+                              ? 'bg-sky-400/15 border-sky-300/55 text-sky-200 font-semibold'
+                              : 'bg-[#0d1016] border-white/[0.08] text-[#8B94A3] hover:text-white'
+                          }`}
+                        >
+                          <span>{preset.label}</span>
+                        </button>
+                      );
+                    })
+                  : [5, 30, 60, 300].map((s) => {
+                      const isActive = duration === s;
+                      return (
+                        <button
+                          key={s}
+                          type="button"
+                          data-testid={`mobile-quick-duration-${s}s`}
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            onChangeDuration(s);
+                          }}
+                          className={`px-1.5 py-[3px] rounded border font-mono text-[9.5px] tabular-nums cursor-pointer transition-colors flex items-center ${
+                            isActive
+                              ? 'bg-[#1c222d] border-white/25 text-white font-semibold'
+                              : 'bg-[#0d1016] border-white/[0.08] text-[#8B94A3] hover:text-white'
+                          }`}
+                        >
+                          <span>{s >= 60 ? `${s / 60}m` : `${s}s`}</span>
+                        </button>
+                      );
+                    })}
               </div>
             </div>
 
@@ -265,7 +312,7 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
               <button
                 type="button"
                 data-testid="mobile-time-step-down-btn"
-                aria-label="Decrease Duration"
+                aria-label={expiryMode === 'time' ? 'Previous Clock Slot' : 'Decrease Duration'}
                 onClick={() => {
                   soundEngine.playUiClick();
                   if (onStepDuration) {
@@ -286,14 +333,18 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
                   onOpenTimeSelector?.();
                 }}
                 className="flex-1 mx-1 h-7 rounded font-mono font-semibold text-white text-[12.5px] tracking-wider tabular-nums cursor-pointer flex items-center justify-center hover:text-[#1ECB7B] transition-colors truncate"
-                title="Open Custom Time & Timer Selector"
+                title={
+                  expiryMode === 'time'
+                    ? 'Open Clock Expiry Slots (UTC)'
+                    : 'Open Custom Time & Timer Selector'
+                }
               >
-                {formatSecondsToTimer(duration)}
+                {expiryMode === 'time' ? clockExpiryLabel : formatSecondsToTimer(duration)}
               </button>
               <button
                 type="button"
                 data-testid="mobile-time-step-up-btn"
-                aria-label="Increase Duration"
+                aria-label={expiryMode === 'time' ? 'Next Clock Slot' : 'Increase Duration'}
                 onClick={() => {
                   soundEngine.playUiClick();
                   if (onStepDuration) {
@@ -537,6 +588,10 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
       prev.selectedAsset.payout === next.selectedAsset.payout &&
       prev.effectiveInvestment === next.effectiveInvestment &&
       prev.duration === next.duration &&
+      prev.expiryMode === next.expiryMode &&
+      prev.clockExpiryMs === next.clockExpiryMs &&
+      prev.clockExpiryLabel === next.clockExpiryLabel &&
+      prev.activeClockIntervalSeconds === next.activeClockIntervalSeconds &&
       prev.investment === next.investment &&
       prev.investmentMode === next.investmentMode &&
       prev.pendingOrderEnabled === next.pendingOrderEnabled &&

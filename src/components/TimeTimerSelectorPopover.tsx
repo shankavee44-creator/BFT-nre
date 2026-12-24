@@ -9,14 +9,27 @@ import {
   MAX_TRADE_DURATION_SECONDS,
 } from '../utils/propRules';
 import { soundEngine } from '../utils/soundEffects';
+import {
+  CLOCK_POPOVER_INTERVAL_PRESETS,
+  MIN_CLOCK_EXPIRY_BUFFER_SECONDS,
+  formatClockSlotHHMM,
+  generateValidClockSlots,
+  getNextValidClockSlot,
+  resolveActiveClockExpirySlot,
+} from '../utils/clockExpiry';
+import { getSynchronizedNowMs } from '../utils/priceFeedEngine';
 
 export interface TimeTimerSelectorPopoverProps {
   isOpen: boolean;
   onClose: () => void;
   duration: number;
   expiryMode: 'timer' | 'time';
+  clockExpiryMs?: number | null;
+  syncedNowMs?: number;
   onChangeDuration: (seconds: number) => void;
   onChangeExpiryMode: (mode: 'timer' | 'time') => void;
+  onSelectClockExpiry?: (expiresAtMs: number) => void;
+  onSelectClockInterval?: (intervalSeconds: number) => void;
   isFundedRestricted: boolean;
   onNotifyViolation?: (message: string) => void;
 }
@@ -49,8 +62,12 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
   onClose,
   duration,
   expiryMode,
+  clockExpiryMs,
+  syncedNowMs,
   onChangeDuration,
   onChangeExpiryMode,
+  onSelectClockExpiry,
+  onSelectClockInterval,
   isFundedRestricted,
   onNotifyViolation,
 }) => {
@@ -73,6 +90,21 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
   }, [duration, isFundedRestricted, focusedField]);
 
   if (!isOpen) return null;
+
+  const effectiveNowMs =
+    typeof syncedNowMs === 'number' && Number.isFinite(syncedNowMs)
+      ? syncedNowMs
+      : getSynchronizedNowMs();
+  const resolvedClockSlotMs = resolveActiveClockExpirySlot(
+    clockExpiryMs,
+    effectiveNowMs,
+    MIN_CLOCK_EXPIRY_BUFFER_SECONDS
+  );
+  const resolvedClockLabelHHMM = formatClockSlotHHMM(resolvedClockSlotMs);
+  const validClockSlots =
+    expiryMode === 'time'
+      ? generateValidClockSlots(effectiveNowMs, MIN_CLOCK_EXPIRY_BUFFER_SECONDS).slice(0, 12)
+      : [];
 
   const syncInputsToDuration = (targetSec: number) => {
     const hms = durationSecondsToHms(targetSec);
@@ -143,6 +175,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
   };
 
   const commitTypedInputs = (nextHStr: string, nextMStr: string, nextSStr: string) => {
+    if (expiryMode === 'time') return;
     const h = Math.max(0, Math.min(4, parseInt(nextHStr || '0', 10) || 0));
     const m = h >= 4 ? 0 : Math.max(0, Math.min(59, parseInt(nextMStr || '0', 10) || 0));
     const s = h >= 4 ? 0 : Math.max(0, Math.min(59, parseInt(nextSStr || '0', 10) || 0));
@@ -175,7 +208,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
         data-testid="time-timer-selector-popup"
         role="dialog"
         aria-label="Time and Timer Selector"
-        className="fixed inset-x-3 bottom-24 md:bottom-auto md:inset-x-auto md:absolute md:top-full md:right-0 md:mt-1.5 md:w-[264px] z-50 rounded-xl bg-[#11141A] border border-white/[0.1] shadow-[0_20px_50px_rgba(0,0,0,0.85)] p-3 font-mono text-white select-none"
+        className="fixed inset-x-3 bottom-24 md:bottom-auto md:inset-x-auto md:absolute md:top-full md:right-0 md:mt-1.5 md:w-[272px] z-50 rounded-xl bg-[#0d1016] border border-sky-300/15 shadow-[0_20px_50px_rgba(0,0,0,0.85)] p-3 font-mono text-white select-none"
       >
         {/* Header & Mode Toggle */}
         <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-white/[0.08]">
@@ -183,7 +216,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
             {expiryMode === 'timer' ? (
               <Timer className="w-3.5 h-3.5 text-[#22C55E]" />
             ) : (
-              <Clock className="w-3.5 h-3.5 text-[#22C55E]" />
+              <Clock className="w-3.5 h-3.5 text-sky-300" />
             )}
             <span className="text-[11px] font-sans font-bold text-[#F5F7FA]">
               {expiryMode === 'timer' ? 'Trade Timer' : 'Clock Expiry'}
@@ -191,7 +224,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
           </div>
 
           <div className="flex items-center gap-1.5">
-            <div className="flex items-center bg-[#0B0D10] p-0.5 rounded-md border border-white/[0.08] text-[9px]">
+            <div className="flex items-center bg-[#090b0f] p-0.5 rounded-md border border-white/[0.08] text-[9px]">
               <button
                 type="button"
                 data-testid="popup-mode-timer-btn"
@@ -216,7 +249,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
                 }}
                 className={`px-1.5 py-0.5 rounded font-bold cursor-pointer transition-colors ${
                   expiryMode === 'time'
-                    ? 'bg-[#22C55E] text-[#07080A]'
+                    ? 'bg-sky-400 text-[#07080A]'
                     : 'text-[#9BA3AF] hover:text-white'
                 }`}
               >
@@ -228,7 +261,9 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
               aria-label="Close Time Selector"
               onClick={() => {
                 setFocusedField(null);
-                commitTypedInputs(hoursInput, minutesInput, secondsInput);
+                if (expiryMode === 'timer') {
+                  commitTypedInputs(hoursInput, minutesInput, secondsInput);
+                }
                 onClose();
               }}
               className="p-1 rounded-md text-[#9BA3AF] hover:text-white hover:bg-[#171B23] cursor-pointer transition-colors"
@@ -238,6 +273,88 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
           </div>
         </div>
 
+        {expiryMode === 'time' ? (
+          <div className="space-y-2.5 mb-2.5" data-testid="clock-expiry-slot-picker">
+            {/* Interval snap row */}
+            <div>
+              <div className="flex items-center justify-between text-[9.5px] text-slate-400 mb-1.5 font-sans">
+                <span>Snap to Interval</span>
+                <span className="text-[8.5px] text-sky-300/90 font-mono">
+                  UTC · ≥30s cutoff
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1 text-[10px]">
+                {CLOCK_POPOVER_INTERVAL_PRESETS.map((preset) => {
+                  const targetSlotMs = getNextValidClockSlot(
+                    effectiveNowMs,
+                    preset.intervalSeconds,
+                    MIN_CLOCK_EXPIRY_BUFFER_SECONDS
+                  );
+                  const isSelected = resolvedClockSlotMs === targetSlotMs;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      data-testid={`clock-interval-preset-${preset.label}`}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        if (onSelectClockInterval) {
+                          onSelectClockInterval(preset.intervalSeconds);
+                        } else {
+                          onSelectClockExpiry?.(targetSlotMs);
+                        }
+                      }}
+                      className={`py-1 rounded-md border font-bold cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-sky-400/20 border-sky-300/60 text-sky-200'
+                          : 'bg-[#090b0f] border-white/[0.08] text-[#9BA3AF] hover:text-white hover:bg-[#161b24]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Upcoming fixed wall-clock expiry slots */}
+            <div>
+              <div className="flex items-center justify-between text-[9.5px] text-slate-400 mb-1.5 font-sans">
+                <span>Fixed Clock Slots (UTC)</span>
+                <span className="font-mono font-bold text-sky-300 tabular-nums">
+                  {resolvedClockLabelHHMM}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 text-[10.5px]">
+                {validClockSlots.map((slot) => {
+                  const isSelected = resolvedClockSlotMs === slot.expiresAtMs;
+                  return (
+                    <button
+                      key={slot.expiresAtMs}
+                      type="button"
+                      data-testid={`clock-slot-${slot.labelHHMM}`}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onSelectClockExpiry?.(slot.expiresAtMs);
+                      }}
+                      className={`py-1.5 px-1.5 rounded-lg border flex flex-col items-center justify-center leading-tight cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-[#10b981]/18 border-[#10b981]/75 text-white font-bold'
+                          : 'bg-[#090b0f] border-white/[0.08] text-slate-200 hover:bg-[#161b24] hover:border-sky-300/30'
+                      }`}
+                    >
+                      <span className="font-mono font-bold tabular-nums">{slot.labelHHMM}</span>
+                      <span className="text-[8.5px] text-slate-400 font-sans mt-0.5">
+                        {slot.horizonTag}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : (
+        <>
         {/* Custom H : M : S Stepper & Direct Input Controls (5s to 4h) */}
         <div className="mb-2.5">
           <div className="flex items-center justify-between text-[9.5px] text-[#9BA3AF] mb-1.5 font-sans">
@@ -247,7 +364,7 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5 bg-[#0B0D10] border border-white/[0.08] rounded-lg p-2">
+          <div className="grid grid-cols-3 gap-1.5 bg-[#090b0f] border border-white/[0.08] rounded-lg p-2">
             {/* HOURS (0-4) */}
             <div className="flex flex-col items-center">
               <span className="text-[8.5px] text-[#9BA3AF] font-sans uppercase mb-1">Hours</span>
@@ -447,6 +564,8 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
             </span>
           </div>
         )}
+        </>
+        )}
 
         {/* Done / Confirm Button */}
         <button
@@ -455,13 +574,19 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
           onClick={() => {
             soundEngine.playUiClick();
             setFocusedField(null);
-            commitTypedInputs(hoursInput, minutesInput, secondsInput);
+            if (expiryMode === 'timer') {
+              commitTypedInputs(hoursInput, minutesInput, secondsInput);
+            }
             onClose();
           }}
           className="w-full py-1.5 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-white font-sans font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
         >
           <Check className="w-3.5 h-3.5" />
-          <span>Done ({formatDurationHmsLabel(duration)})</span>
+          <span>
+            {expiryMode === 'time'
+              ? `Done (${resolvedClockLabelHHMM} UTC)`
+              : `Done (${formatDurationHmsLabel(duration)})`}
+          </span>
         </button>
       </div>
     </>
