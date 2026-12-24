@@ -9,6 +9,7 @@ import {
   computeAffiliateCommission,
   LIVE_FUNDED_ACCOUNT_RULES,
 } from "./neonLedgerEngine";
+import { listUserDepositsFromNeon } from "./neonLedgerOperations";
 
 test("deterministicUuidFromSeed produces valid stable UUIDs for legacy text IDs and preserves UUIDs", () => {
   const existingUuid = "550e8400-e29b-41d4-a716-446655440000";
@@ -128,4 +129,89 @@ test("normalizeWalletDepositRow maps wallet_transactions rows for both user hist
   assert.equal(userView.status, "success");
   assert.equal(userView.network, "USDT (TRC-20)");
   assert.equal(userView.tx_hash, "0xabc123");
+});
+
+test("listUserDepositsFromNeon includes unjoined nowpayments_invoices, deduplicates, and sorts DESC", async () => {
+  const mockQuery = async (sql: string) => {
+    if (sql.includes("FROM wallet_transactions wt")) {
+      return [
+        {
+          id: "wt-older",
+          user_id: "550e8400-e29b-41d4-a716-446655440000",
+          legacy_user_id: "usr_abc123",
+          tx_type: "deposit",
+          provider: "NOWPayments",
+          network: "USDTTRC20",
+          tx_hash: "NOWPAYMENTS:np_100",
+          provider_payment_id: "np_100",
+          order_id: "ORD-100",
+          amount: "100.00",
+          status: "waiting",
+          created_at: "2026-12-23T10:00:00.000Z",
+        },
+      ];
+    }
+    if (sql.includes("FROM nowpayments_invoices npi")) {
+      return [
+        {
+          id: "inv-new-unjoined",
+          wallet_tx_id: null,
+          user_id: "550e8400-e29b-41d4-a716-446655440000",
+          legacy_user_id: "usr_abc123",
+          provider: "NOWPAYMENTS",
+          account_type: "live_funded",
+          order_id: "ORD-200",
+          payment_id: "np_200",
+          provider_payment_id: "np_200",
+          price_amount: "250.00",
+          price_currency: "USD",
+          pay_currency: "usdttrc20",
+          pay_amount: "250.15",
+          payment_status: "confirming",
+          provider_status: "confirming",
+          status: "pending",
+          created_at: "2026-12-23T12:00:00.000Z",
+        },
+        {
+          // Duplicate of wt-older (matched by order_id / provider_payment_id)
+          id: "inv-dup-100",
+          wallet_tx_id: "wt-older",
+          user_id: "550e8400-e29b-41d4-a716-446655440000",
+          legacy_user_id: "usr_abc123",
+          provider: "nowpayments",
+          account_type: "self_capital",
+          order_id: "ORD-100",
+          payment_id: "np_100",
+          provider_payment_id: "np_100",
+          price_amount: "100.00",
+          price_currency: "USD",
+          pay_currency: "usdttrc20",
+          pay_amount: "100.00",
+          payment_status: "finished",
+          provider_status: "finished",
+          status: "success",
+          created_at: "2026-12-23T10:00:00.000Z",
+        },
+      ];
+    }
+    return [];
+  };
+
+  const rows = await listUserDepositsFromNeon(
+    mockQuery as any,
+    { id: "usr_abc123", email: "trader@example.com" },
+    { provider: "nowpayments" }
+  );
+
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].order_id, "ORD-200");
+  assert.equal(rows[0].provider, "nowpayments");
+  assert.equal(rows[0].account_type, "live_funded");
+  assert.equal(rows[0].status, "pending");
+  assert.equal(rows[0].provider_status, "confirming");
+
+  assert.equal(rows[1].order_id, "ORD-100");
+  assert.equal(rows[1].provider, "nowpayments");
+  assert.equal(rows[1].status, "success");
+  assert.equal(rows[1].provider_status, "finished");
 });

@@ -849,13 +849,42 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       }
     };
 
+    const handleDepositsEvent = (ev: Event) => {
+      if (!isMounted) return;
+      const detail = (ev as CustomEvent)?.detail;
+      if (detail && Array.isArray(detail.deposits)) {
+        setSupabaseDeposits(detail.deposits);
+        return;
+      }
+      if (document.visibilityState === 'visible') {
+        void syncNeonDashboardData();
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncNeonDashboardData();
+      }
+    };
+
     syncNeonDashboardData();
-    const interval = setInterval(syncNeonDashboardData, 10000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncNeonDashboardData();
+      }
+    }, 10000);
     window.addEventListener('bft-trades-updated', handleTradesSnapshot);
+    window.addEventListener('bft-deposits-updated', handleDepositsEvent);
+    window.addEventListener('bft-payments-updated', handleDepositsEvent);
+    window.addEventListener('focus', handleVisibility);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       isMounted = false;
       clearInterval(interval);
       window.removeEventListener('bft-trades-updated', handleTradesSnapshot);
+      window.removeEventListener('bft-deposits-updated', handleDepositsEvent);
+      window.removeEventListener('bft-payments-updated', handleDepositsEvent);
+      window.removeEventListener('focus', handleVisibility);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 
@@ -3617,7 +3646,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
                 {supabaseDeposits.length === 0 ? (
                   <div className="p-4 rounded-xl bg-[#16161b] text-center text-xs text-slate-500">
-                    No deposit requests recorded in Supabase yet.
+                    No deposit requests recorded yet.
                   </div>
                 ) : (
                   <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
@@ -3652,8 +3681,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         >
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-black text-[#22C55E]">
-                                +${Number(dep.amount || dep.package_amount || 0).toFixed(2)} USDT
+                              <span
+                                className={`font-black font-mono tabular-nums ${
+                                  isDepSuccess
+                                    ? 'text-[#22C55E]'
+                                    : isDepFailed
+                                    ? 'text-slate-400 line-through decoration-slate-600'
+                                    : 'text-amber-300'
+                                }`}
+                              >
+                                {isDepSuccess ? '+' : ''}${Number(dep.amount || dep.package_amount || 0).toFixed(2)} USDT
                               </span>
                               <span
                                 data-testid={`deposit-status-badge-${dep.id}`}

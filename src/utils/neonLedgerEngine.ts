@@ -281,8 +281,8 @@ export function normalizeWalletDepositRow(
   const createdAtMs = Number.isNaN(createdAtDate.getTime()) ? Date.now() : createdAtDate.getTime();
   const createdAtIso = new Date(createdAtMs).toISOString();
 
-  const amount = roundMoney(Number(row.amount ?? 0));
-  const network = String(row.network || row.network_or_method || "USDT (TRC-20)");
+  const amount = roundMoney(Number(row.amount ?? row.price_amount ?? 0));
+  const network = String(row.network || row.network_or_method || (row.pay_currency ? String(row.pay_currency).toUpperCase() : "USDT (TRC-20)"));
   const accountTypeRaw = String(
     row.account_type || row.trading_account_type || "self_capital"
   ).toLowerCase();
@@ -298,14 +298,20 @@ export function normalizeWalletDepositRow(
     (isFunded ? "Funded Account" : "Self Capital");
 
   const txHashStr = String(row.tx_hash || "");
-  const fallbackPid = txHashStr.startsWith("NOWPAYMENTS:")
+  const fallbackPid = txHashStr.toUpperCase().startsWith("NOWPAYMENTS:")
     ? txHashStr.slice("NOWPAYMENTS:".length).trim()
     : null;
   const providerPaymentId = row.provider_payment_id || row.payment_id || fallbackPid || null;
   const providerStatus = row.provider_status || row.payment_status || null;
+  const rawProvider = row.provider
+    ? String(row.provider).trim().toLowerCase()
+    : fallbackPid || row.payment_id || row.provider_payment_id || row.order_id
+    ? "nowpayments"
+    : null;
 
   return {
     id: String(row.id),
+    wallet_tx_id: row.wallet_tx_id ? String(row.wallet_tx_id) : null,
     user_id: String(row.legacy_user_id || row.profile_id || row.user_id || ""),
     canonical_user_id: String(row.user_id || ""),
     user_email: userEmail,
@@ -314,20 +320,21 @@ export function normalizeWalletDepositRow(
     account_label: accountLabel,
     account_type: isFunded ? "live_funded" : "self_capital",
     tx_type: String(row.tx_type || "deposit"),
+    provider: rawProvider,
     amount,
     price_amount: row.price_amount !== undefined && row.price_amount !== null ? roundMoney(Number(row.price_amount)) : amount,
     pay_amount: row.pay_amount !== undefined && row.pay_amount !== null ? Number(row.pay_amount) : null,
     pay_currency: row.pay_currency ? String(row.pay_currency).toLowerCase() : null,
-    currency: String(row.currency || "USDT"),
+    currency: String(row.currency || row.price_currency || "USDT"),
     network,
     network_or_method: network,
     payment_method: network,
-    tx_hash: txHashStr,
+    tx_hash: txHashStr || (providerPaymentId ? `NOWPAYMENTS:${providerPaymentId}` : ""),
     provider_payment_id: providerPaymentId,
     payment_id: providerPaymentId,
     order_id: row.order_id || null,
     provider_status: providerStatus,
-    wallet_address: row.wallet_address || "",
+    wallet_address: row.wallet_address || row.pay_address || "",
     receipt_url: row.receipt_url || null,
     package_name:
       row.package_name ||

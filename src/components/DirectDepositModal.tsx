@@ -38,7 +38,7 @@ import {
   NowPaymentsPaymentResponse,
 } from '../utils/nowpaymentsGateway';
 import { supabase } from '../utils/supabase';
-import { apiSubmitCryptoDeposit, apiCreateNowPaymentsPayment } from '../utils/apiClient';
+import { apiSubmitCryptoDeposit, apiCreateNowPaymentsPayment, syncNowPaymentsHistory } from '../utils/apiClient';
 import { PaymentIcon } from './icons/PaymentLogos';
 import { NowPaymentsCheckout } from './NowPaymentsCheckout';
 import { DepositHistoryTable } from './DepositHistoryTable';
@@ -273,6 +273,11 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
 
   if (!isOpen) return null;
 
+  const handleClose = () => {
+    void syncNowPaymentsHistory({ sync: false });
+    onClose();
+  };
+
   const formatCountdown = (totalSecs: number) => {
     const hrs = Math.floor(totalSecs / 3600);
     const mins = Math.floor((totalSecs % 3600) / 60);
@@ -337,50 +342,18 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
           userId: userProfile?.id,
           userEmail: userProfile?.email,
           accountId: activeAccount?.id || 'BFT-PERS-LIVE',
+          accountType: String(accountType) === 'challenge' || String(accountType) === 'funded' || String(accountType) === 'live_funded' ? 'live_funded' : 'self_capital',
           bonusCode: bonusApplied ? BFT100_BONUS_CODE : null,
         });
 
         if (res && res.ok && res.payment) {
-          const selectedMeta = NOWPAYMENTS_CURRENCIES.find(
-            (c) => c.code === selectedNowPaymentsCurrency
-          );
-          const networkDisplay =
-            selectedMeta?.network || activeMethod.networkLabel || activeMethod.name || 'USDT (TRC-20)';
-          const paymentMethodCode = selectedNowPaymentsCurrency || activeMethod.id || 'crypto';
-          const bonusAmountGranted = bonusApplied ? numericAmount : 0;
-          const resolvedPackageName = bonusApplied
-            ? `Self-Funded Deposit via ${networkDisplay} ($${numericAmount.toFixed(2)} + $${bonusAmountGranted.toFixed(2)} BFT100 Bonus)`
-            : `Self-Funded Deposit via ${networkDisplay} ($${numericAmount.toFixed(2)})`;
-          const resolvedSku = bonusApplied
-            ? `DEPOSIT_${paymentMethodCode.toUpperCase()}_BFT100`
-            : `DEPOSIT_${paymentMethodCode.toUpperCase()}`;
-
-          // Immediately persist the pending crypto deposit row to Neon PostgreSQL `wallet_transactions`
-          const neonDepositRes = await apiSubmitCryptoDeposit({
-            userId: userProfile?.id,
-            email: userProfile?.email,
-            amount: numericAmount,
-            currency: 'USDT',
-            packageName: resolvedPackageName,
-            sku: resolvedSku,
-            accountType,
-            accountId: activeAccount?.id || 'BFT-PERS-LIVE',
-            walletAddress: res.payment.pay_address || activeMethod.walletAddress || '',
-            network: networkDisplay,
-            txHash: `NOWPAYMENTS:${res.payment.payment_id}`,
-            status: 'pending',
-          });
-
-          if (!neonDepositRes.ok && neonDepositRes.error) {
-            setSubmissionError(neonDepositRes.error);
-          } else if (neonDepositRes.deposit?.id) {
-            setActiveDepositRowId(String(neonDepositRes.deposit.id));
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(
-                new CustomEvent('bft-deposits-updated', { detail: neonDepositRes.deposit })
-              );
-            }
+          const createdId = res.deposit?.id || res.payment.wallet_tx_id || res.walletTransaction?.id;
+          if (createdId) {
+            setActiveDepositRowId(String(createdId));
           }
+          // POST /api/deposits/nowpayments already persisted nowpayments_invoices + wallet_transactions + deposits atomically.
+          // Immediately re-hydrate history so the pending record shows without waiting for a poll.
+          void syncNowPaymentsHistory({ sync: false });
 
           setNowPaymentsPayment(res.payment);
           setRemainingSeconds(3600);
@@ -490,6 +463,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
           new CustomEvent('bft-deposits-updated', { detail: depositRes.deposit || null })
         );
       }
+      void syncNowPaymentsHistory({ sync: false });
 
       setSubmissionSuccess(
         bonusApplied
@@ -511,7 +485,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto"
-      onClick={onClose}
+      onClick={handleClose}
     >
       <div
         data-testid="direct-deposit-modal"
@@ -577,7 +551,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
             <button
               type="button"
               data-testid="close-deposit-modal-btn"
-              onClick={onClose}
+              onClick={handleClose}
               className="text-[#9BA3AF] hover:text-white p-1.5 rounded-lg hover:bg-white/[0.06] transition-colors cursor-pointer"
               aria-label="Close deposit modal"
             >

@@ -976,13 +976,14 @@ export async function recordDepositAtomic(
  */
 export async function listUserDepositsFromNeon(
   runQuery: SqlQueryFn,
-  userProfile: Record<string, any>
+  userProfile: Record<string, any>,
+  options?: { provider?: string }
 ): Promise<Record<string, any>[]> {
   const legacyId = String(userProfile.id || "").trim();
   const email = String(userProfile.email || "").trim().toLowerCase();
   const deterministicUuid = deterministicUuidFromSeed(legacyId || email);
 
-  const [walletRows, legacyRows] = await Promise.all([
+  const [walletRows, npInvoiceRows, legacyRows] = await Promise.all([
     runQuery(
       `SELECT wt.*,
               COALESCE(up.email, u.email) AS user_email,
@@ -992,6 +993,7 @@ export async function listUserDepositsFromNeon(
               ta.account_type AS trading_account_type,
               npi.order_id,
               COALESCE(npi.provider_payment_id, npi.payment_id) AS provider_payment_id,
+              COALESCE(NULLIF(LOWER(npi.provider), ''), CASE WHEN npi.id IS NOT NULL OR wt.tx_hash ILIKE 'NOWPAYMENTS:%' THEN 'nowpayments' ELSE NULL END) AS provider,
               npi.pay_currency,
               npi.pay_amount,
               npi.price_amount,
@@ -999,19 +1001,19 @@ export async function listUserDepositsFromNeon(
        FROM wallet_transactions wt
        LEFT JOIN users u ON u.id = wt.user_id
        LEFT JOIN user_profiles up
-         ON (up.id = wt.legacy_user_id OR LOWER(up.email) = LOWER(u.email))
+         ON (up.id = wt.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))
        LEFT JOIN trading_accounts ta ON ta.id = wt.account_id
        LEFT JOIN nowpayments_invoices npi
-         ON (npi.wallet_tx_id = wt.id OR (wt.tx_hash LIKE 'NOWPAYMENTS:%' AND npi.payment_id = SUBSTRING(wt.tx_hash FROM 13)))
-       WHERE wt.tx_type = 'deposit'
+         ON (npi.wallet_tx_id = wt.id OR (wt.tx_hash ILIKE 'NOWPAYMENTS:%' AND (npi.payment_id = SUBSTRING(wt.tx_hash FROM 13) OR npi.provider_payment_id = SUBSTRING(wt.tx_hash FROM 13))))
+       WHERE LOWER(wt.tx_type) = 'deposit'
          AND (
            wt.legacy_user_id = $1
-           OR LOWER(COALESCE(u.email, '')) = LOWER($2)
-           OR LOWER(COALESCE(up.email, '')) = LOWER($2)
+           OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
+           OR ($2 <> '' AND LOWER(COALESCE(up.email, '')) = LOWER($2))
            OR wt.user_id = $3::uuid
          )
        ORDER BY wt.created_at DESC
-       LIMIT 150`,
+       LIMIT 200`,
       [legacyId, email, deterministicUuid]
     ).catch(() =>
       runQuery(
@@ -1024,46 +1026,167 @@ export async function listUserDepositsFromNeon(
          FROM wallet_transactions wt
          LEFT JOIN users u ON u.id = wt.user_id
          LEFT JOIN user_profiles up
-           ON (up.id = wt.legacy_user_id OR LOWER(up.email) = LOWER(u.email))
+           ON (up.id = wt.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))
          LEFT JOIN trading_accounts ta ON ta.id = wt.account_id
-         WHERE wt.tx_type = 'deposit'
+         WHERE LOWER(wt.tx_type) = 'deposit'
            AND (
              wt.legacy_user_id = $1
-             OR LOWER(COALESCE(u.email, '')) = LOWER($2)
-             OR LOWER(COALESCE(up.email, '')) = LOWER($2)
+             OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
+             OR ($2 <> '' AND LOWER(COALESCE(up.email, '')) = LOWER($2))
              OR wt.user_id = $3::uuid
            )
          ORDER BY wt.created_at DESC
-         LIMIT 150`,
+         LIMIT 200`,
         [legacyId, email, deterministicUuid]
       ).catch(() => [])
     ),
+    runQuery(
+      `SELECT npi.*,
+              COALESCE(up.email, u.email) AS user_email,
+              COALESCE(up.full_name, u.full_name) AS user_name,
+              up.id AS profile_id,
+              ta.account_label,
+              ta.account_type AS trading_account_type
+       FROM nowpayments_invoices npi
+       LEFT JOIN users u ON u.id = npi.user_id
+       LEFT JOIN user_profiles up
+         ON (up.id = npi.legacy_user_id OR ($2 <> '' AND LOWER(up.email) = LOWER($2)))
+       LEFT JOIN trading_accounts ta ON ta.id = npi.account_id
+       WHERE npi.legacy_user_id = $1
+          OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
+          OR ($2 <> '' AND LOWER(COALESCE(up.email, '')) = LOWER($2))
+          OR npi.user_id = $3::uuid
+       ORDER BY npi.created_at DESC
+       LIMIT 200`,
+      [legacyId, email, deterministicUuid]
+    ).catch(() => []),
     runQuery(
       `SELECT d.*, up.email AS user_email, up.full_name AS user_name
        FROM deposits d
        LEFT JOIN user_profiles up ON up.id = d.user_id
        WHERE d.user_id = $1
+          OR d.user_id = $3
+          OR ($2 <> '' AND LOWER(COALESCE(up.email, '')) = LOWER($2))
        ORDER BY d.created_at DESC
-       LIMIT 100`,
-      [legacyId]
+       LIMIT 150`,
+      [legacyId, email, deterministicUuid]
     ).catch(() => []),
   ]);
 
   const byId = new Map<string, Record<string, any>>();
+  const orderToId = new Map<string, string>();
+  const pidToId = new Map<string, string>();
+
+  const registerRecord = (norm: Record<string, any>, preferIncomingMeta: boolean) => {
+    const idKey = String(norm.id);
+    const walletKey = norm.wallet_tx_id ? String(norm.wallet_tx_id) : "";
+    const orderKey = norm.order_id ? String(norm.order_id) : "";
+    const pidKey = norm.provider_payment_id ? String(norm.provider_payment_id) : "";
+
+    const existingKey =
+      (walletKey && byId.has(walletKey) && walletKey) ||
+      (byId.has(idKey) && idKey) ||
+      (orderKey && orderToId.get(orderKey)) ||
+      (pidKey && pidToId.get(pidKey)) ||
+      "";
+
+    if (existingKey && byId.has(existingKey)) {
+      const prev = byId.get(existingKey)!;
+      const merged = preferIncomingMeta
+        ? {
+            ...prev,
+            ...norm,
+            id: prev.id,
+            provider: norm.provider || prev.provider,
+            order_id: norm.order_id || prev.order_id,
+            provider_payment_id: norm.provider_payment_id || prev.provider_payment_id,
+            payment_id: norm.payment_id || prev.payment_id,
+            provider_status: norm.provider_status || prev.provider_status,
+            pay_currency: norm.pay_currency || prev.pay_currency,
+            pay_amount: norm.pay_amount ?? prev.pay_amount,
+            price_amount: norm.price_amount ?? prev.price_amount,
+            status: norm.status || prev.status,
+          }
+        : {
+            ...norm,
+            ...prev,
+            provider: prev.provider || norm.provider,
+            order_id: prev.order_id || norm.order_id,
+            provider_payment_id: prev.provider_payment_id || norm.provider_payment_id,
+            payment_id: prev.payment_id || norm.payment_id,
+            provider_status: prev.provider_status || norm.provider_status,
+            pay_currency: prev.pay_currency || norm.pay_currency,
+            pay_amount: prev.pay_amount ?? norm.pay_amount,
+            price_amount: prev.price_amount ?? norm.price_amount,
+          };
+      byId.set(existingKey, merged);
+      if (merged.order_id) orderToId.set(String(merged.order_id), existingKey);
+      if (merged.provider_payment_id) pidToId.set(String(merged.provider_payment_id), existingKey);
+      return;
+    }
+
+    const finalKey = walletKey || idKey;
+    const finalRow = walletKey ? { ...norm, id: walletKey } : norm;
+    byId.set(finalKey, finalRow);
+    if (orderKey) orderToId.set(orderKey, finalKey);
+    if (pidKey) pidToId.set(pidKey, finalKey);
+  };
+
   for (const row of walletRows) {
-    const norm = normalizeWalletDepositRow(row, { forAdmin: false });
-    byId.set(String(norm.id), norm);
+    registerRecord(normalizeWalletDepositRow(row, { forAdmin: false }), false);
+  }
+  for (const inv of npInvoiceRows) {
+    registerRecord(
+      normalizeWalletDepositRow(
+        {
+          ...inv,
+          id: inv.wallet_tx_id || inv.id,
+          wallet_tx_id: inv.wallet_tx_id || null,
+          tx_type: "deposit",
+          provider: "nowpayments",
+          amount: inv.price_amount,
+          price_amount: inv.price_amount,
+          status: inv.status || inv.payment_status || "pending",
+          provider_status: inv.provider_status || inv.payment_status || "waiting",
+          provider_payment_id: inv.provider_payment_id || inv.payment_id || null,
+          payment_id: inv.provider_payment_id || inv.payment_id || null,
+          network: String(inv.pay_currency || "USDTTRC20").toUpperCase(),
+          currency: inv.price_currency || "USDT",
+          tx_hash: inv.provider_payment_id || inv.payment_id
+            ? `NOWPAYMENTS:${inv.provider_payment_id || inv.payment_id}`
+            : "",
+          wallet_address: inv.pay_address || "",
+          notes: inv.package_name || (inv.order_id ? `Order: ${inv.order_id}` : ""),
+        },
+        { forAdmin: false }
+      ),
+      true
+    );
   }
   for (const row of legacyRows) {
-    if (!byId.has(String(row.id))) {
-      const norm = normalizeWalletDepositRow(row, { forAdmin: false });
-      byId.set(String(norm.id), norm);
-    }
+    registerRecord(normalizeWalletDepositRow(row, { forAdmin: false }), false);
   }
 
-  return Array.from(byId.values()).sort(
+  let results = Array.from(byId.values()).sort(
     (a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0)
   );
+
+  const filterProvider = String(options?.provider || "").trim().toLowerCase();
+  if (filterProvider === "nowpayments") {
+    results = results.filter((d) => {
+      const p = String(d.provider || "").trim().toLowerCase();
+      const tx = String(d.tx_hash || "").toUpperCase();
+      return (
+        p === "nowpayments" ||
+        tx.startsWith("NOWPAYMENTS:") ||
+        Boolean(d.order_id) ||
+        Boolean(d.provider_payment_id) ||
+        Boolean(d.payment_id)
+      );
+    });
+  }
+
+  return results;
 }
 
 /**

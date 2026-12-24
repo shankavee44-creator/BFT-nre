@@ -2543,7 +2543,12 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
     }
 
     // 13. Deposits, Withdrawals, Transactions, Affiliate
-    if ((rawPath === "/api/deposit/history" || rawPath === "/api/deposits/history") && method === "GET") {
+    if (
+      (rawPath === "/api/deposit/history" ||
+        rawPath === "/api/deposits/history" ||
+        rawPath === "/api/deposits/nowpayments/history") &&
+      method === "GET"
+    ) {
       const user = await resolveAuthUser(request, env, query, undefined, { requireValidToken: true });
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated.", deposits: [] }, 401);
       const shouldSync = url.searchParams.get("sync") !== "0";
@@ -2554,7 +2559,15 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           syncSummary = await syncPendingNowPaymentsDepositsForUser(query, runTx, user, npApiKey).catch(() => syncSummary);
         }
       }
-      const deposits = await listUserDepositsFromNeon(query, user);
+      const isNowPaymentsRoute = rawPath === "/api/deposits/nowpayments/history";
+      const providerQuery = String(url.searchParams.get("provider") || "").trim().toLowerCase();
+      const deposits = await listUserDepositsFromNeon(
+        query,
+        user,
+        isNowPaymentsRoute || providerQuery === "nowpayments"
+          ? { provider: "nowpayments" }
+          : undefined
+      );
       return jsonResponse(request, {
         ok: true,
         source: "neon",

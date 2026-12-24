@@ -442,12 +442,12 @@ export async function createNowPaymentsInvoiceAtomic(
 
     const invRows = await q(
       `INSERT INTO nowpayments_invoices (
-        order_id, payment_id, provider_payment_id, user_id, legacy_user_id, account_id, wallet_tx_id,
+        order_id, payment_id, provider_payment_id, provider, user_id, legacy_user_id, account_id, wallet_tx_id,
         price_amount, price_currency, pay_currency, pay_amount, pay_address,
         payment_status, provider_status, status, bonus_code, account_type, package_name, is_live_invoice,
         created_at, updated_at
       ) VALUES (
-        $1, $2, $2, $3::uuid, $4, $5::uuid, $6::uuid,
+        $1, $2, $2, 'nowpayments', $3::uuid, $4, $5::uuid, $6::uuid,
         $7, 'USD', $8, $9, $10,
         $11, $12, $13, $14, $15, $16, $17,
         NOW(), NOW()
@@ -474,14 +474,14 @@ export async function createNowPaymentsInvoiceAtomic(
     ).catch(async () =>
       q(
         `INSERT INTO nowpayments_invoices (
-          order_id, payment_id, user_id, legacy_user_id, account_id, wallet_tx_id,
+          order_id, payment_id, provider_payment_id, user_id, legacy_user_id, account_id, wallet_tx_id,
           price_amount, price_currency, pay_currency, pay_amount, pay_address,
-          payment_status, bonus_code, account_type, package_name, is_live_invoice,
+          payment_status, provider_status, status, bonus_code, account_type, package_name, is_live_invoice,
           created_at, updated_at
         ) VALUES (
-          $1, $2, $3::uuid, $4, $5::uuid, $6::uuid,
+          $1, $2, $2, $3::uuid, $4, $5::uuid, $6::uuid,
           $7, 'USD', $8, $9, $10,
-          $11, $12, $13, $14, $15,
+          $11, $12, $13, $14, $15, $16, $17,
           NOW(), NOW()
         ) RETURNING *`,
         [
@@ -496,22 +496,94 @@ export async function createNowPaymentsInvoiceAtomic(
           payAmount,
           payAddress || null,
           statusNorm.gatewayStatus,
+          statusNorm.providerStatus,
+          statusNorm.normalizedStatus,
           cleanBonus,
           accountType,
           pkgName,
           Boolean(livePayment),
         ]
+      ).catch(async () =>
+        q(
+          `INSERT INTO nowpayments_invoices (
+            order_id, payment_id, user_id, legacy_user_id, account_id, wallet_tx_id,
+            price_amount, price_currency, pay_currency, pay_amount, pay_address,
+            payment_status, bonus_code, account_type, package_name, is_live_invoice,
+            created_at, updated_at
+          ) VALUES (
+            $1, $2, $3::uuid, $4, $5::uuid, $6::uuid,
+            $7, 'USD', $8, $9, $10,
+            $11, $12, $13, $14, $15,
+            NOW(), NOW()
+          ) RETURNING *`,
+          [
+            orderId,
+            paymentId,
+            canonicalUserId,
+            String(params.userProfile.id),
+            selfAccount.id,
+            walletTx.id,
+            amount,
+            payCurrency,
+            payAmount,
+            payAddress || null,
+            statusNorm.gatewayStatus,
+            cleanBonus,
+            accountType,
+            pkgName,
+            Boolean(livePayment),
+          ]
+        )
       )
     );
 
+    const inv = invRows[0];
+    const createdAtIso = inv?.created_at
+      ? new Date(inv.created_at).toISOString()
+      : new Date().toISOString();
+    const depositRecord = {
+      id: String(walletTx.id),
+      wallet_tx_id: String(walletTx.id),
+      user_id: String(params.userProfile.id),
+      canonical_user_id: canonicalUserId,
+      account_id: String(selfAccount.id),
+      account_type: accountType,
+      account_label: accountType === "live_funded" ? "Funded Account" : "Self Capital",
+      tx_type: "deposit",
+      provider: "nowpayments",
+      payment_id: paymentId,
+      provider_payment_id: paymentId,
+      order_id: orderId,
+      amount,
+      price_amount: amount,
+      pay_amount: payAmount,
+      pay_currency: payCurrency,
+      currency: "USDT",
+      network: payCurrency.toUpperCase(),
+      payment_method: payCurrency.toUpperCase(),
+      tx_hash: `NOWPAYMENTS:${paymentId}`,
+      wallet_address: payAddress || "",
+      package_name: pkgName,
+      notes: `${pkgName} | Order: ${orderId}`,
+      status: statusNorm.normalizedStatus,
+      provider_status: statusNorm.providerStatus,
+      db_status: statusNorm.gatewayStatus,
+      created_at: createdAtIso,
+      created_at_iso: createdAtIso,
+      createdAt: new Date(createdAtIso).getTime(),
+    };
+
     return {
       ok: true,
-      invoice: invRows[0],
+      invoice: inv,
       walletTransaction: walletTx,
+      deposit: depositRecord,
       payment: {
         payment_id: paymentId,
         provider_payment_id: paymentId,
+        provider: "nowpayments",
         order_id: orderId,
+        account_type: accountType,
         payment_status: statusNorm.gatewayStatus,
         provider_status: statusNorm.providerStatus,
         status: statusNorm.normalizedStatus,
@@ -520,9 +592,11 @@ export async function createNowPaymentsInvoiceAtomic(
         pay_currency: payCurrency,
         pay_amount: payAmount,
         pay_address: payAddress,
+        invoice_url: livePayment?.invoice_url || null,
         is_live_invoice: Boolean(livePayment),
         bonus_code: cleanBonus,
         wallet_tx_id: String(walletTx.id),
+        created_at: createdAtIso,
       },
       configured: Boolean(apiKey),
     };
@@ -1976,11 +2050,12 @@ export async function listUnifiedPaymentHistoryFromNeon(
   const email = String(userProfile.email || "").trim();
   const userId = String(userProfile.id || "").trim();
 
-  const [walletTx, bonusRows, legacyTx] = await Promise.all([
+  const [walletTx, npInvoices, bonusRows, legacyTx] = await Promise.all([
     runQuery(
       `SELECT wt.*,
               npi.order_id,
               COALESCE(npi.provider_payment_id, npi.payment_id) AS provider_payment_id,
+              COALESCE(NULLIF(LOWER(npi.provider), ''), CASE WHEN npi.id IS NOT NULL OR wt.tx_hash ILIKE 'NOWPAYMENTS:%' THEN 'nowpayments' ELSE NULL END) AS provider,
               npi.pay_currency,
               npi.pay_amount,
               npi.price_amount,
@@ -1988,8 +2063,9 @@ export async function listUnifiedPaymentHistoryFromNeon(
        FROM wallet_transactions wt
        LEFT JOIN users u ON u.id = wt.user_id
        LEFT JOIN nowpayments_invoices npi
-         ON (npi.wallet_tx_id = wt.id OR (wt.tx_hash LIKE 'NOWPAYMENTS:%' AND npi.payment_id = SUBSTRING(wt.tx_hash FROM 13)))
-       WHERE wt.legacy_user_id = $1 OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
+         ON (npi.wallet_tx_id = wt.id OR (wt.tx_hash ILIKE 'NOWPAYMENTS:%' AND (npi.payment_id = SUBSTRING(wt.tx_hash FROM 13) OR npi.provider_payment_id = SUBSTRING(wt.tx_hash FROM 13))))
+       WHERE wt.legacy_user_id = $1
+          OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
        ORDER BY wt.created_at DESC
        LIMIT 200`,
       [userId, email]
@@ -2004,6 +2080,16 @@ export async function listUnifiedPaymentHistoryFromNeon(
         [userId, email]
       ).catch(() => [])
     ),
+    runQuery(
+      `SELECT npi.*, u.email AS user_email
+       FROM nowpayments_invoices npi
+       LEFT JOIN users u ON u.id = npi.user_id
+       WHERE npi.legacy_user_id = $1
+          OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2))
+       ORDER BY npi.created_at DESC
+       LIMIT 200`,
+      [userId, email]
+    ).catch(() => []),
     runQuery(
       `SELECT bh.*
        FROM bonus_history bh
@@ -2020,12 +2106,58 @@ export async function listUnifiedPaymentHistoryFromNeon(
   ]);
 
   const seen = new Set<string>();
+  const seenOrderIds = new Set<string>();
+  const seenPaymentIds = new Set<string>();
   const items: any[] = [];
 
   for (const w of walletTx) {
     const key = String(w.id);
     seen.add(key);
-    items.push(normalizeUnifiedPaymentRow(w));
+    const norm = normalizeUnifiedPaymentRow(w);
+    if (norm.order_id) seenOrderIds.add(String(norm.order_id));
+    if (norm.provider_payment_id) seenPaymentIds.add(String(norm.provider_payment_id));
+    items.push(norm);
+  }
+  for (const inv of npInvoices) {
+    const invWalletTxId = inv.wallet_tx_id ? String(inv.wallet_tx_id) : "";
+    const invOrderId = inv.order_id ? String(inv.order_id) : "";
+    const invPaymentId = String(inv.provider_payment_id || inv.payment_id || "");
+    if (
+      (invWalletTxId && seen.has(invWalletTxId)) ||
+      (invOrderId && seenOrderIds.has(invOrderId)) ||
+      (invPaymentId && seenPaymentIds.has(invPaymentId)) ||
+      seen.has(String(inv.id))
+    ) {
+      continue;
+    }
+    seen.add(String(inv.id));
+    if (invOrderId) seenOrderIds.add(invOrderId);
+    if (invPaymentId) seenPaymentIds.add(invPaymentId);
+    items.push(
+      normalizeUnifiedPaymentRow({
+        id: invWalletTxId || String(inv.id),
+        tx_type: "deposit",
+        provider: "nowpayments",
+        amount: inv.price_amount,
+        price_amount: inv.price_amount,
+        pay_amount: inv.pay_amount,
+        pay_currency: inv.pay_currency,
+        currency: inv.price_currency || "USD",
+        network: String(inv.pay_currency || "USDTTRC20").toUpperCase(),
+        tx_hash: invPaymentId ? `NOWPAYMENTS:${invPaymentId}` : null,
+        provider_payment_id: invPaymentId || null,
+        payment_id: invPaymentId || null,
+        order_id: invOrderId || null,
+        provider_status: inv.provider_status || inv.payment_status || "waiting",
+        wallet_address: inv.pay_address || null,
+        account_type: inv.account_type || "self_capital",
+        account_id: inv.account_id || null,
+        package_name: inv.package_name || null,
+        notes: inv.package_name || (invOrderId ? `Order: ${invOrderId}` : ""),
+        status: inv.status || inv.payment_status || "pending",
+        created_at: inv.created_at,
+      })
+    );
   }
   for (const b of bonusRows) {
     const ref = String(b.reference_id || b.id);

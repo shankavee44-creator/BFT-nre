@@ -52,10 +52,13 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
-  const hasPendingDepositRef = useRef<boolean>(false);
+  const [hasPendingDeposit, setHasPendingDeposit] = useState<boolean>(false);
+  const fetchHistoryInFlightRef = useRef<boolean>(false);
 
   const fetchHistory = useCallback(
     async (opts?: { forceSync?: boolean; silent?: boolean }) => {
+      if (fetchHistoryInFlightRef.current && opts?.silent) return;
+      fetchHistoryInFlightRef.current = true;
       if (!opts?.silent) setIsLoading(true);
       if (opts?.forceSync) setIsSyncing(true);
       setErrorMessage(null);
@@ -72,36 +75,62 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
         ]);
 
         const mergedMap = new Map<string, any>();
+        const orderKeyMap = new Map<string, string>();
+        const pidKeyMap = new Map<string, string>();
+
+        const mergeRecord = (item: any, preferDepositMeta: boolean) => {
+          const idKey = String(item.id || item.tx_hash || `${item.tx_type}-${item.created_at}`);
+          const orderKey = item.order_id ? String(item.order_id) : '';
+          const pidKey = item.provider_payment_id || item.payment_id ? String(item.provider_payment_id || item.payment_id) : '';
+          const existingKey =
+            (mergedMap.has(idKey) && idKey) ||
+            (orderKey && orderKeyMap.get(orderKey)) ||
+            (pidKey && pidKeyMap.get(pidKey)) ||
+            '';
+
+          if (existingKey && mergedMap.has(existingKey)) {
+            const existing = mergedMap.get(existingKey);
+            const merged = preferDepositMeta
+              ? {
+                  ...existing,
+                  status: item.status || existing.status,
+                  provider: item.provider || existing.provider,
+                  provider_status: item.provider_status || existing.provider_status,
+                  provider_payment_id: item.provider_payment_id || existing.provider_payment_id,
+                  payment_id: item.payment_id || existing.payment_id,
+                  order_id: item.order_id || existing.order_id,
+                  pay_currency: item.pay_currency || existing.pay_currency,
+                  pay_amount: item.pay_amount ?? existing.pay_amount,
+                  account_type: item.account_type || existing.account_type,
+                  account_label: item.account_label || existing.account_label,
+                }
+              : existing;
+            mergedMap.set(existingKey, merged);
+            if (merged.order_id) orderKeyMap.set(String(merged.order_id), existingKey);
+            if (merged.provider_payment_id) pidKeyMap.set(String(merged.provider_payment_id), existingKey);
+            return;
+          }
+
+          mergedMap.set(idKey, item);
+          if (orderKey) orderKeyMap.set(orderKey, idKey);
+          if (pidKey) pidKeyMap.set(pidKey, idKey);
+        };
 
         const txList: any[] = Array.isArray(unifiedRes?.transactions) ? unifiedRes.transactions : [];
         for (const item of txList) {
-          const key = String(item.id || item.tx_hash || `${item.tx_type}-${item.created_at}`);
-          mergedMap.set(key, item);
+          mergeRecord(item, false);
         }
 
         if (depRes && Array.isArray(depRes.deposits)) {
           for (const dep of depRes.deposits) {
-            const key = String(dep.id || dep.order_id);
-            const existing = mergedMap.get(key);
-            if (!existing) {
-              mergedMap.set(key, {
+            mergeRecord(
+              {
                 ...dep,
                 tx_type: 'deposit',
                 entry_type: 'deposit',
-              });
-            } else {
-              // Prefer deposit endpoint's authoritative normalized status and NOWPayments metadata
-              mergedMap.set(key, {
-                ...existing,
-                status: dep.status || existing.status,
-                provider_status: dep.provider_status || existing.provider_status,
-                provider_payment_id: dep.provider_payment_id || existing.provider_payment_id,
-                payment_id: dep.payment_id || existing.payment_id,
-                order_id: dep.order_id || existing.order_id,
-                pay_currency: dep.pay_currency || existing.pay_currency,
-                pay_amount: dep.pay_amount ?? existing.pay_amount,
-              });
-            }
+              },
+              true
+            );
           }
         }
 
@@ -117,11 +146,13 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
           return timeB - timeA;
         });
 
-        hasPendingDepositRef.current = records.some((r) => {
-          const t = String(r.tx_type || r.entry_type || 'deposit').toLowerCase();
-          const s = String(r.status || 'pending').toLowerCase();
-          return t === 'deposit' && s === 'pending';
-        });
+        setHasPendingDeposit(
+          records.some((r) => {
+            const t = String(r.tx_type || r.entry_type || 'deposit').toLowerCase();
+            const s = String(r.status || 'pending').toLowerCase();
+            return t === 'deposit' && s === 'pending';
+          })
+        );
 
         setHistoryItems(records);
         setLastSyncedAt(
@@ -130,6 +161,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
       } catch (err: any) {
         setErrorMessage(err?.message || 'Failed to load payment history.');
       } finally {
+        fetchHistoryInFlightRef.current = false;
         setIsLoading(false);
         setIsSyncing(false);
       }
@@ -142,7 +174,60 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
   }, [fetchHistory]);
 
   useEffect(() => {
-    const handlePaymentEvent = () => {
+    const handlePaymentEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail;
+      // If event came straight from syncNowPaymentsHistory() with fresh Neon deposits, hydrate immediately without re-fetching in a loop
+      if (detail && Array.isArray(detail.deposits) && (activeFilter === 'all' || activeFilter === 'deposit')) {
+        setHistoryItems((prev) => {
+          const map = new Map<string, any>();
+          const byOrder = new Map<string, string>();
+          const byPid = new Map<string, string>();
+          const put = (row: any) => {
+            const idK = String(row.id || row.order_id || row.payment_id || `${row.tx_type}-${row.created_at}`);
+            const oK = row.order_id ? String(row.order_id) : '';
+            const pK = row.provider_payment_id || row.payment_id ? String(row.provider_payment_id || row.payment_id) : '';
+            const match = (map.has(idK) && idK) || (oK && byOrder.get(oK)) || (pK && byPid.get(pK)) || '';
+            const key = match || idK;
+            const merged = match ? { ...map.get(match), ...row, id: map.get(match).id } : row;
+            map.set(key, merged);
+            if (oK) byOrder.set(oK, key);
+            if (pK) byPid.set(pK, key);
+          };
+          if (activeFilter === 'all') {
+            for (const p of prev) put(p);
+          }
+          for (const d of detail.deposits) put({ ...d, tx_type: 'deposit', entry_type: 'deposit' });
+          const next = Array.from(map.values()).sort(
+            (a, b) =>
+              new Date(b.created_at_iso || b.created_at || b.createdAt || 0).getTime() -
+              new Date(a.created_at_iso || a.created_at || a.createdAt || 0).getTime()
+          );
+          setHasPendingDeposit(
+            next.some((r) => {
+              const t = String(r.tx_type || r.entry_type || 'deposit').toLowerCase();
+              const s = String(r.status || 'pending').toLowerCase();
+              return t === 'deposit' && s === 'pending';
+            })
+          );
+          return next;
+        });
+        if (detail.syncedAt) setLastSyncedAt(detail.syncedAt);
+        setIsLoading(false);
+        return;
+      }
+      // If a brand-new deposit object was dispatched right on create, optimistically prepend it before re-fetching
+      if (detail && detail.id && (detail.order_id || detail.payment_id || detail.provider_payment_id) && (activeFilter === 'all' || activeFilter === 'deposit')) {
+        setHistoryItems((prev) => {
+          const exists = prev.some(
+            (p) =>
+              String(p.id) === String(detail.id) ||
+              (detail.order_id && String(p.order_id || '') === String(detail.order_id))
+          );
+          if (exists) return prev;
+          setHasPendingDeposit(true);
+          return [{ ...detail, tx_type: 'deposit', entry_type: 'deposit' }, ...prev];
+        });
+      }
       void fetchHistory({ silent: true });
     };
     const handleVisibility = () => {
@@ -155,7 +240,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
       if (document.visibilityState === 'visible') {
         void fetchHistory({ silent: true });
       }
-    }, hasPendingDepositRef.current ? 12000 : 25000);
+    }, hasPendingDeposit ? 10000 : 25000);
 
     if (typeof window !== 'undefined') {
       window.addEventListener('bft-deposits-updated', handlePaymentEvent);
@@ -175,7 +260,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
         document.removeEventListener('visibilitychange', handleVisibility);
       }
     };
-  }, [fetchHistory]);
+  }, [fetchHistory, hasPendingDeposit, activeFilter]);
 
   const handleCopy = (text: string, id: string) => {
     navigator.clipboard?.writeText(text).catch(() => {});
@@ -400,6 +485,19 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
               return { text: `+$${abs}`, cls: 'text-emerald-400' };
             };
 
+            const formatAccountTarget = (item: any) => {
+              if (item.account_label) {
+                const l = String(item.account_label);
+                if (/funded/i.test(l) && !/self/i.test(l)) return 'Funded Account';
+                if (/self/i.test(l)) return 'Self Capital';
+                return l;
+              }
+              const at = String(item.account_type || '').toLowerCase();
+              if (at === 'live_funded' || at === 'funded' || at === 'challenge') return 'Funded Account';
+              if (at === 'demo') return 'Demo';
+              return 'Self Capital';
+            };
+
             return (
               <>
                 {/* Mobile card list (zero horizontal overflow, Status & Amount immediately visible) */}
@@ -411,6 +509,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                     const primaryRef = paymentId || orderId || String(item.id || item.tx_hash || `TX-${idx}`);
                     const amountVal = Number(item.amount || item.package_amount || item.price_amount || 0);
                     const amt = getAmountDisplay(item, txType, amountVal);
+                    const accountTarget = formatAccountTarget(item);
                     const payMeta =
                       item.pay_amount && item.pay_currency
                         ? `${Number(item.pay_amount)} ${formatTicker(item.pay_currency)}`
@@ -428,7 +527,12 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                       <div key={`m-${primaryRef}-${idx}`} className="p-3 space-y-2 hover:bg-[#171B23] transition-colors">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-slate-100">{formatTypeLabel(txType)}</div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-semibold text-slate-100">{formatTypeLabel(txType)}</span>
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-white/[0.05] text-slate-300 border border-white/[0.08]">
+                                {accountTarget}
+                              </span>
+                            </div>
                             <div className="text-[11px] text-slate-400 truncate">
                               {formatDate(item.created_at || item.createdAt)}
                             </div>
@@ -494,7 +598,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                     <thead className="bg-[#0B0D10] text-slate-400 font-semibold border-b border-white/[0.08]">
                       <tr>
                         <th className="py-3 px-3">Date / Time</th>
-                        <th className="py-3 px-3">Type</th>
+                        <th className="py-3 px-3">Type / Account</th>
                         <th className="py-3 px-3">Payment / Order ID</th>
                         <th className="py-3 px-3">Details / Network</th>
                         <th className="py-3 px-3">Amount</th>
@@ -509,6 +613,7 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                         const primaryRef = paymentId || orderId || String(item.id || item.tx_hash || `TX-${idx}`);
                         const amountVal = Number(item.amount || item.package_amount || item.price_amount || 0);
                         const amt = getAmountDisplay(item, txType, amountVal);
+                        const accountTarget = formatAccountTarget(item);
                         const payMeta =
                           item.pay_amount && item.pay_currency
                             ? `${Number(item.pay_amount)} ${formatTicker(item.pay_currency)}`
@@ -531,8 +636,9 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
                             <td className="py-2.5 px-3 whitespace-nowrap text-slate-400">
                               {formatDate(item.created_at || item.createdAt)}
                             </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap font-semibold text-slate-200">
-                              {formatTypeLabel(txType)}
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <div className="font-semibold text-slate-200">{formatTypeLabel(txType)}</div>
+                              <div className="text-[10px] text-slate-400">{accountTarget}</div>
                             </td>
                             <td className="py-2.5 px-3 font-mono text-slate-300">
                               <div className="flex flex-col gap-0.5 min-w-[130px]">

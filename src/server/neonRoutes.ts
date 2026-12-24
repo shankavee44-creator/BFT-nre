@@ -1447,48 +1447,59 @@ export function registerNeonRoutes(
     }
   });
 
-  app.get(["/api/deposit/history", "/api/deposits/history"], async (req, res) => {
-    res.set(NO_CACHE_HEADERS);
-    try {
-      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
-      if (!user) {
-        return res.status(401).json({
+  app.get(
+    ["/api/deposit/history", "/api/deposits/history", "/api/deposits/nowpayments/history"],
+    async (req, res) => {
+      res.set(NO_CACHE_HEADERS);
+      try {
+        const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+        if (!user) {
+          return res.status(401).json({
+            ok: false,
+            source: "neon",
+            syncedAt: new Date().toISOString(),
+            error: "Unauthenticated",
+            deposits: [],
+          });
+        }
+        const shouldSync = String(req.query.sync || "") !== "0";
+        let syncSummary = { syncedCount: 0, updatedCount: 0, creditedCount: 0 };
+        if (shouldSync && process.env.NOWPAYMENTS_API_KEY) {
+          syncSummary = await syncPendingNowPaymentsDepositsForUser(
+            queryNeon,
+            runNeonTransaction,
+            user,
+            process.env.NOWPAYMENTS_API_KEY
+          ).catch(() => syncSummary);
+        }
+        const isNowPaymentsRoute = req.path === "/api/deposits/nowpayments/history";
+        const providerQuery = String(req.query.provider || "").trim().toLowerCase();
+        const deposits = await listUserDepositsFromNeon(
+          queryNeon,
+          user,
+          isNowPaymentsRoute || providerQuery === "nowpayments"
+            ? { provider: "nowpayments" }
+            : undefined
+        );
+        return res.json({
+          ok: true,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+          sync: syncSummary,
+          deposits,
+          serverTime: Date.now(),
+        });
+      } catch (err: any) {
+        console.error("[GET /api/deposits/history] Neon error:", err?.message || err);
+        return res.status(500).json({
           ok: false,
           source: "neon",
           syncedAt: new Date().toISOString(),
-          error: "Unauthenticated",
-          deposits: [],
+          error: err?.message || "Failed to load deposit history from Neon PostgreSQL.",
         });
       }
-      const shouldSync = String(req.query.sync || "") !== "0";
-      let syncSummary = { syncedCount: 0, updatedCount: 0, creditedCount: 0 };
-      if (shouldSync && process.env.NOWPAYMENTS_API_KEY) {
-        syncSummary = await syncPendingNowPaymentsDepositsForUser(
-          queryNeon,
-          runNeonTransaction,
-          user,
-          process.env.NOWPAYMENTS_API_KEY
-        ).catch(() => syncSummary);
-      }
-      const deposits = await listUserDepositsFromNeon(queryNeon, user);
-      return res.json({
-        ok: true,
-        source: "neon",
-        syncedAt: new Date().toISOString(),
-        sync: syncSummary,
-        deposits,
-        serverTime: Date.now(),
-      });
-    } catch (err: any) {
-      console.error("[GET /api/deposits/history] Neon error:", err?.message || err);
-      return res.status(500).json({
-        ok: false,
-        source: "neon",
-        syncedAt: new Date().toISOString(),
-        error: err?.message || "Failed to load deposit history from Neon PostgreSQL.",
-      });
     }
-  });
+  );
 
   app.get("/api/deposits/sync", async (req, res) => {
     res.set(NO_CACHE_HEADERS);
@@ -1539,15 +1550,32 @@ export function registerNeonRoutes(
   });
 
   app.get("/api/transactions", async (req, res) => {
+    res.set(NO_CACHE_HEADERS);
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
-      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated", transactions: [] });
+      if (!user) {
+        return res.status(401).json({
+          ok: false,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+          error: "Unauthenticated",
+          transactions: [],
+        });
+      }
       const filterType = req.query.type ? String(req.query.type) : undefined;
       const transactions = await listUnifiedPaymentHistoryFromNeon(queryNeon, user, filterType);
-      return res.json({ ok: true, transactions, serverTime: Date.now() });
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        transactions,
+        serverTime: Date.now(),
+      });
     } catch (err: any) {
       return res.status(500).json({
         ok: false,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
         error: err?.message || "Failed to load transaction history from Neon PostgreSQL.",
       });
     }

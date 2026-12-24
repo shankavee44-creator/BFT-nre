@@ -46,6 +46,7 @@ export const SSE_REALTIME_HEADERS = {
 
 export const REALTIME_INVALIDATION_EVENTS = [
   "account_updated",
+  "deposit_updated",
   "trade_updated",
   "auth_updated",
   "kyc_updated",
@@ -307,9 +308,7 @@ export function diffRealtimeSnapshotDomains(
       Number(x.currentBalance ?? x.balance ?? 0),
       Number(x.equity ?? 0),
     ]),
-    p: prev.payments.length,
-    ps: prev.payments[0]?.id ?? "",
-    pst: prev.payments[0]?.status ?? "",
+    p: prev.payments.map((x) => [x.id, x.status, x.provider_payment_id ?? x.payment_id ?? ""]),
     w: prev.withdrawals.map((x) => [x.id, x.status, Number(x.gross_amount ?? x.amount ?? 0)]),
     b: prev.bonuses.length,
     c: prev.commissions.map((x) => [x.id, x.status, Number(x.commission_amount ?? x.amount ?? 0)]),
@@ -330,15 +329,26 @@ export function diffRealtimeSnapshotDomains(
       Number(x.currentBalance ?? x.balance ?? 0),
       Number(x.equity ?? 0),
     ]),
-    p: next.payments.length,
-    ps: next.payments[0]?.id ?? "",
-    pst: next.payments[0]?.status ?? "",
+    p: next.payments.map((x) => [x.id, x.status, x.provider_payment_id ?? x.payment_id ?? ""]),
     w: next.withdrawals.map((x) => [x.id, x.status, Number(x.gross_amount ?? x.amount ?? 0)]),
     b: next.bonuses.length,
     c: next.commissions.map((x) => [x.id, x.status, Number(x.commission_amount ?? x.amount ?? 0)]),
   });
   if (prevAccountSig !== nextAccountSig) {
     events.push("account_updated");
+  }
+  const prevDepSig = JSON.stringify(
+    prev.payments
+      .filter((x) => String(x.tx_type || x.entry_type || "deposit").toLowerCase() === "deposit")
+      .map((x) => [x.id, x.order_id ?? "", x.provider_payment_id ?? x.payment_id ?? "", x.status])
+  );
+  const nextDepSig = JSON.stringify(
+    next.payments
+      .filter((x) => String(x.tx_type || x.entry_type || "deposit").toLowerCase() === "deposit")
+      .map((x) => [x.id, x.order_id ?? "", x.provider_payment_id ?? x.payment_id ?? "", x.status])
+  );
+  if (prevDepSig !== nextDepSig) {
+    events.push("deposit_updated");
   }
 
   const prevTradeSig = JSON.stringify(

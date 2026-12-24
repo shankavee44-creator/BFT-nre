@@ -1439,22 +1439,27 @@ export async function apiCreateNowPaymentsPayment(params: {
   const payCurrency = params.currency || 'usdttrc20';
 
   try {
-    const res = await fetch(`${API_BASE}/api/nowpayments/create-payment`, {
+    const res = await fetch(`${API_BASE}/api/deposits/nowpayments`, {
       method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
+        'Cache-Control': 'no-cache, no-store',
+        Pragma: 'no-cache',
         ...(getAuthHeaders() as Record<string, string>),
       },
       body: JSON.stringify({
         amount: numericAmount,
         currency: payCurrency,
+        pay_currency: payCurrency,
         userId: params.userId,
         email: params.userEmail,
         accountId: params.accountId,
         bonusCode: params.bonusCode,
         packageName: params.packageName,
         sku: params.sku,
-        accountType: params.accountType,
+        accountType: params.accountType || 'self_capital',
         tier: params.tier,
         size: params.size,
         referralCode: params.referralCode,
@@ -1464,6 +1469,14 @@ export async function apiCreateNowPaymentsPayment(params: {
 
     const data = await safeJsonResponse(res);
     if (res.ok && data && data.ok && data.payment) {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('bft-deposits-updated', { detail: data.deposit || data.payment })
+        );
+        window.dispatchEvent(
+          new CustomEvent('bft-payments-updated', { detail: data.deposit || data.payment })
+        );
+      }
       return data;
     }
     return {
@@ -1630,6 +1643,62 @@ export async function apiSyncNowPaymentsDeposits(): Promise<{
     return {
       ok: false,
       error: err?.message || 'Failed to sync deposits.',
+      deposits: [],
+      syncedAt: null,
+    };
+  }
+}
+
+export async function syncNowPaymentsHistory(params?: {
+  sync?: boolean;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  deposits: any[];
+  syncedAt?: string | null;
+  source?: string;
+  sync?: any;
+}> {
+  try {
+    const qs = new URLSearchParams();
+    if (params?.sync === false) qs.set('sync', '0');
+    const queryStr = qs.toString();
+    const res = await fetch(
+      `${API_BASE}/api/deposits/nowpayments/history${queryStr ? `?${queryStr}` : ''}`,
+      {
+        method: 'GET',
+        headers: {
+          'Cache-Control': 'no-cache, no-store',
+          Pragma: 'no-cache',
+          ...(getAuthHeaders() as Record<string, string>),
+        },
+        credentials: 'include',
+        cache: 'no-store',
+      }
+    );
+    const parsed = await safeJsonResponse(res);
+    if (!res.ok || !parsed?.ok) {
+      return {
+        ok: false,
+        error: parsed?.error || `Failed to load NOWPayments history (HTTP ${res.status}).`,
+        deposits: [],
+        syncedAt: null,
+      };
+    }
+    const deposits = Array.isArray(parsed.deposits) ? parsed.deposits : [];
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('bft-deposits-updated', { detail: { deposits, syncedAt: parsed.syncedAt || null } }));
+    }
+    return {
+      ...parsed,
+      ok: true,
+      deposits,
+      syncedAt: parsed.syncedAt || null,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'Failed to load NOWPayments history.',
       deposits: [],
       syncedAt: null,
     };

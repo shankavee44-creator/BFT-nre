@@ -16,8 +16,7 @@ import {
   NowPaymentsPaymentResponse,
   NOWPAYMENTS_CURRENCIES,
 } from '../utils/nowpaymentsGateway';
-import { apiGetNowPaymentsPaymentStatus } from '../utils/apiClient';
-import { supabase } from '../utils/supabase';
+import { apiGetNowPaymentsPaymentStatus, syncNowPaymentsHistory } from '../utils/apiClient';
 
 interface NowPaymentsCheckoutProps {
   payment: NowPaymentsPaymentResponse;
@@ -98,13 +97,13 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
     });
   };
 
-  // Automated Polling every 3.5 seconds
+  // Automated Polling every 3.5 seconds (pauses when tab is hidden)
   useEffect(() => {
     if (isFinished) return;
 
     let isMounted = true;
     const pollInterval = setInterval(async () => {
-      if (!isMounted || isFinished) return;
+      if (!isMounted || isFinished || document.visibilityState !== 'visible') return;
       try {
         const res = await apiGetNowPaymentsPaymentStatus(payment.payment_id);
         if (res && res.ok) {
@@ -114,6 +113,7 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
             setActuallyPaid(res.actuallyPaid);
           }
           if (res.isFinished || currentStatus === 'finished') {
+            void syncNowPaymentsHistory({ sync: false });
             handleFinishedPayment(res.txHash, res.actuallyPaid);
           }
         }
@@ -122,55 +122,9 @@ export const NowPaymentsCheckout: React.FC<NowPaymentsCheckoutProps> = ({
       }
     }, 3500);
 
-    // Supabase Realtime listener on public.deposits and crypto_deposits tables
-    let channel: any = null;
-    if (supabase) {
-      try {
-        channel = supabase
-          .channel(`nowpayments-deposit-${payment.payment_id}`)
-          .on(
-            'postgres_changes',
-            {
-              event: 'UPDATE',
-              schema: 'public',
-              table: 'deposits',
-            },
-            (payload) => {
-              const updatedStatus = String(payload?.new?.status || '').toLowerCase();
-              if (
-                updatedStatus === 'completed' ||
-                updatedStatus === 'active' ||
-                updatedStatus === 'approved'
-              ) {
-                handleFinishedPayment(payload?.new?.tx_hash);
-              }
-            }
-          )
-          .on(
-            'postgres_changes',
-            {
-              event: 'UPDATE',
-              schema: 'public',
-              table: 'crypto_deposits',
-              filter: `id=eq.${payment.order_id}`,
-            },
-            (payload) => {
-              const updatedStatus = String(payload?.new?.status || '').toLowerCase();
-              if (updatedStatus === 'completed' || updatedStatus === 'active') {
-                handleFinishedPayment(payload?.new?.tx_hash);
-              }
-            }
-          )
-          .subscribe();
-      } catch {}
-    }
-
     return () => {
       isMounted = false;
       clearInterval(pollInterval);
-      if (channel && supabase) {
-        supabase.removeChannel(channel).catch(() => {});
-      }
     };
   }, [payment.payment_id, payment.order_id, isFinished]);
 

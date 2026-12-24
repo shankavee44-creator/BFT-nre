@@ -1873,6 +1873,9 @@ export default function App() {
         if (eventName === 'referral_updated' && typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('bft-affiliate-updated', { detail: { type: eventName } }));
         }
+        if ((eventName === 'deposit_updated' || eventName === 'account_updated') && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('bft-deposits-updated', { detail: { type: eventName } }));
+        }
         void hydrateAllFromDB(true);
       },
       onStatusChange: (connected) => {

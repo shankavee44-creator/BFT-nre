@@ -204,4 +204,22 @@ test("diffRealtimeSnapshotDomains emits exact invalidation events per changed do
     }),
     ["kyc_updated"]
   );
+
+  const withDeposits: AuthoritativeRealtimeSnapshot = {
+    ...base,
+    payments: [
+      { id: "d-top", tx_type: "deposit", order_id: "ORD-2", provider_payment_id: "np_2", status: "pending" },
+      { id: "d-old", tx_type: "deposit", order_id: "ORD-1", provider_payment_id: "np_1", status: "pending" },
+    ],
+  };
+  const oldUpdated: AuthoritativeRealtimeSnapshot = {
+    ...withDeposits,
+    payments: [
+      { id: "d-top", tx_type: "deposit", order_id: "ORD-2", provider_payment_id: "np_2", status: "pending" },
+      { id: "d-old", tx_type: "deposit", order_id: "ORD-1", provider_payment_id: "np_1", status: "success" },
+    ],
+  };
+  const depEvents = diffRealtimeSnapshotDomains(withDeposits, oldUpdated);
+  assert.ok(depEvents.includes("account_updated"));
+  assert.ok(depEvents.includes("deposit_updated"));
 });

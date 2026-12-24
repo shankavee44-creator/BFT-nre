@@ -543,6 +543,11 @@ export function normalizeUnifiedPaymentRow(row: Record<string, any>) {
     provider_payment_id: row.provider_payment_id || row.payment_id || null,
     payment_id: row.provider_payment_id || row.payment_id || null,
     order_id: row.order_id || null,
+    provider: row.provider
+      ? String(row.provider).trim().toLowerCase()
+      : String(row.tx_hash || "").toUpperCase().startsWith("NOWPAYMENTS:") || row.payment_id || row.provider_payment_id || row.order_id
+      ? "nowpayments"
+      : null,
     pay_currency: row.pay_currency || null,
     pay_amount: row.pay_amount !== undefined && row.pay_amount !== null ? Number(row.pay_amount) : null,
     price_amount: row.price_amount !== undefined && row.price_amount !== null ? Number(row.price_amount) : null,
@@ -590,12 +595,14 @@ export const NEON_UNIFIED_SCHEMA_STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_user_id ON nowpayments_invoices(user_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_payment_id ON nowpayments_invoices(payment_id)`,
+  `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'nowpayments'`,
   `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS provider_payment_id TEXT`,
   `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS provider_status TEXT`,
   `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending'`,
   `ALTER TABLE nowpayments_invoices ADD COLUMN IF NOT EXISTS credited_at TIMESTAMPTZ`,
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_status ON nowpayments_invoices(status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_provider_pid ON nowpayments_invoices(provider_payment_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_nowpayments_invoices_order_id ON nowpayments_invoices(order_id)`,
   `CREATE TABLE IF NOT EXISTS bonus_history (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
