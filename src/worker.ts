@@ -77,6 +77,14 @@ import {
   isSensitiveLandingAiQuery,
   sanitizeLandingAiInput,
 } from "./utils/landingAiFaq";
+import { ADMIN_AUDIT_SCHEMA_STATEMENTS } from "./utils/adminInspectorEngine";
+import {
+  getAdminTraderInspectorDetailFromNeon,
+  listAdminTraderTradesFromNeon,
+  listAdminTradersFromNeon,
+  recordAdminAuditEvent,
+  syncTraderNowPaymentsFromNeon,
+} from "./utils/neonAdminOperations";
 
 export interface WorkerR2Object {
   arrayBuffer: () => Promise<ArrayBuffer>;
@@ -750,6 +758,7 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
       "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ",
       ...NEON_LEDGER_SCHEMA_STATEMENTS,
       ...NEON_UNIFIED_SCHEMA_STATEMENTS,
+      ...ADMIN_AUDIT_SCHEMA_STATEMENTS,
     ];
     for (const stmt of statements) {
       await query(stmt).catch(() => {});
@@ -3626,10 +3635,147 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       if (!adminUser) {
         return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
       }
-      const rows = await query(
+      const adminLogs = await query(
+        "SELECT id, admin_user_id, admin_email AS description, action, target_user_id AS target_entity_id, summary, created_at FROM admin_audit_logs ORDER BY created_at DESC LIMIT 100"
+      ).catch(() => []);
+      const txLogs = await query(
         "SELECT * FROM transaction_history ORDER BY created_at DESC LIMIT 100"
       ).catch(() => []);
-      return jsonResponse(request, { ok: true, logs: rows, serverTime: Date.now() });
+      const combined = [
+        ...adminLogs.map((l: any) => ({
+          id: String(l.id),
+          action: String(l.action || "INSPECT"),
+          admin_user_id: String(l.admin_email || l.admin_user_id || "admin"),
+          target_entity_type: "trader",
+          target_entity_id: String(l.target_entity_id || "—"),
+          description: String(l.summary || ""),
+          created_at: l.created_at,
+        })),
+        ...txLogs,
+      ].slice(0, 100);
+      return jsonResponse(request, { ok: true, logs: combined, serverTime: Date.now() });
+    }
+
+    // Trader Inspector Routes (Neon PostgreSQL + Admin RBAC + no-store)
+    if (rawPath === "/api/admin/traders" && method === "GET") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+      }
+      const result = await listAdminTradersFromNeon(query, {
+        q: url.searchParams.get("q") || "",
+        accountState: url.searchParams.get("accountState") || "all",
+        status: url.searchParams.get("status") || "all",
+        page: url.searchParams.get("page") || "1",
+        limit: url.searchParams.get("limit") || "25",
+      });
+      return jsonResponse(request, {
+        ok: true,
+        ...result,
+        serverTime: Date.now(),
+      });
+    }
+
+    const traderSyncMatch = rawPath.match(/^\/api\/admin\/traders\/([^/]+)\/deposits\/sync$/);
+    if (traderSyncMatch && method === "POST") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+      }
+      const traderId = decodeURIComponent(traderSyncMatch[1]);
+      const npApiKey = await resolveServerSecret(env, "NOWPAYMENTS_API_KEY");
+      const result = await syncTraderNowPaymentsFromNeon(query, runTx, traderId, npApiKey);
+      if (!result) {
+        return jsonResponse(request, { ok: false, error: "Trader not found." }, 404);
+      }
+      await recordAdminAuditEvent(query, {
+        adminId: String(adminUser.id),
+        adminEmail: adminUser.email,
+        action: "SYNC_DEPOSITS",
+        targetUserId: traderId,
+        summary: `Synced NOWPayments deposits for trader (${result.syncResult.updatedCount} updated, ${result.syncResult.creditedCount} credited)`,
+      });
+      return jsonResponse(request, {
+        ...result,
+        serverTime: Date.now(),
+      });
+    }
+
+    const traderTradesMatch = rawPath.match(/^\/api\/admin\/traders\/([^/]+)\/trades$/);
+    if (traderTradesMatch && method === "GET") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+      }
+      const traderId = decodeURIComponent(traderTradesMatch[1]);
+      const result = await listAdminTraderTradesFromNeon(query, traderId, {
+        accountType: url.searchParams.get("accountType") || "all",
+        status: url.searchParams.get("status") || "all",
+        from: url.searchParams.get("from") || "",
+        to: url.searchParams.get("to") || "",
+        cursor: url.searchParams.get("cursor") || "",
+        page: url.searchParams.get("page") || "1",
+        limit: url.searchParams.get("limit") || (url.searchParams.get("format") === "csv" ? "1000" : "25"),
+        format: url.searchParams.get("format") || "json",
+      });
+      if (!result) {
+        return jsonResponse(request, { ok: false, error: "Trader not found." }, 404);
+      }
+      await recordAdminAuditEvent(query, {
+        adminId: String(adminUser.id),
+        adminEmail: adminUser.email,
+        action: result.format === "csv" ? "EXPORT_TRADES_CSV" : "VIEW_TRADES",
+        targetUserId: traderId,
+        summary:
+          result.format === "csv"
+            ? `Exported ${result.total} trader trades to CSV`
+            : `Viewed trader trade history (${result.total} matching trades)`,
+      });
+      if (result.format === "csv") {
+        const corsHeaders = buildCorsHeaders(request);
+        const safeId = traderId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 36);
+        return new Response(result.csv, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": `attachment; filename="bft-trader-${safeId}-trades.csv"`,
+            ...NO_CACHE_HEADERS,
+            ...corsHeaders,
+            Vary: corsHeaders.Vary,
+          },
+        });
+      }
+      return jsonResponse(request, {
+        ok: true,
+        ...result,
+        serverTime: Date.now(),
+      });
+    }
+
+    const traderDetailMatch = rawPath.match(/^\/api\/admin\/traders\/([^/]+)$/);
+    if (traderDetailMatch && method === "GET") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
+      }
+      const traderId = decodeURIComponent(traderDetailMatch[1]);
+      const detail = await getAdminTraderInspectorDetailFromNeon(query, traderId);
+      if (!detail) {
+        return jsonResponse(request, { ok: false, error: "Trader not found." }, 404);
+      }
+      await recordAdminAuditEvent(query, {
+        adminId: String(adminUser.id),
+        adminEmail: adminUser.email,
+        action: "INSPECT_TRADER",
+        targetUserId: detail.profile.id,
+        summary: `Inspected trader profile (${detail.profile.fullName})`,
+      });
+      return jsonResponse(request, {
+        ok: true,
+        trader: detail,
+        syncedAt: detail.syncedAt,
+        serverTime: Date.now(),
+      });
     }
 
     // Permanent Account Deletion (Password + 2FA TOTP + DELETE confirmation required)

@@ -1492,3 +1492,42 @@ html.perf-mode-low .bft-3d-gem-rotor {
   transform: rotateX(-10deg) rotateY(20deg) !important;
 }
 
+/* =========================================================================
+   ADMIN TRADER DETAIL DRAWER — GPU-ONLY TRANSITION (TRANSFORM + OPACITY)
+   ========================================================================= */
+@keyframes bftAdminDrawerBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bftAdminDrawerIn {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.bft-admin-drawer-backdrop {
+  animation: bftAdminDrawerBackdropIn 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: opacity;
+}
+
+.bft-admin-drawer-panel {
+  animation: bftAdminDrawerIn 210ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bft-admin-drawer-backdrop,
+  .bft-admin-drawer-panel {
+    animation-duration: 0.01ms !important;
+  }
+}

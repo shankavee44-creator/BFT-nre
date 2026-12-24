@@ -2430,6 +2430,189 @@ export async function apiAdminDeclineWithdrawal(withdrawalId: string, reason?: s
   }
 }
 
+export async function apiGetAdminTraders(params?: {
+  q?: string;
+  accountState?: string;
+  status?: string;
+  page?: number;
+  limit?: number;
+}) {
+  try {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q.trim());
+    if (params?.accountState && params.accountState !== 'all') qs.set('accountState', params.accountState);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+
+    const res = await fetch(`${API_BASE}/api/admin/traders${queryStr}`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        traders: [],
+        total: 0,
+        page: 1,
+        totalPages: 1,
+        kpis: null,
+        syncedAt: null,
+        error: data?.error || 'Failed to load traders from Neon PostgreSQL.',
+      };
+    }
+    return data;
+  } catch (e: any) {
+    return {
+      ok: false,
+      traders: [],
+      total: 0,
+      page: 1,
+      totalPages: 1,
+      kpis: null,
+      syncedAt: null,
+      error: e?.message || 'Failed to load traders.',
+    };
+  }
+}
+
+export async function apiGetAdminTraderDetail(traderId: string) {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/traders/${encodeURIComponent(traderId)}`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok || !data?.trader) {
+      return { ok: false, trader: null, error: data?.error || 'Failed to load trader profile.' };
+    }
+    return data;
+  } catch (e: any) {
+    return { ok: false, trader: null, error: e?.message || 'Failed to load trader detail.' };
+  }
+}
+
+export async function apiGetAdminTraderTrades(
+  traderId: string,
+  params?: {
+    accountType?: string;
+    status?: string;
+    from?: string;
+    to?: string;
+    cursor?: string;
+    page?: number;
+    limit?: number;
+  }
+) {
+  try {
+    const qs = new URLSearchParams();
+    if (params?.accountType && params.accountType !== 'all') qs.set('accountType', params.accountType);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.cursor) qs.set('cursor', params.cursor);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+
+    const res = await fetch(`${API_BASE}/api/admin/traders/${encodeURIComponent(traderId)}/trades${queryStr}`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        trades: [],
+        total: 0,
+        page: 1,
+        totalPages: 1,
+        nextCursor: null,
+        error: data?.error || 'Failed to load trade history.',
+      };
+    }
+    return data;
+  } catch (e: any) {
+    return {
+      ok: false,
+      trades: [],
+      total: 0,
+      page: 1,
+      totalPages: 1,
+      nextCursor: null,
+      error: e?.message || 'Failed to load trade history.',
+    };
+  }
+}
+
+export async function apiDownloadAdminTraderTradesCsv(
+  traderId: string,
+  params?: {
+    accountType?: string;
+    status?: string;
+    from?: string;
+    to?: string;
+  }
+) {
+  try {
+    const qs = new URLSearchParams();
+    qs.set('format', 'csv');
+    qs.set('limit', '1000');
+    if (params?.accountType && params.accountType !== 'all') qs.set('accountType', params.accountType);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+
+    const res = await fetch(`${API_BASE}/api/admin/traders/${encodeURIComponent(traderId)}/trades?${qs.toString()}`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { ok: false, error: 'Failed to export CSV.' };
+    }
+    const csvText = await res.text();
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `bft-trader-${traderId.slice(0, 12)}-trades.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Failed to export CSV.' };
+  }
+}
+
+export async function apiSyncAdminTraderDeposits(traderId: string) {
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/admin/traders/${encodeURIComponent(traderId)}/deposits/sync`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        credentials: 'include',
+        cache: 'no-store',
+      }
+    );
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to sync deposits.' };
+    }
+    return data;
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Failed to sync deposits.' };
+  }
+}
+
 export async function apiGetAdminKyc(status?: string) {
   let backendSubmissions: any[] = [];
   let backendOk = false;

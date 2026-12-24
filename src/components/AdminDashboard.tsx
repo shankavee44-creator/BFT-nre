@@ -78,6 +78,7 @@ import {
 import { soundEngine } from '../utils/soundEffects';
 import { supabase } from '../utils/supabase';
 import { BftLogo } from './BftLogo';
+import { AdminTraderInspector } from './AdminTraderInspector';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -96,8 +97,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   // Navigation
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'users' | 'deposits' | 'withdrawals' | 'kyc' | 'referrals' | 'partners' | 'audit'
-  >('overview');
+    'inspector' | 'overview' | 'users' | 'deposits' | 'withdrawals' | 'kyc' | 'referrals' | 'partners' | 'audit'
+  >('inspector');
 
   // RBAC Access State
   const [isAdminAuthorized, setIsAdminAuthorized] = useState<boolean>(false);
@@ -996,7 +997,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // =========================================================================
   if (authChecking) {
     return (
-      <div className="fixed inset-0 z-50 bg-[#07080A] flex items-center justify-center p-4">
+      <div className="fixed inset-0 z-[110] bg-[#07080A] flex items-center justify-center p-4">
         <div className="text-center font-mono space-y-3">
           <div className="flex justify-center mb-2">
             <BftLogo
@@ -1014,7 +1015,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   if (!isAdminAuthorized) {
     return (
-      <div className="fixed inset-0 z-50 bg-[#07080A]/95 backdrop-blur-xl flex items-center justify-center p-4">
+      <div className="fixed inset-0 z-[110] bg-[#07080A]/95 backdrop-blur-xl flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-[#11141A] border border-rose-500/40 rounded-2xl p-6 sm:p-8 font-mono shadow-2xl relative">
           <button
             onClick={onClose}
@@ -1163,43 +1164,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // MAIN AUTHORIZED ADMIN DASHBOARD
   // =========================================================================
   return (
-    <div className="fixed inset-0 z-50 bg-[#07080A] text-slate-100 flex flex-col font-mono overflow-hidden">
+    <div className="fixed inset-0 z-[110] bg-[#090b0f] text-slate-100 flex flex-col font-sans overflow-hidden">
       {/* Top Admin App Header */}
-      <header className="h-16 border-b border-white/[0.08] bg-[#0B0D10] px-4 sm:px-6 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3">
+      <header className="h-14 border-b border-white/[0.08] bg-[#0d1016] px-3.5 sm:px-6 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <BftLogo
-            imgClassName="h-9 sm:h-10 w-auto"
+            imgClassName="h-7 sm:h-9 w-auto shrink-0"
             testId="admin-header-bft-logo"
             alt="BFT Bull Logo"
           />
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-black text-white tracking-wider">
-                BFT ADMIN COMMAND CENTER
-              </span>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-bold uppercase">
-                RBAC Level 1
-              </span>
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-white tracking-tight truncate">
+              <span className="sm:hidden">BFT Admin</span>
+              <span className="hidden sm:inline">BFT Admin Console</span>
             </div>
-            <p className="text-[10px] text-slate-400">
-              Active Operator: <strong className="text-white">{currentUser?.email || 'admin@bft.io'}</strong>
-            </p>
+            <div className="hidden sm:block text-[11px] text-slate-400 truncate">
+              Operator: {currentUser?.email || 'admin@bft.io'}
+            </div>
           </div>
         </div>
 
         {/* Header Right Actions */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             onClick={fetchAllAdminData}
             title="Refresh All Records"
-            className="p-2 rounded-xl bg-[#171B23] hover:bg-white/10 border border-white/[0.08] text-slate-300 hover:text-white transition-colors cursor-pointer"
+            aria-label="Refresh All Records"
+            className="p-2 rounded-lg bg-[#090b0f] hover:bg-white/[0.06] border border-white/[0.08] text-slate-300 hover:text-white transition-colors cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" />
           </button>
 
           <button
             onClick={() => setIsDistributeModalOpen(true)}
-            className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#22C55E]/20 hover:bg-[#22C55E]/30 border border-[#22C55E]/50 text-sky-300 text-xs font-bold transition-colors cursor-pointer"
+            className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#10b981]/15 hover:bg-[#10b981]/25 border border-[#10b981]/40 text-[#10b981] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
           >
             <Network className="w-3.5 h-3.5" />
             <span>Distribute 3-Tier Comm.</span>
@@ -1213,19 +1211,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 soundEngine.playUiClick();
                 onOpenGitHubSync();
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#171B23] hover:bg-[#1e1d2c] border border-[#22C55E]/50 text-sky-300 text-xs font-mono font-bold transition-colors cursor-pointer"
+              aria-label="GitHub Push"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#090b0f] hover:bg-white/[0.06] border border-white/[0.1] text-[#7dd3fc] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
             >
-              <GitBranch className="w-3.5 h-3.5 text-[#22C55E]" />
-              <span>GitHub Push</span>
+              <GitBranch className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">GitHub Push</span>
             </button>
           )}
 
           <button
             onClick={onClose}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-950/60 hover:bg-rose-900/80 border border-rose-500/40 text-rose-300 hover:text-white text-xs font-bold transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-950/50 hover:bg-rose-900/70 border border-rose-500/35 text-rose-300 hover:text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
           >
             <X className="w-3.5 h-3.5" />
-            <span>Close Admin</span>
+            <span className="hidden sm:inline">Close Admin</span>
+            <span className="sm:hidden">Close</span>
           </button>
         </div>
       </header>
@@ -1233,59 +1233,56 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* Global Feedback Banner */}
       {actionFeedback && (
         <div
-          className={`px-4 py-2 text-xs font-bold flex items-center justify-between border-b ${
+          className={`px-4 py-2 text-xs font-medium flex items-center justify-between border-b ${
             actionFeedback.type === 'success'
-              ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/50'
-              : 'bg-rose-950/90 text-rose-300 border-rose-500/50'
+              ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40'
+              : 'bg-rose-950/80 text-rose-300 border-rose-500/40'
           }`}
         >
           <div className="flex items-center gap-2">
             {actionFeedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              <CheckCircle2 className="w-4 h-4 text-[#10b981]" />
             ) : (
               <AlertTriangle className="w-4 h-4 text-rose-400" />
             )}
             <span>{actionFeedback.message}</span>
           </div>
-          <button onClick={() => setActionFeedback(null)} className="p-1 hover:opacity-75">
+          <button onClick={() => setActionFeedback(null)} className="p-1 hover:opacity-75 cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
       {/* Navigation Sub-Header */}
-      <div className="border-b border-white/[0.08] bg-[#11141A] px-4 sm:px-6 flex items-center gap-1 overflow-x-auto shrink-0 py-2">
+      <div className="border-b border-white/[0.08] bg-[#0d1016] px-3.5 sm:px-6 flex items-center gap-1.5 overflow-x-auto shrink-0 py-2">
         {[
-          { id: 'overview', label: 'Overview & KPIs', icon: Activity },
+          { id: 'inspector', label: 'Trader Inspector', icon: Search },
+          { id: 'overview', label: 'Overview', icon: Activity },
           {
             id: 'users',
-            label: `User Accounts (${usersList.length})`,
+            label: `Accounts (${usersList.length})`,
             icon: Users,
           },
           {
             id: 'deposits',
-            label: `Deposits (${depositsList.filter((d) => d.status === 'pending').length} pending)`,
+            label: `Deposits (${depositsList.filter((d) => d.status === 'pending').length})`,
             icon: ArrowDownLeft,
-            highlight: depositsList.some((d) => d.status === 'pending'),
           },
           {
             id: 'withdrawals',
-            label: `Withdrawals (${withdrawalsList.filter((w) => w.status === 'pending').length} pending)`,
+            label: `Withdrawals (${withdrawalsList.filter((w) => w.status === 'pending').length})`,
             icon: ArrowUpRight,
-            highlight: withdrawalsList.some((w) => w.status === 'pending'),
           },
           {
             id: 'kyc',
-            label: `KYC Verifications (${kycList.filter((k) => (k.kyc_status || 'unverified') === 'pending').length} pending)`,
+            label: `KYC (${kycList.filter((k) => (k.kyc_status || 'unverified') === 'pending').length})`,
             icon: FileText,
-            highlight: kycList.some((k) => (k.kyc_status || 'unverified') === 'pending'),
           },
-          { id: 'referrals', label: '3-Level Referral Matrix', icon: Network },
+          { id: 'referrals', label: 'Referrals', icon: Network },
           {
             id: 'partners',
-            label: `Country Managers & Social (${countryManagerApps.filter((a) => a.status === 'pending').length} pending)`,
+            label: `Partners (${countryManagerApps.filter((a) => a.status === 'pending').length})`,
             icon: Crown,
-            highlight: countryManagerApps.some((a) => a.status === 'pending'),
           },
           { id: 'audit', label: 'Audit Trail', icon: Layers },
         ].map((tab) => {
@@ -1294,28 +1291,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           return (
             <button
               key={tab.id}
+              data-testid={`admin-nav-tab-${tab.id}`}
               onClick={() => {
                 soundEngine.playUiClick();
                 setActiveTab(tab.id as any);
               }}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isActive
-                  ? 'bg-[#22C55E] text-slate-950 font-black'
-                  : 'text-slate-400 hover:text-white hover:bg-white/5'
+                  ? 'bg-[#10b981] text-slate-950 font-semibold'
+                  : 'text-slate-400 hover:text-white hover:bg-white/[0.05]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
               <span>{tab.label}</span>
-              {tab.highlight && !isActive && (
-                <span className="w-2 h-2 rounded-full bg-sky-400" />
-              )}
             </button>
           );
         })}
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-[#07080A]">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-7 bg-[#090b0f]">
+        {/* ================================================================= */}
+        {/* PRIMARY TAB: TRADER INSPECTOR (2-PANE + DETAIL DRAWER)            */}
+        {/* ================================================================= */}
+        {activeTab === 'inspector' && (
+          <AdminTraderInspector
+            onSyncNotice={showFeedback}
+            onRequestBalanceEdit={({ user, account }) => {
+              setSelectedUserForBalance({ user, account });
+              setNewBalanceInput(String(account.current_balance ?? 0));
+              setBalanceReasonInput('');
+            }}
+          />
+        )}
+
         {/* ================================================================= */}
         {/* TAB 1: OVERVIEW & SYSTEM KPIS */}
         {/* ================================================================= */}
@@ -2774,7 +2783,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* MODAL 1: DIRECT BALANCE MODIFICATION */}
       {/* ================================================================= */}
       {selectedUserForBalance && (
-        <div className="fixed inset-0 z-50 bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[120] bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="max-w-md w-full bg-[#11141A] border border-[#22C55E]/50 rounded-2xl p-6 shadow-2xl relative">
             <button
               onClick={() => setSelectedUserForBalance(null)}
@@ -2850,7 +2859,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* MODAL 2: DECLINE TARGET (DEPOSIT / WITHDRAWAL / KYC) */}
       {/* ================================================================= */}
       {declineTarget && (
-        <div className="fixed inset-0 z-50 bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[120] bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="max-w-md w-full bg-[#11141A] border border-rose-500/50 rounded-2xl p-6 shadow-2xl relative">
             <button
               onClick={() => setDeclineTarget(null)}
@@ -2910,7 +2919,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* MODAL 3: KYC 3-DOCUMENT AUDIT PREVIEW (FRONT / BACK / SELFIE)     */}
       {/* ================================================================= */}
       {previewKycDoc && (
-        <div className="fixed inset-0 z-50 bg-[#07080A]/90 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[120] bg-[#07080A]/90 flex items-center justify-center p-4">
           <div className="max-w-3xl w-full bg-[#11141A] border border-white/15 rounded-2xl p-6 relative max-h-[90vh] overflow-y-auto">
             <button
               type="button"
@@ -3067,7 +3076,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* MODAL 4: MANUAL 3-TIER COMMISSION DISTRIBUTION */}
       {/* ================================================================= */}
       {isDistributeModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[120] bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="max-w-md w-full bg-[#11141A] border border-purple-500/50 rounded-2xl p-6 shadow-2xl relative">
             <button
               onClick={() => setIsDistributeModalOpen(false)}
@@ -3194,7 +3203,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-60 bg-black/95 backdrop-blur-md flex items-center justify-center p-4 font-mono"
+          className="fixed inset-0 z-[125] bg-black/95 backdrop-blur-md flex items-center justify-center p-4 font-mono"
         >
           <div className="relative max-w-3xl w-full bg-[#11141A] border border-white/20 rounded-2xl p-5 shadow-2xl space-y-4">
             <button
