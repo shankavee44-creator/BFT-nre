@@ -312,12 +312,12 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
       >
         {/* Account Tier Icon: Demo untouched, Self Capital rotating emerald diamond, Funded ice-blue diamond */}
         {isRealFundedActive ? (
-          <div className="hidden sm:flex w-6 h-6 items-center justify-center shrink-0">
-            <FundedIceDiamondIcon className="w-6 h-6" />
+          <div className="hidden sm:flex w-[26px] h-[26px] items-center justify-center shrink-0 overflow-visible">
+            <FundedIceDiamondIcon className="w-[26px] h-[26px]" />
           </div>
         ) : isPersonalActive ? (
-          <div className="hidden sm:flex w-6 h-6 items-center justify-center shrink-0">
-            <SelfCapitalDiamondIcon className="w-6 h-6" />
+          <div className="hidden sm:flex w-[26px] h-[26px] items-center justify-center shrink-0 overflow-visible">
+            <SelfCapitalDiamondIcon className="w-[26px] h-[26px]" />
           </div>
         ) : (
           <div
@@ -564,7 +564,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
 
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 text-[13.5px] font-semibold text-white leading-snug">
-                          <SelfCapitalDiamondIcon className="w-5 h-5 shrink-0" />
+                          <SelfCapitalDiamondIcon className="w-[26px] h-[26px] shrink-0" />
                           <span>Live Account (Self-Funded)</span>
                         </div>
                         <div className="text-[19px] sm:text-[20px] font-bold text-white tracking-[-0.02em] font-mono tabular-nums mt-1 leading-tight">
@@ -647,8 +647,8 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                             </div>
                             <div className="flex-1 min-w-0 font-mono">
                               <div className="flex items-center justify-between gap-1.5">
-                                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-white truncate">
-                                  {isRealFunded && <FundedIceDiamondIcon className="w-5 h-5 shrink-0" />}
+                                <span className="inline-flex items-center gap-2 text-[11px] font-bold text-white truncate overflow-visible">
+                                  {isRealFunded && <FundedIceDiamondIcon className="w-[26px] h-[26px] shrink-0" />}
                                   <span className="truncate">
                                     {isChallengeRow
                                       ? 'Challenge'

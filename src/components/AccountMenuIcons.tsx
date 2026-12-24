@@ -155,189 +155,241 @@ export const LogoutDoorIcon: React.FC<MenuIconProps> = ({ className = 'w-[18px] 
   </svg>
 );
 
-export const SelfCapitalDiamondIcon: React.FC<MenuIconProps> = ({
-  className = 'w-6 h-6',
-}) => {
-  const uid = React.useId().replace(/:/g, '');
-  return (
-    <span
-      className={`relative inline-flex items-center justify-center shrink-0 overflow-visible ${className}`}
-      aria-hidden="true"
-    >
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        className="w-full h-full overflow-visible bft-diamond-spin"
-        style={{ filter: 'drop-shadow(0 0 7px rgba(16, 185, 129, 0.55))' }}
-      >
-        <defs>
-          <clipPath id={`clip-${uid}`}>
-            <polygon points="7,4.2 17,4.2 21.2,9.8 12,20.8 2.8,9.8" />
-          </clipPath>
-          <linearGradient id={`tbl-${uid}`} x1="7" y1="4" x2="17" y2="10" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#ecfdf5" />
-            <stop offset="55%" stopColor="#6ee7b7" />
-            <stop offset="100%" stopColor="#34d399" />
-          </linearGradient>
-          <linearGradient id={`pav-${uid}`} x1="8" y1="9.8" x2="15" y2="20.8" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#34d399" />
-            <stop offset="55%" stopColor="#10b981" />
-            <stop offset="100%" stopColor="#047857" />
-          </linearGradient>
-          <linearGradient id={`glint-${uid}`} x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
-            <stop offset="50%" stopColor="#ecfdf5" stopOpacity="0.88" />
-            <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
-          </linearGradient>
-        </defs>
+interface GemPalette {
+  tableTop: string;
+  tableMid: string;
+  tableEdge: string;
+  crownLeft: string;
+  crownRight: string;
+  pavLeft: string;
+  pavCoreTop: string;
+  pavCoreMid: string;
+  pavCoreDeep: string;
+  pavRight: string;
+  backDepth: string;
+  ribLight: string;
+  ribDeep: string;
+  strokeLight: string;
+  strokeEdge: string;
+  glintColor: string;
+  glowBg: string;
+}
 
-        {/* Crown facets */}
-        <polygon points="7,4.2 17,4.2 15.2,9.8 8.8,9.8" fill={`url(#tbl-${uid})`} />
-        <polygon points="7,4.2 8.8,9.8 2.8,9.8" fill="#a7f3d0" />
-        <polygon points="17,4.2 21.2,9.8 15.2,9.8" fill="#10b981" />
-
-        {/* Pavilion facets */}
-        <polygon points="2.8,9.8 8.8,9.8 12,20.8" fill="#059669" />
-        <polygon points="8.8,9.8 15.2,9.8 12,20.8" fill={`url(#pav-${uid})`} />
-        <polygon points="15.2,9.8 21.2,9.8 12,20.8" fill="#047857" />
-
-        {/* Crisp facet edges */}
-        <polyline
-          points="7,4.2 17,4.2 21.2,9.8 12,20.8 2.8,9.8 7,4.2"
-          fill="none"
-          stroke="#a7f3d0"
-          strokeOpacity="0.72"
-          strokeWidth="0.7"
-          strokeLinejoin="round"
-        />
-        <polyline
-          points="2.8,9.8 21.2,9.8"
-          stroke="#d1fae5"
-          strokeOpacity="0.85"
-          strokeWidth="0.7"
-        />
-        <polyline
-          points="7,4.2 8.8,9.8 12,20.8 15.2,9.8 17,4.2"
-          fill="none"
-          stroke="#ecfdf5"
-          strokeOpacity="0.6"
-          strokeWidth="0.6"
-          strokeLinejoin="round"
-        />
-
-        {/* Diagonal shimmer sweep clipped neatly to diamond */}
-        <g clipPath={`url(#clip-${uid})`}>
-          <rect
-            x="4"
-            y="-4"
-            width="8"
-            height="32"
-            fill={`url(#glint-${uid})`}
-            className="bft-diamond-shimmer-glint"
-          />
-        </g>
-
-        {/* Subtle corner sparkle */}
-        <path
-          d="M5.2 2.4L5.65 3.65L6.9 4.1L5.65 4.55L5.2 5.8L4.75 4.55L3.5 4.1L4.75 3.65Z"
-          fill="#ecfdf5"
-          fillOpacity="0.9"
-        />
-      </svg>
-    </span>
-  );
+const EMERALD_GEM_PALETTE: GemPalette = {
+  tableTop: '#ecfdf5',
+  tableMid: '#6ee7b7',
+  tableEdge: '#34d399',
+  crownLeft: '#a7f3d0',
+  crownRight: '#10b981',
+  pavLeft: '#059669',
+  pavCoreTop: '#34d399',
+  pavCoreMid: '#10b981',
+  pavCoreDeep: '#047857',
+  pavRight: '#047857',
+  backDepth: '#065f46',
+  ribLight: '#34d399',
+  ribDeep: '#047857',
+  strokeLight: '#ecfdf5',
+  strokeEdge: '#6ee7b7',
+  glintColor: '#ecfdf5',
+  glowBg: 'radial-gradient(circle, rgba(16, 185, 129, 0.44) 0%, rgba(52, 211, 153, 0.16) 46%, transparent 74%)',
 };
 
-export const FundedIceDiamondIcon: React.FC<MenuIconProps> = ({
-  className = 'w-6 h-6',
-}) => {
-  const uid = React.useId().replace(/:/g, '');
+const ICE_BLUE_GEM_PALETTE: GemPalette = {
+  tableTop: '#f0f9ff',
+  tableMid: '#bae6fd',
+  tableEdge: '#7dd3fc',
+  crownLeft: '#e0f2fe',
+  crownRight: '#38bdf8',
+  pavLeft: '#0284c7',
+  pavCoreTop: '#7dd3fc',
+  pavCoreMid: '#38bdf8',
+  pavCoreDeep: '#0284c7',
+  pavRight: '#0369a1',
+  backDepth: '#075985',
+  ribLight: '#bae6fd',
+  ribDeep: '#0284c7',
+  strokeLight: '#f0f9ff',
+  strokeEdge: '#bae6fd',
+  glintColor: '#f0f9ff',
+  glowBg: 'radial-gradient(circle, rgba(56, 189, 248, 0.44) 0%, rgba(125, 211, 252, 0.16) 46%, transparent 74%)',
+};
+
+const FacetedGemFaceSvg: React.FC<{
+  uid: string;
+  palette: GemPalette;
+  variant: 'front' | 'back' | 'ribA' | 'ribB';
+}> = ({ uid, palette, variant }) => {
+  const isFront = variant === 'front';
+  const isBack = variant === 'back';
+  const isRib = variant === 'ribA' || variant === 'ribB';
+
   return (
-    <span
-      className={`relative inline-flex items-center justify-center shrink-0 overflow-visible ${className}`}
-      aria-hidden="true"
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className="w-full h-full overflow-visible"
     >
-      <svg
-        viewBox="0 0 24 24"
+      <defs>
+        <clipPath id={`clip-${variant}-${uid}`}>
+          <polygon points="7,4.2 17,4.2 21.2,9.8 12,20.8 2.8,9.8" />
+        </clipPath>
+        <linearGradient id={`tbl-${variant}-${uid}`} x1="7" y1="4" x2="17" y2="10" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor={palette.tableTop} />
+          <stop offset="55%" stopColor={palette.tableMid} />
+          <stop offset="100%" stopColor={palette.tableEdge} />
+        </linearGradient>
+        <linearGradient id={`pav-${variant}-${uid}`} x1="8" y1="9.8" x2="15" y2="20.8" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor={palette.pavCoreTop} />
+          <stop offset="52%" stopColor={palette.pavCoreMid} />
+          <stop offset="100%" stopColor={palette.pavCoreDeep} />
+        </linearGradient>
+        <linearGradient id={`glint-${variant}-${uid}`} x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
+          <stop offset="50%" stopColor={palette.glintColor} stopOpacity="0.92" />
+          <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+
+      {isBack ? (
+        <>
+          {/* Depth-shaded back crown & pavilion rim layer */}
+          <polygon points="7,4.2 17,4.2 15.2,9.8 8.8,9.8" fill={palette.pavCoreMid} fillOpacity="0.9" />
+          <polygon points="7,4.2 8.8,9.8 2.8,9.8" fill={palette.pavLeft} />
+          <polygon points="17,4.2 21.2,9.8 15.2,9.8" fill={palette.backDepth} />
+          <polygon points="2.8,9.8 8.8,9.8 12,20.8" fill={palette.backDepth} />
+          <polygon points="8.8,9.8 15.2,9.8 12,20.8" fill={palette.pavRight} />
+          <polygon points="15.2,9.8 21.2,9.8 12,20.8" fill={palette.backDepth} />
+        </>
+      ) : isRib ? (
+        <>
+          {/* Angled 3D crystal plane preventing thin-line collapse at 90deg/270deg */}
+          <polygon points="7,4.2 17,4.2 15.2,9.8 8.8,9.8" fill={palette.tableMid} fillOpacity="0.94" />
+          <polygon points="7,4.2 8.8,9.8 2.8,9.8" fill={variant === 'ribA' ? palette.crownLeft : palette.ribDeep} />
+          <polygon points="17,4.2 21.2,9.8 15.2,9.8" fill={variant === 'ribA' ? palette.ribDeep : palette.crownRight} />
+          <polygon points="2.8,9.8 8.8,9.8 12,20.8" fill={variant === 'ribA' ? palette.ribLight : palette.backDepth} />
+          <polygon points="8.8,9.8 15.2,9.8 12,20.8" fill={`url(#pav-${variant}-${uid})`} />
+          <polygon points="15.2,9.8 21.2,9.8 12,20.8" fill={variant === 'ribA' ? palette.backDepth : palette.ribLight} />
+        </>
+      ) : (
+        <>
+          {/* Front crown facets + table reflection */}
+          <polygon points="7,4.2 17,4.2 15.2,9.8 8.8,9.8" fill={`url(#tbl-${variant}-${uid})`} />
+          <polygon points="7,4.2 8.8,9.8 2.8,9.8" fill={palette.crownLeft} />
+          <polygon points="17,4.2 21.2,9.8 15.2,9.8" fill={palette.crownRight} />
+
+          {/* Front pavilion depth facets */}
+          <polygon points="2.8,9.8 8.8,9.8 12,20.8" fill={palette.pavLeft} />
+          <polygon points="8.8,9.8 15.2,9.8 12,20.8" fill={`url(#pav-${variant}-${uid})`} />
+          <polygon points="15.2,9.8 21.2,9.8 12,20.8" fill={palette.pavRight} />
+        </>
+      )}
+
+      {/* Crisp facet rim highlights */}
+      <polyline
+        points="7,4.2 17,4.2 21.2,9.8 12,20.8 2.8,9.8 7,4.2"
         fill="none"
-        className="w-full h-full overflow-visible bft-diamond-spin"
-        style={{ filter: 'drop-shadow(0 0 7px rgba(56, 189, 248, 0.55))' }}
-      >
-        <defs>
-          <clipPath id={`clip-${uid}`}>
-            <polygon points="7,4.2 17,4.2 21.2,9.8 12,20.8 2.8,9.8" />
-          </clipPath>
-          <linearGradient id={`tbl-${uid}`} x1="7" y1="4" x2="17" y2="10" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#f0f9ff" />
-            <stop offset="55%" stopColor="#bae6fd" />
-            <stop offset="100%" stopColor="#7dd3fc" />
-          </linearGradient>
-          <linearGradient id={`pav-${uid}`} x1="8" y1="9.8" x2="15" y2="20.8" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#7dd3fc" />
-            <stop offset="55%" stopColor="#38bdf8" />
-            <stop offset="100%" stopColor="#0284c7" />
-          </linearGradient>
-          <linearGradient id={`glint-${uid}`} x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
-            <stop offset="50%" stopColor="#f0f9ff" stopOpacity="0.9" />
-            <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
-          </linearGradient>
-        </defs>
+        stroke={palette.strokeEdge}
+        strokeOpacity={isFront ? 0.82 : 0.55}
+        strokeWidth={isFront ? '0.72' : '0.62'}
+        strokeLinejoin="round"
+      />
+      <polyline
+        points="2.8,9.8 21.2,9.8"
+        stroke={palette.strokeLight}
+        strokeOpacity={isFront ? 0.9 : 0.58}
+        strokeWidth="0.68"
+      />
+      <polyline
+        points="7,4.2 8.8,9.8 12,20.8 15.2,9.8 17,4.2"
+        fill="none"
+        stroke={palette.strokeLight}
+        strokeOpacity={isFront ? 0.68 : 0.45}
+        strokeWidth="0.58"
+        strokeLinejoin="round"
+      />
 
-        {/* Crown facets */}
-        <polygon points="7,4.2 17,4.2 15.2,9.8 8.8,9.8" fill={`url(#tbl-${uid})`} />
-        <polygon points="7,4.2 8.8,9.8 2.8,9.8" fill="#e0f2fe" />
-        <polygon points="17,4.2 21.2,9.8 15.2,9.8" fill="#38bdf8" />
-
-        {/* Pavilion facets */}
-        <polygon points="2.8,9.8 8.8,9.8 12,20.8" fill="#0ea5e9" />
-        <polygon points="8.8,9.8 15.2,9.8 12,20.8" fill={`url(#pav-${uid})`} />
-        <polygon points="15.2,9.8 21.2,9.8 12,20.8" fill="#0369a1" />
-
-        {/* Crisp facet edges */}
-        <polyline
-          points="7,4.2 17,4.2 21.2,9.8 12,20.8 2.8,9.8 7,4.2"
-          fill="none"
-          stroke="#e0f2fe"
-          strokeOpacity="0.78"
-          strokeWidth="0.7"
-          strokeLinejoin="round"
-        />
-        <polyline
-          points="2.8,9.8 21.2,9.8"
-          stroke="#f0f9ff"
-          strokeOpacity="0.88"
-          strokeWidth="0.7"
-        />
-        <polyline
-          points="7,4.2 8.8,9.8 12,20.8 15.2,9.8 17,4.2"
-          fill="none"
-          stroke="#f0f9ff"
-          strokeOpacity="0.65"
-          strokeWidth="0.6"
-          strokeLinejoin="round"
-        />
-
-        {/* Diagonal shimmer sweep clipped neatly to diamond */}
-        <g clipPath={`url(#clip-${uid})`}>
+      {/* Specular highlight sweep clipped inside diamond contour */}
+      {(isFront || isBack) && (
+        <g clipPath={`url(#clip-${variant}-${uid})`}>
           <rect
             x="4"
             y="-4"
             width="8"
             height="32"
-            fill={`url(#glint-${uid})`}
+            fill={`url(#glint-${variant}-${uid})`}
             className="bft-diamond-shimmer-glint"
           />
         </g>
+      )}
 
-        {/* Subtle corner sparkle */}
+      {isFront && (
         <path
           d="M5.2 2.4L5.65 3.65L6.9 4.1L5.65 4.55L5.2 5.8L4.75 4.55L3.5 4.1L4.75 3.65Z"
-          fill="#f0f9ff"
+          fill={palette.strokeLight}
           fillOpacity="0.92"
         />
-      </svg>
+      )}
+    </svg>
+  );
+};
+
+const True3DDiamondGem: React.FC<{
+  className?: string;
+  palette: GemPalette;
+}> = ({ className = 'w-7 h-7', palette }) => {
+  const uid = React.useId().replace(/:/g, '');
+  return (
+    <span
+      className={`relative inline-flex items-center justify-center shrink-0 overflow-visible ${className}`}
+      aria-hidden="true"
+    >
+      {/* Ambient outer jewel glow (kept outside preserve-3d stage so 3D planes never flatten) */}
+      <span
+        className="pointer-events-none absolute -inset-1.5 rounded-full opacity-90"
+        style={{ background: palette.glowBg }}
+      />
+      {/* 360px 3D Perspective Stage */}
+      <span className="relative w-full h-full flex items-center justify-center overflow-visible bft-3d-gem-stage">
+        <span className="relative w-full h-full block overflow-visible bft-3d-gem-rotor">
+          {/* Interlocking 3D crystal planes for solid multi-angle faceted volume */}
+          <span
+            className="absolute inset-0 block overflow-visible"
+            style={{ transform: 'rotateY(60deg)', backfaceVisibility: 'visible' }}
+          >
+            <FacetedGemFaceSvg uid={uid} palette={palette} variant="ribA" />
+          </span>
+          <span
+            className="absolute inset-0 block overflow-visible"
+            style={{ transform: 'rotateY(-60deg)', backfaceVisibility: 'visible' }}
+          >
+            <FacetedGemFaceSvg uid={uid} palette={palette} variant="ribB" />
+          </span>
+          {/* Back depth & rim face */}
+          <span
+            className="absolute inset-0 block overflow-visible"
+            style={{ transform: 'translateZ(-2.4px) rotateY(180deg)', backfaceVisibility: 'visible' }}
+          >
+            <FacetedGemFaceSvg uid={uid} palette={palette} variant="back" />
+          </span>
+          {/* Front primary crown & pavilion face */}
+          <span
+            className="absolute inset-0 block overflow-visible"
+            style={{ transform: 'translateZ(2.4px)', backfaceVisibility: 'visible' }}
+          >
+            <FacetedGemFaceSvg uid={uid} palette={palette} variant="front" />
+          </span>
+        </span>
+      </span>
     </span>
   );
 };
+
+export const SelfCapitalDiamondIcon: React.FC<MenuIconProps> = ({
+  className = 'w-7 h-7',
+}) => <True3DDiamondGem className={className} palette={EMERALD_GEM_PALETTE} />;
+
+export const FundedIceDiamondIcon: React.FC<MenuIconProps> = ({
+  className = 'w-7 h-7',
+}) => <True3DDiamondGem className={className} palette={ICE_BLUE_GEM_PALETTE} />;
 

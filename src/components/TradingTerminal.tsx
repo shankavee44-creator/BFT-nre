@@ -4080,9 +4080,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 return (
                   <>
                     {isSelfCapAcc ? (
-                      <SelfCapitalDiamondIcon className="w-5 h-5 shrink-0" />
+                      <SelfCapitalDiamondIcon className="w-[22px] h-[22px] shrink-0" />
                     ) : isRealFunded ? (
-                      <FundedIceDiamondIcon className="w-5 h-5 shrink-0" />
+                      <FundedIceDiamondIcon className="w-[22px] h-[22px] shrink-0" />
                     ) : (
                       <div className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
                     )}
@@ -4208,10 +4208,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                           <div className="min-w-0 pr-2">
                             <div className="font-semibold text-xs text-white truncate flex items-center gap-1.5">
                               {isPersonalLiveAccount(acc) && (
-                                <SelfCapitalDiamondIcon className="w-[18px] h-[18px] shrink-0" />
+                                <SelfCapitalDiamondIcon className="w-[22px] h-[22px] shrink-0" />
                               )}
                               {accBadge.account_tier === 'REAL_FUNDED' && (
-                                <FundedIceDiamondIcon className="w-[18px] h-[18px] shrink-0" />
+                                <FundedIceDiamondIcon className="w-[22px] h-[22px] shrink-0" />
                               )}
                               <span className="truncate">
                                 {isPersonalLiveAccount(acc)
