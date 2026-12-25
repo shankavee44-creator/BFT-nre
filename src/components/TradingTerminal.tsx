@@ -1647,16 +1647,21 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       // Always keep authoritative ref synced on every tick (even during UI throttling)
       targetPriceRef.current = roundedPrice;
 
-      const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-      const minThrottleMs = isMobile ? 550 : 320;
-      if (nowMs - lastUiTickUpdateMsRef.current < minThrottleMs) return;
-      lastUiTickUpdateMsRef.current = nowMs;
-
-      setCurrentPrice((prev) => (prev === roundedPrice ? prev : roundedPrice));
-
       const sec = TIMEFRAME_SECONDS[timeframe];
       const bucketMs = sec * 1000;
       const currentBucketTime = alignBucketStartMs(nowMs, sec);
+      const isBucketRollover =
+        lastUiTickUpdateMsRef.current > 0 &&
+        Math.floor(lastUiTickUpdateMsRef.current / bucketMs) !== Math.floor(nowMs / bucketMs);
+
+      const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+      // LightweightTradingChart subscribes directly to liveMarketFeed ticks in refs at 60fps,
+      // so mobile only needs coarse React UI state updates intra-bucket (instant on candle rollover).
+      const minThrottleMs = isMobile ? 1200 : 320;
+      if (!isBucketRollover && nowMs - lastUiTickUpdateMsRef.current < minThrottleMs) return;
+      lastUiTickUpdateMsRef.current = nowMs;
+
+      setCurrentPrice((prev) => (prev === roundedPrice ? prev : roundedPrice));
 
       setCandles((prevCandles) => {
         const hasMatchingInterval =
@@ -1885,7 +1890,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   useEffect(() => {
     const isMobileViewport =
       typeof window !== 'undefined' && window.innerWidth < 768;
-    const tickIntervalMs = isMobileViewport ? 600 : 400;
+    const tickIntervalMs = isMobileViewport ? 1000 : 400;
 
     const interval = setInterval(() => {
       if (isLoadingChartRef.current) return;
@@ -1895,7 +1900,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
       const nowMs = getSynchronizedNowMs();
       // Skip synthetic pulse if a real-time SSE/WebSocket tick already updated the UI moments ago
-      if (nowMs - lastUiTickUpdateMsRef.current < (isMobileViewport ? 500 : 320)) {
+      if (nowMs - lastUiTickUpdateMsRef.current < (isMobileViewport ? 900 : 320)) {
         return;
       }
 
@@ -3845,9 +3850,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         const pillY = Math.max(16, Math.min(chartHeight - pillHeight - 4, strikeY - pillHeight / 2 + yOffset));
 
         // Draw sleek pill background with subtle shadow
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
-        ctx.shadowBlur = isMobile ? 4 : 6;
-        ctx.shadowOffsetY = 1;
+        ctx.shadowColor = isMobile ? 'transparent' : 'rgba(0, 0, 0, 0.4)';
+        ctx.shadowBlur = isMobile ? 0 : 6;
+        ctx.shadowOffsetY = isMobile ? 0 : 1;
         ctx.fillStyle = tradeColor;
         drawRoundedRect(ctx, pillX, pillY, pillWidth, pillHeight, pillRadius);
         ctx.fill();

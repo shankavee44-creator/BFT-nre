@@ -76,6 +76,7 @@ import {
   resolveRolloverPrevClose,
 } from '../utils/candleResync';
 import { WORKSPACE_RESUME_EVENT } from '../utils/workspaceRecovery';
+import { liveMarketFeed } from '../utils/liveMarketFeed';
 
 export interface LightweightTradingChartProps {
   asset: AssetInfo;
@@ -322,6 +323,43 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   const prevClosedCloseRef = useRef<number | null>(null);
   const candleAnimRafRef = useRef<number | null>(null);
   const candleAnimLastTsRef = useRef<number>(0);
+  const overlayFlushRafRef = useRef<number | null>(null);
+  const pendingOverlayPriceRef = useRef<number | null>(null);
+  const lastDirectTickTsRef = useRef<number>(0);
+  const lastAuthoritativeTickMsRef = useRef<number>(0);
+  const overlayMetricsCacheRef = useRef({
+    pane0W: 800,
+    pane0H: 472,
+    rightScaleW: 70,
+    barSpacing: 10,
+    dirty: true,
+  });
+  const overlayStyleCacheRef = useRef({
+    paneHStr: '',
+    hairlineOpacity: '',
+    hairlineWidth: '',
+    hairlineBorderTop: '',
+    rayOpacity: '',
+    rayWidth: '',
+    diamondOpacity: '',
+    countdownOpacity: '',
+    countdownCandleX: '',
+    countdownPriceY: '',
+    badgeOpacity: '',
+    badgePriceY: '',
+    badgeRawPriceY: '',
+    badgeEdgeState: '',
+    badgeCandleX: '',
+    badgePlotWidth: '',
+    badgePointerEvents: '',
+    badgeCursor: '',
+    badgeBg: '',
+    badgeColor: '',
+    badgeBorderColor: '',
+    badgeTitle: '',
+    startGuideOpacity: '',
+    endGuideOpacity: '',
+  });
   const drawingCanvasHasContentRef = useRef<boolean>(false);
   const lastPriceOffscreenRef = useRef<boolean>(false);
   const [isPriceOffscreen, setIsPriceOffscreen] = useState<boolean>(false);
@@ -463,42 +501,70 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     const state = latestLiveStateRef.current;
     if (!chart || !series || lastLoadedSymbolRef.current !== state.asset.symbol) return;
 
-    // Use ResizeObserver-cached dimensions to avoid forced synchronous layout reads inside RAF/tick loops
+    if (overlayFlushRafRef.current !== null) {
+      cancelAnimationFrame(overlayFlushRafRef.current);
+      overlayFlushRafRef.current = null;
+    }
+
+    // Use ResizeObserver-cached dimensions and lazily refresh pane/scale metrics only when invalidated
     const cw = state.containerSize.width || 800;
     const ch = state.containerSize.height || 500;
-    let p0W = cw;
-    let p0H = state.pane0Height > 40 ? state.pane0Height : Math.max(120, ch - 28);
-    try {
-      const ps0 = chart.paneSize(0);
-      if (ps0 && ps0.width > 40) p0W = ps0.width;
-      if (ps0 && ps0.height > 40) p0H = ps0.height;
-    } catch {
-      // ignore
-    }
-
-    let rsw = 70;
-    try {
-      const w = chart.priceScale('right').width();
-      if (Number.isFinite(w) && w > 24 && w < 180) rsw = w;
-    } catch {
-      // ignore
-    }
-
     const timeScale = chart.timeScale();
-    let spacing = 10;
-    try {
-      const sp = Number(timeScale.options().barSpacing);
-      if (Number.isFinite(sp) && sp > 0) spacing = sp;
-    } catch {
-      // ignore
+    const metrics = overlayMetricsCacheRef.current;
+    let p0W = metrics.pane0W > 40 ? metrics.pane0W : cw;
+    let p0H =
+      metrics.pane0H > 40
+        ? metrics.pane0H
+        : state.pane0Height > 40
+        ? state.pane0Height
+        : Math.max(120, ch - 28);
+    let rsw = metrics.rightScaleW > 24 && metrics.rightScaleW < 180 ? metrics.rightScaleW : 70;
+    let spacing = metrics.barSpacing > 0 ? metrics.barSpacing : 10;
+
+    if (metrics.dirty) {
+      p0W = cw;
+      p0H = state.pane0Height > 40 ? state.pane0Height : Math.max(120, ch - 28);
+      try {
+        const ps0 = chart.paneSize(0);
+        if (ps0 && ps0.width > 40) p0W = ps0.width;
+        if (ps0 && ps0.height > 40) p0H = ps0.height;
+      } catch {
+        // ignore
+      }
+      rsw = 70;
+      try {
+        const w = chart.priceScale('right').width();
+        if (Number.isFinite(w) && w > 24 && w < 180) rsw = w;
+      } catch {
+        // ignore
+      }
+      spacing = 10;
+      try {
+        const sp = Number(timeScale.options().barSpacing);
+        if (Number.isFinite(sp) && sp > 0) spacing = sp;
+      } catch {
+        // ignore
+      }
+      metrics.pane0W = p0W;
+      metrics.pane0H = p0H;
+      metrics.rightScaleW = rsw;
+      metrics.barSpacing = spacing;
+      metrics.dirty = false;
     }
 
     const authoritativePrice = isValidPriceForAsset(state.asset, Number(state.currentPrice))
       ? Number(state.currentPrice)
       : state.lastCandleClose;
+    // When no explicit override is supplied (pan/zoom/scroll/resize), lock strictly to the active candle close
+    // currently committed inside the series so the price line never steps ahead of the visible candle.
+    const committedCandleClose = displayedBarRef.current?.close;
     const candidateVisualPrice =
       typeof overrideDisplayPrice === 'number' && Number.isFinite(overrideDisplayPrice) && overrideDisplayPrice > 0
         ? overrideDisplayPrice
+        : typeof committedCandleClose === 'number' &&
+          Number.isFinite(committedCandleClose) &&
+          committedCandleClose > 0
+        ? committedCandleClose
         : interpolatedPriceRef.current !== null &&
           Number.isFinite(interpolatedPriceRef.current) &&
           interpolatedPriceRef.current > 0
@@ -568,45 +634,74 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       setIsPriceOffscreen(layout.isOffscreenVertical);
     }
 
+    const styleCache = overlayStyleCacheRef.current;
     const yStr = layout.clampedY.toFixed(2);
     const xStr = layout.candleX.toFixed(2);
     const paneHStr = `${Math.max(40, Math.round(p0H))}px`;
-    if (liveOverlayContainerRef.current && liveOverlayContainerRef.current.style.height !== paneHStr) {
-      liveOverlayContainerRef.current.style.height = paneHStr;
-    }
-    if (tradeGuidesOverlayRef.current && tradeGuidesOverlayRef.current.style.height !== paneHStr) {
-      tradeGuidesOverlayRef.current.style.height = paneHStr;
+    if (styleCache.paneHStr !== paneHStr) {
+      styleCache.paneHStr = paneHStr;
+      if (liveOverlayContainerRef.current) liveOverlayContainerRef.current.style.height = paneHStr;
+      if (tradeGuidesOverlayRef.current) tradeGuidesOverlayRef.current.style.height = paneHStr;
     }
     const showLine = state.hasValidCandles && layout.visibleLine;
     const showCandle = state.hasValidCandles && layout.visibleCandleAnchor;
 
     if (liveHairlineRef.current) {
-      liveHairlineRef.current.style.opacity = showLine
-        ? layout.isOffscreenVertical
-          ? '0.7'
-          : '1'
-        : '0';
-      liveHairlineRef.current.style.width = `${layout.plotWidth.toFixed(2)}px`;
-      liveHairlineRef.current.style.transform = `translate3d(0, ${yStr}px, 0)`;
-      liveHairlineRef.current.style.borderTop = layout.isOffscreenVertical
+      const nextOpacity = showLine ? (layout.isOffscreenVertical ? '0.7' : '1') : '0';
+      const nextWidth = `${layout.plotWidth.toFixed(2)}px`;
+      const nextBorderTop = layout.isOffscreenVertical
         ? '1px dashed rgba(125, 211, 252, 0.55)'
         : '1px solid rgba(255, 255, 255, 0.1)';
+      if (styleCache.hairlineOpacity !== nextOpacity) {
+        styleCache.hairlineOpacity = nextOpacity;
+        liveHairlineRef.current.style.opacity = nextOpacity;
+      }
+      if (styleCache.hairlineWidth !== nextWidth) {
+        styleCache.hairlineWidth = nextWidth;
+        liveHairlineRef.current.style.width = nextWidth;
+      }
+      liveHairlineRef.current.style.transform = `translate3d(0, ${yStr}px, 0)`;
+      if (styleCache.hairlineBorderTop !== nextBorderTop) {
+        styleCache.hairlineBorderTop = nextBorderTop;
+        liveHairlineRef.current.style.borderTop = nextBorderTop;
+      }
     }
     if (liveBrightRayRef.current) {
-      const rayWidth = Math.max(0, layout.plotWidth - layout.candleX);
-      liveBrightRayRef.current.style.opacity = showCandle ? '1' : '0';
-      liveBrightRayRef.current.style.width = `${rayWidth.toFixed(2)}px`;
+      const rayWidth = `${Math.max(0, layout.plotWidth - layout.candleX).toFixed(2)}px`;
+      const nextOpacity = showCandle ? '1' : '0';
+      if (styleCache.rayOpacity !== nextOpacity) {
+        styleCache.rayOpacity = nextOpacity;
+        liveBrightRayRef.current.style.opacity = nextOpacity;
+      }
+      if (styleCache.rayWidth !== rayWidth) {
+        styleCache.rayWidth = rayWidth;
+        liveBrightRayRef.current.style.width = rayWidth;
+      }
       liveBrightRayRef.current.style.transform = `translate3d(${xStr}px, ${yStr}px, 0)`;
     }
     if (liveDiamondRef.current) {
-      liveDiamondRef.current.style.opacity = showCandle ? '1' : '0';
+      const nextOpacity = showCandle ? '1' : '0';
+      if (styleCache.diamondOpacity !== nextOpacity) {
+        styleCache.diamondOpacity = nextOpacity;
+        liveDiamondRef.current.style.opacity = nextOpacity;
+      }
       liveDiamondRef.current.style.transform = `translate3d(${xStr}px, ${yStr}px, 0) translate(-50%, -50%)`;
     }
     if (liveCountdownRef.current) {
-      liveCountdownRef.current.style.opacity = showCandle ? '1' : '0';
+      const nextOpacity = showCandle ? '1' : '0';
+      if (styleCache.countdownOpacity !== nextOpacity) {
+        styleCache.countdownOpacity = nextOpacity;
+        liveCountdownRef.current.style.opacity = nextOpacity;
+      }
       liveCountdownRef.current.style.transform = `translate3d(${layout.countdownX.toFixed(2)}px, ${yStr}px, 0) translateY(-50%)`;
-      liveCountdownRef.current.dataset.candleX = xStr;
-      liveCountdownRef.current.dataset.priceY = yStr;
+      if (styleCache.countdownCandleX !== xStr) {
+        styleCache.countdownCandleX = xStr;
+        liveCountdownRef.current.dataset.candleX = xStr;
+      }
+      if (styleCache.countdownPriceY !== yStr) {
+        styleCache.countdownPriceY = yStr;
+        liveCountdownRef.current.dataset.priceY = yStr;
+      }
       if (liveCountdownValueRef.current && lastBar) {
         const tfSecNow = parseTimeframeSeconds(state.timeframe);
         const rawBarTime = Number(lastBar.time);
@@ -622,25 +717,66 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       }
     }
     if (livePriceBadgeRef.current) {
-      livePriceBadgeRef.current.style.opacity = showLine ? '1' : '0';
+      const nextOpacity = showLine ? '1' : '0';
+      const rawYStr = layout.priceY.toFixed(2);
+      const plotWidthStr = layout.plotWidth.toFixed(2);
+      const nextPointerEvents = layout.isOffscreenVertical ? 'auto' : 'none';
+      const nextCursor = layout.isOffscreenVertical ? 'pointer' : 'default';
+      const nextBg = layout.isOffscreenVertical ? '#090b0f' : '#F5F7FA';
+      const nextColor = layout.isOffscreenVertical ? '#7dd3fc' : '#090B0E';
+      const nextBorderColor = layout.isOffscreenVertical
+        ? 'rgba(125, 211, 252, 0.55)'
+        : 'rgba(0, 0, 0, 0.15)';
+      const nextTitle = layout.isOffscreenVertical ? 'Click to center on live price' : '';
+
+      if (styleCache.badgeOpacity !== nextOpacity) {
+        styleCache.badgeOpacity = nextOpacity;
+        livePriceBadgeRef.current.style.opacity = nextOpacity;
+      }
       livePriceBadgeRef.current.style.transform = `translate3d(0, ${yStr}px, 0) translateY(-50%)`;
-      livePriceBadgeRef.current.dataset.priceY = yStr;
-      livePriceBadgeRef.current.dataset.rawPriceY = layout.priceY.toFixed(2);
-      livePriceBadgeRef.current.dataset.edgeState = layout.edgeState;
-      livePriceBadgeRef.current.dataset.candleX = xStr;
-      livePriceBadgeRef.current.dataset.plotWidth = layout.plotWidth.toFixed(2);
-      livePriceBadgeRef.current.style.pointerEvents = layout.isOffscreenVertical ? 'auto' : 'none';
-      livePriceBadgeRef.current.style.cursor = layout.isOffscreenVertical ? 'pointer' : 'default';
-      if (layout.isOffscreenVertical) {
-        livePriceBadgeRef.current.style.backgroundColor = '#090b0f';
-        livePriceBadgeRef.current.style.color = '#7dd3fc';
-        livePriceBadgeRef.current.style.borderColor = 'rgba(125, 211, 252, 0.55)';
-        livePriceBadgeRef.current.title = 'Click to center on live price';
-      } else {
-        livePriceBadgeRef.current.style.backgroundColor = '#F5F7FA';
-        livePriceBadgeRef.current.style.color = '#090B0E';
-        livePriceBadgeRef.current.style.borderColor = 'rgba(0, 0, 0, 0.15)';
-        livePriceBadgeRef.current.title = '';
+      if (styleCache.badgePriceY !== yStr) {
+        styleCache.badgePriceY = yStr;
+        livePriceBadgeRef.current.dataset.priceY = yStr;
+      }
+      if (styleCache.badgeRawPriceY !== rawYStr) {
+        styleCache.badgeRawPriceY = rawYStr;
+        livePriceBadgeRef.current.dataset.rawPriceY = rawYStr;
+      }
+      if (styleCache.badgeEdgeState !== layout.edgeState) {
+        styleCache.badgeEdgeState = layout.edgeState;
+        livePriceBadgeRef.current.dataset.edgeState = layout.edgeState;
+      }
+      if (styleCache.badgeCandleX !== xStr) {
+        styleCache.badgeCandleX = xStr;
+        livePriceBadgeRef.current.dataset.candleX = xStr;
+      }
+      if (styleCache.badgePlotWidth !== plotWidthStr) {
+        styleCache.badgePlotWidth = plotWidthStr;
+        livePriceBadgeRef.current.dataset.plotWidth = plotWidthStr;
+      }
+      if (styleCache.badgePointerEvents !== nextPointerEvents) {
+        styleCache.badgePointerEvents = nextPointerEvents;
+        livePriceBadgeRef.current.style.pointerEvents = nextPointerEvents;
+      }
+      if (styleCache.badgeCursor !== nextCursor) {
+        styleCache.badgeCursor = nextCursor;
+        livePriceBadgeRef.current.style.cursor = nextCursor;
+      }
+      if (styleCache.badgeBg !== nextBg) {
+        styleCache.badgeBg = nextBg;
+        livePriceBadgeRef.current.style.backgroundColor = nextBg;
+      }
+      if (styleCache.badgeColor !== nextColor) {
+        styleCache.badgeColor = nextColor;
+        livePriceBadgeRef.current.style.color = nextColor;
+      }
+      if (styleCache.badgeBorderColor !== nextBorderColor) {
+        styleCache.badgeBorderColor = nextBorderColor;
+        livePriceBadgeRef.current.style.borderColor = nextBorderColor;
+      }
+      if (styleCache.badgeTitle !== nextTitle) {
+        styleCache.badgeTitle = nextTitle;
+        livePriceBadgeRef.current.title = nextTitle;
       }
       const priceText = safeFormatFixed(visualPrice, state.asset?.pipDecimals ?? 5, '--');
       const formattedText =
@@ -654,11 +790,19 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       }
     }
     if (tradeStartGuideRef.current) {
-      tradeStartGuideRef.current.style.opacity = showCandle ? '1' : '0';
+      const nextOpacity = showCandle ? '1' : '0';
+      if (styleCache.startGuideOpacity !== nextOpacity) {
+        styleCache.startGuideOpacity = nextOpacity;
+        tradeStartGuideRef.current.style.opacity = nextOpacity;
+      }
       tradeStartGuideRef.current.style.transform = `translate3d(${xStr}px, 0, 0)`;
     }
     if (tradeEndGuideRef.current) {
-      tradeEndGuideRef.current.style.opacity = showCandle && layout.showTradeEndGuide ? '1' : '0';
+      const nextOpacity = showCandle && layout.showTradeEndGuide ? '1' : '0';
+      if (styleCache.endGuideOpacity !== nextOpacity) {
+        styleCache.endGuideOpacity = nextOpacity;
+        tradeEndGuideRef.current.style.opacity = nextOpacity;
+      }
       tradeEndGuideRef.current.style.transform = `translate3d(${layout.tradeEndX.toFixed(2)}px, 0, 0)`;
     }
 
@@ -973,6 +1117,26 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     candleAnimLastTsRef.current = 0;
   }, []);
 
+  // Queue the DOM overlay update on the exact rAF frame queued right after series.update()
+  // so lightweight-charts paints the candle canvas FIRST and the price line/diamond/badge
+  // commit on the exact same compositor frame (zero price-line-ahead-of-candle split on mobile).
+  const scheduleOverlaySyncAfterPaint = useCallback((displayPrice: number) => {
+    pendingOverlayPriceRef.current = displayPrice;
+    if (overlayFlushRafRef.current !== null) return;
+    overlayFlushRafRef.current = requestAnimationFrame(() => {
+      overlayFlushRafRef.current = null;
+      const committedClose = displayedBarRef.current?.close;
+      const nextPrice =
+        typeof committedClose === 'number' && Number.isFinite(committedClose) && committedClose > 0
+          ? committedClose
+          : pendingOverlayPriceRef.current ?? undefined;
+      syncLiveOverlayDOMRef.current(nextPrice);
+    });
+  }, []);
+
+  const scheduleOverlaySyncAfterPaintRef = useRef(scheduleOverlaySyncAfterPaint);
+  scheduleOverlaySyncAfterPaintRef.current = scheduleOverlaySyncAfterPaint;
+
   const startLiveCandleAnimation = useCallback(() => {
     if (candleAnimRafRef.current !== null) return;
     candleAnimLastTsRef.current = 0;
@@ -991,10 +1155,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       const decimals = state.asset.pipDecimals ?? 5;
       const streamedPrice = liveTargetPricePropRef.current?.current;
       const desiredPrice =
-        typeof streamedPrice === 'number' && isValidPriceForAsset(state.asset, streamedPrice)
-          ? streamedPrice
-          : targetPriceRef.current !== null && isValidPriceForAsset(state.asset, targetPriceRef.current)
+        targetPriceRef.current !== null && isValidPriceForAsset(state.asset, targetPriceRef.current)
           ? targetPriceRef.current
+          : typeof streamedPrice === 'number' && isValidPriceForAsset(state.asset, streamedPrice)
+          ? streamedPrice
           : targetBar.close;
 
       // Pause smooth interpolation when tab is hidden and commit exact authoritative state atomically
@@ -1072,7 +1236,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           } catch {
             // ignore
           }
-          syncLiveOverlayDOMRef.current(frame.displayPrice);
+          scheduleOverlaySyncAfterPaintRef.current(frame.displayPrice);
         }
 
         if (!frame.settled) {
@@ -1080,7 +1244,9 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         } else {
           displayedBarRef.current = frame.bar;
           interpolatedPriceRef.current = frame.displayPrice;
-          syncLiveOverlayDOMRef.current(frame.displayPrice);
+          if (!frame.changed) {
+            scheduleOverlaySyncAfterPaintRef.current(frame.displayPrice);
+          }
           candleAnimLastTsRef.current = 0;
         }
       } catch {
@@ -1302,12 +1468,14 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         }
       }
 
+      overlayMetricsCacheRef.current.dirty = true;
       syncLiveOverlayDOMRef.current();
       redrawDrawingsRef.current();
       pumpLiveSyncRef.current(180);
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleLogicalRangeChange);
     chart.timeScale().subscribeVisibleTimeRangeChange(() => {
+      overlayMetricsCacheRef.current.dirty = true;
       syncLiveOverlayDOMRef.current();
       redrawDrawingsRef.current();
     });
@@ -1424,6 +1592,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
                 chartRef.current.timeScale().applyOptions({
                   rightOffset: w < 640 ? 10 : 22,
                 });
+                overlayMetricsCacheRef.current.dirty = true;
                 setContainerSize((prev) =>
                   prev.width === w && prev.height === h ? prev : { width: w, height: h }
                 );
@@ -1454,6 +1623,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       } catch {
         // ignore
       }
+      overlayMetricsCacheRef.current.dirty = true;
       scheduleInteractionSync();
       attachDprListener();
     };
@@ -1508,6 +1678,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       }
       if (interactionSyncRaf) cancelAnimationFrame(interactionSyncRaf);
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      if (overlayFlushRafRef.current !== null) {
+        cancelAnimationFrame(overlayFlushRafRef.current);
+        overlayFlushRafRef.current = null;
+      }
       stopLiveCandleAnimationRef.current();
       if (liveSyncRafRef.current !== null) {
         cancelAnimationFrame(liveSyncRafRef.current);
@@ -1574,6 +1748,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     try {
       const targetSpacing = Number(Math.max(0.6, Math.min(48, 12 * zoomLevel)).toFixed(2));
       chartRef.current.timeScale().applyOptions({ barSpacing: targetSpacing });
+      overlayMetricsCacheRef.current.dirty = true;
       updateCoordinatesRef.current(true);
       pumpLiveSyncRef.current(240);
     } catch {
@@ -1647,6 +1822,13 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       barsCountRef.current = 0;
       lastPriceYRef.current = 0;
       lastPriceXRef.current = 0;
+      if (overlayFlushRafRef.current !== null) {
+        cancelAnimationFrame(overlayFlushRafRef.current);
+        overlayFlushRafRef.current = null;
+      }
+      lastDirectTickTsRef.current = 0;
+      lastAuthoritativeTickMsRef.current = 0;
+      overlayMetricsCacheRef.current.dirty = true;
       syncLiveOverlayDOMRef.current();
     }
 
@@ -2058,11 +2240,18 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
                 close: nextTargetBar.close,
               });
             }
-            syncLiveOverlayDOMRef.current(nextTargetBar.close);
+            scheduleOverlaySyncAfterPaintRef.current(nextTargetBar.close);
           }
           targetBarRef.current = nextTargetBar;
-          // Prefer the authoritative bar's close so a stale React currentPrice prop never pins the candle back
-          targetPriceRef.current = nextTargetBar.close;
+          // Preserve a fresher live feed ref tick during the same candle bucket so delayed React
+          // props on mobile never pull the candle or price line backwards.
+          const hasFreshDirectTick =
+            !isNewBucket &&
+            targetPriceRef.current !== null &&
+            Date.now() - lastAuthoritativeTickMsRef.current < 1500;
+          if (!hasFreshDirectTick) {
+            targetPriceRef.current = nextTargetBar.close;
+          }
           startLiveCandleAnimationRef.current();
         }
       }
@@ -2720,6 +2909,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       chartRef.current.timeScale().applyOptions({
         barSpacing: Math.max(1.5, Number((currentSpacing * 0.82).toFixed(2))),
       });
+      overlayMetricsCacheRef.current.dirty = true;
       updateCoordinatesRef.current(true);
       pumpLiveSyncRef.current(240);
     }
@@ -2735,6 +2925,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       chartRef.current.timeScale().applyOptions({
         barSpacing: Math.min(46, Number((currentSpacing * 1.22).toFixed(2))),
       });
+      overlayMetricsCacheRef.current.dirty = true;
       updateCoordinatesRef.current(true);
       pumpLiveSyncRef.current(240);
     }
@@ -2763,6 +2954,55 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     lastCandleClose: candles?.length > 0 ? candles[candles.length - 1].close : asset.basePrice,
   };
 
+  // Subscribe directly to the shared market feed inside refs ONLY (zero React re-renders per tick)
+  // so mobile animates both the active candle and price line smoothly at 60fps from one displayPrice.
+  useEffect(() => {
+    const activeSymNormalized = normalizeAssetSymbol(asset.symbol);
+    const tfSecNow = parseTimeframeSeconds(timeframe);
+
+    const unsub = liveMarketFeed.addTickListener((tick) => {
+      if (!isPageVisible()) return;
+      if (normalizeAssetSymbol(tick.symbol) !== activeSymNormalized) return;
+      const state = latestLiveStateRef.current;
+      if (lastLoadedSymbolRef.current !== state.asset.symbol) return;
+      if (!isValidPriceForAsset(state.asset, tick.price)) return;
+
+      const nowMs = getSynchronizedNowMs();
+      const rawTs = tick.serverTime ?? tick.timestamp;
+      const effectiveTs =
+        typeof rawTs === 'number' && Number.isFinite(rawTs) && rawTs > 0 ? rawTs : nowMs;
+      if (lastDirectTickTsRef.current > 0 && effectiveTs < lastDirectTickTsRef.current) {
+        return;
+      }
+      lastDirectTickTsRef.current = Math.max(lastDirectTickTsRef.current, effectiveTs);
+      lastAuthoritativeTickMsRef.current = Date.now();
+
+      const rawDecimals = state.asset?.pipDecimals ?? 5;
+      const decimals = Math.max(0, Math.min(8, Math.floor(rawDecimals)));
+      const roundedPrice = Number(tick.price.toFixed(decimals));
+      targetPriceRef.current = roundedPrice;
+
+      const currentTarget = targetBarRef.current;
+      if (currentTarget) {
+        const tickBucketSec = Math.floor(Math.floor(effectiveTs / 1000) / tfSecNow) * tfSecNow;
+        if (currentTarget.time === tickBucketSec) {
+          targetBarRef.current = {
+            time: currentTarget.time,
+            open: currentTarget.open,
+            high: Math.max(currentTarget.open, currentTarget.high, roundedPrice),
+            low: Math.min(currentTarget.open, currentTarget.low, roundedPrice),
+            close: roundedPrice,
+          };
+        }
+        startLiveCandleAnimationRef.current();
+      }
+    });
+
+    return () => {
+      unsub();
+    };
+  }, [asset.symbol, timeframe]);
+
   // Drive unified live displayPrice + active candle interpolation whenever authoritative price ticks
   useEffect(() => {
     if (!isDataValidAndReady || lastLoadedSymbolRef.current !== asset.symbol) return;
@@ -2770,7 +3010,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       ? Number(currentPrice)
       : candles[candles.length - 1]?.close;
     if (typeof validPrice === 'number' && Number.isFinite(validPrice)) {
-      targetPriceRef.current = validPrice;
+      const hasFreshDirectTick =
+        targetPriceRef.current !== null && Date.now() - lastAuthoritativeTickMsRef.current < 1500;
+      if (!hasFreshDirectTick) {
+        targetPriceRef.current = validPrice;
+      }
       if (targetBarRef.current) {
         startLiveCandleAnimationRef.current();
       } else {
@@ -2782,6 +3026,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
 
   // Keep live DOM overlays synchronized immediately on structural layout / mode changes
   useEffect(() => {
+    overlayMetricsCacheRef.current.dirty = true;
     syncLiveOverlayDOM();
   }, [
     syncLiveOverlayDOM,
@@ -3669,7 +3914,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       {/* Loading state indicator when data is empty, switching symbol, or validating */}
       {!isDataValidAndReady && (
         <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#060709]/90 pointer-events-none select-none">
-          <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#11141A] border border-white/[0.1] shadow-lg">
+          <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#11141A] border border-white/[0.1] shadow-none sm:shadow-lg">
             <div className="w-4 h-4 rounded-full border-2 border-[#1ECB7B] border-t-transparent animate-spin" />
             <span className="text-xs font-mono font-medium text-[#F5F7FA] tracking-wide">
               Loading {asset.symbol} Chart Data...
@@ -3907,7 +4152,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           }}
         >
           <div
-            className={`px-3 py-1.5 rounded-xl flex items-center gap-1.5 font-mono text-xs font-black shadow-lg border bg-[#11141A]/95 animate-in fade-in zoom-in-90 slide-in-from-bottom-2 duration-300 ${
+            className={`px-3 py-1.5 rounded-xl flex items-center gap-1.5 font-mono text-xs font-black shadow-none sm:shadow-lg border bg-[#11141A]/95 animate-in fade-in zoom-in-90 slide-in-from-bottom-2 duration-300 ${
               tradeResultOverlay.isWin
                 ? 'border-[#1ECB7B]/60 text-[#1ECB7B]'
                 : tradeResultOverlay.isTie
@@ -3985,7 +4230,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         <button
           onClick={handleGoToLive}
           data-testid="go-to-live-button"
-          className="absolute bottom-16 right-20 z-30 flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#15181E]/92 hover:bg-[#1D222B] text-[#F5F7FA] border border-white/[0.12] hover:border-white/25 shadow-lg transition-all duration-200 cursor-pointer animate-in fade-in zoom-in-95 group select-none"
+          className="absolute bottom-16 right-20 z-30 flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#15181E]/92 hover:bg-[#1D222B] text-[#F5F7FA] border border-white/[0.12] hover:border-white/25 shadow-none sm:shadow-lg transition-all duration-200 cursor-pointer animate-in fade-in zoom-in-95 group select-none"
           title="Snap back to real-time market candles"
         >
           <span className="inline-flex rounded-full h-1.5 w-1.5 bg-[#1ECB7B]" />
