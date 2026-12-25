@@ -25,6 +25,7 @@ import { GitHubSyncModal } from './components/GitHubSyncModal';
 import { FAQSection } from './components/FAQSection';
 import { Footer } from './components/Footer';
 import { LandingAiChatWidget } from './components/LandingAiChatWidget';
+import { WORKSPACE_RESUME_EVENT } from './utils/workspaceRecovery';
 import {
   TradingAccount,
   UserProfile,
@@ -1957,9 +1958,17 @@ export default function App() {
       }
     }, 3000);
 
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        void hydrateAllFromDB(true);
+      }
+    };
+
     window.addEventListener('focus', handleImmediateSync);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener(WORKSPACE_RESUME_EVENT, handleImmediateSync);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('bft-deposit-processed', handleImmediateSync);
     window.addEventListener('bft-deposit-completed', handleImmediateSync);
@@ -1977,6 +1986,8 @@ export default function App() {
       window.removeEventListener('focus', handleImmediateSync);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener(WORKSPACE_RESUME_EVENT, handleImmediateSync);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('bft-deposit-processed', handleImmediateSync);
       window.removeEventListener('bft-deposit-completed', handleImmediateSync);

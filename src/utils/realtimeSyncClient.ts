@@ -20,6 +20,7 @@ import {
   REALTIME_INVALIDATION_EVENTS,
   type RealtimeInvalidationEvent,
 } from "./neonRealtimeSnapshot";
+import { WORKSPACE_RESUME_EVENT } from "./workspaceRecovery";
 
 export interface RealtimeStreamHandlers {
   onSnapshot: (snapshot: Record<string, any>) => void;
@@ -403,8 +404,16 @@ export function startAuthenticatedRealtimeStream(
     }
   };
 
+  const handlePageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) {
+      handleFocus();
+    }
+  };
+
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("focus", handleFocus);
+  window.addEventListener("pageshow", handlePageShow);
+  window.addEventListener(WORKSPACE_RESUME_EVENT, handleFocus);
   void connectSse();
   void connectNeonRealtimeSealed();
 
@@ -415,6 +424,8 @@ export function startAuthenticatedRealtimeStream(
     teardownNeonRealtimeWs();
     document.removeEventListener("visibilitychange", handleVisibilityChange);
     window.removeEventListener("focus", handleFocus);
+    window.removeEventListener("pageshow", handlePageShow);
+    window.removeEventListener(WORKSPACE_RESUME_EVENT, handleFocus);
     handlers.onStatusChange?.(false);
   };
 }

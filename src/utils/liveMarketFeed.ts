@@ -20,6 +20,7 @@ import {
   syncAssetStoreWithServerTime,
 } from './priceFeedEngine.ts';
 import { findAssetBySymbol, normalizeAssetSymbol } from './storage.ts';
+import { WORKSPACE_RESUME_EVENT } from './workspaceRecovery.ts';
 import {
   fetchJsonWithTimeout,
   isPageVisible,
@@ -109,6 +110,8 @@ export class LiveMarketFeedEngine {
 
   private boundVisibilityHandler: (() => void) | null = null;
   private boundOnlineHandler: (() => void) | null = null;
+  private boundPageShowHandler: ((event: PageTransitionEvent) => void) | null = null;
+  private boundResumeHandler: (() => void) | null = null;
   private lastReconnectMs: number = 0;
 
   private status: LiveFeedStatus = {
@@ -644,8 +647,29 @@ export class LiveMarketFeedEngine {
       }
     };
 
+    this.boundPageShowHandler = (event: PageTransitionEvent) => {
+      if (event.persisted && !this.isDestroyed) {
+        this.sseRetryCount = 0;
+        this.restPollBackoff.reset();
+        this.tickerPollBackoff.reset();
+        this.snapshotBackoff.reset();
+        this.reconnectAndCatchUp();
+      }
+    };
+    this.boundResumeHandler = () => {
+      if (!this.isDestroyed && isPageVisible()) {
+        this.sseRetryCount = 0;
+        this.restPollBackoff.reset();
+        this.tickerPollBackoff.reset();
+        this.snapshotBackoff.reset();
+        this.reconnectAndCatchUp();
+      }
+    };
+
     document.addEventListener('visibilitychange', this.boundVisibilityHandler);
     window.addEventListener('online', this.boundOnlineHandler);
+    window.addEventListener('pageshow', this.boundPageShowHandler);
+    window.addEventListener(WORKSPACE_RESUME_EVENT, this.boundResumeHandler);
   }
 
   /**
@@ -986,6 +1010,12 @@ export class LiveMarketFeedEngine {
     }
     if (typeof window !== 'undefined' && this.boundOnlineHandler) {
       window.removeEventListener('online', this.boundOnlineHandler);
+    }
+    if (typeof window !== 'undefined' && this.boundPageShowHandler) {
+      window.removeEventListener('pageshow', this.boundPageShowHandler);
+    }
+    if (typeof window !== 'undefined' && this.boundResumeHandler) {
+      window.removeEventListener(WORKSPACE_RESUME_EVENT, this.boundResumeHandler);
     }
     this.tickListeners.clear();
     this.statusListeners.clear();
