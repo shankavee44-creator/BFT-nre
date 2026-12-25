@@ -4,6 +4,7 @@ import {
   generateDeterministicTimeframeCandles,
 } from './priceFeedEngine';
 import { findAssetBySymbol, normalizeAssetSymbol } from './storage';
+import { MARKET_NO_CACHE_CONTROL } from './candleResync';
 import type { Candle } from '../types';
 
 export const MARKET_FEED_SOURCE = 'synchronized_global_realtime_engine';
@@ -277,14 +278,18 @@ export function createMarketStreamResponse(
         request.signal.addEventListener('abort', safeClose, { once: true });
       }
 
-      // Send initial snapshot immediately
+      // Send initial snapshot immediately with monotonic sequence seed
+      let streamSeq = 1;
       const initSnap = buildMarketSnapshotPayload(symbol, tfSec, 150, Date.now());
-      safeEnqueue(`retry: 1500\nevent: init\ndata: ${JSON.stringify(initSnap)}\n\n`);
+      safeEnqueue(
+        `retry: 1500\nevent: init\ndata: ${JSON.stringify({ ...initSnap, seq: streamSeq })}\n\n`
+      );
 
       let tickCount = 0;
       tickTimer = setInterval(() => {
         if (closed) return;
         tickCount += 1;
+        streamSeq += 1;
         const now = Date.now();
         const ticker = buildMarketTickerPayload(symbol, tfSec, now);
         safeEnqueue(
@@ -294,10 +299,11 @@ export function createMarketStreamResponse(
             prevPrice: ticker.prevPrice,
             activeCandle: ticker.activeCandle,
             serverTime: ticker.serverTime,
+            seq: streamSeq,
           })}\n\n`
         );
         if (tickCount % 4 === 0) {
-          safeEnqueue(`event: heartbeat\ndata: ${JSON.stringify({ serverTime: now })}\n\n`);
+          safeEnqueue(`event: heartbeat\ndata: ${JSON.stringify({ serverTime: now, seq: streamSeq })}\n\n`);
         }
       }, tickIntervalMs);
 
@@ -312,7 +318,7 @@ export function createMarketStreamResponse(
     status: 200,
     headers: {
       'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+      'Cache-Control': MARKET_NO_CACHE_CONTROL,
       Pragma: 'no-cache',
       Expires: '0',
       Connection: 'keep-alive',
@@ -338,7 +344,7 @@ export function tryHandleMarketApiRequest(
 
   const noCacheJsonHeaders: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+    'Cache-Control': MARKET_NO_CACHE_CONTROL,
     Pragma: 'no-cache',
     Expires: '0',
     ...corsHeaders,

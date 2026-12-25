@@ -742,7 +742,12 @@ export function syncAssetStoreWithServerTime(
     Math.max(INITIAL_CANDLE_HISTORY_COUNT, existingSeries?.length || 0)
   );
   const freshSeries = generateDeterministicTimeframeCandles(asset, tf, preservedCount, resolvedPrice, nowMs);
-  foldBaseTicksIntoTimeframeSeries(store, freshSeries, tf, resolvedPrice);
+  // Skip folding potentially stale local baseTicks extremes during authoritative resync so every user
+  // sees 100% identical UTC-aligned OHLC candles across all timeframes.
+  const isAuthoritativeResync = typeof authoritativePrice === 'number' && isValidPriceForAsset(asset, authoritativePrice);
+  if (!isAuthoritativeResync) {
+    foldBaseTicksIntoTimeframeSeries(store, freshSeries, tf, resolvedPrice);
+  }
   store.timeframeSeries.set(tf, freshSeries);
   if (tf === 5) {
     store.baseTicks = freshSeries;
@@ -1151,16 +1156,19 @@ function updateCandleArrayWithTick(
   } else if (lastCandle && currentBucket > lastCandle.time) {
     const numBucketsPassed = Math.floor((currentBucket - lastCandle.time) / bucketMs);
 
-    // If a large time gap occurred (e.g. tab sleep > 200 buckets), regenerate full deterministic series cleanly
-    if (numBucketsPassed > 200) {
+    // If a time gap occurred while backgrounded (>= 4 buckets), regenerate cleanly from the shared
+    // deterministic feed so stale extremes or synthetic gap spikes never appear.
+    if (numBucketsPassed >= 4) {
       const targetLen = Math.min(MAX_CANDLE_HISTORY_CAPACITY, Math.max(INITIAL_CANDLE_HISTORY_COUNT, candles.length));
       const fresh = generateDeterministicTimeframeCandles(asset, tf, targetLen, newPrice, now);
       candles.splice(0, candles.length, ...fresh);
       return;
     }
 
-    // Lock the previously active candle to its exact deterministic completed state,
-    // preserving any reached intrabar high/low extremes so wicks remain accurate after close.
+    // Lock the previously active candle to its exact deterministic completed state for OTC feeds.
+    // For external live WebSocket feeds (Deriv synthetics), preserve real reached intrabar wicks on adjacent rollover.
+    const isDerivLiveFeed =
+      asset.symbol.includes('R_') || (asset.category || '').toLowerCase().includes('deriv');
     const completedPrev = computeDeterministicCandleForBucket(
       asset,
       tf,
@@ -1169,11 +1177,14 @@ function updateCandleArrayWithTick(
       undefined,
       now
     );
-    candles[candles.length - 1] = {
-      ...completedPrev,
-      high: Number(Math.max(lastCandle.high, completedPrev.high).toFixed(asset.pipDecimals)),
-      low: Number(Math.min(lastCandle.low, completedPrev.low).toFixed(asset.pipDecimals)),
-    };
+    candles[candles.length - 1] =
+      isDerivLiveFeed && numBucketsPassed === 1
+        ? {
+            ...completedPrev,
+            high: Number(Math.max(lastCandle.high, completedPrev.high).toFixed(asset.pipDecimals)),
+            low: Number(Math.min(lastCandle.low, completedPrev.low).toFixed(asset.pipDecimals)),
+          }
+        : completedPrev;
 
     // Fill any intermediate buckets and the new active bucket using the exact same deterministic function
     for (let b = 1; b <= numBucketsPassed; b++) {
@@ -1195,7 +1206,13 @@ function updateCandleArrayWithTick(
       candles.splice(0, candles.length - MAX_CANDLE_HISTORY_CAPACITY);
     }
   } else if (lastCandle && currentBucket < lastCandle.time) {
-    // Clock offset resynced backward: rebuild cleanly
+    const isDerivLiveFeed =
+      asset.symbol.includes('R_') || (asset.category || '').toLowerCase().includes('deriv');
+    if (!isDerivLiveFeed) {
+      // Out-of-order / stale tick from a slow in-flight packet: ignore so closed candles are never overwritten.
+      // Clock offset corrections rebuild explicitly via `syncAssetStoreWithServerTime`.
+      return;
+    }
     const targetLen = Math.min(MAX_CANDLE_HISTORY_CAPACITY, Math.max(INITIAL_CANDLE_HISTORY_COUNT, candles.length));
     const fresh = generateDeterministicTimeframeCandles(asset, tf, targetLen, newPrice, now);
     candles.splice(0, candles.length, ...fresh);

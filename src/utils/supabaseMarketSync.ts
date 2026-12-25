@@ -13,6 +13,7 @@ import {
   isPageVisible,
   PollBackoffController,
 } from './marketFeedResilience.ts';
+import { MARKET_NO_CACHE_CONTROL } from './candleResync.ts';
 
 export interface MarketTickPayload {
   symbol: string;
@@ -76,7 +77,14 @@ export class SupabaseMarketSyncEngine {
         serverTime?: number;
         timestamp?: number;
         prices?: Record<string, number>;
-      }>(`/api/market/live-prices?_t=${Date.now()}`, { timeoutMs: 4000 });
+      }>(`/api/market/live-prices?_t=${Date.now()}`, {
+        timeoutMs: 4000,
+        cache: 'no-store',
+        headers: {
+          'Cache-Control': MARKET_NO_CACHE_CONTROL,
+          Pragma: 'no-cache',
+        },
+      });
 
       if (res.status === 404 || res.isHtmlFallback) {
         this.serverApiAvailable = false;
@@ -89,11 +97,14 @@ export class SupabaseMarketSyncEngine {
       }
 
       this.fetchAssetsBackoff.recordSuccess();
-      if (res.data.serverTime || res.data.timestamp) {
-        setServerTimeOffset(Number(res.data.serverTime || res.data.timestamp));
+      const responseServerTime = Number(res.data.serverTime || res.data.timestamp);
+      if (Number.isFinite(responseServerTime) && responseServerTime > 0) {
+        setServerTimeOffset(responseServerTime);
       }
 
-      const now = getSynchronizedNowMs();
+      const tickTs = Number.isFinite(responseServerTime) && responseServerTime > 0
+        ? responseServerTime
+        : getSynchronizedNowMs();
       for (const [sym, priceVal] of Object.entries(res.data.prices)) {
         const livePrice = Number(priceVal);
         if (!Number.isNaN(livePrice) && livePrice > 0) {
@@ -103,7 +114,7 @@ export class SupabaseMarketSyncEngine {
           if (hasMasterHistoryInMemory(canonical)) {
             const asset = findAssetBySymbol(canonical);
             if (asset) {
-              appendLiveTick(asset, livePrice, true, now);
+              appendLiveTick(asset, livePrice, true, tickTs);
             }
           }
         }

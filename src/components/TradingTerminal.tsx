@@ -254,6 +254,10 @@ import {
   computeAccountWinRate,
 } from '../utils/liveMarketFeed';
 import {
+  alignBucketStartMs,
+  hasAlignedTimeframeSpacing,
+} from '../utils/candleResync';
+import {
   apiPlaceTrade,
   apiSettleTrade,
   apiUpdateAccountState,
@@ -413,10 +417,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   });
   const [candles, setCandles] = useState<Candle[]>([]);
   const [candlesAssetSymbol, setCandlesAssetSymbol] = useState<string>(selectedAsset.symbol);
+  const [chartResyncVersion, setChartResyncVersion] = useState<number>(0);
   const [isLoadingChart, setIsLoadingChart] = useState<boolean>(true);
   const isLoadingChartRef = useRef<boolean>(false);
   isLoadingChartRef.current = isLoadingChart;
   const lastUiTickUpdateMsRef = useRef<number>(0);
+  const lastAcceptedTickTsRef = useRef<number>(0);
   const [payoutSeed, setPayoutSeed] = useState<number>(() => Math.floor(Date.now() / 3000));
 
   // Charting controls & Asset-Specific State Isolation for Indicators & Drawings
@@ -1471,11 +1477,14 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     const aggregated = syncAssetStoreWithServerTime(activeAsset, nextSec);
     const store = getOrCreateMasterHistory(activeAsset);
     const immediateCountdown = calculateCandleCountdown(getSynchronizedNowMs(), nextSec, 0);
+    lastAcceptedTickTsRef.current = 0;
+    lastUiTickUpdateMsRef.current = 0;
 
     setTimeframe(nextTf);
     setCandlesAssetSymbol(activeAsset.symbol);
     setCandlesTimeframe(nextTf);
     setCandles(aggregated);
+    setChartResyncVersion((v) => v + 1);
     setCurrentPrice(store.lastPrice);
     targetPriceRef.current = store.lastPrice;
     setCandleCountdown(immediateCountdown);
@@ -1513,9 +1522,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
     // Safety: only set candles if it matches the current asset symbol
     if (selectedAssetRef.current.symbol === selectedAsset.symbol) {
+      lastAcceptedTickTsRef.current = 0;
+      lastUiTickUpdateMsRef.current = 0;
       setCandlesAssetSymbol(selectedAsset.symbol);
       setCandlesTimeframe(timeframe);
       setCandles(aggregated);
+      setChartResyncVersion((v) => v + 1);
       setCurrentPrice(store.lastPrice);
       targetPriceRef.current = store.lastPrice;
       isLoadingChartRef.current = false;
@@ -1568,18 +1580,28 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       );
     });
 
-    const applyIncomingTickForSelectedAsset = (price: number) => {
+    const applyIncomingTickForSelectedAsset = (price: number, tickTsMs?: number) => {
       if (isLoadingChartRef.current) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (normalizeAssetSymbol(selectedAssetRef.current.symbol) !== activeSymNormalized) return;
       if (!isValidPriceForAsset(selectedAssetRef.current, price)) return;
+
+      const nowMs = getSynchronizedNowMs();
+      const effectiveTs =
+        typeof tickTsMs === 'number' && Number.isFinite(tickTsMs) && tickTsMs > 0
+          ? tickTsMs
+          : nowMs;
+      // Monotonic guard: reject stale out-of-order ticks arriving after a reconnect/resync
+      if (lastAcceptedTickTsRef.current > 0 && effectiveTs < lastAcceptedTickTsRef.current) {
+        return;
+      }
+      lastAcceptedTickTsRef.current = Math.max(lastAcceptedTickTsRef.current, effectiveTs);
 
       const decimals = selectedAssetRef.current.pipDecimals ?? 5;
       const roundedPrice = Number(price.toFixed(decimals));
       // Always keep authoritative ref synced on every tick (even during UI throttling)
       targetPriceRef.current = roundedPrice;
 
-      const nowMs = getSynchronizedNowMs();
       const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
       const minThrottleMs = isMobile ? 550 : 320;
       if (nowMs - lastUiTickUpdateMsRef.current < minThrottleMs) return;
@@ -1589,13 +1611,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
       const sec = TIMEFRAME_SECONDS[timeframe];
       const bucketMs = sec * 1000;
-      const currentBucketTime = Math.floor(nowMs / bucketMs) * bucketMs;
+      const currentBucketTime = alignBucketStartMs(nowMs, sec);
 
-      setCandlesAssetSymbol(selectedAssetRef.current.symbol);
-      setCandlesTimeframe(timeframe);
       setCandles((prevCandles) => {
         const hasMatchingInterval =
           prevCandles.length >= 2 &&
+          hasAlignedTimeframeSpacing(prevCandles, sec) &&
           prevCandles[prevCandles.length - 1].time - prevCandles[prevCandles.length - 2].time === bucketMs;
         if (hasMatchingInterval) {
           const last = prevCandles[prevCandles.length - 1];
@@ -1608,9 +1629,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               roundedPrice,
               nowMs
             );
-            const nextHigh = Math.max(last.high, detActive.high, roundedPrice);
-            const nextLow = Math.min(last.low, detActive.low, roundedPrice);
+            const nextHigh = Math.max(detActive.open, detActive.high, roundedPrice);
+            const nextLow = Math.min(detActive.open, detActive.low, roundedPrice);
             if (
+              last.open === detActive.open &&
               last.close === roundedPrice &&
               last.high === nextHigh &&
               last.low === nextLow
@@ -1640,11 +1662,19 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
     const unsubLiveTicks = liveMarketFeed.addTickListener((tick) => {
       if (normalizeAssetSymbol(tick.symbol) !== activeSymNormalized) return;
+      const tickTs = tick.serverTime ?? tick.timestamp;
+      if (
+        typeof tickTs === 'number' &&
+        lastAcceptedTickTsRef.current > 0 &&
+        tickTs < lastAcceptedTickTsRef.current
+      ) {
+        return;
+      }
       const matchedAsset = findAssetBySymbol(tick.symbol);
       if (matchedAsset && isValidPriceForAsset(matchedAsset, tick.price)) {
-        appendLiveTick(matchedAsset, tick.price, true, tick.timestamp);
+        appendLiveTick(matchedAsset, tick.price, true, tickTs);
       }
-      applyIncomingTickForSelectedAsset(tick.price);
+      applyIncomingTickForSelectedAsset(tick.price, tickTs);
     });
 
     // Subscribe to full snapshot & auto-reconnection catch-up events from the server stream
@@ -1654,17 +1684,24 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       if (resync.timeframeSeconds !== sec) return;
       if (!isValidPriceForAsset(selectedAssetRef.current, resync.price)) return;
 
+      lastAcceptedTickTsRef.current = resync.serverTime || getSynchronizedNowMs();
+      lastUiTickUpdateMsRef.current = 0;
       setCurrentPrice(resync.price);
       targetPriceRef.current = resync.price;
 
       const freshCandles =
-        resync.candles && resync.candles.length >= 2500
+        resync.candles &&
+        resync.candles.length >= 250 &&
+        hasAlignedTimeframeSpacing(resync.candles, sec)
           ? resync.candles
           : aggregateCandlesForTimeframe(selectedAssetRef.current, sec);
 
       setCandlesAssetSymbol(selectedAssetRef.current.symbol);
       setCandlesTimeframe(timeframe);
       setCandles(freshCandles);
+      if (resync.forceFullReplace !== false) {
+        setChartResyncVersion((v) => v + 1);
+      }
       isLoadingChartRef.current = false;
       setIsLoadingChart(false);
 
@@ -1773,6 +1810,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           }
           if (
             updated.basePrice !== undefined &&
+            lastAcceptedTickTsRef.current === 0 &&
             isValidPriceForAsset(selectedAssetRef.current, updated.basePrice)
           ) {
             setCurrentPrice(updated.basePrice);
@@ -1835,13 +1873,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       targetPriceRef.current = roundedPrice;
 
       const bucketMs = sec * 1000;
-      const currentBucketTime = Math.floor(nowMs / bucketMs) * bucketMs;
+      const currentBucketTime = alignBucketStartMs(nowMs, sec);
 
-      setCandlesAssetSymbol(activeAsset.symbol);
-      setCandlesTimeframe(timeframe);
       setCandles((prevCandles) => {
         const hasMatchingInterval =
           prevCandles.length >= 2 &&
+          hasAlignedTimeframeSpacing(prevCandles, sec) &&
           prevCandles[prevCandles.length - 1].time - prevCandles[prevCandles.length - 2].time === bucketMs;
         if (hasMatchingInterval) {
           const last = prevCandles[prevCandles.length - 1];
@@ -1854,9 +1891,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               roundedPrice,
               nowMs
             );
-            const nextHigh = Math.max(last.high, detActive.high, roundedPrice);
-            const nextLow = Math.min(last.low, detActive.low, roundedPrice);
+            const nextHigh = Math.max(detActive.open, detActive.high, roundedPrice);
+            const nextLow = Math.min(detActive.open, detActive.low, roundedPrice);
             if (
+              last.open === detActive.open &&
               last.close === roundedPrice &&
               last.high === nextHigh &&
               last.low === nextLow
@@ -4941,6 +4979,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 }
                 currentPrice={currentPrice}
                 liveTargetPriceRef={targetPriceRef}
+                resyncVersion={chartResyncVersion}
                 timeframe={timeframe}
                 chartType={chartType}
                 activeTrades={activeTrades}
