@@ -7,6 +7,14 @@ import {
   isNeonDatabaseConfigured,
 } from "./neonDb.ts";
 import {
+  listAdminActivityQueue,
+  recordActivityEventSafe,
+  runDeterministicRiskScan,
+  updateRiskFlagStatus,
+} from "./activityWatcherService.ts";
+import { runGeminiRiskFlagTriage } from "./activityTriageGemini.ts";
+import type { RiskFlagStatus } from "../utils/activityWatcher.ts";
+import {
   LedgerBusinessError,
   adminApproveDepositAtomic,
   adminDeclineDepositAtomic,
@@ -543,6 +551,13 @@ export function registerNeonRoutes(
       if (existing.password_hash) {
         const valid = verifyPasswordScrypt(password, existing.password_hash);
         if (!valid) {
+          void recordActivityEventSafe(queryNeon, {
+            userId: String(existing.id),
+            userEmail: String(existing.email),
+            eventType: "login_failed",
+            summary: "Failed password sign-in attempt",
+            metadata: { route: "/api/auth/login" },
+          });
           return res.status(401).json({ ok: false, error: "Invalid email or password." });
         }
         if (existing.password_hash.startsWith("scrypt$")) {
@@ -586,6 +601,13 @@ export function registerNeonRoutes(
         }
         const valid2fa = await verifyTotpCode(suppliedCode, twoFaSecret, 1);
         if (!valid2fa) {
+          void recordActivityEventSafe(queryNeon, {
+            userId: String(existing.id),
+            userEmail: String(existing.email),
+            eventType: "two_fa_failed",
+            summary: "Failed 2FA code during sign-in",
+            metadata: { route: "/api/auth/login" },
+          });
           return res.status(401).json({
             ok: false,
             requires2FA: true,
@@ -617,6 +639,16 @@ export function registerNeonRoutes(
       ]);
       const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
       const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+
+      const uaFingerprint = String(req.headers["user-agent"] || "").trim().slice(0, 120) || null;
+      void recordActivityEventSafe(queryNeon, {
+        userId: String(existing.id),
+        userEmail: String(existing.email),
+        eventType: "login",
+        fingerprint: uaFingerprint,
+        summary: "User signed in",
+        metadata: { route: "/api/auth/login", twoFaEnabled },
+      });
 
       return res.json({
         ok: true,
@@ -1264,6 +1296,17 @@ export function registerNeonRoutes(
         result.fundedMirror ||
         null;
 
+      void recordActivityEventSafe(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        eventType: "funded_purchased",
+        summary: `Funded account purchased ($${Number(result.deductedAmount || 0).toFixed(2)})`,
+        metadata: {
+          fundedAccountId: result.fundedAccountId,
+          deductedAmount: Number(result.deductedAmount || 0),
+        },
+      });
+
       return res.json({
         ok: true,
         account: createdAccount,
@@ -1405,6 +1448,19 @@ export function registerNeonRoutes(
       const resolvedId = result.resolvedAccountId || settledTradeObj?.accountId || settledTradeObj?.account_id;
       const matchedAccount = accounts.find((a) => a.id === resolvedId) || null;
 
+      // Strictly non-blocking post-settlement log (never inside settlement transaction or math)
+      void recordActivityEventSafe(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        eventType: "trade_settled",
+        summary: `Trade ${tradeId} settled (${String(settledTradeObj?.status || "closed")})`,
+        metadata: {
+          tradeId,
+          outcome: settledTradeObj?.status || null,
+          accountId: resolvedId || null,
+        },
+      });
+
       return res.set(NO_CACHE_HEADERS).json({
         ...result,
         ok: true,
@@ -1499,6 +1555,17 @@ export function registerNeonRoutes(
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       const matchedAccount = accounts.find((a) => a.id === wdResult.resolvedAccountId) || null;
 
+      void recordActivityEventSafe(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        eventType: "withdrawal_requested",
+        summary: `Withdrawal requested ($${Number(req.body?.amount || 0).toFixed(2)})`,
+        metadata: {
+          amount: Number(req.body?.amount || 0),
+          accountId: wdResult.resolvedAccountId || null,
+        },
+      });
+
       return res.json({
         ok: true,
         withdrawal: wdResult.withdrawal,
@@ -1585,6 +1652,17 @@ export function registerNeonRoutes(
         minAmount: 1,
       });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      void recordActivityEventSafe(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        eventType: "deposit_submitted",
+        summary: `Deposit submitted ($${Number(req.body?.amount || 0).toFixed(2)})`,
+        metadata: {
+          amount: Number(req.body?.amount || 0),
+          depositId: result.deposit?.id || null,
+        },
+      });
+
       return res.status(201).json({
         ok: true,
         deposit: result.deposit,
@@ -2036,6 +2114,15 @@ export function registerNeonRoutes(
         return res.json({ ok: false, isValid: false, error: "2FA is not configured for this account." });
       }
       const valid = await verifyTotpCode(String(req.body?.code || req.body?.token || ""), secret, 1);
+      if (!valid) {
+        void recordActivityEventSafe(queryNeon, {
+          userId: String(user.id),
+          userEmail: String(user.email),
+          eventType: "two_fa_failed",
+          summary: "Failed 2FA verification check",
+          metadata: { route: "/api/2fa/validate" },
+        });
+      }
       return res.json({
         ok: valid,
         isValid: valid,
@@ -3457,6 +3544,218 @@ export function registerNeonRoutes(
       return res.status(500).json({
         ok: false,
         error: err?.message || "Failed to delete announcement.",
+      });
+    }
+  });
+
+  // =========================================================================
+  // Activity Watcher & Read-Only AI Triage Layer (Zero AI in trading/money loop)
+  // =========================================================================
+  const clientErrRateWindow = new Map<string, { count: number; resetAt: number }>();
+
+  app.post("/api/telemetry/client-error", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const ipKey = String(req.headers["x-forwarded-for"] || req.ip || "anon")
+        .split(",")[0]
+        .trim()
+        .slice(0, 64);
+      const now = Date.now();
+      const bucket = clientErrRateWindow.get(ipKey);
+      if (!bucket || now >= bucket.resetAt) {
+        clientErrRateWindow.set(ipKey, { count: 1, resetAt: now + 60_000 });
+      } else if (bucket.count >= 20) {
+        return res.status(429).json({ ok: false, error: "Telemetry rate limit exceeded." });
+      } else {
+        bucket.count += 1;
+      }
+
+      const authedUser = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false }).catch(
+        () => null
+      );
+      const scope = String(req.body?.scope || "UI").trim().slice(0, 60);
+      const name = String(req.body?.name || "Error").trim().slice(0, 60);
+      const message = String(req.body?.message || "Unknown render error").trim().slice(0, 220);
+      const route = String(req.body?.route || req.body?.pathname || "/").trim().slice(0, 120);
+      const buildId = String(req.body?.buildId || "").trim().slice(0, 48);
+      const accountMode = String(req.body?.accountMode || "").trim().slice(0, 32);
+      const timezone = String(req.body?.timezone || "").trim().slice(0, 64);
+
+      await testAndInitNeonConnection().catch(() => {});
+      void recordActivityEventSafe(queryNeon, {
+        userId: authedUser ? String(authedUser.id) : null,
+        userEmail: authedUser ? String(authedUser.email) : `ip:${ipKey}`,
+        eventType: "client_error",
+        summary: `[${scope}] ${name}: ${message}`.slice(0, 280),
+        metadata: { scope, name, message, route, buildId, accountMode, timezone },
+      });
+
+      return res.status(202).json({ ok: true });
+    } catch {
+      return res.status(202).json({ ok: true });
+    }
+  });
+
+  app.get("/api/admin/activity-alerts", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const rawStatus = String(req.query.status || "all").trim().toLowerCase();
+      const statusFilter: RiskFlagStatus | "all" =
+        rawStatus === "open" ||
+        rawStatus === "acknowledged" ||
+        rawStatus === "resolved" ||
+        rawStatus === "dismissed"
+          ? rawStatus
+          : "all";
+      const includeRoutine = String(req.query.includeRoutine || "0") === "1";
+      const limit = Number(req.query.limit || 80);
+
+      const data = await listAdminActivityQueue(queryNeon, {
+        statusFilter,
+        includeRoutine,
+        limit,
+      });
+
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        ...data,
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load activity alerts.",
+      });
+    }
+  });
+
+  app.post("/api/admin/activity-alerts/scan", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const scan = await runDeterministicRiskScan(queryNeon);
+      const queue = await listAdminActivityQueue(queryNeon, { statusFilter: "all", includeRoutine: false });
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        scan,
+        ...queue,
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to run risk scan.",
+      });
+    }
+  });
+
+  app.post("/api/admin/activity-alerts/:flagId/status", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const flagId = String(req.params.flagId || "").trim();
+      const nextStatus = String(req.body?.status || "").trim().toLowerCase();
+      if (
+        !flagId ||
+        !["open", "acknowledged", "resolved", "dismissed"].includes(nextStatus)
+      ) {
+        return res.status(400).json({ ok: false, error: "Valid flagId and status are required." });
+      }
+      await testAndInitNeonConnection();
+      const updated = await updateRiskFlagStatus(queryNeon, {
+        flagId,
+        status: nextStatus as RiskFlagStatus,
+        adminUserId: String((adminUser as any).id || ""),
+        adminEmail: String((adminUser as any).email || ""),
+      });
+      if (!updated) {
+        return res.status(404).json({ ok: false, error: "Risk flag not found." });
+      }
+      return res.json({
+        ok: true,
+        flag: updated,
+        syncedAt: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to update risk flag status.",
+      });
+    }
+  });
+
+  app.post("/api/admin/activity-alerts/ai-triage", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const queue = await listAdminActivityQueue(queryNeon, {
+        statusFilter: "all",
+        includeRoutine: false,
+        limit: 80,
+      });
+      const openFlags = queue.flags.filter(
+        (f) => f.status === "open" || f.status === "acknowledged"
+      );
+
+      const aiRes = await runGeminiRiskFlagTriage(openFlags);
+      if (!aiRes.ok) {
+        return res.status(aiRes.status).json({
+          ok: false,
+          error: aiRes.error,
+        });
+      }
+
+      // Persist read-only AI summary/recommendation fields back onto risk_flags (no balance/trade/commission mutations)
+      for (const item of aiRes.triage.items) {
+        await queryNeon(
+          `UPDATE risk_flags
+              SET ai_summary = $2,
+                  ai_recommended_action = $3,
+                  ai_triaged_at = NOW(),
+                  updated_at = NOW()
+            WHERE id::text = $1`,
+          [item.flagId, item.summary, item.recommendedAction]
+        ).catch(() => {});
+      }
+
+      const refreshed = await listAdminActivityQueue(queryNeon, {
+        statusFilter: "all",
+        includeRoutine: false,
+        limit: 80,
+      });
+
+      return res.json({
+        ok: true,
+        triage: aiRes.triage,
+        ...refreshed,
+        syncedAt: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to run AI triage.",
       });
     }
   });

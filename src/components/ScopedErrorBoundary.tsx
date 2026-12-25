@@ -193,6 +193,29 @@ export class ScopedErrorBoundary extends React.Component<
       timezone: this.props.diagnosticContext?.timezone,
     });
 
+    // Non-blocking throttled server telemetry so repeated crashes raise a deterministic risk flag
+    if (typeof window !== 'undefined') {
+      const reportKey = `${this.props.scope}:${error?.name || 'Error'}:${String(error?.message || '').slice(0, 80)}`;
+      const nowMs = Date.now();
+      const cache = ((window as any).__bftErrReportTs ||= {}) as Record<string, number>;
+      if (!cache[reportKey] || nowMs - cache[reportKey] > 10_000) {
+        cache[reportKey] = nowMs;
+        void import('../utils/apiClient')
+          .then((m) =>
+            m.apiReportClientError({
+              scope: this.props.scope,
+              name: error?.name || 'Error',
+              message: String(error?.message || 'Unknown render error').slice(0, 220),
+              route: window.location?.pathname || '/',
+              buildId: getActiveBuildId(),
+              accountMode: this.props.diagnosticContext?.accountMode,
+              timezone: this.props.diagnosticContext?.timezone,
+            })
+          )
+          .catch(() => {});
+      }
+    }
+
     const decision = computeBoundaryRetryAction({
       error,
       retryCount: this.state.autoRetryCount,

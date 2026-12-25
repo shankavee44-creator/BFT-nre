@@ -4022,6 +4022,213 @@ export async function apiAdminDeleteAnnouncement(id: string): Promise<{
   }
 }
 
+export async function apiReportClientError(params: {
+  scope: string;
+  name: string;
+  message: string;
+  route?: string;
+  buildId?: string;
+  accountMode?: string;
+  timezone?: string;
+}): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/api/telemetry/client-error`, {
+      method: 'POST',
+      headers: {
+        ...getAuthHeaders(),
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+      },
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify(params),
+    });
+  } catch {
+    // non-blocking telemetry
+  }
+}
+
+export interface ActivityAlertsResponse {
+  ok: boolean;
+  flags: import('./activityWatcher').RiskFlagRecord[];
+  flaggedUsers: import('./activityWatcher').FlaggedUserSummary[];
+  events: import('./activityWatcher').ActivityEventRecord[];
+  counts: {
+    openFlags: number;
+    highCritical: number;
+    stuckTrades: number;
+    acknowledged: number;
+    flaggedUsers: number;
+  };
+  scan?: {
+    flagsUpserted: number;
+    stuckTradesDetected: number;
+    usersChecked: number;
+  };
+  triage?: import('./activityWatcher').AiTriageResult;
+  error?: string;
+}
+
+const EMPTY_ACTIVITY_COUNTS = {
+  openFlags: 0,
+  highCritical: 0,
+  stuckTrades: 0,
+  acknowledged: 0,
+  flaggedUsers: 0,
+};
+
+export async function apiAdminGetActivityAlerts(params?: {
+  status?: import('./activityWatcher').RiskFlagStatus | 'all';
+  includeRoutine?: boolean;
+  limit?: number;
+}): Promise<ActivityAlertsResponse> {
+  try {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.includeRoutine) qs.set('includeRoutine', '1');
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const res = await fetch(`${API_BASE}/api/admin/activity-alerts?${qs.toString()}`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        flags: [],
+        flaggedUsers: [],
+        events: [],
+        counts: EMPTY_ACTIVITY_COUNTS,
+        error: data?.error || 'Failed to load activity alerts.',
+      };
+    }
+    return {
+      ok: true,
+      flags: Array.isArray(data.flags) ? data.flags : [],
+      flaggedUsers: Array.isArray(data.flaggedUsers) ? data.flaggedUsers : [],
+      events: Array.isArray(data.events) ? data.events : [],
+      counts: data.counts || EMPTY_ACTIVITY_COUNTS,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      flags: [],
+      flaggedUsers: [],
+      events: [],
+      counts: EMPTY_ACTIVITY_COUNTS,
+      error: err?.message || 'Network error.',
+    };
+  }
+}
+
+export async function apiAdminScanActivityAlerts(): Promise<ActivityAlertsResponse> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/activity-alerts/scan`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        flags: [],
+        flaggedUsers: [],
+        events: [],
+        counts: EMPTY_ACTIVITY_COUNTS,
+        error: data?.error || 'Failed to run rule scan.',
+      };
+    }
+    return {
+      ok: true,
+      flags: Array.isArray(data.flags) ? data.flags : [],
+      flaggedUsers: Array.isArray(data.flaggedUsers) ? data.flaggedUsers : [],
+      events: Array.isArray(data.events) ? data.events : [],
+      counts: data.counts || EMPTY_ACTIVITY_COUNTS,
+      scan: data.scan,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      flags: [],
+      flaggedUsers: [],
+      events: [],
+      counts: EMPTY_ACTIVITY_COUNTS,
+      error: err?.message || 'Network error.',
+    };
+  }
+}
+
+export async function apiAdminUpdateRiskFlagStatus(
+  flagId: string,
+  status: import('./activityWatcher').RiskFlagStatus
+): Promise<{
+  ok: boolean;
+  flag?: import('./activityWatcher').RiskFlagRecord;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/admin/activity-alerts/${encodeURIComponent(flagId)}/status`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        credentials: 'include',
+        cache: 'no-store',
+        body: JSON.stringify({ status }),
+      }
+    );
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to update risk flag.' };
+    }
+    return { ok: true, flag: data.flag };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error.' };
+  }
+}
+
+export async function apiAdminRunAiTriage(): Promise<ActivityAlertsResponse> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/activity-alerts/ai-triage`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        flags: [],
+        flaggedUsers: [],
+        events: [],
+        counts: EMPTY_ACTIVITY_COUNTS,
+        error: data?.error || 'Failed to run AI triage.',
+      };
+    }
+    return {
+      ok: true,
+      flags: Array.isArray(data.flags) ? data.flags : [],
+      flaggedUsers: Array.isArray(data.flaggedUsers) ? data.flaggedUsers : [],
+      events: Array.isArray(data.events) ? data.events : [],
+      counts: data.counts || EMPTY_ACTIVITY_COUNTS,
+      triage: data.triage,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      flags: [],
+      flaggedUsers: [],
+      events: [],
+      counts: EMPTY_ACTIVITY_COUNTS,
+      error: err?.message || 'Network error.',
+    };
+  }
+}
+
 
 
 

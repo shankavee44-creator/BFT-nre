@@ -81,6 +81,7 @@ import { supabase } from '../utils/supabase';
 import { BftLogo } from './BftLogo';
 import { AdminTraderInspector } from './AdminTraderInspector';
 import { AdminAnnouncementsPanel } from './AdminAnnouncementsPanel';
+import { AdminActivityAlertsPanel } from './AdminActivityAlertsPanel';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -99,7 +100,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   // Navigation
   const [activeTab, setActiveTab] = useState<
-    'inspector' | 'overview' | 'users' | 'deposits' | 'withdrawals' | 'kyc' | 'referrals' | 'partners' | 'announcements' | 'audit'
+    'inspector' | 'overview' | 'activity_alerts' | 'users' | 'deposits' | 'withdrawals' | 'kyc' | 'referrals' | 'partners' | 'announcements' | 'audit'
   >('inspector');
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
@@ -1292,6 +1293,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {[
           { id: 'inspector', label: 'Trader Inspector', icon: Search },
           { id: 'overview', label: 'Overview', icon: Activity },
+          { id: 'activity_alerts', label: 'Activity & Alerts', icon: ShieldAlert },
           {
             id: 'users',
             label: `Accounts (${usersList.length})`,
@@ -1362,6 +1364,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {activeTab === 'announcements' && (
           <AdminAnnouncementsPanel onFeedback={showFeedback} />
+        )}
+
+        {activeTab === 'activity_alerts' && (
+          <AdminActivityAlertsPanel
+            onFeedback={showFeedback}
+            onInspectUser={() => setActiveTab('inspector')}
+          />
         )}
 
         {/* ================================================================= */}

@@ -21879,6 +21879,291 @@ async function deleteAdminAnnouncementInNeon(query, id) {
   return Boolean(rows[0]);
 }
 
+// src/utils/activityWatcher.ts
+var ACTIVITY_WATCHER_SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS activity_events (
+    id BIGSERIAL PRIMARY KEY,
+    user_id TEXT,
+    user_email TEXT,
+    event_type TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'low',
+    fingerprint TEXT,
+    summary TEXT NOT NULL DEFAULT '',
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_activity_events_created ON activity_events (created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_activity_events_user_type_created ON activity_events (user_id, event_type, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_activity_events_email_type_created ON activity_events (user_email, event_type, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS risk_flags (
+    id BIGSERIAL PRIMARY KEY,
+    user_id TEXT,
+    user_email TEXT,
+    rule_code TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'medium',
+    status TEXT NOT NULL DEFAULT 'open',
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
+    suggested_action TEXT NOT NULL DEFAULT 'inspect',
+    ai_summary TEXT,
+    ai_recommended_action TEXT,
+    ai_triaged_at TIMESTAMPTZ,
+    resolved_by TEXT,
+    resolved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_risk_flags_status_updated ON risk_flags (status, updated_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_risk_flags_user_rule ON risk_flags (user_id, rule_code, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_risk_flags_email_rule ON risk_flags (user_email, rule_code, status)`
+];
+var SENSITIVE_META_KEY_RE = /(password|passhash|hash|secret|token|authorization|cookie|api[_-]?key|totp|otp|private|cvv|card|seed|mnemonic)/i;
+var SEVERITY_RANK = {
+  critical: 4,
+  high: 3,
+  medium: 2,
+  low: 1
+};
+var ACTION_RANK = {
+  hold: 3,
+  inspect: 2,
+  approve: 1
+};
+var ROUTINE_EVENT_TYPES = /* @__PURE__ */ new Set(["login", "trade_settled"]);
+function isRoutineActivityEvent(eventType) {
+  return ROUTINE_EVENT_TYPES.has(String(eventType || "").trim().toLowerCase());
+}
+function sanitizeEventMetadata(raw, maxDepth = 2) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const cleanValue = (val, depth) => {
+    if (val === null || val === void 0) return null;
+    if (typeof val === "boolean") return val;
+    if (typeof val === "number") return Number.isFinite(val) ? val : null;
+    if (typeof val === "string") return val.slice(0, 240);
+    if (depth >= maxDepth) return "[truncated]";
+    if (Array.isArray(val)) {
+      return val.slice(0, 10).map((item) => cleanValue(item, depth + 1));
+    }
+    if (typeof val === "object") {
+      const out = {};
+      let keys = 0;
+      for (const [k, v] of Object.entries(val)) {
+        if (keys >= 16) break;
+        if (SENSITIVE_META_KEY_RE.test(k)) continue;
+        out[k.slice(0, 48)] = cleanValue(v, depth + 1);
+        keys++;
+      }
+      return out;
+    }
+    return String(val).slice(0, 120);
+  };
+  return cleanValue(raw, 0);
+}
+function normalizeUserKey(userId, userEmail) {
+  const id = String(userId || "").trim();
+  if (id) return `uid:${id}`;
+  const email = String(userEmail || "").trim().toLowerCase();
+  if (email) return `email:${email}`;
+  return "unknown";
+}
+function deriveEventSeverity(eventType) {
+  switch (eventType) {
+    case "two_fa_failed":
+    case "login_failed":
+      return "medium";
+    case "device_change":
+    case "client_error":
+    case "withdrawal_requested":
+      return "medium";
+    case "deposit_submitted":
+    case "funded_purchased":
+    case "trade_settled":
+    case "login":
+    default:
+      return "low";
+  }
+}
+function evaluateActivityRiskRules(snapshot) {
+  const flags = [];
+  const userId = snapshot.userId ? String(snapshot.userId).trim() : null;
+  const userEmail = snapshot.userEmail ? String(snapshot.userEmail).trim().toLowerCase() : null;
+  const failedAuth = Number(snapshot.failedAuthCount15m || 0);
+  if (failedAuth >= 3) {
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: "repeated_failed_auth",
+      severity: failedAuth >= 6 ? "critical" : "high",
+      title: "Repeated failed login / 2FA attempts",
+      description: `${failedAuth} failed authentication or 2FA checks recorded in the last 15 minutes.`,
+      evidence: { failedAuthCount15m: failedAuth },
+      suggestedAction: "hold"
+    });
+  }
+  const deviceChanges = Number(snapshot.deviceChangeCount60m || 0);
+  if (deviceChanges >= 2) {
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: "device_change_burst",
+      severity: deviceChanges >= 4 ? "high" : "medium",
+      title: "Multiple device changes detected",
+      description: `${deviceChanges} device fingerprint changes occurred within 60 minutes.`,
+      evidence: { deviceChangeCount60m: deviceChanges },
+      suggestedAction: "inspect"
+    });
+  }
+  const wd30m = Number(snapshot.withdrawalCount30m || 0);
+  const wd24h = Number(snapshot.withdrawalCount24h || 0);
+  if (wd30m >= 2 || wd24h >= 3) {
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: "rapid_payout_requests",
+      severity: wd30m >= 3 || wd24h >= 5 ? "critical" : "high",
+      title: "Rapid withdrawal request velocity",
+      description: wd30m >= 2 ? `${wd30m} withdrawal requests submitted within 30 minutes.` : `${wd24h} withdrawal requests submitted within 24 hours.`,
+      evidence: { withdrawalCount30m: wd30m, withdrawalCount24h: wd24h },
+      suggestedAction: "hold"
+    });
+  }
+  const stuckCount = Number(snapshot.stuckTradesCount || 0);
+  if (stuckCount >= 1) {
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: "stuck_trade",
+      severity: stuckCount >= 3 ? "high" : "medium",
+      title: "Overdue unsettled trade detected",
+      description: `${stuckCount} trade(s) remain open more than 2 minutes past expiry.`,
+      evidence: {
+        stuckTradesCount: stuckCount,
+        tradeIds: (snapshot.stuckTradeIds || []).slice(0, 5)
+      },
+      suggestedAction: "inspect"
+    });
+  }
+  const clientErrors = Number(snapshot.clientErrorCount15m || 0);
+  if (clientErrors >= 3) {
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: "repeated_client_errors",
+      severity: clientErrors >= 8 ? "high" : "medium",
+      title: "Repeated client render errors",
+      description: `${clientErrors} client error reports received within 15 minutes${snapshot.latestErrorMessage ? ` (latest: ${String(snapshot.latestErrorMessage).slice(0, 120)})` : ""}.`,
+      evidence: {
+        clientErrorCount15m: clientErrors,
+        latestErrorMessage: snapshot.latestErrorMessage ? String(snapshot.latestErrorMessage).slice(0, 180) : null
+      },
+      suggestedAction: "inspect"
+    });
+  }
+  const dep30m = Number(snapshot.depositCount30m || 0);
+  if (dep30m >= 4) {
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: "high_frequency_deposits",
+      severity: "low",
+      title: "High-frequency deposit submissions",
+      description: `${dep30m} deposit submissions created within 30 minutes.`,
+      evidence: { depositCount30m: dep30m },
+      suggestedAction: "inspect"
+    });
+  }
+  return flags;
+}
+function sortRiskFlagsByPriority(flags) {
+  return [...flags].sort((a, b) => {
+    const aOpen = a.status === "open" ? 2 : a.status === "acknowledged" ? 1 : 0;
+    const bOpen = b.status === "open" ? 2 : b.status === "acknowledged" ? 1 : 0;
+    if (aOpen !== bOpen) return bOpen - aOpen;
+    const sevDiff = (SEVERITY_RANK[b.severity] || 0) - (SEVERITY_RANK[a.severity] || 0);
+    if (sevDiff !== 0) return sevDiff;
+    const aTs = Date.parse(a.updated_at || a.created_at || "") || 0;
+    const bTs = Date.parse(b.updated_at || b.created_at || "") || 0;
+    return bTs - aTs;
+  });
+}
+function groupFlaggedUsers(flags) {
+  const map = /* @__PURE__ */ new Map();
+  for (const f of flags) {
+    const key = normalizeUserKey(f.user_id, f.user_email);
+    const isOpen = f.status === "open" || f.status === "acknowledged";
+    const existing = map.get(key);
+    const sev = f.severity || "low";
+    const action = f.ai_recommended_action || f.suggested_action || "inspect";
+    const ts = f.updated_at || f.created_at || "";
+    if (!existing) {
+      map.set(key, {
+        userKey: key,
+        userId: f.user_id || null,
+        userEmail: f.user_email || null,
+        highestSeverity: sev,
+        openCount: isOpen ? 1 : 0,
+        totalFlags: 1,
+        suggestedAction: action,
+        latestFlagAt: ts,
+        ruleCodes: [String(f.rule_code)]
+      });
+    } else {
+      existing.totalFlags += 1;
+      if (isOpen) existing.openCount += 1;
+      if ((SEVERITY_RANK[sev] || 0) > (SEVERITY_RANK[existing.highestSeverity] || 0)) {
+        existing.highestSeverity = sev;
+      }
+      if ((ACTION_RANK[action] || 0) > (ACTION_RANK[existing.suggestedAction] || 0)) {
+        existing.suggestedAction = action;
+      }
+      if ((Date.parse(ts) || 0) > (Date.parse(existing.latestFlagAt) || 0)) {
+        existing.latestFlagAt = ts;
+      }
+      if (!existing.ruleCodes.includes(String(f.rule_code))) {
+        existing.ruleCodes.push(String(f.rule_code));
+      }
+    }
+  }
+  return [...map.values()].sort((a, b) => {
+    if (a.openCount > 0 !== b.openCount > 0) return b.openCount - a.openCount;
+    const sevDiff = (SEVERITY_RANK[b.highestSeverity] || 0) - (SEVERITY_RANK[a.highestSeverity] || 0);
+    if (sevDiff !== 0) return sevDiff;
+    return (Date.parse(b.latestFlagAt) || 0) - (Date.parse(a.latestFlagAt) || 0);
+  });
+}
+function normalizeTriageAction(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "approve") return "approve";
+  if (s === "hold") return "hold";
+  return "inspect";
+}
+function validateAiTriageOutput(parsed, allowedFlagIds, nowIso = (/* @__PURE__ */ new Date()).toISOString(), model = "gemini-helium") {
+  const obj = parsed && typeof parsed === "object" ? parsed : {};
+  const overview = String(obj.overview || "Review open risk flags before manual account decisions.").trim().slice(0, 600);
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  const items = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry;
+    const flagId = String(rec.flagId || "").trim();
+    if (!flagId || !allowedFlagIds.has(flagId) || seen.has(flagId)) continue;
+    seen.add(flagId);
+    items.push({
+      flagId,
+      recommendedAction: normalizeTriageAction(rec.recommendedAction),
+      summary: String(rec.summary || "").trim().slice(0, 320)
+    });
+  }
+  return {
+    overview,
+    items,
+    generatedAt: nowIso,
+    model
+  };
+}
+
 // src/server/neonDb.ts
 dotenv.config();
 var { Pool } = pkg;
@@ -21987,7 +22272,8 @@ async function testAndInitNeonConnection() {
         ...NEON_LEDGER_SCHEMA_STATEMENTS,
         ...NEON_UNIFIED_SCHEMA_STATEMENTS,
         ...ADMIN_AUDIT_SCHEMA_STATEMENTS,
-        ...NEON_NOTIFICATION_AND_TIMEZONE_SCHEMA_STATEMENTS
+        ...NEON_NOTIFICATION_AND_TIMEZONE_SCHEMA_STATEMENTS,
+        ...ACTIVITY_WATCHER_SCHEMA_STATEMENTS
       ]) {
         await queryNeon(stmt).catch((err) => {
           console.warn("[Neon Ledger Schema Notice]:", err?.message || err);
@@ -22011,6 +22297,443 @@ async function testAndInitNeonConnection() {
     database: check[0]?.db_name || "neondb",
     serverTime: check[0]?.server_time || (/* @__PURE__ */ new Date()).toISOString()
   };
+}
+
+// src/server/activityWatcherService.ts
+function cleanText(val, maxLen) {
+  return String(val ?? "").trim().slice(0, maxLen);
+}
+async function upsertOpenRiskFlag(queryFn, candidate) {
+  const userId = candidate.userId ? cleanText(candidate.userId, 128) : null;
+  const userEmail = candidate.userEmail ? cleanText(candidate.userEmail, 180).toLowerCase() : null;
+  if (!userId && !userEmail) return;
+  const existing = await queryFn(
+    `SELECT id
+       FROM risk_flags
+      WHERE rule_code = $1
+        AND status IN ('open', 'acknowledged')
+        AND (
+          ($2::text IS NOT NULL AND user_id = $2::text)
+          OR ($3::text IS NOT NULL AND LOWER(user_email) = LOWER($3::text))
+        )
+      ORDER BY updated_at DESC
+      LIMIT 1`,
+    [candidate.ruleCode, userId, userEmail]
+  );
+  const safeEvidence = JSON.stringify(sanitizeEventMetadata(candidate.evidence));
+  if (existing.length > 0) {
+    await queryFn(
+      `UPDATE risk_flags
+          SET severity = $2,
+              title = $3,
+              description = $4,
+              evidence = $5::jsonb,
+              suggested_action = $6,
+              updated_at = NOW()
+        WHERE id = $1`,
+      [
+        existing[0].id,
+        candidate.severity,
+        cleanText(candidate.title, 160),
+        cleanText(candidate.description, 480),
+        safeEvidence,
+        candidate.suggestedAction
+      ]
+    );
+    return;
+  }
+  await queryFn(
+    `INSERT INTO risk_flags (
+       user_id, user_email, rule_code, severity, status,
+       title, description, evidence, suggested_action, created_at, updated_at
+     ) VALUES ($1, $2, $3, $4, 'open', $5, $6, $7::jsonb, $8, NOW(), NOW())`,
+    [
+      userId,
+      userEmail,
+      candidate.ruleCode,
+      candidate.severity,
+      cleanText(candidate.title, 160),
+      cleanText(candidate.description, 480),
+      safeEvidence,
+      candidate.suggestedAction
+    ]
+  );
+}
+async function evaluateUserActivityRulesInDb(queryFn, userId, userEmail, latestErrorMessage) {
+  if (!userId && !userEmail) return 0;
+  const rows = await queryFn(
+    `SELECT
+       COUNT(*) FILTER (WHERE event_type IN ('login_failed', 'two_fa_failed') AND created_at >= NOW() - INTERVAL '15 minutes') AS failed_auth_15m,
+       COUNT(*) FILTER (WHERE event_type = 'device_change' AND created_at >= NOW() - INTERVAL '60 minutes') AS device_change_60m,
+       COUNT(*) FILTER (WHERE event_type = 'withdrawal_requested' AND created_at >= NOW() - INTERVAL '30 minutes') AS withdrawals_30m,
+       COUNT(*) FILTER (WHERE event_type = 'withdrawal_requested' AND created_at >= NOW() - INTERVAL '24 hours') AS withdrawals_24h,
+       COUNT(*) FILTER (WHERE event_type = 'deposit_submitted' AND created_at >= NOW() - INTERVAL '30 minutes') AS deposits_30m,
+       COUNT(*) FILTER (WHERE event_type = 'client_error' AND created_at >= NOW() - INTERVAL '15 minutes') AS client_errors_15m
+     FROM activity_events
+     WHERE (
+       ($1::text IS NOT NULL AND user_id = $1::text)
+       OR ($2::text IS NOT NULL AND LOWER(user_email) = LOWER($2::text))
+     )
+       AND created_at >= NOW() - INTERVAL '24 hours'`,
+    [userId, userEmail]
+  );
+  const counts = rows[0];
+  if (!counts) return 0;
+  const candidates = evaluateActivityRiskRules({
+    userId,
+    userEmail,
+    failedAuthCount15m: Number(counts.failed_auth_15m || 0),
+    deviceChangeCount60m: Number(counts.device_change_60m || 0),
+    withdrawalCount30m: Number(counts.withdrawals_30m || 0),
+    withdrawalCount24h: Number(counts.withdrawals_24h || 0),
+    depositCount30m: Number(counts.deposits_30m || 0),
+    clientErrorCount15m: Number(counts.client_errors_15m || 0),
+    latestErrorMessage: latestErrorMessage || null
+  });
+  for (const cand of candidates) {
+    await upsertOpenRiskFlag(queryFn, cand);
+  }
+  return candidates.length;
+}
+async function recordActivityEventSafe(queryFn, input) {
+  try {
+    const userId = input.userId ? cleanText(input.userId, 128) : null;
+    const userEmail = input.userEmail ? cleanText(input.userEmail, 180).toLowerCase() : null;
+    const fingerprint = input.fingerprint ? cleanText(input.fingerprint, 128) : null;
+    const severity = input.severity || deriveEventSeverity(input.eventType);
+    const summary = cleanText(input.summary, 280);
+    const metadata = sanitizeEventMetadata(input.metadata);
+    if (input.eventType === "login" && fingerprint && (userId || userEmail)) {
+      const prev = await queryFn(
+        `SELECT fingerprint
+           FROM activity_events
+          WHERE event_type = 'login'
+            AND fingerprint IS NOT NULL
+            AND (
+              ($1::text IS NOT NULL AND user_id = $1::text)
+              OR ($2::text IS NOT NULL AND LOWER(user_email) = LOWER($2::text))
+            )
+          ORDER BY created_at DESC
+          LIMIT 1`,
+        [userId, userEmail]
+      ).catch(() => []);
+      if (prev.length > 0 && prev[0].fingerprint && prev[0].fingerprint !== fingerprint) {
+        await queryFn(
+          `INSERT INTO activity_events (user_id, user_email, event_type, severity, fingerprint, summary, metadata)
+           VALUES ($1, $2, 'device_change', 'medium', $3, $4, $5::jsonb)`,
+          [
+            userId,
+            userEmail,
+            fingerprint,
+            "Sign-in from a different device/browser fingerprint",
+            JSON.stringify({ previousSeen: true })
+          ]
+        ).catch(() => {
+        });
+      }
+    }
+    await queryFn(
+      `INSERT INTO activity_events (user_id, user_email, event_type, severity, fingerprint, summary, metadata)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+      [userId, userEmail, input.eventType, severity, fingerprint, summary, JSON.stringify(metadata)]
+    );
+    if (input.eventType !== "trade_settled") {
+      const latestErr = input.eventType === "client_error" && typeof metadata.message === "string" ? metadata.message : null;
+      await evaluateUserActivityRulesInDb(queryFn, userId, userEmail, latestErr);
+    }
+  } catch (err) {
+    console.warn("[ActivityWatcher] Non-blocking write skipped:", err?.message || err);
+  }
+}
+async function runDeterministicRiskScan(queryFn) {
+  let flagsUpserted = 0;
+  let stuckTradesDetected = 0;
+  const seenUsers = /* @__PURE__ */ new Set();
+  const activeUsers = await queryFn(
+    `SELECT DISTINCT user_id, LOWER(user_email) AS user_email
+       FROM activity_events
+      WHERE created_at >= NOW() - INTERVAL '24 hours'
+        AND event_type IN ('login_failed', 'two_fa_failed', 'device_change', 'withdrawal_requested', 'deposit_submitted', 'client_error')
+      LIMIT 150`
+  ).catch(() => []);
+  for (const row of activeUsers) {
+    const key = `${row.user_id || ""}:${row.user_email || ""}`;
+    if (seenUsers.has(key)) continue;
+    seenUsers.add(key);
+    flagsUpserted += await evaluateUserActivityRulesInDb(
+      queryFn,
+      row.user_id || null,
+      row.user_email || null
+    );
+  }
+  const stuckRows = await queryFn(
+    `SELECT
+       t.user_id::text AS user_id,
+       NULL::text AS user_email,
+       COUNT(*)::text AS cnt,
+       ARRAY_AGG(t.id::text ORDER BY t.created_at DESC) AS trade_ids
+     FROM trade_history t
+     WHERE LOWER(COALESCE(t.status, '')) IN ('open', 'active', 'pending')
+       AND t.created_at <= NOW() - INTERVAL '20 minutes'
+     GROUP BY t.user_id
+     LIMIT 50`
+  ).catch(() => []);
+  for (const st of stuckRows) {
+    const cnt = Number(st.cnt || 0);
+    if (cnt <= 0) continue;
+    stuckTradesDetected += cnt;
+    let email = st.user_email || null;
+    if (!email && st.user_id) {
+      const u = await queryFn(
+        `SELECT email FROM user_profiles WHERE id::text = $1 LIMIT 1`,
+        [st.user_id]
+      ).catch(() => []);
+      email = u[0]?.email || null;
+    }
+    const candidates = evaluateActivityRiskRules({
+      userId: st.user_id || null,
+      userEmail: email,
+      stuckTradesCount: cnt,
+      stuckTradeIds: Array.isArray(st.trade_ids) ? st.trade_ids.slice(0, 5) : []
+    });
+    for (const cand of candidates) {
+      await upsertOpenRiskFlag(queryFn, cand);
+      flagsUpserted++;
+    }
+  }
+  return {
+    flagsUpserted,
+    stuckTradesDetected,
+    usersChecked: seenUsers.size
+  };
+}
+async function listAdminActivityQueue(queryFn, options = {}) {
+  const safeLimit = Math.max(10, Math.min(200, Number(options.limit || 80)));
+  const statusFilter = options.statusFilter || "all";
+  const includeRoutine = Boolean(options.includeRoutine);
+  const flagRows = statusFilter === "all" ? await queryFn(
+    `SELECT * FROM risk_flags ORDER BY updated_at DESC LIMIT $1`,
+    [safeLimit]
+  ) : await queryFn(
+    `SELECT * FROM risk_flags WHERE status = $1 ORDER BY updated_at DESC LIMIT $2`,
+    [statusFilter, safeLimit]
+  );
+  const normalizedFlags = flagRows.map((r) => ({
+    ...r,
+    id: String(r.id),
+    user_id: r.user_id ? String(r.user_id) : null,
+    user_email: r.user_email ? String(r.user_email) : null,
+    evidence: r.evidence && typeof r.evidence === "object" ? r.evidence : {},
+    suggested_action: r.suggested_action || "inspect",
+    ai_recommended_action: r.ai_recommended_action || null,
+    created_at: r.created_at ? new Date(r.created_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+    updated_at: r.updated_at ? new Date(r.updated_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+    resolved_at: r.resolved_at ? new Date(r.resolved_at).toISOString() : null,
+    ai_triaged_at: r.ai_triaged_at ? new Date(r.ai_triaged_at).toISOString() : null
+  }));
+  const sortedFlags = sortRiskFlagsByPriority(normalizedFlags);
+  const flaggedUsers = groupFlaggedUsers(sortedFlags);
+  const eventRows = await queryFn(
+    includeRoutine ? `SELECT * FROM activity_events ORDER BY created_at DESC LIMIT $1` : `SELECT * FROM activity_events
+          WHERE event_type NOT IN ('login', 'trade_settled')
+          ORDER BY created_at DESC
+          LIMIT $1`,
+    [safeLimit]
+  );
+  const normalizedEvents = eventRows.filter((e) => includeRoutine || !isRoutineActivityEvent(String(e.event_type))).map((e) => ({
+    ...e,
+    id: String(e.id),
+    user_id: e.user_id ? String(e.user_id) : null,
+    user_email: e.user_email ? String(e.user_email) : null,
+    metadata: e.metadata && typeof e.metadata === "object" ? e.metadata : {},
+    created_at: e.created_at ? new Date(e.created_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+  }));
+  const countRows = await queryFn(
+    `SELECT
+       COUNT(*) FILTER (WHERE status = 'open') AS open_count,
+       COUNT(*) FILTER (WHERE status IN ('open', 'acknowledged') AND severity IN ('high', 'critical')) AS high_critical_count,
+       COUNT(*) FILTER (WHERE status IN ('open', 'acknowledged') AND rule_code = 'stuck_trade') AS stuck_trade_count,
+       COUNT(*) FILTER (WHERE status = 'acknowledged') AS acknowledged_count
+     FROM risk_flags`
+  ).catch(() => []);
+  const c = countRows[0];
+  return {
+    flags: sortedFlags,
+    flaggedUsers,
+    events: normalizedEvents,
+    counts: {
+      openFlags: Number(c?.open_count || 0),
+      highCritical: Number(c?.high_critical_count || 0),
+      stuckTrades: Number(c?.stuck_trade_count || 0),
+      acknowledged: Number(c?.acknowledged_count || 0),
+      flaggedUsers: flaggedUsers.filter((u) => u.openCount > 0).length
+    }
+  };
+}
+async function updateRiskFlagStatus(queryFn, input) {
+  const isTerminal = input.status === "resolved" || input.status === "dismissed";
+  const resolvedBy = isTerminal ? cleanText(input.adminEmail || input.adminUserId || "admin", 180) : null;
+  const updated = await queryFn(
+    `UPDATE risk_flags
+        SET status = $2,
+            resolved_by = CASE WHEN $3::boolean THEN $4 ELSE NULL END,
+            resolved_at = CASE WHEN $3::boolean THEN NOW() ELSE NULL END,
+            updated_at = NOW()
+      WHERE id::text = $1
+      RETURNING *`,
+    [input.flagId, input.status, isTerminal, resolvedBy]
+  );
+  if (updated.length === 0) return null;
+  await queryFn(
+    `INSERT INTO admin_audit_logs (admin_user_id, admin_email, action, target_user_id, summary, metadata)
+     VALUES ($1, $2, 'RISK_FLAG_STATUS', $3, $4, $5::jsonb)`,
+    [
+      input.adminUserId || null,
+      input.adminEmail || null,
+      updated[0].user_id || updated[0].user_email || null,
+      `Risk flag #${input.flagId} (${updated[0].rule_code}) marked ${input.status}`,
+      JSON.stringify({ flagId: input.flagId, status: input.status, ruleCode: updated[0].rule_code })
+    ]
+  ).catch(() => {
+  });
+  return {
+    ...updated[0],
+    id: String(updated[0].id)
+  };
+}
+
+// src/server/activityTriageGemini.ts
+import { GoogleGenAI } from "@google/genai";
+var TRIAGE_MODEL = "gemini-helium";
+var TRIAGE_TIMEOUT_MS = 12e3;
+var TRIAGE_SYSTEM_INSTRUCTION = `You are a read-only risk triage assistant for an internal trading operations console.
+Your ONLY job is to summarize deterministic open risk_flags and recommend one review action per flag:
+- "hold": pause payouts/changes until human admin verifies account safety.
+- "inspect": open the user profile/trades/logs to investigate further.
+- "approve": low-risk signal that appears safe to clear after brief human confirmation.
+
+STRICT RULES:
+- Never instruct automatic balance mutations, automatic trade settlements, or automatic commission changes.
+- Be concise, factual, and strictly based on the provided flag evidence.
+- Keep overview under 2 sentences and each flag summary under 1 sentence.`;
+async function runGeminiRiskFlagTriage(openFlags) {
+  const apiKey = String(process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      status: 503,
+      error: "GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to run AI Triage."
+    };
+  }
+  const batch = openFlags.slice(0, 25);
+  if (batch.length === 0) {
+    return {
+      ok: true,
+      triage: {
+        overview: "No open risk flags require triage right now.",
+        items: [],
+        generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        model: TRIAGE_MODEL
+      }
+    };
+  }
+  const allowedIds = new Set(batch.map((f) => String(f.id)));
+  const payload = batch.map((f) => ({
+    flagId: String(f.id),
+    userRef: f.user_email || f.user_id || "unknown",
+    ruleCode: f.rule_code,
+    severity: f.severity,
+    status: f.status,
+    title: f.title,
+    description: f.description,
+    evidence: sanitizeEventMetadata(f.evidence),
+    ruleSuggestedAction: f.suggested_action
+  }));
+  let timeoutId;
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+    });
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error("AI triage request timed out")), TRIAGE_TIMEOUT_MS);
+    });
+    const interaction = await Promise.race([
+      ai.interactions.create({
+        model: TRIAGE_MODEL,
+        system_instruction: TRIAGE_SYSTEM_INSTRUCTION,
+        input: `Summarize these open risk flags and suggest Approve, Hold, or Inspect for each flagId:
+${JSON.stringify(payload)}`,
+        generation_config: { thinking_level: "low" },
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              overview: {
+                type: "string",
+                description: "Concise 1-2 sentence triage summary across the open queue."
+              },
+              items: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    flagId: { type: "string" },
+                    recommendedAction: {
+                      type: "string",
+                      enum: ["approve", "hold", "inspect"]
+                    },
+                    summary: { type: "string" }
+                  },
+                  required: ["flagId", "recommendedAction", "summary"]
+                }
+              }
+            },
+            required: ["overview", "items"]
+          }
+        }
+      }),
+      timeoutPromise
+    ]);
+    const rawText = interaction.output_text?.trim();
+    if (!rawText) {
+      return {
+        ok: false,
+        status: 502,
+        error: "AI triage returned an empty response. Please retry."
+      };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      return {
+        ok: false,
+        status: 502,
+        error: "AI triage returned malformed JSON. Please retry."
+      };
+    }
+    const triage = validateAiTriageOutput(
+      parsed,
+      allowedIds,
+      (/* @__PURE__ */ new Date()).toISOString(),
+      TRIAGE_MODEL
+    );
+    return { ok: true, triage };
+  } catch (err) {
+    const msg = String(err?.message || err || "Unknown AI triage error");
+    const status = msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED") ? 429 : msg.includes("403") || msg.includes("PERMISSION_DENIED") || msg.includes("API_KEY_INVALID") ? 403 : 502;
+    return {
+      ok: false,
+      status,
+      error: `AI triage unavailable: ${msg.slice(0, 220)}`
+    };
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 }
 
 // src/utils/depositModalHelpers.ts
@@ -28763,7 +29486,7 @@ function extractLandingClientKey(headers) {
 }
 
 // src/server/landingAiGemini.ts
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI as GoogleGenAI2 } from "@google/genai";
 var GEMINI_TIMEOUT_MS = 4500;
 function getServerGeminiKey() {
   return String(process.env.GEMINI_API_KEY || "").trim();
@@ -28784,7 +29507,7 @@ async function generateNodeLandingAiReply(input) {
   }
   let timeoutId;
   try {
-    const ai = new GoogleGenAI({
+    const ai = new GoogleGenAI2({
       apiKey,
       httpOptions: { headers: { "User-Agent": "aistudio-build" } }
     });
@@ -31446,6 +32169,13 @@ function registerNeonRoutes(app, deps) {
       if (existing.password_hash) {
         const valid = verifyPasswordScrypt(password, existing.password_hash);
         if (!valid) {
+          void recordActivityEventSafe(queryNeon, {
+            userId: String(existing.id),
+            userEmail: String(existing.email),
+            eventType: "login_failed",
+            summary: "Failed password sign-in attempt",
+            metadata: { route: "/api/auth/login" }
+          });
           return res.status(401).json({ ok: false, error: "Invalid email or password." });
         }
         if (existing.password_hash.startsWith("scrypt$")) {
@@ -31485,6 +32215,13 @@ function registerNeonRoutes(app, deps) {
         }
         const valid2fa = await verifyTotpCode(suppliedCode, twoFaSecret, 1);
         if (!valid2fa) {
+          void recordActivityEventSafe(queryNeon, {
+            userId: String(existing.id),
+            userEmail: String(existing.email),
+            eventType: "two_fa_failed",
+            summary: "Failed 2FA code during sign-in",
+            metadata: { route: "/api/auth/login" }
+          });
           return res.status(401).json({
             ok: false,
             requires2FA: true,
@@ -31514,6 +32251,15 @@ function registerNeonRoutes(app, deps) {
       ]);
       const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
       const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
+      const uaFingerprint = String(req.headers["user-agent"] || "").trim().slice(0, 120) || null;
+      void recordActivityEventSafe(queryNeon, {
+        userId: String(existing.id),
+        userEmail: String(existing.email),
+        eventType: "login",
+        fingerprint: uaFingerprint,
+        summary: "User signed in",
+        metadata: { route: "/api/auth/login", twoFaEnabled }
+      });
       return res.json({
         ok: true,
         token,
@@ -32078,6 +32824,16 @@ function registerNeonRoutes(app, deps) {
       ]);
       const latestKyc = freshUser ? await getLatestNeonKycVerification(String(freshUser.id)) : null;
       const createdAccount = accounts.find((a) => String(a.id) === String(result.fundedAccountId)) || result.fundedMirror || null;
+      void recordActivityEventSafe(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        eventType: "funded_purchased",
+        summary: `Funded account purchased ($${Number(result.deductedAmount || 0).toFixed(2)})`,
+        metadata: {
+          fundedAccountId: result.fundedAccountId,
+          deductedAmount: Number(result.deductedAmount || 0)
+        }
+      });
       return res.json({
         ok: true,
         account: createdAccount,
@@ -32206,6 +32962,17 @@ function registerNeonRoutes(app, deps) {
       const settledTradeObj = result.trade;
       const resolvedId = result.resolvedAccountId || settledTradeObj?.accountId || settledTradeObj?.account_id;
       const matchedAccount = accounts.find((a) => a.id === resolvedId) || null;
+      void recordActivityEventSafe(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        eventType: "trade_settled",
+        summary: `Trade ${tradeId} settled (${String(settledTradeObj?.status || "closed")})`,
+        metadata: {
+          tradeId,
+          outcome: settledTradeObj?.status || null,
+          accountId: resolvedId || null
+        }
+      });
       return res.set(NO_CACHE_HEADERS).json({
         ...result,
         ok: true,
@@ -32290,6 +33057,16 @@ function registerNeonRoutes(app, deps) {
       });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       const matchedAccount = accounts.find((a) => a.id === wdResult.resolvedAccountId) || null;
+      void recordActivityEventSafe(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        eventType: "withdrawal_requested",
+        summary: `Withdrawal requested ($${Number(req.body?.amount || 0).toFixed(2)})`,
+        metadata: {
+          amount: Number(req.body?.amount || 0),
+          accountId: wdResult.resolvedAccountId || null
+        }
+      });
       return res.json({
         ok: true,
         withdrawal: wdResult.withdrawal,
@@ -32371,6 +33148,16 @@ function registerNeonRoutes(app, deps) {
         minAmount: 1
       });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
+      void recordActivityEventSafe(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        eventType: "deposit_submitted",
+        summary: `Deposit submitted ($${Number(req.body?.amount || 0).toFixed(2)})`,
+        metadata: {
+          amount: Number(req.body?.amount || 0),
+          depositId: result.deposit?.id || null
+        }
+      });
       return res.status(201).json({
         ok: true,
         deposit: result.deposit,
@@ -32802,6 +33589,15 @@ function registerNeonRoutes(app, deps) {
         return res.json({ ok: false, isValid: false, error: "2FA is not configured for this account." });
       }
       const valid = await verifyTotpCode(String(req.body?.code || req.body?.token || ""), secret, 1);
+      if (!valid) {
+        void recordActivityEventSafe(queryNeon, {
+          userId: String(user.id),
+          userEmail: String(user.email),
+          eventType: "two_fa_failed",
+          summary: "Failed 2FA verification check",
+          metadata: { route: "/api/2fa/validate" }
+        });
+      }
       return res.json({
         ok: valid,
         isValid: valid,
@@ -34118,6 +34914,189 @@ function registerNeonRoutes(app, deps) {
       return res.status(500).json({
         ok: false,
         error: err?.message || "Failed to delete announcement."
+      });
+    }
+  });
+  const clientErrRateWindow = /* @__PURE__ */ new Map();
+  app.post("/api/telemetry/client-error", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const ipKey = String(req.headers["x-forwarded-for"] || req.ip || "anon").split(",")[0].trim().slice(0, 64);
+      const now = Date.now();
+      const bucket = clientErrRateWindow.get(ipKey);
+      if (!bucket || now >= bucket.resetAt) {
+        clientErrRateWindow.set(ipKey, { count: 1, resetAt: now + 6e4 });
+      } else if (bucket.count >= 20) {
+        return res.status(429).json({ ok: false, error: "Telemetry rate limit exceeded." });
+      } else {
+        bucket.count += 1;
+      }
+      const authedUser = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false }).catch(
+        () => null
+      );
+      const scope = String(req.body?.scope || "UI").trim().slice(0, 60);
+      const name = String(req.body?.name || "Error").trim().slice(0, 60);
+      const message = String(req.body?.message || "Unknown render error").trim().slice(0, 220);
+      const route = String(req.body?.route || req.body?.pathname || "/").trim().slice(0, 120);
+      const buildId = String(req.body?.buildId || "").trim().slice(0, 48);
+      const accountMode = String(req.body?.accountMode || "").trim().slice(0, 32);
+      const timezone = String(req.body?.timezone || "").trim().slice(0, 64);
+      await testAndInitNeonConnection().catch(() => {
+      });
+      void recordActivityEventSafe(queryNeon, {
+        userId: authedUser ? String(authedUser.id) : null,
+        userEmail: authedUser ? String(authedUser.email) : `ip:${ipKey}`,
+        eventType: "client_error",
+        summary: `[${scope}] ${name}: ${message}`.slice(0, 280),
+        metadata: { scope, name, message, route, buildId, accountMode, timezone }
+      });
+      return res.status(202).json({ ok: true });
+    } catch {
+      return res.status(202).json({ ok: true });
+    }
+  });
+  app.get("/api/admin/activity-alerts", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const rawStatus = String(req.query.status || "all").trim().toLowerCase();
+      const statusFilter = rawStatus === "open" || rawStatus === "acknowledged" || rawStatus === "resolved" || rawStatus === "dismissed" ? rawStatus : "all";
+      const includeRoutine = String(req.query.includeRoutine || "0") === "1";
+      const limit = Number(req.query.limit || 80);
+      const data = await listAdminActivityQueue(queryNeon, {
+        statusFilter,
+        includeRoutine,
+        limit
+      });
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        ...data
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load activity alerts."
+      });
+    }
+  });
+  app.post("/api/admin/activity-alerts/scan", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const scan = await runDeterministicRiskScan(queryNeon);
+      const queue = await listAdminActivityQueue(queryNeon, { statusFilter: "all", includeRoutine: false });
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        scan,
+        ...queue
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to run risk scan."
+      });
+    }
+  });
+  app.post("/api/admin/activity-alerts/:flagId/status", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const flagId = String(req.params.flagId || "").trim();
+      const nextStatus = String(req.body?.status || "").trim().toLowerCase();
+      if (!flagId || !["open", "acknowledged", "resolved", "dismissed"].includes(nextStatus)) {
+        return res.status(400).json({ ok: false, error: "Valid flagId and status are required." });
+      }
+      await testAndInitNeonConnection();
+      const updated = await updateRiskFlagStatus(queryNeon, {
+        flagId,
+        status: nextStatus,
+        adminUserId: String(adminUser.id || ""),
+        adminEmail: String(adminUser.email || "")
+      });
+      if (!updated) {
+        return res.status(404).json({ ok: false, error: "Risk flag not found." });
+      }
+      return res.json({
+        ok: true,
+        flag: updated,
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString()
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to update risk flag status."
+      });
+    }
+  });
+  app.post("/api/admin/activity-alerts/ai-triage", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      await testAndInitNeonConnection();
+      const queue = await listAdminActivityQueue(queryNeon, {
+        statusFilter: "all",
+        includeRoutine: false,
+        limit: 80
+      });
+      const openFlags = queue.flags.filter(
+        (f) => f.status === "open" || f.status === "acknowledged"
+      );
+      const aiRes = await runGeminiRiskFlagTriage(openFlags);
+      if (!aiRes.ok) {
+        return res.status(aiRes.status).json({
+          ok: false,
+          error: aiRes.error
+        });
+      }
+      for (const item of aiRes.triage.items) {
+        await queryNeon(
+          `UPDATE risk_flags
+              SET ai_summary = $2,
+                  ai_recommended_action = $3,
+                  ai_triaged_at = NOW(),
+                  updated_at = NOW()
+            WHERE id::text = $1`,
+          [item.flagId, item.summary, item.recommendedAction]
+        ).catch(() => {
+        });
+      }
+      const refreshed = await listAdminActivityQueue(queryNeon, {
+        statusFilter: "all",
+        includeRoutine: false,
+        limit: 80
+      });
+      return res.json({
+        ok: true,
+        triage: aiRes.triage,
+        ...refreshed,
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString()
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to run AI triage."
       });
     }
   });
