@@ -210,3 +210,74 @@ test('mergeAuthoritativeNeonTrades normalizes netPnl, keeps running local trades
   const mergedAgain = mergeAuthoritativeNeonTrades(merged, server, nowMs);
   assert.equal(mergedAgain, merged);
 });
+
+test('mergeAuthoritativeNeonTrades parses ISO expires_at and normalizes win/draw/UP/DOWN server rows', () => {
+  const nowMs = Date.UTC(2026, 11, 25, 10, 0, 0);
+  const exactClockSlotIso = new Date(nowMs + 120_000).toISOString();
+  const merged = mergeAuthoritativeNeonTrades(
+    [],
+    [
+      {
+        id: 't_clock',
+        account_id: 'BFT-FUNDED-25K',
+        asset_symbol: 'EUR/USD',
+        direction: 'UP',
+        stake_amount: 500,
+        payout_percentage: 92,
+        duration_seconds: 120,
+        opened_at: new Date(nowMs - 5000).toISOString(),
+        expires_at: exactClockSlotIso,
+        status: 'open',
+      },
+      {
+        id: 't_draw',
+        account_id: 'BFT-LIVE-1',
+        asset_symbol: 'GBP/USD',
+        direction: 'DOWN',
+        stake_amount: 100,
+        payout_percentage: 92,
+        profit_loss: 0,
+        credited_amount: 100,
+        duration_seconds: 60,
+        opened_at: new Date(nowMs - 120_000).toISOString(),
+        closed_at: new Date(nowMs - 60_000).toISOString(),
+        status: 'draw',
+      },
+      {
+        id: 't_win_alias',
+        account_id: 'BFT-DEMO-01',
+        asset_symbol: 'BTC/USD',
+        direction: 'BUY',
+        stake_amount: 200,
+        payout_percentage: 90,
+        profit_loss: 180,
+        credited_amount: 380,
+        exit_price: 96500,
+        duration_seconds: 60,
+        opened_at: new Date(nowMs - 180_000).toISOString(),
+        closed_at: new Date(nowMs - 120_000).toISOString(),
+        status: 'WIN',
+      },
+    ],
+    nowMs
+  );
+
+  const clockTrade = merged.find((t) => t.id === 't_clock');
+  assert.equal(clockTrade?.status, 'active');
+  assert.equal(clockTrade?.direction, 'CALL');
+  assert.equal(clockTrade?.expiresAt, Date.parse(exactClockSlotIso));
+  assert.equal(clockTrade?.endTime, Date.parse(exactClockSlotIso));
+
+  const drawTrade = merged.find((t) => t.id === 't_draw');
+  assert.equal(drawTrade?.status, 'tie');
+  assert.equal(drawTrade?.direction, 'PUT');
+  assert.equal(drawTrade?.creditedAmount, 100);
+
+  const winTrade = merged.find((t) => t.id === 't_win_alias');
+  assert.equal(winTrade?.status, 'won');
+  assert.equal(winTrade?.direction, 'CALL');
+  assert.equal(winTrade?.pnl, 180);
+  assert.equal(winTrade?.creditedAmount, 380);
+  assert.equal(winTrade?.closePrice, 96500);
+});
+

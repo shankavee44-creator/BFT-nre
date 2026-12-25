@@ -17,6 +17,7 @@ const MONTHS_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'S
 const MONTHS_TITLE = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 import { getDatePartsInTimezone } from './timezonePreference';
+import { normalizeTradeDirection, normalizeTradeStatus } from './tradeSettlementMath';
 
 /**
  * Deterministic 24-hour `HH:MM` formatter (never displays ticking seconds).
@@ -86,15 +87,19 @@ export function formatTradeStake(investment: number): string {
 }
 
 export function formatTradeRowDisplay(trade: BinaryTrade): FormattedTradeRow {
-  const isWin = trade.status === 'won';
-  const isTie = trade.status === 'tie';
-  const isOpen = trade.status === 'active';
-  const isCall = trade.direction === 'CALL';
+  const normalizedStatus = normalizeTradeStatus(trade.status);
+  const isWin = normalizedStatus === 'won';
+  const isTie = normalizedStatus === 'draw' || normalizedStatus === 'cancelled';
+  const isOpen = normalizedStatus === 'open' || normalizedStatus === 'pending';
+  const isCall = normalizeTradeDirection(trade.direction) === 'CALL';
 
   const investment = Number.isFinite(trade.investment) ? trade.investment : 0;
   const payoutPct = Number.isFinite(trade.payoutPercentage) && trade.payoutPercentage > 0 ? trade.payoutPercentage : 85;
+  const rawCredited = Number(trade.creditedAmount ?? (trade as any).payoutAmount);
   const payoutAmount = isWin
-    ? trade.potentialPayout || investment * (1 + payoutPct / 100)
+    ? Number.isFinite(rawCredited) && rawCredited > 0
+      ? rawCredited
+      : trade.potentialPayout || investment * (1 + payoutPct / 100)
     : isTie
       ? investment
       : 0;

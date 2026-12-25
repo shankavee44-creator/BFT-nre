@@ -7,6 +7,7 @@ import {
   generateUniqueTradeId,
   isOpenTradeStatus,
   normalizePayoutRate,
+  normalizeTradeDirection,
   normalizeTradeStatus,
 } from "./tradeSettlementMath.ts";
 import {
@@ -626,3 +627,105 @@ test("repairMissedTradePayoutsAtomic dry-runs, applies shortfall once, and never
   assert.equal(rerun.totalShortfallCredited, 0);
   assert.equal(acct.balance, 25460);
 });
+
+test("direction aliases (UP/BUY vs DOWN/SELL) evaluate winning trades accurately without inversion", () => {
+  assert.equal(normalizeTradeDirection("CALL"), "CALL");
+  assert.equal(normalizeTradeDirection("up"), "CALL");
+  assert.equal(normalizeTradeDirection("BUY"), "CALL");
+  assert.equal(normalizeTradeDirection("PUT"), "PUT");
+  assert.equal(normalizeTradeDirection("down"), "PUT");
+  assert.equal(normalizeTradeDirection("SELL"), "PUT");
+
+  const upWin = computeTradeSettlementMath({
+    stake: 100,
+    payoutRate: 0.92,
+    direction: "UP",
+    entryPrice: 1.085,
+    closePrice: 1.0865,
+  });
+  assert.equal(upWin.outcome, "won");
+  assert.equal(upWin.credit, 192);
+  assert.equal(upWin.pnl, 92);
+
+  const downWin = computeTradeSettlementMath({
+    stake: 100,
+    payoutRate: 0.92,
+    direction: "DOWN",
+    entryPrice: 1.085,
+    closePrice: 1.0835,
+  });
+  assert.equal(downWin.outcome, "won");
+  assert.equal(downWin.credit, 192);
+  assert.equal(downWin.pnl, 92);
+});
+
+test("openTradeAtomic persists exact Clock Mode expires_at and settleTradeAtomic returns normalized alreadySettled fields", async () => {
+  const db = makeAccountDb("live_funded", 25000);
+  const runTx = createFakeRunTx(db);
+  const userProfile = { id: db.legacyUserId, email: db.user.email };
+  const [acct] = Array.from(db.accounts.values());
+
+  // Pick a clean future minute boundary ~120s ahead
+  const exactSlotMs = Math.ceil((Date.now() + 120_000) / 60_000) * 60_000;
+  const openRes = await openTradeAtomic(runTx, {
+    userProfile,
+    tradeId: "TRD-CLOCK-EXACT",
+    accountId: acct.legacy_account_id,
+    accountTier: "live_funded",
+    asset: "EUR/USD",
+    direction: "UP",
+    strikePrice: 1.085,
+    investment: 500,
+    payoutPercentage: 92,
+    durationSeconds: 120,
+    expiryMode: "clock",
+    expiresAt: exactSlotMs,
+  });
+  assert.equal(openRes.alreadyRecorded, false);
+  assert.equal((openRes.trade as any).direction, "CALL");
+  assert.equal((openRes.trade as any).expiryMode, "clock");
+  assert.equal((openRes.trade as any).expiresAt, exactSlotMs);
+  assert.equal((openRes.trade as any).endTime, exactSlotMs);
+
+  // Too-close funded Clock Mode slot (< 27s) must be rejected
+  const tooCloseSlotMs = Date.now() + 15_000;
+  await assert.rejects(
+    () =>
+      openTradeAtomic(runTx, {
+        userProfile,
+        tradeId: "TRD-CLOCK-TOO-CLOSE",
+        accountId: acct.legacy_account_id,
+        accountTier: "live_funded",
+        asset: "EUR/USD",
+        direction: "DOWN",
+        strikePrice: 1.085,
+        investment: 500,
+        payoutPercentage: 92,
+        durationSeconds: 15,
+        expiryMode: "clock",
+        expiresAt: tooCloseSlotMs,
+      }),
+    /FUNDED|30/i
+  );
+
+  // First settle wins ($24,500 -> $25,460) and duplicate settle returns complete normalized fields
+  await settleTradeAtomic(runTx, {
+    userProfile,
+    tradeId: "TRD-CLOCK-EXACT",
+    closePrice: 1.087,
+  });
+  const dup = await settleTradeAtomic(runTx, {
+    userProfile,
+    tradeId: "TRD-CLOCK-EXACT",
+    closePrice: 1.087,
+  });
+  assert.equal(dup.alreadySettled, true);
+  assert.equal((dup.trade as any).status, "won");
+  assert.equal((dup.trade as any).direction, "CALL");
+  assert.equal((dup.trade as any).pnl, 460);
+  assert.equal((dup.trade as any).netPnl, 460);
+  assert.equal((dup.trade as any).creditedAmount, 960);
+  assert.equal((dup.trade as any).payoutAmount, 960);
+  assert.equal((dup.trade as any).closePrice, 1.087);
+});
+

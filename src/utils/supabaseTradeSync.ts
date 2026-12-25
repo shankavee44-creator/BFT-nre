@@ -3,7 +3,11 @@ import type { BinaryTrade, BinaryOptionDirection } from '../types/index.ts';
 import { liveMarketFeed } from './liveMarketFeed.ts';
 import { getAssetMarketState } from './priceFeedEngine.ts';
 import { findAssetBySymbol } from './storage.ts';
-import { evaluateHouseEdgeTradeSettlement } from './tradeSettlementMath.ts';
+import {
+  evaluateHouseEdgeTradeSettlement,
+  normalizeTradeDirection,
+  normalizeTradeStatus,
+} from './tradeSettlementMath.ts';
 
 /**
  * UUID validator utility (RFC 4122 standard).
@@ -322,8 +326,9 @@ export function resolveOptimisticTradeResult(
   trade: BinaryTrade,
   latestExitPrice?: number
 ): BinaryTrade {
+  const normCurStatus = normalizeTradeStatus(trade.status);
   const isAlreadySettled =
-    trade.status === 'won' || trade.status === 'lost' || trade.status === 'tie';
+    normCurStatus !== 'open' && normCurStatus !== 'pending';
   if (isAlreadySettled) {
     return trade;
   }
@@ -403,10 +408,11 @@ export function mapFromSupabaseRow(row: any): BinaryTrade {
     row.exit_price !== undefined && row.exit_price !== null
       ? Number(row.exit_price)
       : entryPrice;
-  const direction = (row.trade_type || 'CALL') as BinaryOptionDirection;
+  const direction = normalizeTradeDirection(row.trade_type ?? row.direction ?? 'CALL') as BinaryOptionDirection;
+  const normStatus = normalizeTradeStatus(row.status ?? row.outcome ?? 'OPEN');
 
   let status: 'active' | 'won' | 'lost' | 'tie';
-  if (rawStatus === 'OPEN' || rawStatus === 'ACTIVE') {
+  if (normStatus === 'open' || normStatus === 'pending') {
     const hasExitPrice =
       row.exit_price !== undefined &&
       row.exit_price !== null &&
@@ -431,11 +437,11 @@ export function mapFromSupabaseRow(row: any): BinaryTrade {
       // Leave as 'active' so client optimistic settlement calculates the actual win/loss from the live tick.
       status = 'active';
     }
-  } else if (rawStatus === 'WIN' || rawStatus === 'WON') {
+  } else if (normStatus === 'won') {
     status = 'won';
-  } else if (rawStatus === 'LOSS' || rawStatus === 'LOST') {
+  } else if (normStatus === 'lost' || normStatus === 'breached') {
     status = 'lost';
-  } else if (rawStatus === 'TIE') {
+  } else if (normStatus === 'draw' || normStatus === 'cancelled') {
     status = 'tie';
   } else {
     status = isExpired ? 'lost' : 'active';
@@ -526,8 +532,8 @@ export function reconcileLoadedTradesOnMount(
     const startMs = Number(t.startTime) || nowMs;
     const durSec = Math.max(5, Number(t.durationSeconds) || 60);
     const endMs = Number(t.endTime) || startMs + durSec * 1000;
-    const st = String(t.status || '').toUpperCase().trim();
-    const isCurrentlyOpen = st === 'ACTIVE' || st === 'OPEN';
+    const normSt = normalizeTradeStatus(t.status);
+    const isCurrentlyOpen = normSt === 'open' || normSt === 'pending';
 
     if (isCurrentlyOpen) {
       if (nowMs < endMs) {
@@ -551,7 +557,7 @@ export function reconcileLoadedTradesOnMount(
             ? getFallbackClosePrice(t.asset, strike)
             : strike;
 
-        const isCall = t.direction === 'CALL';
+        const isCall = normalizeTradeDirection(t.direction) === 'CALL';
         let settledStatus: 'won' | 'lost' | 'tie' = 'lost';
         if (closeP !== strike) {
           settledStatus =
@@ -633,8 +639,13 @@ export function mergeTradesAuthoritatively(
         }
       } else {
         // Both exist:
+        const remoteNorm = normalizeTradeStatus(existingRemote.status);
+        const localNorm = normalizeTradeStatus(local.status);
+        const remoteIsOpen = remoteNorm === 'open' || remoteNorm === 'pending';
+        const localIsOpen = localNorm === 'open' || localNorm === 'pending';
+
         // Priority 1: Remote is definitively settled ('won'|'lost'|'tie') -> accept settled outcome
-        if (existingRemote.status !== 'active') {
+        if (!remoteIsOpen) {
           byCanonicalId.set(key, {
             ...existingRemote,
             id: local.id || existingRemote.id,
@@ -642,10 +653,11 @@ export function mergeTradesAuthoritatively(
             accountTier: local.accountTier || existingRemote.accountTier,
             closePrice: existingRemote.closePrice ?? local.closePrice,
             pnl: existingRemote.pnl ?? local.pnl,
+            creditedAmount: existingRemote.creditedAmount ?? local.creditedAmount,
           });
         }
         // Priority 2: Local trade is already settled ('won'|'lost'|'tie') while remote was still 'active' -> preserve local settled result!
-        else if (local.status !== 'active' && existingRemote.status === 'active') {
+        else if (!localIsOpen && remoteIsOpen) {
           byCanonicalId.set(key, {
             ...existingRemote,
             id: local.id || existingRemote.id,
@@ -653,6 +665,7 @@ export function mergeTradesAuthoritatively(
             status: local.status,
             closePrice: local.closePrice ?? existingRemote.closePrice,
             pnl: local.pnl ?? existingRemote.pnl,
+            creditedAmount: local.creditedAmount ?? existingRemote.creditedAmount,
           });
         }
         // Priority 3: Both still 'active' but timer reached expiry -> resolve optimistically so it immediately appears in history
@@ -1481,13 +1494,11 @@ export function computeUserTradingSummary(
     const stake = Math.max(0, Number((rawTrade as any).investment ?? (rawTrade as any).amount ?? 0) || 0);
     totalVolume += stake;
 
-    const rawStatus = String((rawTrade as any).status || '')
-      .toUpperCase()
-      .trim();
+    const normStatus = normalizeTradeStatus((rawTrade as any).status ?? (rawTrade as any).outcome ?? '');
 
-    const isWin = rawStatus === 'WON' || rawStatus === 'WIN';
-    const isLoss = rawStatus === 'LOST' || rawStatus === 'LOSS';
-    const isTie = rawStatus === 'TIE';
+    const isWin = normStatus === 'won';
+    const isLoss = normStatus === 'lost' || normStatus === 'breached';
+    const isTie = normStatus === 'draw' || normStatus === 'cancelled';
 
     if (isWin) {
       winningTradesCount += 1;

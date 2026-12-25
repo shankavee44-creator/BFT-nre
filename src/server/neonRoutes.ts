@@ -114,6 +114,7 @@ import {
 import { validateDemoBalance } from "../utils/serverSharedHelpers.ts";
 import { validateAndSanitizeKycSubmissionInput } from "../utils/kycVerification.ts";
 import { isValidIanaTimezone, normalizeUserTimezone } from "../utils/timezonePreference.ts";
+import { normalizeTradeDirection } from "../utils/tradeSettlementMath.ts";
 import {
   buildWithdrawalSuccessNotificationPayload,
   createAdminAnnouncementInNeon,
@@ -1310,6 +1311,11 @@ export function registerNeonRoutes(
         investment,
         payoutPercentage,
         durationSeconds,
+        expiryMode,
+        expiry_mode,
+        expiresAt,
+        expires_at,
+        endTime,
         accountTier,
         isPending,
       } = req.body || {};
@@ -1327,11 +1333,13 @@ export function registerNeonRoutes(
         accountId: String(accountId),
         accountTier: accountTier ? String(accountTier) : null,
         asset: String(asset),
-        direction: String(direction).toUpperCase() === "CALL" ? "CALL" : "PUT",
+        direction: normalizeTradeDirection(direction),
         strikePrice: executionPrice,
         investment: Number(investment),
         payoutPercentage: Number(payoutPercentage) || 92,
         durationSeconds: Number(durationSeconds) || 30,
+        expiryMode: expiryMode ?? expiry_mode ?? null,
+        expiresAt: expiresAt ?? expires_at ?? endTime ?? null,
         isPending: Boolean(isPending),
       });
 

@@ -141,6 +141,7 @@ import {
   computeUserTradingSummary,
   isAccountEligibleForTradingSummary,
 } from '../utils/supabaseTradeSync';
+import { normalizeTradeStatus } from '../utils/tradeSettlementMath';
 import { NotificationBellDropdown } from './NotificationBellDropdown';
 import {
   resolveUserNumericId,
@@ -1553,8 +1554,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       allowTierFallback,
     });
   }, [authoritativeUserTrades, currentActiveAccount, isSelectedAccountDemo]);
-  const wonTradesCount = effectiveTrades.filter((t) => t.status === 'won').length;
-  const lostTradesCount = effectiveTrades.filter((t) => t.status === 'lost').length;
+  const wonTradesCount = effectiveTrades.filter((t) => normalizeTradeStatus(t.status) === 'won').length;
+  const lostTradesCount = effectiveTrades.filter((t) => {
+    const s = normalizeTradeStatus(t.status);
+    return s === 'lost' || s === 'breached';
+  }).length;
   const totalSettled = wonTradesCount + lostTradesCount;
   const winRatePercent = totalSettled > 0 ? Number(((wonTradesCount / totalSettled) * 100).toFixed(1)) : 0;
 
@@ -1575,10 +1579,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       : [{ day: 'Start', profit: 0 }];
 
   const grossWinAmount = effectiveTrades
-    .filter((t) => t.status === 'won')
+    .filter((t) => normalizeTradeStatus(t.status) === 'won')
     .reduce((sum, t) => sum + Math.max(0, t.pnl || 0), 0);
   const grossLossAmount = effectiveTrades
-    .filter((t) => t.status === 'lost')
+    .filter((t) => {
+      const s = normalizeTradeStatus(t.status);
+      return s === 'lost' || s === 'breached';
+    })
     .reduce((sum, t) => sum + Math.abs(Math.min(0, t.pnl || -t.investment)), 0);
   const profitFactorDisplay =
     grossLossAmount > 0
@@ -1588,8 +1595,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       : '0.00';
 
   const computeBucketStats = (bucketTrades: BinaryTrade[]) => {
-    const settled = bucketTrades.filter((t) => t.status === 'won' || t.status === 'lost');
-    const wins = settled.filter((t) => t.status === 'won').length;
+    const settled = bucketTrades.filter((t) => {
+      const s = normalizeTradeStatus(t.status);
+      return s === 'won' || s === 'lost' || s === 'breached';
+    });
+    const wins = settled.filter((t) => normalizeTradeStatus(t.status) === 'won').length;
     return {
       trades: bucketTrades.length,
       winRate: settled.length > 0 ? Number(((wins / settled.length) * 100).toFixed(1)) : 0,
@@ -1739,16 +1749,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     ? Number(currentActiveAccount.currentBalance ?? currentActiveAccount.equity ?? 0)
     : 0;
 
-  const settledEffectiveTrades = effectiveTrades.filter(
-    (t) =>
-      t.status === 'won' ||
-      t.status === 'lost' ||
-      t.status === 'draw' ||
-      t.status === 'tie'
-  );
-  const tieTradesCount = effectiveTrades.filter(
-    (t) => t.status === 'draw' || t.status === 'tie'
-  ).length;
+  const settledEffectiveTrades = effectiveTrades.filter((t) => {
+    const s = normalizeTradeStatus(t.status);
+    return s === 'won' || s === 'lost' || s === 'draw' || s === 'breached' || s === 'cancelled';
+  });
+  const tieTradesCount = effectiveTrades.filter((t) => {
+    const s = normalizeTradeStatus(t.status);
+    return s === 'draw' || s === 'cancelled';
+  }).length;
   const netRealizedPnlRaw = settledEffectiveTrades.reduce(
     (sum, t) => sum + (Number.isFinite(Number(t.pnl)) ? Number(t.pnl) : 0),
     0

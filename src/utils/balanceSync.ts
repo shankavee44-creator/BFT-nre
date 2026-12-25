@@ -1,4 +1,5 @@
 import { BinaryTrade, TradingAccount } from '../types';
+import { normalizeTradeDirection, normalizeTradeStatus } from './tradeSettlementMath';
 
 export const AFFILIATE_COMMISSION_RATES = {
   funded_purchase: 0.1,
@@ -220,34 +221,84 @@ export function mergeAuthoritativeNeonAccounts(
   return merged;
 }
 
+function parseEpochMs(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    const asNum = Number(raw);
+    if (Number.isFinite(asNum) && asNum > 0) return asNum;
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 0;
+}
+
 function normalizeServerTradeRow(raw: Record<string, any>): BinaryTrade {
-  const rawStatus = String(raw.status || raw.outcome || 'active').toLowerCase();
-  const status = rawStatus === 'open' ? 'active' : rawStatus;
+  const canonicalStatus = normalizeTradeStatus(raw.status ?? raw.outcome ?? 'open');
+  const status: BinaryTrade['status'] =
+    canonicalStatus === 'open' || canonicalStatus === 'pending'
+      ? 'active'
+      : canonicalStatus === 'draw'
+      ? 'tie'
+      : canonicalStatus === 'won'
+      ? 'won'
+      : canonicalStatus === 'lost' || canonicalStatus === 'breached'
+      ? 'lost'
+      : 'cancelled';
+
+  const direction = normalizeTradeDirection(raw.direction);
   const rawPnl = raw.pnl ?? raw.netPnl ?? raw.profit_loss ?? raw.profit ?? 0;
   const pnl = Number.isFinite(Number(rawPnl)) ? Number(rawPnl) : 0;
-  const startTime = Number(raw.startTime ?? raw.timestamp ?? (raw.opened_at ? Date.parse(String(raw.opened_at)) : 0) ?? (raw.createdAt ? Date.parse(String(raw.createdAt)) : 0)) || Date.now();
+  const rawClose = raw.closePrice ?? raw.exit_price ?? raw.close_price;
+  const closePrice =
+    rawClose !== undefined && rawClose !== null && Number.isFinite(Number(rawClose)) && Number(rawClose) > 0
+      ? Number(rawClose)
+      : undefined;
+  const rawStrike = raw.strikePrice ?? raw.entry_price ?? raw.strike_price;
+  const strikePrice =
+    rawStrike !== undefined && rawStrike !== null && Number.isFinite(Number(rawStrike))
+      ? Number(rawStrike)
+      : Number(raw.strikePrice ?? 0);
+  const rawCredited = raw.creditedAmount ?? raw.credited_amount ?? raw.payoutAmount ?? raw.payout_amount;
+  const creditedAmount =
+    rawCredited !== undefined && rawCredited !== null && Number.isFinite(Number(rawCredited))
+      ? Number(rawCredited)
+      : undefined;
+
+  const startTime =
+    parseEpochMs(raw.startTime) ||
+    parseEpochMs(raw.timestamp) ||
+    parseEpochMs(raw.opened_at) ||
+    parseEpochMs(raw.createdAt) ||
+    Date.now();
   const durationSeconds = Math.max(1, Number(raw.durationSeconds ?? raw.duration_seconds ?? 30));
+  const persistedExpiresAt =
+    parseEpochMs(raw.expiresAt) || parseEpochMs(raw.expires_at);
   const endTime =
-    Number(
-      raw.endTime ??
-        raw.expiresAt ??
-        (raw.closed_at ? Date.parse(String(raw.closed_at)) : 0) ??
-        (raw.closedAt ? Date.parse(String(raw.closedAt)) : 0) ??
-        (raw.expires_at ? Date.parse(String(raw.expires_at)) : 0)
-    ) || startTime + durationSeconds * 1000;
+    status === 'active'
+      ? persistedExpiresAt || parseEpochMs(raw.endTime) || startTime + durationSeconds * 1000
+      : parseEpochMs(raw.endTime) ||
+        parseEpochMs(raw.closed_at) ||
+        parseEpochMs(raw.closedAt) ||
+        persistedExpiresAt ||
+        startTime + durationSeconds * 1000;
+
   return {
     ...(raw as BinaryTrade),
     id: String(raw.id || ''),
     accountId: String(raw.accountId || raw.account_id || ''),
     asset: String(raw.asset || raw.asset_symbol || raw.symbol || ''),
-    direction: String(raw.direction || 'CALL') as BinaryTrade['direction'],
+    direction,
+    strikePrice,
+    ...(closePrice !== undefined ? { closePrice } : {}),
     investment: Math.max(0, Number(raw.investment ?? raw.stake_amount ?? raw.amount ?? raw.stake ?? 0)),
     payoutPercentage: Number(raw.payoutPercentage ?? raw.payout_percentage ?? raw.payoutPercent ?? 92),
     pnl,
+    ...(creditedAmount !== undefined ? { creditedAmount, payoutAmount: creditedAmount } : {}),
     durationSeconds,
     startTime,
     endTime,
-    status: status as BinaryTrade['status'],
+    ...(persistedExpiresAt > 0 ? { expiresAt: persistedExpiresAt } : {}),
+    status,
   };
 }
 
@@ -289,6 +340,9 @@ export function mergeAuthoritativeNeonTrades(
         a.status !== b.status ||
         a.accountId !== b.accountId ||
         a.asset !== b.asset ||
+        a.direction !== b.direction ||
+        Number(a.endTime ?? 0) !== Number(b.endTime ?? 0) ||
+        Math.abs(Number(a.closePrice ?? 0) - Number(b.closePrice ?? 0)) > 1e-8 ||
         Math.abs(Number(a.investment ?? 0) - Number(b.investment ?? 0)) > 0.001 ||
         Math.abs(Number(a.pnl ?? 0) - Number(b.pnl ?? 0)) > 0.001
       ) {

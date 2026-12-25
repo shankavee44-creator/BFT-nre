@@ -186,6 +186,7 @@ import {
   applyAuthoritativeAccountPatch,
   dispatchBalanceSyncEvent,
 } from './utils/balanceSync';
+import { normalizeTradeStatus } from './utils/tradeSettlementMath';
 import { resolveOrBuildUserProfile, isTwoFactorEnabledOnProfile } from './utils/authOtpLogic';
 import { broadcastSyncEvent, subscribeToSyncEvents } from './utils/crossTabSync';
 import { OnboardingTourModal } from './components/OnboardingTourModal';
@@ -2069,6 +2070,7 @@ export default function App() {
     // Authoritatively persist trade open & balance deduction to Neon PostgreSQL
     if (userProfileRef.current.isLoggedIn) {
       markAccountMutationInFlight(trade.accountId, 10000);
+      const isClockTrade = trade.expiryMode === 'clock' || trade.expiryMode === 'time';
       const openPromise = apiPlaceTrade({
         id: trade.id,
         userId: userProfileRef.current.id,
@@ -2082,11 +2084,62 @@ export default function App() {
         durationSeconds: Number(trade.durationSeconds || 30),
         startTime: trade.startTime,
         endTime: trade.endTime,
+        expiryMode: isClockTrade ? 'clock' : 'timer',
+        expiresAt: Number(trade.expiresAt || trade.endTime),
         accountTier: trade.accountTier,
       })
         .then((res) => {
           clearAccountMutationInFlight(trade.accountId);
           if (res?.ok) {
+            const serverTrade = res.trade as Record<string, any> | undefined;
+            if (serverTrade) {
+              const rawExp =
+                typeof serverTrade.expiresAt === 'number'
+                  ? serverTrade.expiresAt
+                  : serverTrade.expires_at
+                  ? Date.parse(String(serverTrade.expires_at))
+                  : Number(serverTrade.endTime || 0);
+              const serverExpiresAt =
+                Number.isFinite(rawExp) && rawExp > 0 ? rawExp : Number(trade.endTime);
+              const rawStart =
+                typeof serverTrade.startTime === 'number'
+                  ? serverTrade.startTime
+                  : serverTrade.opened_at
+                  ? Date.parse(String(serverTrade.opened_at))
+                  : Number(trade.startTime);
+              const serverStartTime =
+                Number.isFinite(rawStart) && rawStart > 0 ? rawStart : Number(trade.startTime);
+              const serverDurationSec = Number(serverTrade.durationSeconds ?? trade.durationSeconds);
+
+              setTrades((prev) => {
+                let changed = false;
+                const patched = prev.map((t) => {
+                  if (t.id !== trade.id) return t;
+                  if (
+                    t.status === 'active' &&
+                    (t.endTime !== serverExpiresAt || t.expiresAt !== serverExpiresAt)
+                  ) {
+                    changed = true;
+                    return {
+                      ...t,
+                      startTime: serverStartTime,
+                      endTime: serverExpiresAt,
+                      expiresAt: serverExpiresAt,
+                      durationSeconds:
+                        Number.isFinite(serverDurationSec) && serverDurationSec > 0
+                          ? serverDurationSec
+                          : t.durationSeconds,
+                    };
+                  }
+                  return t;
+                });
+                if (!changed) return prev;
+                tradesRef.current = patched;
+                saveTrades(patched);
+                rehydrateActiveTradesInLedger(patched);
+                return patched;
+              });
+            }
             applyAuthoritativeNeonBalanceResponse({
               accounts: res.accounts,
               account: res.account,
@@ -2200,7 +2253,56 @@ export default function App() {
         )
         .then((res) => {
           clearAccountMutationInFlight(trade.accountId);
+          let authStatus: 'won' | 'lost' | 'tie' = trade.status === 'tie' ? 'tie' : (settleStatus as 'won' | 'lost' | 'tie');
+          let authClosePrice = Number(trade.closePrice ?? trade.currentPrice ?? trade.strikePrice);
+          let authPnl = Number(trade.pnl ?? 0);
+          let authCredit = Number(trade.creditedAmount ?? (trade as any).payoutAmount ?? 0);
+
           if (res?.ok) {
+            const st = res.trade as Record<string, any> | undefined;
+            if (st) {
+              const normSrv = normalizeTradeStatus(st.status ?? st.outcome ?? settleStatus);
+              if (normSrv === 'won') authStatus = 'won';
+              else if (normSrv === 'draw' || normSrv === 'cancelled') authStatus = 'tie';
+              else if (normSrv === 'lost' || normSrv === 'breached') authStatus = 'lost';
+
+              const srvClose = Number(st.closePrice ?? st.exit_price ?? st.close_price);
+              if (Number.isFinite(srvClose) && srvClose > 0) authClosePrice = srvClose;
+
+              const srvPnl = Number(st.pnl ?? st.netPnl ?? st.profit_loss ?? res.pnl);
+              if (Number.isFinite(srvPnl)) authPnl = srvPnl;
+
+              const srvCredit = Number(
+                st.creditedAmount ?? st.payoutAmount ?? st.credited_amount ?? res.creditedAmount ?? res.credit
+              );
+              if (Number.isFinite(srvCredit) && srvCredit >= 0) authCredit = srvCredit;
+
+              const authoritativePatch: Partial<BinaryTrade> = {
+                status: authStatus,
+                closePrice: authClosePrice,
+                pnl: authPnl,
+                creditedAmount: authCredit,
+                payoutAmount: authCredit,
+              };
+
+              setTrades((prev) => {
+                const patched = prev.map((t) => {
+                  if (t.id === trade.id || ensureTradeUuid(t.id) === canonicalTargetId) {
+                    return { ...t, ...authoritativePatch };
+                  }
+                  return t;
+                });
+                tradesRef.current = patched;
+                saveTrades(patched);
+                try {
+                  localStorage.setItem('bft_trades', JSON.stringify(patched));
+                } catch {}
+                rehydrateActiveTradesInLedger(patched);
+                return patched;
+              });
+              broadcastSyncEvent('TRADE_UPDATED', { ...trade, ...authoritativePatch });
+            }
+
             applyAuthoritativeNeonBalanceResponse({
               accounts: res.accounts,
               account: res.account,
@@ -2214,7 +2316,10 @@ export default function App() {
                 detail: {
                   tradeId: trade.id,
                   accountId: trade.accountId,
-                  status: settleStatus,
+                  status: authStatus,
+                  closePrice: authClosePrice,
+                  pnl: authPnl,
+                  creditedAmount: authCredit,
                   ok: Boolean(res?.ok),
                 },
               })

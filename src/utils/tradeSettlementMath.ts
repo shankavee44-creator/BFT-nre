@@ -60,6 +60,18 @@ export function normalizeTradeStatus(raw: unknown): CanonicalTradeStatus {
 }
 
 /**
+ * Normalizes trade direction strings across UI, REST payloads, and legacy DB rows.
+ * Prevents aliases like "UP"/"BUY" from being misread as "PUT" or "DOWN"/"SELL" as "CALL".
+ */
+export function normalizeTradeDirection(raw: unknown): "CALL" | "PUT" {
+  const d = String(raw ?? "CALL").trim().toUpperCase();
+  if (d === "PUT" || d === "DOWN" || d === "SELL" || d === "LOWER" || d === "BEAR") {
+    return "PUT";
+  }
+  return "CALL";
+}
+
+/**
  * True only when a trade row is still eligible to be settled.
  */
 export function isOpenTradeStatus(raw: unknown): boolean {
@@ -116,7 +128,7 @@ export function computeTradeSettlementMath(
   const payoutRate = normalizePayoutRate(input.payoutRate);
   const entry = Number(input.entryPrice ?? 0);
   const close = Number(input.closePrice ?? entry);
-  const dir = String(input.direction ?? "CALL").trim().toUpperCase() === "PUT" ? "PUT" : "CALL";
+  const dir = normalizeTradeDirection(input.direction);
   const rawOverride = input.statusOverride ? String(input.statusOverride).trim().toLowerCase() : "";
 
   let outcome: SettledTradeOutcome;
@@ -239,7 +251,7 @@ export function evaluateHouseEdgeTradeSettlement(
   const stake = roundMoney2(Math.max(0, Number(input.stake ?? 0)));
   const payoutRate = normalizePayoutRate(input.payoutRate);
   const entry = Number(input.entryPrice ?? 0);
-  const dir = String(input.direction ?? "CALL").trim().toUpperCase() === "PUT" ? "PUT" : "CALL";
+  const dir = normalizeTradeDirection(input.direction);
   const nowMs = typeof input.nowMs === "number" && Number.isFinite(input.nowMs) ? input.nowMs : Date.now();
   const expiresAtMs =
     typeof input.expiresAtMs === "number" && Number.isFinite(input.expiresAtMs) && input.expiresAtMs > 0

@@ -23835,6 +23835,13 @@ function normalizeTradeStatus(raw) {
   if (s === "pending") return "pending";
   return "open";
 }
+function normalizeTradeDirection(raw) {
+  const d = String(raw ?? "CALL").trim().toUpperCase();
+  if (d === "PUT" || d === "DOWN" || d === "SELL" || d === "LOWER" || d === "BEAR") {
+    return "PUT";
+  }
+  return "CALL";
+}
 function isOpenTradeStatus(raw) {
   const s = String(raw ?? "").trim().toLowerCase();
   return s === "open" || s === "pending" || s === "active";
@@ -23850,7 +23857,7 @@ function computeTradeSettlementMath(input) {
   const payoutRate = normalizePayoutRate(input.payoutRate);
   const entry = Number(input.entryPrice ?? 0);
   const close = Number(input.closePrice ?? entry);
-  const dir = String(input.direction ?? "CALL").trim().toUpperCase() === "PUT" ? "PUT" : "CALL";
+  const dir = normalizeTradeDirection(input.direction);
   const rawOverride = input.statusOverride ? String(input.statusOverride).trim().toLowerCase() : "";
   let outcome;
   if (rawOverride) {
@@ -23921,7 +23928,7 @@ function evaluateHouseEdgeTradeSettlement(input) {
   const stake = roundMoney22(Math.max(0, Number(input.stake ?? 0)));
   const payoutRate = normalizePayoutRate(input.payoutRate);
   const entry = Number(input.entryPrice ?? 0);
-  const dir = String(input.direction ?? "CALL").trim().toUpperCase() === "PUT" ? "PUT" : "CALL";
+  const dir = normalizeTradeDirection(input.direction);
   const nowMs = typeof input.nowMs === "number" && Number.isFinite(input.nowMs) ? input.nowMs : Date.now();
   const expiresAtMs = typeof input.expiresAtMs === "number" && Number.isFinite(input.expiresAtMs) && input.expiresAtMs > 0 ? input.expiresAtMs : null;
   const clientClose = Number(input.closePrice);
@@ -24879,9 +24886,26 @@ async function syncPendingNowPaymentsDepositsForUser(runQuery, runTx, userProfil
 }
 async function openTradeAtomic(runTx, params) {
   const stake = roundMoney2(Number(params.investment));
-  const durationSec = Math.floor(Number(params.durationSeconds || 30));
+  const rawExpiryMode = String(params.expiryMode ?? "").trim().toLowerCase();
+  const isClockMode = rawExpiryMode === "clock" || rawExpiryMode === "time";
+  const serverNowMs = Date.now();
+  let parsedExpiresAtMs = null;
+  if (params.expiresAt !== void 0 && params.expiresAt !== null && params.expiresAt !== "") {
+    if (typeof params.expiresAt === "number" && Number.isFinite(params.expiresAt) && params.expiresAt > 0) {
+      parsedExpiresAtMs = Math.floor(params.expiresAt);
+    } else if (typeof params.expiresAt === "string") {
+      const asNum = Number(params.expiresAt);
+      const parsed = Number.isFinite(asNum) && asNum > 0 ? asNum : Date.parse(params.expiresAt);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        parsedExpiresAtMs = Math.floor(parsed);
+      }
+    }
+  }
+  const maxClockHorizonMs = 4 * 3600 * 1e3 + 6e4;
+  const useExactClockExpiresAt = isClockMode && parsedExpiresAtMs !== null && parsedExpiresAtMs > serverNowMs && parsedExpiresAtMs - serverNowMs <= maxClockHorizonMs;
+  let durationSec = useExactClockExpiresAt && parsedExpiresAtMs !== null ? Math.max(1, Math.round((parsedExpiresAtMs - serverNowMs) / 1e3)) : Math.floor(Number(params.durationSeconds || 30));
   const payoutPct = Math.max(1, Math.min(200, Number(params.payoutPercentage || 92)));
-  const direction = params.direction === "CALL" ? "CALL" : "PUT";
+  const direction = normalizeTradeDirection(params.direction);
   const strike = Number(params.strikePrice);
   const symbol = String(params.asset || "EUR/USD").trim().toUpperCase();
   if (!Number.isFinite(stake) || stake <= 0) {
@@ -24889,6 +24913,9 @@ async function openTradeAtomic(runTx, params) {
   }
   if (!Number.isFinite(durationSec) || durationSec < 5) {
     throw new LedgerBusinessError(400, "INVALID_DURATION", "Minimum trade duration is 5 seconds.");
+  }
+  if (isClockMode && parsedExpiresAtMs !== null && parsedExpiresAtMs <= serverNowMs) {
+    throw new LedgerBusinessError(400, "INVALID_EXPIRY", "Selected clock expiry slot has already passed.");
   }
   if (!Number.isFinite(strike) || strike <= 0) {
     throw new LedgerBusinessError(400, "INVALID_PRICE", "Invalid entry price.");
@@ -24911,11 +24938,31 @@ async function openTradeAtomic(runTx, params) {
     if (existing[0]) {
       const ex = existing[0];
       const existingBalance = ex.ta_balance !== null && ex.ta_balance !== void 0 ? roundMoney2(Number(ex.ta_balance)) : null;
+      const exOpenedMs = ex.opened_at ? new Date(ex.opened_at).getTime() : serverNowMs;
+      const exDurSec = Number(ex.duration_seconds ?? durationSec);
+      const exExpiresMs = ex.expires_at ? new Date(ex.expires_at).getTime() : exOpenedMs + exDurSec * 1e3;
+      const exLegacyAcctId = String(ex.ta_legacy_account_id || ex.account_id || params.accountId);
       return {
         ok: true,
         alreadyRecorded: true,
-        trade: ex,
-        resolvedAccountId: String(ex.ta_legacy_account_id || ex.account_id || params.accountId),
+        trade: {
+          ...ex,
+          id: String(ex.legacy_trade_id || ex.id),
+          canonicalId: String(ex.id),
+          accountId: exLegacyAcctId,
+          accountType: ex.ta_account_type || mappedAccountType,
+          asset: String(ex.asset_symbol || symbol),
+          direction: normalizeTradeDirection(ex.direction),
+          strikePrice: Number(ex.entry_price ?? strike),
+          investment: roundMoney2(Number(ex.locked_stake ?? ex.stake_amount ?? stake)),
+          payoutPercentage: Math.round(normalizePayoutRate(ex.payout_rate ?? payoutPct) * 100),
+          durationSeconds: exDurSec,
+          startTime: exOpenedMs,
+          endTime: exExpiresMs,
+          expiresAt: exExpiresMs,
+          status: normalizeTradeStatus(ex.status)
+        },
+        resolvedAccountId: exLegacyAcctId,
         accountBalance: existingBalance,
         drawdown: { dailyDrawdownPct: 0, overallDrawdownPct: 0 }
       };
@@ -24956,6 +25003,7 @@ async function openTradeAtomic(runTx, params) {
           [tradingAccount.id]
         )
       );
+      const ruleDurationSec = useExactClockExpiresAt && parsedExpiresAtMs !== null && parsedExpiresAtMs % 6e4 === 0 && durationSec >= 27 && durationSec < 30 ? 30 : durationSec;
       const check = evaluateLiveFundedOrderRules({
         accountStatus: String(tradingAccount.status || "active"),
         initialBalance: initBal,
@@ -24963,10 +25011,10 @@ async function openTradeAtomic(runTx, params) {
         assetSymbol: symbol,
         direction,
         stakeAmount: stake,
-        durationSeconds: durationSec,
+        durationSeconds: ruleDurationSec,
         openTrades: openRows.map((r) => ({
           assetSymbol: String(r.asset_symbol),
-          direction: r.direction === "CALL" ? "CALL" : "PUT",
+          direction: normalizeTradeDirection(r.direction),
           stakeAmount: Number(r.stake_amount)
         })),
         lastSettledTrade: lastSettledRows[0] ? {
@@ -25039,6 +25087,7 @@ async function openTradeAtomic(runTx, params) {
     }
     const payoutRateDecimal = normalizePayoutRate(payoutPct);
     const potentialPayout = roundMoney2(stake + stake * payoutRateDecimal);
+    const targetExpiresAtMs = useExactClockExpiresAt && parsedExpiresAtMs !== null ? parsedExpiresAtMs : serverNowMs + durationSec * 1e3;
     const tradeRows = await q(
       `INSERT INTO trades (
         account_id, user_id, asset_symbol, direction, stake_amount, locked_stake, payout_rate,
@@ -25047,7 +25096,12 @@ async function openTradeAtomic(runTx, params) {
       ) VALUES (
         $1::uuid, $2::uuid, $3, $4, $5, $5, $6,
         $7, $8, $9::int, $10, $11,
-        0, 0, NOW(), NOW() + ($9::int * interval '1 second'), $12
+        0, 0, NOW(),
+        CASE WHEN $13::double precision IS NOT NULL
+          THEN to_timestamp($13::double precision / 1000.0)
+          ELSE NOW() + ($9::int * interval '1 second')
+        END,
+        $12
       ) RETURNING *`,
       [
         tradingAccount.id,
@@ -25061,7 +25115,8 @@ async function openTradeAtomic(runTx, params) {
         durationSec,
         Boolean(params.isPending),
         params.isPending ? "pending" : "open",
-        legacyTradeId
+        legacyTradeId,
+        useExactClockExpiresAt && parsedExpiresAtMs !== null ? parsedExpiresAtMs : null
       ]
     ).catch(
       () => q(
@@ -25072,7 +25127,12 @@ async function openTradeAtomic(runTx, params) {
         ) VALUES (
           $1::uuid, $2::uuid, $3, $4, $5, $6,
           $7, $8, $9::int, $10, $11,
-          0, NOW(), NOW() + ($9::int * interval '1 second'), $12
+          0, NOW(),
+          CASE WHEN $13::double precision IS NOT NULL
+            THEN to_timestamp($13::double precision / 1000.0)
+            ELSE NOW() + ($9::int * interval '1 second')
+          END,
+          $12
         ) RETURNING *`,
         [
           tradingAccount.id,
@@ -25086,11 +25146,14 @@ async function openTradeAtomic(runTx, params) {
           durationSec,
           Boolean(params.isPending),
           params.isPending ? "pending" : "open",
-          legacyTradeId
+          legacyTradeId,
+          useExactClockExpiresAt && parsedExpiresAtMs !== null ? parsedExpiresAtMs : null
         ]
       )
     );
     const tradeRow = tradeRows[0];
+    const persistedOpenedMs = tradeRow?.opened_at ? new Date(tradeRow.opened_at).getTime() : serverNowMs;
+    const persistedExpiresAtMs = tradeRow?.expires_at ? new Date(tradeRow.expires_at).getTime() : targetExpiresAtMs;
     const legacyAcctType = acctType === "self_capital" ? "self_funded" : acctType === "live_funded" ? "funded" : "demo";
     await q(
       `INSERT INTO trade_history (
@@ -25136,10 +25199,15 @@ async function openTradeAtomic(runTx, params) {
         accountId: resolvedLegacyAccountId,
         accountType: acctType,
         asset: symbol,
+        direction,
         strikePrice: strike,
         investment: stake,
         payoutPercentage: payoutPct,
         durationSeconds: durationSec,
+        startTime: persistedOpenedMs,
+        endTime: persistedExpiresAtMs,
+        expiresAt: persistedExpiresAtMs,
+        expiryMode: useExactClockExpiresAt ? "clock" : "timer",
         status: tradeRow.status
       },
       resolvedAccountId: resolvedLegacyAccountId,
@@ -25251,27 +25319,47 @@ async function settleTradeAtomic(runTx, params) {
           statusOverride: params.statusOverride
         });
       }
+      const legacyEffectiveClosePrice = "effectiveClosePrice" in math && typeof math.effectiveClosePrice === "number" && Number.isFinite(math.effectiveClosePrice) && math.effectiveClosePrice > 0 ? math.effectiveClosePrice : Number.isFinite(closePrice) && closePrice > 0 ? closePrice : legacyEntry;
       const updatedLegacy = await q(
         `UPDATE trade_history
          SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
              profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
          WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
          RETURNING *`,
-        [math.outcome, closePrice, math.credit, math.pnl, cleanId, legacyUserId]
+        [math.outcome, legacyEffectiveClosePrice, math.credit, math.pnl, cleanId, legacyUserId]
       ).catch(
         () => q(
           `UPDATE trade_history
            SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
            WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
            RETURNING *`,
-          [math.outcome, closePrice, math.credit, math.pnl, cleanId, legacyUserId]
+          [math.outcome, legacyEffectiveClosePrice, math.credit, math.pnl, cleanId, legacyUserId]
         )
       );
       if (!updatedLegacy[0]) {
+        const legStatus = normalizeTradeStatus(legacyTrade.outcome ?? legacyTrade.status);
+        const legStake = roundMoney2(Number(legacyTrade.locked_stake ?? legacyTrade.stake_amount ?? 0));
+        const legPayout = roundMoney2(Number(legacyTrade.credited_amount ?? legacyTrade.payout_amount ?? 0));
+        const legPnl = roundMoney2(Number(legacyTrade.profit_loss ?? 0));
         return {
           ok: true,
           alreadySettled: true,
-          trade: legacyTrade,
+          trade: {
+            ...legacyTrade,
+            id: String(legacyTrade.id),
+            accountId: String(ta2?.legacy_account_id || legacyTrade.account_id || ""),
+            accountType: acctTypeHint,
+            asset: legacyTrade.symbol,
+            direction: normalizeTradeDirection(legacyTrade.direction),
+            strikePrice: Number(legacyTrade.strike_price ?? 0),
+            closePrice: legacyTrade.close_price !== null && legacyTrade.close_price !== void 0 ? Number(legacyTrade.close_price) : void 0,
+            investment: legStake,
+            pnl: legPnl,
+            netPnl: legPnl,
+            payoutAmount: legPayout,
+            creditedAmount: legPayout,
+            status: legStatus
+          },
           resolvedAccountId: String(ta2?.legacy_account_id || legacyTrade.account_id || ""),
           accountBalance: ta2 ? roundMoney2(Number(ta2.balance)) : null,
           affiliateCommissions: [],
@@ -25313,8 +25401,9 @@ async function settleTradeAtomic(runTx, params) {
           accountId: resolvedLegacyAcctId,
           accountType: acctTypeHint,
           asset: legacyTrade.symbol,
+          direction: normalizeTradeDirection(legacyTrade.direction),
           strikePrice: Number(legacyTrade.strike_price ?? 0),
-          closePrice,
+          closePrice: legacyEffectiveClosePrice,
           investment: math.stake,
           pnl: math.pnl,
           netPnl: math.pnl,
@@ -25331,6 +25420,17 @@ async function settleTradeAtomic(runTx, params) {
     if (!isOpenTradeStatus(trade.status) || trade.settled_at) {
       const existingAcctRows = trade.account_id ? await q("SELECT id, balance, legacy_account_id, account_type FROM trading_accounts WHERE id = $1::uuid LIMIT 1", [trade.account_id]).catch(() => []) : [];
       const existingAcct = existingAcctRows[0] || null;
+      const existingNormStatus = normalizeTradeStatus(trade.status);
+      const existingStake = roundMoney2(Number(trade.locked_stake ?? trade.stake_amount ?? 0));
+      const existingPayoutRate = normalizePayoutRate(trade.payout_rate ?? 0.92);
+      const existingPnl = roundMoney2(Number(trade.profit_loss ?? 0));
+      const existingCredit = trade.credited_amount !== null && trade.credited_amount !== void 0 ? roundMoney2(Number(trade.credited_amount)) : computeExpectedTradePayout({
+        status: existingNormStatus,
+        stake: existingStake,
+        payoutRate: existingPayoutRate,
+        potentialPayout: trade.potential_payout !== null && trade.potential_payout !== void 0 ? Number(trade.potential_payout) : null
+      });
+      const existingExpiresMs = trade.expires_at ? new Date(trade.expires_at).getTime() : void 0;
       return {
         ok: true,
         alreadySettled: true,
@@ -25340,7 +25440,18 @@ async function settleTradeAtomic(runTx, params) {
           canonicalId: String(trade.id),
           accountId: String(existingAcct?.legacy_account_id || trade.account_id || ""),
           accountType: existingAcct ? String(existingAcct.account_type) : void 0,
-          status: normalizeTradeStatus(trade.status)
+          asset: String(trade.asset_symbol || ""),
+          direction: normalizeTradeDirection(trade.direction),
+          strikePrice: Number(trade.entry_price ?? 0),
+          closePrice: trade.exit_price !== null && trade.exit_price !== void 0 ? Number(trade.exit_price) : void 0,
+          investment: existingStake,
+          lockedStake: existingStake,
+          pnl: existingPnl,
+          netPnl: existingPnl,
+          payoutAmount: existingCredit,
+          creditedAmount: existingCredit,
+          ...existingExpiresMs ? { expiresAt: existingExpiresMs } : {},
+          status: existingNormStatus
         },
         resolvedAccountId: String(existingAcct?.legacy_account_id || trade.account_id || ""),
         accountBalance: existingAcct ? roundMoney2(Number(existingAcct.balance)) : null,
@@ -25827,13 +25938,17 @@ async function listUserTradesFromNeon(runQuery, userProfile, accountId) {
       payoutRate,
       potentialPayout: r.potential_payout !== null && r.potential_payout !== void 0 ? Number(r.potential_payout) : null
     });
+    const persistedExpiresAtMs = r.expires_at ? new Date(r.expires_at).getTime() : void 0;
+    const isRowOpen = normStatus === "open" || normStatus === "pending";
+    const openedMs = r.opened_at ? new Date(r.opened_at).getTime() : Date.now();
+    const rowDurationSec = Number(r.duration_seconds ?? 30);
     combined.push({
       id,
       canonicalId: String(r.id),
       accountId: resolvedAcctId,
       accountType: r.account_type || "self_capital",
       asset: r.asset_symbol,
-      direction: r.direction,
+      direction: normalizeTradeDirection(r.direction),
       strikePrice: Number(r.entry_price ?? 0),
       closePrice: r.exit_price !== null && r.exit_price !== void 0 ? Number(r.exit_price) : void 0,
       investment: stake,
@@ -25843,11 +25958,12 @@ async function listUserTradesFromNeon(runQuery, userProfile, accountId) {
       creditedAmount: r.credited_amount !== null && r.credited_amount !== void 0 ? roundMoney2(Number(r.credited_amount)) : payoutAmount,
       pnl: Number(r.profit_loss ?? 0),
       netPnl: Number(r.profit_loss ?? 0),
-      durationSeconds: Number(r.duration_seconds ?? 30),
+      durationSeconds: rowDurationSec,
       status: normStatus,
       breachReason: r.breach_reason || void 0,
-      startTime: r.opened_at ? new Date(r.opened_at).getTime() : Date.now(),
-      endTime: r.settled_at || r.closed_at ? new Date(r.settled_at || r.closed_at).getTime() : r.expires_at ? new Date(r.expires_at).getTime() : (r.opened_at ? new Date(r.opened_at).getTime() : Date.now()) + Number(r.duration_seconds ?? 30) * 1e3,
+      startTime: openedMs,
+      ...persistedExpiresAtMs ? { expiresAt: persistedExpiresAtMs } : {},
+      endTime: isRowOpen ? persistedExpiresAtMs || openedMs + rowDurationSec * 1e3 : r.settled_at || r.closed_at ? new Date(r.settled_at || r.closed_at).getTime() : persistedExpiresAtMs || openedMs + rowDurationSec * 1e3,
       settledAt: r.settled_at ? new Date(r.settled_at).toISOString() : r.closed_at ? new Date(r.closed_at).toISOString() : null
     });
   }
@@ -25861,7 +25977,7 @@ async function listUserTradesFromNeon(runQuery, userProfile, accountId) {
       accountId: r.account_id,
       accountType: r.account_type,
       asset: r.symbol,
-      direction: r.direction,
+      direction: normalizeTradeDirection(r.direction),
       strikePrice: Number(r.strike_price ?? 0),
       closePrice: r.close_price !== null && r.close_price !== void 0 ? Number(r.close_price) : void 0,
       investment: Number(r.locked_stake ?? r.stake_amount ?? 0),
@@ -32006,6 +32122,11 @@ function registerNeonRoutes(app, deps) {
         investment,
         payoutPercentage,
         durationSeconds,
+        expiryMode,
+        expiry_mode,
+        expiresAt,
+        expires_at,
+        endTime,
         accountTier,
         isPending
       } = req.body || {};
@@ -32020,11 +32141,13 @@ function registerNeonRoutes(app, deps) {
         accountId: String(accountId),
         accountTier: accountTier ? String(accountTier) : null,
         asset: String(asset),
-        direction: String(direction).toUpperCase() === "CALL" ? "CALL" : "PUT",
+        direction: normalizeTradeDirection(direction),
         strikePrice: executionPrice,
         investment: Number(investment),
         payoutPercentage: Number(payoutPercentage) || 92,
         durationSeconds: Number(durationSeconds) || 30,
+        expiryMode: expiryMode ?? expiry_mode ?? null,
+        expiresAt: expiresAt ?? expires_at ?? endTime ?? null,
         isPending: Boolean(isPending)
       });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));

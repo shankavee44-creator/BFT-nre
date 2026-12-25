@@ -776,7 +776,17 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     };
     syncAndRollover();
     const interval = setInterval(syncAndRollover, 1000);
-    return () => clearInterval(interval);
+    const handleResumeSync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      syncAndRollover();
+    };
+    window.addEventListener('focus', handleResumeSync);
+    document.addEventListener('visibilitychange', handleResumeSync);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', handleResumeSync);
+      document.removeEventListener('visibilitychange', handleResumeSync);
+    };
   }, [expiryMode]);
 
   const { timezone: userTimezone } = useUserTimezone();
@@ -925,10 +935,48 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => setActiveAlertToast(null), 5000);
     };
+    const handleTradeSettled = (evt: Event) => {
+      const customEvt = evt as CustomEvent<{
+        tradeId?: string;
+        status?: 'won' | 'lost' | 'tie';
+        pnl?: number;
+        closePrice?: number;
+        ok?: boolean;
+      }>;
+      const d = customEvt?.detail;
+      if (!d?.ok || !d.tradeId || !d.status) return;
+      setTradeResultOverlay((prev) => {
+        if (!prev || prev.id !== d.tradeId) return prev;
+        const isWin = d.status === 'won';
+        const isTie = d.status === 'tie';
+        const nextPnl = typeof d.pnl === 'number' && Number.isFinite(d.pnl) ? d.pnl : prev.profitAmount;
+        const nextClose =
+          typeof d.closePrice === 'number' && Number.isFinite(d.closePrice) && d.closePrice > 0
+            ? d.closePrice
+            : prev.closePrice;
+        if (
+          prev.isWin === isWin &&
+          Boolean(prev.isTie) === isTie &&
+          prev.profitAmount === nextPnl &&
+          prev.closePrice === nextClose
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          isWin,
+          isTie,
+          profitAmount: nextPnl,
+          closePrice: nextClose,
+        };
+      });
+    };
     window.addEventListener('bft-trade-rejected', handleTradeRejected);
+    window.addEventListener('bft-trade-settled', handleTradeSettled);
     return () => {
       if (timer) clearTimeout(timer);
       window.removeEventListener('bft-trade-rejected', handleTradeRejected);
+      window.removeEventListener('bft-trade-settled', handleTradeSettled);
     };
   }, []);
 
@@ -1900,9 +1948,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         const livePriceFromFeed = liveMarketFeed.getLatestPrice(trade.asset);
         const tradeMarket = getAssetMarketState(trade.asset);
         const tradeAssetMeta = findAssetBySymbol(trade.asset);
+        const freshestTargetPrice =
+          Number.isFinite(targetPriceRef.current) && targetPriceRef.current > 0
+            ? targetPriceRef.current
+            : currentPriceVal;
         const finalPrice =
           trade.asset === selectedAsset.symbol
-            ? currentPriceVal
+            ? (livePriceFromFeed ?? freshestTargetPrice)
             : (livePriceFromFeed ?? tradeMarket?.lastPrice ?? trade.strikePrice);
 
         const lockedSettlement = evaluateLockedTradeSettlement(
@@ -1987,6 +2039,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             status: settlement.status,
             closePrice: finalPrice,
             pnl: settlement.pnl,
+            creditedAmount: settlement.creditedAmount,
+            payoutAmount: settlement.creditedAmount,
           };
           onUpdateTrade(updatedTrade);
 
@@ -2581,6 +2635,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       startTime: startTimeMs,
       durationSeconds: durationToUse,
       endTime: endTimeMs,
+      expiresAt: endTimeMs,
+      expiryMode: expiryTiming.usedClockSlot ? 'clock' : 'timer',
       status: 'active',
       accountTier: activeAcc.tier,
     };

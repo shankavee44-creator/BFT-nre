@@ -75,3 +75,34 @@ test('formatTradeRowDisplay handles WIN, LOSS, TIE, and OPEN trades accurately',
   assert.equal(openRow.outcomeTone, 'open');
   assert.equal(openRow.payoutFormatted, 'Running');
 });
+
+test('formatTradeRowDisplay normalizes win/draw/pending/UP/DOWN aliases and prefers server creditedAmount', () => {
+  const winAlias = formatTradeRowDisplay(
+    makeTrade({
+      direction: 'UP' as any,
+      investment: 500,
+      potentialPayout: 900,
+      creditedAmount: 960,
+      status: 'win',
+    })
+  );
+  assert.equal(winAlias.isCall, true);
+  assert.equal(winAlias.directionLabel, 'CALL');
+  assert.equal(winAlias.outcomeLabel, 'WIN');
+  assert.equal(winAlias.outcomeTone, 'win');
+  assert.equal(winAlias.payoutFormatted, '+$960.00');
+
+  const drawAlias = formatTradeRowDisplay(
+    makeTrade({ direction: 'DOWN' as any, investment: 120, status: 'draw' })
+  );
+  assert.equal(drawAlias.isCall, false);
+  assert.equal(drawAlias.directionLabel, 'PUT');
+  assert.equal(drawAlias.outcomeLabel, 'TIE');
+  assert.equal(drawAlias.outcomeTone, 'tie');
+  assert.equal(drawAlias.payoutFormatted, '$120.00');
+
+  const pendingAlias = formatTradeRowDisplay(makeTrade({ status: 'pending' }));
+  assert.equal(pendingAlias.outcomeLabel, 'OPEN');
+  assert.equal(pendingAlias.outcomeTone, 'open');
+});
+

@@ -94,6 +94,7 @@ import {
   updateAdminCountryManagerApplicationInNeon,
 } from "./utils/neonAdminOperations";
 import { isValidIanaTimezone, normalizeUserTimezone } from "./utils/timezonePreference";
+import { normalizeTradeDirection } from "./utils/tradeSettlementMath";
 import {
   NEON_NOTIFICATION_AND_TIMEZONE_SCHEMA_STATEMENTS,
   buildWithdrawalSuccessNotificationPayload,
@@ -2771,7 +2772,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
 
       const accountId = String(body.accountId || body.account_id || "").trim();
       const asset = String(body.asset || body.symbol || "EUR/USD");
-      const direction = String(body.direction || "CALL").toUpperCase() === "CALL" ? "CALL" : "PUT";
+      const direction = normalizeTradeDirection(body.direction);
       const investment = Number(body.investment ?? body.amount ?? 0);
       if (!accountId || !investment) {
         return jsonResponse(request, { ok: false, error: "Missing required trade parameters." }, 400);
@@ -2788,6 +2789,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         investment,
         payoutPercentage: Number(body.payoutPercentage ?? body.payout_percentage ?? 92),
         durationSeconds: Number(body.durationSeconds ?? body.duration_seconds ?? 30),
+        expiryMode: body.expiryMode ?? body.expiry_mode ?? null,
+        expiresAt: body.expiresAt ?? body.expires_at ?? body.endTime ?? null,
         isPending: Boolean(body.isPending),
       });
 

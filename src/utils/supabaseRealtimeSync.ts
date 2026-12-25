@@ -381,7 +381,7 @@ export function computeAuthoritativeSettledBalance(params: {
   currentAccountBalance: number;
   stake: number;
   payoutPercentage: number;
-  direction: 'CALL' | 'PUT';
+  direction: 'CALL' | 'PUT' | string;
   strikePrice: number;
   closePrice: number;
   pipDecimals?: number;

@@ -1990,6 +1990,8 @@ export async function apiPlaceTrade(params: {
   durationSeconds: number;
   startTime?: number;
   endTime?: number;
+  expiryMode?: 'clock' | 'timer' | 'time';
+  expiresAt?: number | string;
   accountTier?: string;
   breachFlag?: boolean;
   breachReason?: string;

@@ -3624,7 +3624,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
 
               const durationSec = Number(trade.durationSeconds) || 30;
               const startTimeMs = Number(trade.startTime) || Date.now();
-              const expiresAt = Number(trade.endTime) || startTimeMs + durationSec * 1000;
+              const expiresAt = Number(trade.expiresAt) || Number(trade.endTime) || startTimeMs + durationSec * 1000;
               const totalDurationMs = Math.max(1000, expiresAt - startTimeMs);
               const remainingMs = Math.max(0, expiresAt - now);
               const remainingSeconds = Math.ceil(remainingMs / 1000);
