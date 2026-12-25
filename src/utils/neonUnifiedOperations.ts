@@ -29,6 +29,7 @@ import {
   calculateThreeTierCommissions,
   computeDrawdownMetrics,
   evaluateLiveFundedOrderRules,
+  isFundedAccountBreachedOrInactive,
   formatCryptoNetworkLabel,
   generateBase32Secret,
   hashSessionTokenSha256,
@@ -1309,6 +1310,45 @@ export async function openTradeAtomic(
 
     // Strict rule enforcement for `live_funded` accounts
     if (acctType === "live_funded") {
+      const legacyLookupId = String(tradingAccount.legacy_account_id || params.accountId || "").trim();
+      const legacyFundedRows = legacyLookupId
+        ? await q(
+            `SELECT * FROM funded_accounts WHERE (id = $1 OR id = $2) AND user_id = $3 LIMIT 1 FOR UPDATE`,
+            [legacyLookupId, String(tradingAccount.id), legacyUserId]
+          ).catch(() => [])
+        : [];
+      const legacyFunded = legacyFundedRows[0] || null;
+
+      const effectiveStatus = String(
+        isFundedAccountBreachedOrInactive(tradingAccount)
+          ? tradingAccount.status || "breached"
+          : legacyFunded && isFundedAccountBreachedOrInactive(legacyFunded)
+          ? legacyFunded.status || "breached"
+          : tradingAccount.status || legacyFunded?.status || "active"
+      ).toLowerCase();
+      const effectiveIsActive =
+        tradingAccount.is_active === false || legacyFunded?.is_active === false
+          ? false
+          : tradingAccount.is_active ?? legacyFunded?.is_active ?? true;
+      const effectiveBreachedAt =
+        tradingAccount.breached_at ?? legacyFunded?.breached_at ?? null;
+
+      if (
+        isFundedAccountBreachedOrInactive({
+          status: effectiveStatus,
+          is_active: effectiveIsActive,
+          breached_at: effectiveBreachedAt,
+        })
+      ) {
+        const breachReasonText =
+          String(tradingAccount.breach_reason || legacyFunded?.breach_reason || "").trim() ||
+          `This Live Funded account is ${effectiveStatus === "active" ? "breached" : effectiveStatus} and cannot open new trades.`;
+        throw new LedgerBusinessError(403, "ACCOUNT_BREACHED", breachReasonText, {
+          accountId: String(tradingAccount.legacy_account_id || tradingAccount.id),
+          accountStatus: effectiveStatus === "active" ? "breached" : effectiveStatus,
+        });
+      }
+
       const openRows = await q(
         `SELECT asset_symbol, direction, stake_amount
          FROM trades
@@ -1341,7 +1381,9 @@ export async function openTradeAtomic(
           ? 30
           : durationSec;
       const check = evaluateLiveFundedOrderRules({
-        accountStatus: String(tradingAccount.status || "active"),
+        accountStatus: effectiveStatus,
+        isActive: effectiveIsActive,
+        breachedAt: effectiveBreachedAt,
         initialBalance: initBal,
         currentBalance: curBal,
         assetSymbol: symbol,
@@ -1361,7 +1403,13 @@ export async function openTradeAtomic(
           : null,
       });
       if (!check.allowed) {
-        throw new LedgerBusinessError(400, check.code || "FUNDED_RULE_VIOLATION", check.error || "Trade rejected by funded account rules.");
+        const httpStatus =
+          check.code === "ACCOUNT_BREACHED" || check.code === "ACCOUNT_NOT_ACTIVE" ? 403 : 400;
+        throw new LedgerBusinessError(
+          httpStatus,
+          check.code || "FUNDED_RULE_VIOLATION",
+          check.error || "Trade rejected by funded account rules."
+        );
       }
     } else if (curBal < stake) {
       throw new LedgerBusinessError(
@@ -1371,7 +1419,7 @@ export async function openTradeAtomic(
       );
     }
 
-    // Atomic balance deduction with balance >= stake guard (row already locked FOR UPDATE)
+    // Atomic balance deduction with balance >= stake and active status guard (row already locked FOR UPDATE)
     const deducted = await q(
       `UPDATE trading_accounts
        SET balance = balance - $1, updated_at = NOW()
@@ -1380,6 +1428,23 @@ export async function openTradeAtomic(
       [stake, tradingAccount.id]
     );
     if (!deducted[0]) {
+      const latestTa = await q(
+        `SELECT status, breach_reason FROM trading_accounts WHERE id = $1::uuid LIMIT 1`,
+        [tradingAccount.id]
+      ).catch(() => []);
+      const latestStatus = String(latestTa[0]?.status || tradingAccount.status || "active").toLowerCase();
+      if (latestStatus !== "active") {
+        throw new LedgerBusinessError(
+          403,
+          "ACCOUNT_BREACHED",
+          String(latestTa[0]?.breach_reason || "").trim() ||
+            `This account is ${latestStatus} and cannot open new trades.`,
+          {
+            accountId: String(tradingAccount.legacy_account_id || tradingAccount.id),
+            accountStatus: latestStatus,
+          }
+        );
+      }
       throw new LedgerBusinessError(
         400,
         "INSUFFICIENT_BALANCE",

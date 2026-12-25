@@ -335,6 +335,7 @@ export interface RecentSettledTradeSnapshot {
 export interface FundedRuleCheckResult {
   allowed: boolean;
   code?:
+    | "ACCOUNT_BREACHED"
     | "ACCOUNT_NOT_ACTIVE"
     | "FUNDED_MIN_DURATION_VIOLATION"
     | "FUNDED_HEDGING_VIOLATION"
@@ -352,8 +353,48 @@ export function normalizeAssetKey(symbol: string): string {
     .replace(/[^A-Z0-9]/g, "");
 }
 
+export type FundedRuleErrorCode =
+  | "ACCOUNT_BREACHED"
+  | "ACCOUNT_NOT_ACTIVE"
+  | "FUNDED_MIN_DURATION_VIOLATION"
+  | "FUNDED_HEDGING_VIOLATION"
+  | "FUNDED_SAME_ASSET_LIMIT"
+  | "FUNDED_MARTINGALE_VIOLATION"
+  | "FUNDED_RISK_LIMIT_VIOLATION"
+  | "INSUFFICIENT_BALANCE";
+
+export function isNonTradableFundedStatus(status?: string | null): boolean {
+  const s = String(status || "").trim().toLowerCase();
+  if (!s || s === "active") return false;
+  return (
+    s.includes("breach") ||
+    s === "failed" ||
+    s === "disabled" ||
+    s === "suspended" ||
+    s === "closed" ||
+    s === "terminated"
+  );
+}
+
+export function isFundedAccountBreachedOrInactive(row: {
+  status?: string | null;
+  is_active?: boolean | null;
+  isActive?: boolean | null;
+  breached_at?: string | number | Date | null;
+  breachedAt?: string | number | Date | null;
+}): boolean {
+  if (row.is_active === false || row.isActive === false) return true;
+  const ba = row.breached_at ?? row.breachedAt;
+  if (ba !== undefined && ba !== null && String(ba).trim() !== "" && Number(ba) !== 0) {
+    return true;
+  }
+  return isNonTradableFundedStatus(row.status);
+}
+
 export function evaluateLiveFundedOrderRules(params: {
   accountStatus: string;
+  isActive?: boolean | null;
+  breachedAt?: string | number | Date | null;
   initialBalance: number;
   currentBalance: number;
   assetSymbol: string;
@@ -363,7 +404,26 @@ export function evaluateLiveFundedOrderRules(params: {
   openTrades: OpenTradeSnapshot[];
   lastSettledTrade?: RecentSettledTradeSnapshot | null;
 }): FundedRuleCheckResult {
-  const status = String(params.accountStatus || "active").toLowerCase();
+  const status = String(params.accountStatus || "active").trim().toLowerCase();
+  if (
+    isFundedAccountBreachedOrInactive({
+      status,
+      isActive: params.isActive,
+      breachedAt: params.breachedAt,
+    })
+  ) {
+    const label =
+      params.isActive === false
+        ? "disabled"
+        : status === "active" && params.breachedAt != null
+        ? "breached"
+        : status || "breached";
+    return {
+      allowed: false,
+      code: "ACCOUNT_BREACHED",
+      error: `This Live Funded account is ${label} and cannot open new trades.`,
+    };
+  }
   if (status !== "active") {
     return {
       allowed: false,

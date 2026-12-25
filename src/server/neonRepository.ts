@@ -424,7 +424,16 @@ export function mapNeonAccountsToTradingAccounts(params: {
       phase,
       accountCategory: "funded",
       breachReason: f.breach_reason || undefined,
-      breachType: status === "breached" ? "hard" : undefined,
+      breachType:
+        status.includes("breach") || status === "failed" || Boolean(f.breached_at)
+          ? status.includes("soft")
+            ? "soft"
+            : "hard"
+          : undefined,
+      breachedAt: f.breached_at ? new Date(f.breached_at).getTime() : undefined,
+      breached_at: f.breached_at ? new Date(f.breached_at).toISOString() : null,
+      is_active: typeof f.is_active === "boolean" ? f.is_active : undefined,
+      isActive: typeof f.is_active === "boolean" ? f.is_active : undefined,
       tradesCount: Number(f.trades_count ?? 0),
       winRate: Number(f.win_rate ?? 0),
       tradingDaysCompleted: 1,
@@ -1195,12 +1204,22 @@ export async function getNeonAccountsForUser(userId: string, userEmail: string) 
       canonicalFundedByKey.get(String(f.id));
     if (!match) return f;
     const authBal = Number(match.balance ?? f.balance ?? f.account_size ?? 10000);
+    const effectiveIsActive =
+      match.is_active === false || f.is_active === false
+        ? false
+        : typeof match.is_active === "boolean"
+        ? match.is_active
+        : typeof f.is_active === "boolean"
+        ? f.is_active
+        : undefined;
     return {
       ...f,
       balance: authBal,
       equity: authBal,
       status: String(match.status || f.status || "active").toLowerCase(),
       breach_reason: match.breach_reason ?? f.breach_reason,
+      breached_at: match.breached_at ?? f.breached_at ?? null,
+      ...(effectiveIsActive !== undefined ? { is_active: effectiveIsActive } : {}),
       updated_at: match.updated_at || f.updated_at,
     };
   });
@@ -1223,6 +1242,8 @@ export async function getNeonAccountsForUser(userId: string, userEmail: string) 
         phase: "funded",
         status: String(cf.status || "active").toLowerCase(),
         breach_reason: cf.breach_reason || null,
+        breached_at: cf.breached_at ?? null,
+        ...(typeof cf.is_active === "boolean" ? { is_active: cf.is_active } : {}),
         created_at: cf.created_at,
         updated_at: cf.updated_at,
       });

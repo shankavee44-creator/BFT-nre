@@ -464,9 +464,12 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
             <span className="font-semibold text-white">Daily Pause (Soft Breach)</span>
           </div>
         ) : isHardBreached ? (
-          <div className="h-10 rounded-lg bg-rose-950/60 border border-rose-500/50 flex items-center justify-center gap-1.5 font-mono text-[11px] text-rose-200">
-            <Lock className="w-3.5 h-3.5 text-rose-400" />
-            <span className="font-semibold text-white">Terminal Locked (Hard Breach)</span>
+          <div
+            data-testid="mobile-breached-lock-notice"
+            className="h-10 rounded-lg bg-rose-950/60 border border-rose-500/50 flex items-center justify-center gap-1.5 font-mono text-[11px] text-rose-200 px-2 text-center"
+          >
+            <Lock className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            <span className="font-semibold text-white truncate">Account Breached — Trading Disabled</span>
           </div>
         ) : riskBarricaded ? (
           <div className="h-10 rounded-lg bg-rose-950/50 border border-rose-500/45 flex items-center justify-center text-[10.5px] text-rose-200 font-medium px-2 text-center">

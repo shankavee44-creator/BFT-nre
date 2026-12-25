@@ -1092,13 +1092,23 @@ export function sanitizeAccountForAntiBreach(account: TradingAccount): TradingAc
     status === 'failed' ||
     status === 'breached';
 
-  // Personal Live, Demo, Passed accounts, or newly purchased accounts (including Instant Funded) with 0 trades and full balance must never be marked breached
+  const rawBreachedAt = (account as any).breached_at ?? (account as any).breachedAt;
+  const hasExplicitServerBreach =
+    (account as any).is_active === false ||
+    (account as any).isActive === false ||
+    (rawBreachedAt !== undefined &&
+      rawBreachedAt !== null &&
+      String(rawBreachedAt).trim() !== '' &&
+      Number(rawBreachedAt) !== 0) ||
+    (typeof account.breachReason === 'string' && account.breachReason.trim().length > 0);
+
+  // Personal Live, Demo, Passed accounts, or newly purchased accounts (including Instant Funded) with 0 trades and full balance must never be marked breached unless explicitly breached by the server
   if (isPersonal || isDemo || status === 'passed' || status === 'passed_phase_1') {
     if (isBreachStatus) {
       status = 'active';
       breachType = 'none';
     }
-  } else if (hasNoTradesYet && curBal >= initBal) {
+  } else if (hasNoTradesYet && curBal >= initBal && !hasExplicitServerBreach) {
     if (isBreachStatus) {
       status = 'active';
       breachType = 'none';
@@ -1160,11 +1170,26 @@ export function isAccountSoftBreached(account?: TradingAccount | null): boolean 
 export function isAccountHardBreached(account?: TradingAccount | null): boolean {
   if (!account || isPersonalLiveAccount(account) || isDemoAccount(account)) return false;
   if (isAccountSoftBreached(account)) return false;
+  if ((account as any).is_active === false || (account as any).isActive === false) return true;
+  const rawBreachedAt = (account as any).breached_at ?? (account as any).breachedAt;
+  if (
+    rawBreachedAt !== undefined &&
+    rawBreachedAt !== null &&
+    String(rawBreachedAt).trim() !== '' &&
+    Number(rawBreachedAt) !== 0
+  ) {
+    return true;
+  }
+  const s = String(account.status || '').trim().toLowerCase();
   return (
-    account.status === 'hard_breached' ||
-    account.status === 'hard-breached' ||
-    account.status === 'failed' ||
-    account.status === 'breached' ||
+    s === 'hard_breached' ||
+    s === 'hard-breached' ||
+    s === 'failed' ||
+    s === 'breached' ||
+    s === 'disabled' ||
+    s === 'suspended' ||
+    s === 'closed' ||
+    s === 'terminated' ||
     account.breachType === 'hard'
   );
 }

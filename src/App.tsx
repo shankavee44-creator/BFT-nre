@@ -1757,6 +1757,58 @@ export default function App() {
         if (demoAcc && !protectedIds.has(demoAcc.id)) freshDemoBal = Number(demoAcc.currentBalance);
         if (personalAcc && !protectedIds.has(personalAcc.id)) freshSelfBal = Number(personalAcc.currentBalance);
         if (fundedAcc && !protectedIds.has(fundedAcc.id)) freshFundedBal = Number(fundedAcc.currentBalance);
+
+        // If the persisted/active account became breached or disabled in Neon, immediately switch to an eligible account
+        const isEligibleServerAccount = (acc: TradingAccount | undefined | null) => {
+          if (!acc) return false;
+          if (isPersonalLiveAccount(acc) || isDemoAccount(acc)) {
+            const st = String(acc.status || '').trim().toLowerCase();
+            return st !== 'disabled' && st !== 'terminated';
+          }
+          if (isAccountHardBreached(acc) || isAccountSoftBreached(acc)) return false;
+          const st = String(acc.status || '').trim().toLowerCase();
+          if (
+            st.includes('breach') ||
+            st === 'failed' ||
+            st === 'disabled' ||
+            st === 'suspended' ||
+            st === 'closed' ||
+            st === 'terminated'
+          ) {
+            return false;
+          }
+          if ((acc as any).is_active === false || (acc as any).isActive === false) return false;
+          const rawBa = (acc as any).breached_at ?? (acc as any).breachedAt;
+          if (rawBa !== undefined && rawBa !== null && String(rawBa).trim() !== '' && Number(rawBa) !== 0) {
+            return false;
+          }
+          return true;
+        };
+
+        const currentActiveAcc = findMatchingAccount(payload.accounts, activeAccountIdRef.current);
+        if (currentActiveAcc && !isEligibleServerAccount(currentActiveAcc)) {
+          const fallbackAcc =
+            payload.accounts.find(
+              (a: TradingAccount) =>
+                !isDemoAccount(a) && !isPersonalLiveAccount(a) && isEligibleServerAccount(a)
+            ) ||
+            (personalAcc && isEligibleServerAccount(personalAcc) ? personalAcc : null) ||
+            (demoAcc && isEligibleServerAccount(demoAcc) ? demoAcc : null) ||
+            payload.accounts.find((a: TradingAccount) => isEligibleServerAccount(a)) ||
+            null;
+          if (fallbackAcc && fallbackAcc.id !== activeAccountIdRef.current) {
+            activeAccountIdRef.current = fallbackAcc.id;
+            setActiveAccountId(fallbackAcc.id);
+            saveActiveAccountId(fallbackAcc.id);
+            setUrlRequestedAccountId(fallbackAcc.id);
+            if (typeof window !== 'undefined' && window.location.pathname.includes('/terminal')) {
+              const nextUrl = buildTerminalUrlWithAccountId(fallbackAcc.id, window.location.search);
+              if (window.location.pathname + window.location.search !== nextUrl) {
+                window.history.replaceState(null, '', nextUrl);
+              }
+            }
+          }
+        }
       }
 
       setUserProfile((prev) => {

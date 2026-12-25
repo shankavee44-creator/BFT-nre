@@ -20370,8 +20370,33 @@ async function verifyTotpCode(token, secretBase32, windowSteps = 1, timestampMs 
 function normalizeAssetKey(symbol) {
   return String(symbol || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
+function isNonTradableFundedStatus(status) {
+  const s = String(status || "").trim().toLowerCase();
+  if (!s || s === "active") return false;
+  return s.includes("breach") || s === "failed" || s === "disabled" || s === "suspended" || s === "closed" || s === "terminated";
+}
+function isFundedAccountBreachedOrInactive(row) {
+  if (row.is_active === false || row.isActive === false) return true;
+  const ba = row.breached_at ?? row.breachedAt;
+  if (ba !== void 0 && ba !== null && String(ba).trim() !== "" && Number(ba) !== 0) {
+    return true;
+  }
+  return isNonTradableFundedStatus(row.status);
+}
 function evaluateLiveFundedOrderRules(params) {
-  const status = String(params.accountStatus || "active").toLowerCase();
+  const status = String(params.accountStatus || "active").trim().toLowerCase();
+  if (isFundedAccountBreachedOrInactive({
+    status,
+    isActive: params.isActive,
+    breachedAt: params.breachedAt
+  })) {
+    const label = params.isActive === false ? "disabled" : status === "active" && params.breachedAt != null ? "breached" : status || "breached";
+    return {
+      allowed: false,
+      code: "ACCOUNT_BREACHED",
+      error: `This Live Funded account is ${label} and cannot open new trades.`
+    };
+  }
   if (status !== "active") {
     return {
       allowed: false,
@@ -25713,6 +25738,28 @@ async function openTradeAtomic(runTx, params) {
     const initBal = roundMoney2(Number(tradingAccount.initial_balance ?? curBal));
     const acctType = String(tradingAccount.account_type);
     if (acctType === "live_funded") {
+      const legacyLookupId = String(tradingAccount.legacy_account_id || params.accountId || "").trim();
+      const legacyFundedRows = legacyLookupId ? await q(
+        `SELECT * FROM funded_accounts WHERE (id = $1 OR id = $2) AND user_id = $3 LIMIT 1 FOR UPDATE`,
+        [legacyLookupId, String(tradingAccount.id), legacyUserId]
+      ).catch(() => []) : [];
+      const legacyFunded = legacyFundedRows[0] || null;
+      const effectiveStatus = String(
+        isFundedAccountBreachedOrInactive(tradingAccount) ? tradingAccount.status || "breached" : legacyFunded && isFundedAccountBreachedOrInactive(legacyFunded) ? legacyFunded.status || "breached" : tradingAccount.status || legacyFunded?.status || "active"
+      ).toLowerCase();
+      const effectiveIsActive = tradingAccount.is_active === false || legacyFunded?.is_active === false ? false : tradingAccount.is_active ?? legacyFunded?.is_active ?? true;
+      const effectiveBreachedAt = tradingAccount.breached_at ?? legacyFunded?.breached_at ?? null;
+      if (isFundedAccountBreachedOrInactive({
+        status: effectiveStatus,
+        is_active: effectiveIsActive,
+        breached_at: effectiveBreachedAt
+      })) {
+        const breachReasonText = String(tradingAccount.breach_reason || legacyFunded?.breach_reason || "").trim() || `This Live Funded account is ${effectiveStatus === "active" ? "breached" : effectiveStatus} and cannot open new trades.`;
+        throw new LedgerBusinessError(403, "ACCOUNT_BREACHED", breachReasonText, {
+          accountId: String(tradingAccount.legacy_account_id || tradingAccount.id),
+          accountStatus: effectiveStatus === "active" ? "breached" : effectiveStatus
+        });
+      }
       const openRows = await q(
         `SELECT asset_symbol, direction, stake_amount
          FROM trades
@@ -25738,7 +25785,9 @@ async function openTradeAtomic(runTx, params) {
       );
       const ruleDurationSec = useExactClockExpiresAt && parsedExpiresAtMs !== null && parsedExpiresAtMs % 6e4 === 0 && durationSec >= 27 && durationSec < 30 ? 30 : durationSec;
       const check = evaluateLiveFundedOrderRules({
-        accountStatus: String(tradingAccount.status || "active"),
+        accountStatus: effectiveStatus,
+        isActive: effectiveIsActive,
+        breachedAt: effectiveBreachedAt,
         initialBalance: initBal,
         currentBalance: curBal,
         assetSymbol: symbol,
@@ -25756,7 +25805,12 @@ async function openTradeAtomic(runTx, params) {
         } : null
       });
       if (!check.allowed) {
-        throw new LedgerBusinessError(400, check.code || "FUNDED_RULE_VIOLATION", check.error || "Trade rejected by funded account rules.");
+        const httpStatus = check.code === "ACCOUNT_BREACHED" || check.code === "ACCOUNT_NOT_ACTIVE" ? 403 : 400;
+        throw new LedgerBusinessError(
+          httpStatus,
+          check.code || "FUNDED_RULE_VIOLATION",
+          check.error || "Trade rejected by funded account rules."
+        );
       }
     } else if (curBal < stake) {
       throw new LedgerBusinessError(
@@ -25773,6 +25827,22 @@ async function openTradeAtomic(runTx, params) {
       [stake, tradingAccount.id]
     );
     if (!deducted[0]) {
+      const latestTa = await q(
+        `SELECT status, breach_reason FROM trading_accounts WHERE id = $1::uuid LIMIT 1`,
+        [tradingAccount.id]
+      ).catch(() => []);
+      const latestStatus = String(latestTa[0]?.status || tradingAccount.status || "active").toLowerCase();
+      if (latestStatus !== "active") {
+        throw new LedgerBusinessError(
+          403,
+          "ACCOUNT_BREACHED",
+          String(latestTa[0]?.breach_reason || "").trim() || `This account is ${latestStatus} and cannot open new trades.`,
+          {
+            accountId: String(tradingAccount.legacy_account_id || tradingAccount.id),
+            accountStatus: latestStatus
+          }
+        );
+      }
       throw new LedgerBusinessError(
         400,
         "INSUFFICIENT_BALANCE",
@@ -30958,7 +31028,11 @@ function mapNeonAccountsToTradingAccounts(params) {
       phase,
       accountCategory: "funded",
       breachReason: f.breach_reason || void 0,
-      breachType: status === "breached" ? "hard" : void 0,
+      breachType: status.includes("breach") || status === "failed" || Boolean(f.breached_at) ? status.includes("soft") ? "soft" : "hard" : void 0,
+      breachedAt: f.breached_at ? new Date(f.breached_at).getTime() : void 0,
+      breached_at: f.breached_at ? new Date(f.breached_at).toISOString() : null,
+      is_active: typeof f.is_active === "boolean" ? f.is_active : void 0,
+      isActive: typeof f.is_active === "boolean" ? f.is_active : void 0,
       tradesCount: Number(f.trades_count ?? 0),
       winRate: Number(f.win_rate ?? 0),
       tradingDaysCompleted: 1,
@@ -31515,12 +31589,15 @@ async function getNeonAccountsForUser(userId, userEmail) {
     const match = f.trading_account_uuid && canonicalFundedByKey.get(String(f.trading_account_uuid)) || canonicalFundedByKey.get(String(f.id));
     if (!match) return f;
     const authBal = Number(match.balance ?? f.balance ?? f.account_size ?? 1e4);
+    const effectiveIsActive = match.is_active === false || f.is_active === false ? false : typeof match.is_active === "boolean" ? match.is_active : typeof f.is_active === "boolean" ? f.is_active : void 0;
     return {
       ...f,
       balance: authBal,
       equity: authBal,
       status: String(match.status || f.status || "active").toLowerCase(),
       breach_reason: match.breach_reason ?? f.breach_reason,
+      breached_at: match.breached_at ?? f.breached_at ?? null,
+      ...effectiveIsActive !== void 0 ? { is_active: effectiveIsActive } : {},
       updated_at: match.updated_at || f.updated_at
     };
   });
@@ -31543,6 +31620,8 @@ async function getNeonAccountsForUser(userId, userEmail) {
         phase: "funded",
         status: String(cf.status || "active").toLowerCase(),
         breach_reason: cf.breach_reason || null,
+        breached_at: cf.breached_at ?? null,
+        ...typeof cf.is_active === "boolean" ? { is_active: cf.is_active } : {},
         created_at: cf.created_at,
         updated_at: cf.updated_at
       });
@@ -32651,6 +32730,7 @@ function registerNeonRoutes(app, deps) {
   });
   app.get("/api/account", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const user = await resolveAuthenticatedNeonUser(req, {
         allowAutoProvision: false,
         requireValidToken: true
@@ -32692,6 +32772,7 @@ function registerNeonRoutes(app, deps) {
   });
   app.get("/api/accounts", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
       const [latestKyc, accounts] = await Promise.all([

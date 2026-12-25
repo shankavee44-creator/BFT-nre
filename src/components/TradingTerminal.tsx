@@ -234,6 +234,7 @@ import {
   resolveBreachAccountLabel,
   resolveBreachReasonText,
 } from './BreachStatusBadge';
+import { requestAccountStateSync } from '../utils/accountSync';
 import { QuotexAssetModal } from './QuotexAssetModal';
 import { QuotexMobileDock } from './QuotexMobileDock';
 import { QuotexMobileNav } from './QuotexMobileNav';
@@ -555,6 +556,32 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
     const listMatch = findMatchingAccount(accounts, effectiveRequestedAccountId);
     if (listMatch) {
+      if (isBreachedOrTerminatedAccount(listMatch, readLocalFundedWallets())) {
+        const eligibleFallback =
+          accounts.find(
+            (a) =>
+              a.id !== listMatch.id &&
+              !isPersonalLiveAccount(a) &&
+              !isDemoAccount(a) &&
+              !isBreachedOrTerminatedAccount(a, readLocalFundedWallets())
+          ) ||
+          accounts.find(
+            (a) =>
+              a.id !== listMatch.id &&
+              isPersonalLiveAccount(a) &&
+              !isBreachedOrTerminatedAccount(a, readLocalFundedWallets())
+          ) ||
+          accounts.find(
+            (a) => a.id !== listMatch.id && !isBreachedOrTerminatedAccount(a, readLocalFundedWallets())
+          );
+        setResolvedExternalAccount(null);
+        if (eligibleFallback) {
+          onSelectAccount?.(eligibleFallback.id);
+          requestAccountStateSync('breached_url_account_redirect');
+        }
+        setIsFetchingExternalAccount(false);
+        return;
+      }
       setResolvedExternalAccount(listMatch);
       onSelectAccount?.(listMatch.id);
       setIsFetchingExternalAccount(false);
@@ -584,6 +611,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           ownerId: fetched.ownerId || userProfile?.id,
           ownerEmail: fetched.ownerEmail || userProfile?.email,
         };
+        if (isBreachedOrTerminatedAccount(ownedFetched, readLocalFundedWallets())) {
+          setResolvedExternalAccount(null);
+          onUpdateAccount(ownedFetched);
+          requestAccountStateSync('breached_fetched_account_blocked');
+          return;
+        }
         setResolvedExternalAccount(ownedFetched);
         onUpdateAccount(ownedFetched);
         onSelectAccount?.(ownedFetched.id);
@@ -967,9 +1000,14 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const handleTradeRejected = (evt: Event) => {
-      const customEvt = evt as CustomEvent<{ error?: string }>;
+      const customEvt = evt as CustomEvent<{ error?: string; code?: string }>;
+      const code = String(customEvt?.detail?.code || '');
       const msg = customEvt?.detail?.error || 'Order rejected by funded account rules.';
+      setTradeError(msg);
       setActiveAlertToast(msg);
+      if (code === 'ACCOUNT_BREACHED' || code === 'ACCOUNT_NOT_ACTIVE') {
+        requestAccountStateSync('account_breached_403');
+      }
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => setActiveAlertToast(null), 5000);
     };
@@ -1266,7 +1304,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   onSelectAccountRef.current = onSelectAccount;
 
   const isAccountCurrentlyBreached =
-    Boolean(account) && (isBreached || isBreachedOrTerminatedAccount(account));
+    Boolean(account) &&
+    (isBreached || isBreachedOrTerminatedAccount(account, localTerminalWallets));
   const resolvedTerminalBreachReason = isAccountCurrentlyBreached
     ? fundedWalletBreachState?.breachReason ||
       resolveBreachReasonText(account, isSoftBreached)
@@ -1313,6 +1352,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     ) {
       autoSwitchedBreachRef.current = activeId;
       onSelectAccountRef.current?.(preferredBreachFallbackId);
+      requestAccountStateSync('breached_account_autoswitch');
     }
   }, [
     account?.id,
@@ -2400,14 +2440,20 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         ? findWalletForAccount(readLocalFundedWallets(), activeAcc)
         : null;
     const walletLockState = resolveFundedWalletBreachState(localWalletForAcc, activeAcc, Date.now());
-    if (isAccountHardBreached(activeAcc) || isAccountSoftBreached(activeAcc) || walletLockState.isLaunchBlocked) {
+    if (
+      isAccountHardBreached(activeAcc) ||
+      isAccountSoftBreached(activeAcc) ||
+      isBreachedOrTerminatedAccount(activeAcc, localWalletForAcc ? [localWalletForAcc] : undefined) ||
+      walletLockState.isLaunchBlocked
+    ) {
       soundEngine.playTradeLoss();
       setTradeError(
         walletLockState.isSoftBreach || isAccountSoftBreached(activeAcc)
           ? `Soft Breach Cooldown Active (Resumes in ${walletLockState.countdownFormatted}): ${walletLockState.breachReason || 'Account temporarily locked.'}`
-          : `Account permanently locked (Hard Breach): ${walletLockState.breachReason || 'Trading is disabled.'}`
+          : `Account Breached — Trading Disabled: ${walletLockState.breachReason || resolveBreachReasonText(activeAcc, false)}`
       );
       setIsBreachModalOpen(true);
+      requestAccountStateSync('trade_blocked_breached_client');
       return;
     }
 
@@ -2797,6 +2843,16 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   };
 
   const handleTriggerTrade = (direction: BinaryOptionDirection) => {
+    if (isAccountCurrentlyBreached) {
+      soundEngine.playTradeLoss();
+      setTradeError(
+        isSoftBreached
+          ? resolvedTerminalBreachReason || 'Daily Pause active. Trading temporarily disabled.'
+          : resolvedTerminalBreachReason || 'Account breached — trading disabled.'
+      );
+      requestAccountStateSync('trade_trigger_blocked_breached');
+      return;
+    }
     if (effectiveInvestment > MAX_SINGLE_TRADE_INVESTMENT_USD) {
       soundEngine.playTradeLoss();
       setTradeError(
@@ -5916,8 +5972,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 />
                 <span className="text-[10.5px] text-[#8B94A3]">Trading paused until reset</span>
               </div>
-            ) : isHardBreached ? (
-              <div className="p-3 rounded-lg bg-[#0d1016] border border-white/10 flex flex-col items-center gap-2 text-center">
+            ) : isHardBreached || isAccountCurrentlyBreached ? (
+              <div
+                data-testid="desktop-breached-lock-notice"
+                className="p-3 rounded-lg bg-[#0d1016] border border-rose-500/35 flex flex-col items-center gap-2 text-center"
+              >
                 <BreachStatusBadge
                   align="right"
                   accountLabel={resolveBreachAccountLabel(account)}
@@ -5926,7 +5985,25 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     resolveBreachReasonText(account, false)
                   }
                 />
-                <span className="text-[10.5px] text-[#8B94A3]">Account breached</span>
+                <span className="text-[10.5px] text-rose-300">Account breached — trading disabled</span>
+                <div className="grid grid-cols-2 gap-1.5 w-full pt-0.5">
+                  <button
+                    type="button"
+                    disabled
+                    data-testid="quotex-buy-btn"
+                    className="h-9 rounded-lg bg-[#16B978]/25 text-white/45 font-semibold text-xs cursor-not-allowed border border-white/10"
+                  >
+                    Buy
+                  </button>
+                  <button
+                    type="button"
+                    disabled
+                    data-testid="quotex-sell-btn"
+                    className="h-9 rounded-lg bg-[#EF4444]/25 text-white/45 font-semibold text-xs cursor-not-allowed border border-white/10"
+                  >
+                    Sell
+                  </button>
+                </div>
               </div>
             ) : riskBarricade.barricaded ? (
               <div className="space-y-1.5">
@@ -6073,7 +6150,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           pendingTriggerPrice={pendingTriggerPrice}
           onChangePendingTriggerPrice={setPendingTriggerPrice}
           isSoftBreached={isSoftBreached}
-          isHardBreached={isHardBreached}
+          isHardBreached={isHardBreached || isAccountCurrentlyBreached}
           riskBarricaded={riskBarricade.barricaded}
           isFundedRestricted={isFundedDurationRestrictedAccount(effectiveAccount)}
           tradeError={tradeError}

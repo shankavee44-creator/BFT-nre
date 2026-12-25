@@ -29,14 +29,29 @@ export function isBreachedOrTerminatedAccount(
   }
 
   if (
-    status === 'hard_breached' ||
-    status === 'hard-breached' ||
-    status === 'soft_breached' ||
-    status === 'soft-breached' ||
-    status === 'breached' ||
+    (account as any).is_active === false ||
+    (account as any).isActive === false
+  ) {
+    return true;
+  }
+
+  const rawBreachedAt = (account as any).breached_at ?? (account as any).breachedAt;
+  if (
+    rawBreachedAt !== undefined &&
+    rawBreachedAt !== null &&
+    String(rawBreachedAt).trim() !== '' &&
+    Number(rawBreachedAt) !== 0
+  ) {
+    return true;
+  }
+
+  if (
+    status.includes('breach') ||
     status === 'terminated' ||
     status === 'failed' ||
-    status === 'disabled'
+    status === 'disabled' ||
+    status === 'suspended' ||
+    status === 'closed'
   ) {
     return true;
   }

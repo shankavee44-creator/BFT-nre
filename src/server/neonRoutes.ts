@@ -1089,6 +1089,7 @@ export function registerNeonRoutes(
   // 11. Account & Accounts (Funded, Self-Funded, Demo — direct Neon read)
   app.get("/api/account", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const user = await resolveAuthenticatedNeonUser(req, {
         allowAutoProvision: false,
         requireValidToken: true,
@@ -1131,6 +1132,7 @@ export function registerNeonRoutes(
 
   app.get("/api/accounts", async (req, res) => {
     try {
+      res.set(NO_CACHE_HEADERS);
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
       const [latestKyc, accounts] = await Promise.all([
