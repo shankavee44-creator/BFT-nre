@@ -20,6 +20,13 @@ export type AnnouncementSeverity = 'info' | 'maintenance' | 'update';
 
 export type PersonalNotificationKind = 'deposit_success' | 'withdrawal_success';
 
+const SUPPRESSED_NOTIFICATION_PATTERN = /direct\s+referral\s+partner\s+active/i;
+
+export function isSuppressedUserNotification(title?: string | null, message?: string | null): boolean {
+  const combined = `${String(title || '')} ${String(message || '')}`;
+  return SUPPRESSED_NOTIFICATION_PATTERN.test(combined);
+}
+
 export interface NotificationFeedItem {
   id: string;
   scope: 'personal' | 'global';
@@ -238,6 +245,9 @@ export async function insertUserNotificationIdempotent(
     amountUsd?: number | null;
   }
 ): Promise<{ inserted: boolean; id: string }> {
+  if (isSuppressedUserNotification(payload.title, payload.message)) {
+    return { inserted: false, id: '' };
+  }
   const id = payload.id || generateId('ntf');
   const rows = await query(
     `INSERT INTO user_notifications (
@@ -289,9 +299,10 @@ export function mergeAndDedupeNotifications(params: {
     const eventKey = row.event_key ? String(row.event_key).trim() : null;
     if (eventKey && seenEventKeys.has(eventKey)) continue;
 
-    // Strictly block any legacy P2P notification types
+    // Strictly block any legacy P2P notification types or suppressed referral partner banners
     const rawKind = String(row.kind || row.type || '').toLowerCase();
     if (rawKind.includes('p2p')) continue;
+    if (isSuppressedUserNotification(row.title, row.message)) continue;
 
     seenIds.add(id);
     if (eventKey) seenEventKeys.add(eventKey);
@@ -329,6 +340,7 @@ export function mergeAndDedupeNotifications(params: {
 
     const id = String(row.id || '').trim();
     if (!id || seenIds.has(id)) continue;
+    if (isSuppressedUserNotification(row.title, row.message)) continue;
     seenIds.add(id);
 
     merged.push({

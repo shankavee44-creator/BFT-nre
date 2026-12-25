@@ -6300,8 +6300,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
       {/* Confirmation Modal (only if One-Click is disabled) */}
       {pendingTradeDirection && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="w-full max-w-sm rounded-2xl bg-[#11141A] border border-white/[0.12] p-6 shadow-2xl text-center font-mono">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/84 animate-in fade-in duration-150">
+          <div className="w-full max-w-sm rounded-2xl bg-[#11141A] border border-white/[0.12] p-6 shadow-none sm:shadow-2xl text-center font-mono">
             <h4 className="text-base font-bold text-white mb-2 font-display">Confirm Binary Option Order</h4>
             <p className="text-xs text-[#9BA3AF] mb-4">
               Place <strong className="text-white">{pendingTradeDirection}</strong> on <strong className="text-white">{selectedAsset.symbol}</strong> for{' '}

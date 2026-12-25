@@ -166,7 +166,7 @@ export const Header: React.FC<HeaderProps> = ({
       ];
 
   return (
-    <header className="sticky top-0 z-[45] w-full max-w-[100vw] border-b border-white/10 bg-[#090b0f]/95 backdrop-blur-md">
+    <header className="sticky top-0 z-[45] w-full max-w-[100vw] border-b border-white/10 bg-[#090b0f]">
 
       {/* Main Navigation Bar */}
       <div className="max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 h-[52px] sm:h-[68px] flex items-center justify-between gap-2 sm:gap-4 font-sans">
@@ -236,7 +236,7 @@ export const Header: React.FC<HeaderProps> = ({
               {/* Audio Toggle */}
               <button
                 onClick={handleToggleSound}
-                className={`hidden sm:flex p-2 rounded-xl border transition-all cursor-pointer items-center justify-center ${
+                className={`hidden sm:flex p-2 rounded-xl border transition-colors cursor-pointer items-center justify-center ${
                   soundActive
                     ? 'bg-[#11141A] border-[#22C55E]/40 text-[#22C55E]'
                     : 'bg-[#11141A] border-white/[0.08] text-[#9BA3AF] hover:text-white'
@@ -255,7 +255,7 @@ export const Header: React.FC<HeaderProps> = ({
                   if (onOpenDepositModal) onOpenDepositModal();
                   else onOpenChallengeModal();
                 }}
-                className="flex items-center justify-center gap-1 w-8 h-8 sm:w-auto sm:h-auto sm:px-3 sm:py-1.5 rounded-lg sm:rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] text-xs font-bold shadow-[0_6px_16px_-8px_rgba(34,197,94,0.55)] will-change-transform transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[0.5px] active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
+                className="flex items-center justify-center gap-1 w-8 h-8 sm:w-auto sm:h-auto sm:px-3 sm:py-1.5 rounded-lg sm:rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] text-xs font-bold shadow-none sm:shadow-[0_6px_16px_-8px_rgba(34,197,94,0.55)] will-change-transform transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[0.5px] active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
                 title="Deposit Funds"
               >
                 <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5 stroke-[2.6]" />

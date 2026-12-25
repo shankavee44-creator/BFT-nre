@@ -108,12 +108,13 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
         {isMoreMenuOpen && (
           <div
             data-testid="mobile-more-sheet-overlay"
-            className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex flex-col justify-end md:hidden"
+            className="fixed inset-0 bg-black/80 z-50 flex flex-col justify-end md:hidden animate-in fade-in duration-150"
             onClick={() => setIsMoreMenuOpen(false)}
           >
             <div
               data-testid="mobile-more-sheet"
-              className="bg-[#090b0f] border-t border-white/10 rounded-t-2xl p-4 shadow-2xl max-h-[80vh] overflow-y-auto"
+              style={{ willChange: 'transform, opacity' }}
+              className="bg-[#090b0f] border-t border-white/10 rounded-t-2xl p-4 shadow-none max-h-[80vh] overflow-y-auto animate-in slide-in-from-bottom-4 duration-150"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="w-10 h-1 bg-white/15 rounded-full mx-auto mb-3" />

@@ -173,6 +173,8 @@ export const QuotexAssetModal: React.FC<QuotexAssetModalProps> = React.memo(({
   const listContainerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const lastScrollMsRef = useRef<number>(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [containerHeight, setContainerHeight] = useState(440);
 
@@ -225,10 +227,19 @@ export const QuotexAssetModal: React.FC<QuotexAssetModalProps> = React.memo(({
 
   useEffect(() => {
     if (!isOpen) return;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     const interval = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastScrollMsRef.current < 450) return;
       setPayoutSeed(Math.floor(Date.now() / 2500));
-    }, 2500);
-    return () => clearInterval(interval);
+    }, isMobile ? 4000 : 2500);
+    return () => {
+      clearInterval(interval);
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
   }, [isOpen]);
 
   useEffect(() => {
@@ -245,7 +256,13 @@ export const QuotexAssetModal: React.FC<QuotexAssetModalProps> = React.memo(({
   }, [shouldRender]);
 
   const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    setScrollTop(e.currentTarget.scrollTop);
+    const nextTop = e.currentTarget.scrollTop;
+    lastScrollMsRef.current = Date.now();
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      setScrollTop(nextTop);
+    });
   }, []);
 
   useEffect(() => {
@@ -318,7 +335,7 @@ export const QuotexAssetModal: React.FC<QuotexAssetModalProps> = React.memo(({
       <div
         ref={panelRef}
         tabIndex={-1}
-        className={`market-modal-panel w-full h-full sm:h-auto sm:max-w-[660px] sm:rounded-xl rounded-none bg-[#0B0D10] sm:border sm:border-white/10 shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-full sm:max-h-[82dvh] focus:outline-none ${
+        className={`market-modal-panel w-full h-full sm:h-auto sm:max-w-[660px] sm:rounded-xl rounded-none bg-[#0B0D10] sm:border sm:border-white/10 shadow-none sm:shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-full sm:max-h-[82dvh] focus:outline-none ${
           isExiting ? 'animate-market-popup-out' : 'animate-market-popup-in'
         }`}
       >

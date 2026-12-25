@@ -410,9 +410,9 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                         setSelectedCurrency(net.code);
                         setSubmissionError(null);
                       }}
-                      className={`group px-2.5 sm:px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 sm:gap-3 min-w-0 ${
+                      className={`group px-2.5 sm:px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer flex items-center gap-2 sm:gap-3 min-w-0 ${
                         isSelected
-                          ? 'bg-[#10b981]/[0.09] border-[#10b981]/75 shadow-[0_0_0_1px_rgba(16,185,129,0.24),0_8px_20px_-10px_rgba(16,185,129,0.4)]'
+                          ? 'bg-[#10b981]/[0.09] border-[#10b981]/75 sm:shadow-[0_0_0_1px_rgba(16,185,129,0.24)]'
                           : 'bg-[#0d1118] hover:bg-[#111620] border-[rgba(148,210,255,0.14)] hover:border-[#38bdf8]/40'
                       }`}
                     >
@@ -485,9 +485,9 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                         setAmountInput(String(amt));
                         setSubmissionError(null);
                       }}
-                      className={`py-2 px-3 rounded-lg border text-[13px] font-medium tabular-nums transition-all cursor-pointer ${
+                      className={`py-2 px-3 rounded-lg border text-[13px] font-medium tabular-nums transition-colors cursor-pointer ${
                         isActive
-                          ? 'bg-[#10b981]/[0.09] border-[#10b981]/75 text-white shadow-[0_0_0_1px_rgba(16,185,129,0.2)]'
+                          ? 'bg-[#10b981]/[0.09] border-[#10b981]/75 text-white sm:shadow-[0_0_0_1px_rgba(16,185,129,0.2)]'
                           : 'bg-[#0d1118] hover:bg-[#111620] border-[rgba(148,210,255,0.14)] hover:border-[#38bdf8]/40 text-slate-300'
                       }`}
                     >

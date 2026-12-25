@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   filterNotificationsByTab,
+  isSuppressedUserNotification,
   type NotificationFeedItem,
   type NotificationFilterTab,
 } from '../utils/notificationCenter';
@@ -46,9 +47,11 @@ export const HeaderNotificationCenter: React.FC<HeaderNotificationCenterProps> =
   const [isMarkingRead, setIsMarkingRead] = useState<boolean>(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inFlightRef = useRef<boolean>(false);
+  const lastScrollMsRef = useRef<number>(0);
 
   const fetchNotifications = useCallback(async (opts?: { silent?: boolean }) => {
     if (inFlightRef.current && opts?.silent) return;
+    if (opts?.silent && Date.now() - lastScrollMsRef.current < 450) return;
     inFlightRef.current = true;
     if (!opts?.silent) setIsLoading(true);
     try {
@@ -56,12 +59,14 @@ export const HeaderNotificationCenter: React.FC<HeaderNotificationCenterProps> =
       if (res && res.ok) {
         const safeItems = Array.isArray(res.notifications)
           ? res.notifications.filter(
-              (item): item is NotificationFeedItem => Boolean(item && typeof item === 'object')
+              (item): item is NotificationFeedItem =>
+                Boolean(item && typeof item === 'object') &&
+                !isSuppressedUserNotification(item.title, item.message)
             )
           : [];
         const safeUnread =
           typeof res.unreadCount === 'number' && Number.isFinite(res.unreadCount)
-            ? Math.max(0, Math.floor(res.unreadCount))
+            ? Math.min(safeItems.filter((n) => !n.isRead).length, Math.max(0, Math.floor(res.unreadCount)))
             : 0;
         setItems(safeItems);
         setUnreadCount(safeUnread);
@@ -225,7 +230,7 @@ export const HeaderNotificationCenter: React.FC<HeaderNotificationCenterProps> =
             style={{ willChange: 'transform, opacity' }}
             className={`fixed inset-x-3 ${
               compact ? 'top-[50px]' : 'top-[62px]'
-            } sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-[390px] z-[90] rounded-2xl bg-[#090b0f] border border-white/[0.10] shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[min(520px,calc(100vh-88px))]`}
+            } sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-[390px] z-[90] rounded-2xl bg-[#090b0f] border border-white/[0.10] shadow-none sm:shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[min(520px,calc(100vh-88px))]`}
           >
             {/* Header */}
             <div className="px-4 py-3 bg-[#0d1016] border-b border-white/[0.07] flex items-center justify-between gap-2">
@@ -313,7 +318,12 @@ export const HeaderNotificationCenter: React.FC<HeaderNotificationCenterProps> =
             </div>
 
             {/* Notification Feed */}
-            <div className="flex-1 overflow-y-auto divide-y divide-white/[0.06]">
+            <div
+              onScroll={() => {
+                lastScrollMsRef.current = Date.now();
+              }}
+              className="flex-1 overflow-y-auto divide-y divide-white/[0.06]"
+            >
               {isLoading && items.length === 0 ? (
                 <div className="py-12 px-4 text-center text-xs text-[#8E96A4]">
                   Loading notifications...

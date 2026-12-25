@@ -5,6 +5,7 @@ import {
   buildWithdrawalSuccessNotificationPayload,
   filterNotificationsByTab,
   insertUserNotificationIdempotent,
+  isSuppressedUserNotification,
   mergeAndDedupeNotifications,
 } from './notificationCenter';
 
@@ -162,4 +163,59 @@ test('merges personal + active global announcements with per-user read tracking,
     filterNotificationsByTab(merged, 'all').map((x) => x.id),
     ['ann_live_1', 'ntf_dep_1']
   );
+});
+
+test('suppresses "Direct referral partner active" notifications on write and read', async () => {
+  assert.equal(isSuppressedUserNotification('Direct Referral Partner Active', 'Sponsor Code ABC'), true);
+  assert.equal(isSuppressedUserNotification('Notice', 'Your direct referral partner active banner'), true);
+  assert.equal(isSuppressedUserNotification('Deposit Successful', '$100 credited'), false);
+
+  let called = false;
+  const res = await insertUserNotificationIdempotent(
+    async () => {
+      called = true;
+      return [];
+    },
+    {
+      userId: 'u1',
+      eventKey: 'ref_banner:u1',
+      kind: 'deposit_success',
+      title: 'Direct Referral Partner Active',
+      message: 'Sponsor Code XYZ stored',
+    }
+  );
+  assert.equal(called, false);
+  assert.equal(res.inserted, false);
+
+  const merged = mergeAndDedupeNotifications({
+    personalRows: [
+      {
+        id: 'ntf_ref_1',
+        kind: 'deposit_success',
+        title: 'Direct referral partner active',
+        message: 'Sponsor code stored',
+        is_read: false,
+        created_at: new Date().toISOString(),
+      },
+    ],
+    globalRows: [
+      {
+        id: 'ann_ref_1',
+        title: 'Platform Update',
+        message: 'Direct Referral Partner Active: Sponsor Code ABC',
+        is_active: true,
+        created_at: new Date().toISOString(),
+      },
+      {
+        id: 'ann_ok_1',
+        title: 'Maintenance Complete',
+        message: 'Systems are live.',
+        is_active: true,
+        created_at: new Date().toISOString(),
+      },
+    ],
+    readIds: [],
+  });
+
+  assert.deepEqual(merged.map((n) => n.id), ['ann_ok_1']);
 });

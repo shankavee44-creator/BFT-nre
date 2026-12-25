@@ -155,8 +155,8 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
   const hasPendingChanges = modifiedFiles.length > 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-xl max-h-[92dvh] overflow-y-auto bg-[#11141A] border border-white/[0.1] rounded-2xl shadow-2xl font-sans text-white">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/84 animate-fade-in">
+      <div className="relative w-full max-w-xl max-h-[92dvh] overflow-y-auto bg-[#11141A] border border-white/[0.1] rounded-2xl shadow-none sm:shadow-2xl font-sans text-white">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08] bg-[#171B23]">
           <div className="flex items-center gap-2.5">

@@ -184,7 +184,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
       }}
       className="fixed inset-0 z-[130] flex items-center justify-center p-3.5 sm:p-4 bg-[#05070A]/82 animate-in fade-in duration-150 font-sans"
     >
-      <div className="w-full max-w-[540px] max-h-[92dvh] flex flex-col rounded-[16px] bg-[#0E1117] border border-white/[0.09] shadow-2xl overflow-hidden animate-bft-modal">
+      <div className="w-full max-w-[540px] max-h-[92dvh] flex flex-col rounded-[16px] bg-[#0E1117] border border-white/[0.09] shadow-none sm:shadow-2xl overflow-hidden animate-bft-modal">
         {/* Minimalist Modal Header */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-4 sm:py-5 border-b border-white/[0.08] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">

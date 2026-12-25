@@ -310,6 +310,22 @@ html.perf-mode-low .animate-bounce {
     overscroll-behavior-y: contain !important;
     touch-action: pan-y pan-x;
   }
+
+  /* Eliminate heavy backdrop blurs & multi-layer shadows on ALL mobile screens */
+  .market-modal-backdrop,
+  .deposit-modal-backdrop {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .shadow-2xl,
+  .shadow-xl,
+  .shadow-lg,
+  [class*="shadow-[0_"],
+  .deposit-modal-panel,
+  .market-modal-panel {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48) !important;
+  }
 }
 
 /* Custom Scrollbar */
@@ -1206,9 +1222,9 @@ html.perf-mode-low .fast-payout-sheen {
 }
 
 .market-modal-backdrop {
-  background-color: rgba(5, 7, 10, 0.74);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background-color: rgba(5, 7, 10, 0.84);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   will-change: opacity;
 }
 
@@ -1369,9 +1385,9 @@ html.perf-mode-low .trust-broker-sheen {
 }
 
 .deposit-modal-backdrop {
-  background-color: rgba(9, 11, 15, 0.72);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background-color: rgba(9, 11, 15, 0.84);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   will-change: opacity;
 }
 
@@ -1386,10 +1402,7 @@ html.perf-mode-low .trust-broker-sheen {
 .deposit-modal-panel {
   background: linear-gradient(180deg, #0d1016 0%, #090b0f 100%);
   border: 1px solid rgba(148, 210, 255, 0.14);
-  box-shadow:
-    0 0 0 1px rgba(125, 211, 252, 0.08),
-    0 0 36px -12px rgba(56, 189, 248, 0.16),
-    0 24px 64px rgba(0, 0, 0, 0.86);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.82);
   will-change: transform, opacity;
   transform-origin: center center;
 }

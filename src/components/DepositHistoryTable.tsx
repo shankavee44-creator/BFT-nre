@@ -216,10 +216,17 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
       void fetchHistory({ silent: true });
     };
 
+    let lastScrollMs = 0;
+    const handleScrollActivity = () => {
+      lastScrollMs = Date.now();
+    };
+    window.addEventListener('scroll', handleScrollActivity, { capture: true, passive: true });
+    window.addEventListener('touchmove', handleScrollActivity, { passive: true });
+
     const pollId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void fetchHistory({ silent: true });
-      }
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastScrollMs < 450) return;
+      void fetchHistory({ silent: true });
     }, hasPendingDeposit ? 10000 : 25000);
 
     window.addEventListener('bft-deposits-updated', handleDepositEvent);
@@ -227,6 +234,8 @@ export const DepositHistoryTable: React.FC<DepositHistoryTableProps> = ({
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       window.clearInterval(pollId);
+      window.removeEventListener('scroll', handleScrollActivity, { capture: true } as EventListenerOptions);
+      window.removeEventListener('touchmove', handleScrollActivity);
       window.removeEventListener('bft-deposits-updated', handleDepositEvent);
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibility);

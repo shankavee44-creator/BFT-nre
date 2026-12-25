@@ -267,7 +267,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
         aria-modal="false"
         aria-labelledby="onboarding-tour-step-title"
         data-testid="onboarding-tour-dialog"
-        className="pointer-events-auto relative z-[116] w-full max-w-[380px] rounded-2xl bg-[#090b0f]/95 backdrop-blur-md border border-white/[0.12] shadow-[0_18px_48px_rgba(0,0,0,0.75)] p-4 text-slate-100 font-sans transition-[transform,opacity] duration-200 will-change-transform"
+        className="pointer-events-auto relative z-[116] w-full max-w-[380px] rounded-2xl bg-[#090b0f] border border-white/[0.12] shadow-none sm:shadow-[0_18px_48px_rgba(0,0,0,0.75)] p-4 text-slate-100 font-sans transition-[transform,opacity] duration-200 will-change-transform"
       >
         {/* Top Row: Progress dots + step counter + Close */}
         <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">

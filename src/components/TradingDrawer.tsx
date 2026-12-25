@@ -83,9 +83,11 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
   useEffect(() => {
     const hasOpenTrades = trades.some((t) => isTradeActiveOrOpen(t));
     if (!hasOpenTrades) return;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     const timer = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
       setNowMs(Date.now());
-    }, 250);
+    }, isMobile ? 1000 : 250);
     return () => clearInterval(timer);
   }, [trades]);
 

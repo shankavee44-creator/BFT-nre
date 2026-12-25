@@ -277,9 +277,9 @@ export const FundedWalletAnalyticsModal: React.FC<FundedWalletAnalyticsModalProp
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[120] flex items-center justify-center p-2.5 sm:p-5 bg-black/85 backdrop-blur-md overflow-y-auto"
+      className="fixed inset-0 z-[120] flex items-center justify-center p-2.5 sm:p-5 bg-black/88 overflow-y-auto"
     >
-      <div className="relative w-full max-w-4xl rounded-3xl bg-[#0B0D10] border border-white/[0.12] shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col">
+      <div className="relative w-full max-w-4xl rounded-3xl bg-[#0B0D10] border border-white/[0.12] shadow-none sm:shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col">
         <div className="h-1 w-full bg-[#38BDF8]" />
 
         {/* Modal Header + Account Overview */}

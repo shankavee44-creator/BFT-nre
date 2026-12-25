@@ -1159,7 +1159,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             exit={{ opacity: 0, y: 8, scale: 0.985 }}
             transition={{ duration: 0.18, ease: MODAL_EASE }}
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-2xl max-h-[86vh] rounded-2xl bg-[#090b0f] border border-white/10 shadow-[0_24px_64px_rgba(0,0,0,0.9)] p-4 sm:p-5 text-slate-200 font-sans flex flex-col my-auto"
+            className="relative w-full max-w-2xl max-h-[86vh] rounded-2xl bg-[#090b0f] border border-white/10 shadow-none sm:shadow-[0_24px_64px_rgba(0,0,0,0.9)] p-4 sm:p-5 text-slate-200 font-sans flex flex-col my-auto"
           >
             <div className="flex items-center justify-between pb-3 border-b border-white/10">
               <div className="flex items-center gap-2 text-[#22C55E]">

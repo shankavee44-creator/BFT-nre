@@ -69,8 +69,8 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
   const currentAssetAlerts = alerts.filter((a) => a.symbol === selectedAsset.symbol);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-150">
-      <div className="w-full max-w-lg rounded-2xl bg-[#11141A] border border-white/[0.1] shadow-2xl p-6 font-mono text-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/84 animate-in fade-in duration-150">
+      <div className="w-full max-w-lg rounded-2xl bg-[#11141A] border border-white/[0.1] shadow-none sm:shadow-2xl p-6 font-mono text-xs">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-white/[0.08] mb-4">
           <div className="flex items-center gap-2.5">

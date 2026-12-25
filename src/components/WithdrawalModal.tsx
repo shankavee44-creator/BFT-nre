@@ -2096,9 +2096,9 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
       {showTwoFactorModal && (
         <div
           data-testid="withdrawal-2fa-modal-overlay"
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/88"
         >
-          <div className="w-full max-w-md rounded-2xl bg-[#11141A] border border-white/[0.12] p-6 shadow-2xl space-y-5 font-mono text-left">
+          <div className="w-full max-w-md rounded-2xl bg-[#11141A] border border-white/[0.12] p-6 shadow-none sm:shadow-2xl space-y-5 font-mono text-left">
             <div className="flex items-center justify-between pb-3 border-b border-white/10">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/35 flex items-center justify-center text-[#22C55E]">
@@ -2199,7 +2199,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center p-2 sm:p-6 bg-black/90 backdrop-blur-md overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-start justify-center p-2 sm:p-6 bg-black/92 overflow-y-auto">
       <div className="my-2 sm:my-4 w-full max-w-6xl">{portalContent}</div>
     </div>
   );

@@ -21478,6 +21478,11 @@ function computeAdminKpiStrip(raw) {
 }
 
 // src/utils/notificationCenter.ts
+var SUPPRESSED_NOTIFICATION_PATTERN = /direct\s+referral\s+partner\s+active/i;
+function isSuppressedUserNotification(title, message) {
+  const combined = `${String(title || "")} ${String(message || "")}`;
+  return SUPPRESSED_NOTIFICATION_PATTERN.test(combined);
+}
 var NEON_NOTIFICATION_AND_TIMEZONE_SCHEMA_STATEMENTS = [
   `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'Asia/Colombo'`,
   `CREATE TABLE IF NOT EXISTS user_notifications (
@@ -21601,6 +21606,9 @@ function buildWithdrawalSuccessNotificationPayload(params) {
   };
 }
 async function insertUserNotificationIdempotent(query, payload) {
+  if (isSuppressedUserNotification(payload.title, payload.message)) {
+    return { inserted: false, id: "" };
+  }
   const id = payload.id || generateId("ntf");
   const rows = await query(
     `INSERT INTO user_notifications (
@@ -21642,6 +21650,7 @@ function mergeAndDedupeNotifications(params) {
     if (eventKey && seenEventKeys.has(eventKey)) continue;
     const rawKind = String(row.kind || row.type || "").toLowerCase();
     if (rawKind.includes("p2p")) continue;
+    if (isSuppressedUserNotification(row.title, row.message)) continue;
     seenIds.add(id);
     if (eventKey) seenEventKeys.add(eventKey);
     const kind = rawKind === "withdrawal_success" ? "withdrawal_success" : "deposit_success";
@@ -21671,6 +21680,7 @@ function mergeAndDedupeNotifications(params) {
     }
     const id = String(row.id || "").trim();
     if (!id || seenIds.has(id)) continue;
+    if (isSuppressedUserNotification(row.title, row.message)) continue;
     seenIds.add(id);
     merged.push({
       id,

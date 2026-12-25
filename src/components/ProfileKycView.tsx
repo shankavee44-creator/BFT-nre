@@ -306,7 +306,7 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
 
               <span
                 aria-hidden="true"
-                className="absolute -bottom-1 -right-1.5 w-8 h-8 rounded-full bg-[#11151C] group-hover:bg-[#171D27] border border-white/15 group-hover:border-[#22C55E]/60 flex items-center justify-center text-[#22C55E] shadow-[0_4px_12px_rgba(0,0,0,0.75)] transition-colors"
+                className="absolute -bottom-1 -right-1.5 w-8 h-8 rounded-full bg-[#11151C] group-hover:bg-[#171D27] border border-white/15 group-hover:border-[#22C55E]/60 flex items-center justify-center text-[#22C55E] shadow-none sm:shadow-[0_4px_12px_rgba(0,0,0,0.75)] transition-colors"
               >
                 <Camera className="w-3.5 h-3.5" />
               </span>

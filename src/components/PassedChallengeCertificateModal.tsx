@@ -350,9 +350,9 @@ export const PassedChallengeCertificateModal: React.FC<PassedChallengeCertificat
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[130] flex items-center justify-center p-2.5 sm:p-5 bg-black/90 backdrop-blur-md overflow-y-auto"
+      className="fixed inset-0 z-[130] flex items-center justify-center p-2.5 sm:p-5 bg-black/92 overflow-y-auto"
     >
-      <div className="relative w-full max-w-5xl rounded-3xl bg-[#0B0D10] border border-white/[0.12] shadow-2xl overflow-hidden my-auto max-h-[95vh] flex flex-col">
+      <div className="relative w-full max-w-5xl rounded-3xl bg-[#0B0D10] border border-white/[0.12] shadow-none sm:shadow-2xl overflow-hidden my-auto max-h-[95vh] flex flex-col">
         {/* Top Modal Header */}
         <div className="px-4 py-3.5 sm:px-6 bg-[#11141A] border-b border-white/[0.08] flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">

@@ -1048,8 +1048,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   if (!isAdminAuthorized) {
     return (
-      <div className="fixed inset-0 z-[110] bg-[#07080A]/95 backdrop-blur-xl flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-[#11141A] border border-rose-500/40 rounded-2xl p-6 sm:p-8 font-mono shadow-2xl relative">
+      <div className="fixed inset-0 z-[110] bg-[#07080A]/96 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-[#11141A] border border-rose-500/40 rounded-2xl p-6 sm:p-8 font-mono shadow-none sm:shadow-2xl relative">
           <button
             onClick={onClose}
             className="absolute top-4 right-4 text-slate-400 hover:text-white p-1 rounded-lg bg-white/5 hover:bg-white/10"
@@ -2853,8 +2853,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* MODAL 1: DIRECT BALANCE MODIFICATION */}
       {/* ================================================================= */}
       {selectedUserForBalance && (
-        <div className="fixed inset-0 z-[120] bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-[#11141A] border border-[#22C55E]/50 rounded-2xl p-6 shadow-2xl relative">
+        <div className="fixed inset-0 z-[120] bg-[#07080A]/86 flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-[#11141A] border border-[#22C55E]/50 rounded-2xl p-6 shadow-none sm:shadow-2xl relative">
             <button
               onClick={() => setSelectedUserForBalance(null)}
               className="absolute top-4 right-4 text-slate-400 hover:text-white"
@@ -2929,8 +2929,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* MODAL 2: DECLINE TARGET (DEPOSIT / WITHDRAWAL / KYC) */}
       {/* ================================================================= */}
       {declineTarget && (
-        <div className="fixed inset-0 z-[120] bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-[#11141A] border border-rose-500/50 rounded-2xl p-6 shadow-2xl relative">
+        <div className="fixed inset-0 z-[120] bg-[#07080A]/86 flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-[#11141A] border border-rose-500/50 rounded-2xl p-6 shadow-none sm:shadow-2xl relative">
             <button
               onClick={() => setDeclineTarget(null)}
               className="absolute top-4 right-4 text-slate-400 hover:text-white"
@@ -3146,8 +3146,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* MODAL 4: MANUAL AFFILIATE COMMISSION DISTRIBUTION (10% / 5% / 8%) */}
       {/* ================================================================= */}
       {isDistributeModalOpen && (
-        <div className="fixed inset-0 z-[120] bg-[#07080A]/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-[#090b0f] border border-[#7dd3fc]/30 rounded-2xl p-6 shadow-2xl relative">
+        <div className="fixed inset-0 z-[120] bg-[#07080A]/86 flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-[#090b0f] border border-[#7dd3fc]/30 rounded-2xl p-6 shadow-none sm:shadow-2xl relative">
             <button
               onClick={() => setIsDistributeModalOpen(false)}
               className="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"
@@ -3290,9 +3290,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-[125] bg-black/95 backdrop-blur-md flex items-center justify-center p-4 font-mono"
+          className="fixed inset-0 z-[125] bg-black/95 flex items-center justify-center p-4 font-mono"
         >
-          <div className="relative max-w-3xl w-full bg-[#11141A] border border-white/20 rounded-2xl p-5 shadow-2xl space-y-4">
+          <div className="relative max-w-3xl w-full bg-[#11141A] border border-white/20 rounded-2xl p-5 shadow-none sm:shadow-2xl space-y-4">
             <button
               onClick={() => setPreviewReceiptModal(null)}
               className="absolute top-4 right-4 p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"

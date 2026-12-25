@@ -86,13 +86,15 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
     [trades]
   );
 
-  // Periodic tick for live open trade timers
+  // Periodic tick for live open trade timers (coarser on mobile to prevent scroll/list lag)
   useEffect(() => {
     const hasOpen = safeTrades.some((t) => isTradeActiveOrOpen(t));
     if (!hasOpen) return;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     const interval = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
       setNowMs(Date.now());
-    }, 250);
+    }, isMobile ? 1000 : 250);
     return () => clearInterval(interval);
   }, [safeTrades]);
 

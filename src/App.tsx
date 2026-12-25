@@ -1991,11 +1991,20 @@ export default function App() {
       },
     });
 
+    let lastScrollActivityMs = 0;
+    const handleScrollActivity = () => {
+      lastScrollActivityMs = Date.now();
+    };
+    window.addEventListener('scroll', handleScrollActivity, { capture: true, passive: true });
+    window.addEventListener('touchmove', handleScrollActivity, { passive: true });
+
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
     const pollInterval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void hydrateAllFromDB(false);
-      }
-    }, 3000);
+      if (document.visibilityState !== 'visible') return;
+      // Defer background sync while the user is actively scrolling to prevent mobile frame drops
+      if (Date.now() - lastScrollActivityMs < 450) return;
+      void hydrateAllFromDB(false);
+    }, isMobileViewport ? 8000 : 3000);
 
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
@@ -2022,6 +2031,8 @@ export default function App() {
       activeAbort?.abort();
       stopRealtimeStream();
       window.clearInterval(pollInterval);
+      window.removeEventListener('scroll', handleScrollActivity, { capture: true } as EventListenerOptions);
+      window.removeEventListener('touchmove', handleScrollActivity);
       window.removeEventListener('focus', handleImmediateSync);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
@@ -3282,35 +3293,6 @@ export default function App() {
           </div>
           <button
             onClick={() => setProtectedRouteNotice(null)}
-            className="p-1 hover:bg-white/10 rounded text-[#9ca3af] hover:text-white transition cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Active Referral Notification Banner with Direct Sign-Up Trigger */}
-      {activeReferralNotification && (
-        <div className="bg-[#11141A] border-b border-white/[0.08] px-4 py-2.5 flex items-center justify-between text-xs text-slate-200">
-          <div className="flex flex-wrap items-center gap-3 max-w-5xl mx-auto flex-1 justify-center">
-            <Gift className="w-4 h-4 text-[#22C55E] shrink-0" />
-            <span>
-              <strong className="text-white">Direct Referral Partner Active:</strong> Sponsor Code{' '}
-              <span className="bg-[#171B23] border border-white/[0.1] px-2 py-0.5 rounded text-white font-bold">
-                {activeReferralNotification}
-              </span>{' '}
-              stored in 30-day browser cookie!
-            </span>
-            <button
-              onClick={() => handleOpenAuthModal('register')}
-              className="px-3 py-1 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-slate-950 font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <UserPlus className="w-3 h-3" />
-              <span>Open Referral Registration</span>
-            </button>
-          </div>
-          <button
-            onClick={() => setActiveReferralNotification(null)}
             className="p-1 hover:bg-white/10 rounded text-[#9ca3af] hover:text-white transition cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
