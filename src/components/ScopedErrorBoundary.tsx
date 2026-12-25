@@ -3,6 +3,7 @@ import {
   RETRY_WINDOW_MS,
   computeBoundaryRetryAction,
   dispatchWorkspaceResumeEvent,
+  extractFirstStackLines,
   formatDiagnosticSummary,
   getActiveBuildId,
   isWorkspaceHiddenOrResuming,
@@ -288,27 +289,52 @@ export class ScopedErrorBoundary extends React.Component<
   };
 
   private handleCopyDiagnostic = () => {
+    const pathname =
+      typeof window !== 'undefined' && window.location ? window.location.pathname : 'unknown';
     const summary = formatDiagnosticSummary({
       scope: this.props.scope,
       name: this.state.errorName,
       message: this.state.errorMessage,
       componentStack: this.state.componentStack,
       buildId: getActiveBuildId(),
+      pathname,
       accountMode: this.props.diagnosticContext?.accountMode,
       timezone: this.props.diagnosticContext?.timezone,
     });
+    const markCopied = () => {
+      this.setState({ copiedDiagnostic: true });
+      if (this.copyTimer !== null) window.clearTimeout(this.copyTimer);
+      this.copyTimer = window.setTimeout(() => {
+        this.copyTimer = null;
+        this.setState({ copiedDiagnostic: false });
+      }, 2000);
+    };
+    const fallbackCopy = () => {
+      try {
+        if (typeof document === 'undefined') return;
+        const ta = document.createElement('textarea');
+        ta.value = summary;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, summary.length);
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) markCopied();
+      } catch {
+        // ignore fallback copy errors
+      }
+    };
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       navigator.clipboard
         .writeText(summary)
-        .then(() => {
-          this.setState({ copiedDiagnostic: true });
-          if (this.copyTimer !== null) window.clearTimeout(this.copyTimer);
-          this.copyTimer = window.setTimeout(() => {
-            this.copyTimer = null;
-            this.setState({ copiedDiagnostic: false });
-          }, 2000);
-        })
-        .catch(() => {});
+        .then(markCopied)
+        .catch(fallbackCopy);
+    } else {
+      fallbackCopy();
     }
   };
 
@@ -347,6 +373,9 @@ export class ScopedErrorBoundary extends React.Component<
       }
 
       const buildId = getActiveBuildId();
+      const pathname =
+        typeof window !== 'undefined' && window.location ? window.location.pathname : 'unknown';
+      const firstThreeStackLines = extractFirstStackLines(this.state.componentStack, 3);
       const accountMode = this.props.diagnosticContext?.accountMode || 'unknown';
       const timezone = this.props.diagnosticContext?.timezone || 'unknown';
 
@@ -385,36 +414,46 @@ export class ScopedErrorBoundary extends React.Component<
             </div>
 
             {showDiagnostics && (
-              <div
+              <details
+                open
                 data-testid={`${scopeTestId}-diagnostics`}
-                className="rounded-xl bg-[#090b0f] border border-sky-300/20 p-3 text-left font-mono text-[10px] space-y-1.5"
+                className="rounded-xl bg-[#090b0f] border border-sky-300/20 p-3 text-left font-mono text-[10px] select-text"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sky-300 font-semibold uppercase tracking-wide text-[9.5px]">
-                    Diagnostics ({this.state.errorName || 'Error'})
+                <summary className="flex items-center justify-between gap-2 cursor-pointer list-none select-none">
+                  <span className="text-sky-300 font-semibold uppercase tracking-wide text-[9.5px] truncate">
+                    Error Details ({this.state.errorName || 'Error'})
                   </span>
                   <button
                     type="button"
-                    onClick={this.handleCopyDiagnostic}
-                    className="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-slate-200 text-[9.5px] cursor-pointer"
+                    data-testid={`${scopeTestId}-copy-error-btn`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      this.handleCopyDiagnostic();
+                    }}
+                    className="shrink-0 px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-slate-200 text-[9.5px] cursor-pointer"
                   >
-                    {this.state.copiedDiagnostic ? 'Copied' : 'Copy'}
+                    {this.state.copiedDiagnostic ? 'Copied' : 'Copy Error'}
                   </button>
+                </summary>
+                <div className="mt-2 pt-2 border-t border-white/[0.06] space-y-1.5 select-text">
+                  <div className="text-rose-300 break-words leading-snug">
+                    <span className="text-slate-400">{this.state.errorName || 'Error'}: </span>
+                    {this.state.errorMessage || 'Unknown render error'}
+                  </div>
+                  <div className="text-slate-400 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[9.5px]">
+                    <span>buildId: {buildId}</span>
+                    <span className="break-all">path: {pathname}</span>
+                    <span>mode: {accountMode}</span>
+                    <span>tz: {timezone}</span>
+                  </div>
+                  {firstThreeStackLines && (
+                    <pre className="text-[9px] leading-tight text-slate-400 max-h-24 overflow-y-auto whitespace-pre-wrap break-words pt-1.5 border-t border-white/[0.06] select-text">
+                      {firstThreeStackLines}
+                    </pre>
+                  )}
                 </div>
-                <div className="text-rose-300 break-words leading-snug">
-                  {this.state.errorMessage || 'Unknown render error'}
-                </div>
-                <div className="text-slate-400 flex flex-wrap gap-x-2 gap-y-0.5 text-[9.5px]">
-                  <span>build: {buildId}</span>
-                  <span>mode: {accountMode}</span>
-                  <span>tz: {timezone}</span>
-                </div>
-                {this.state.componentStack && (
-                  <pre className="text-[9px] leading-tight text-slate-500 max-h-20 overflow-y-auto whitespace-pre-wrap break-words pt-1 border-t border-white/[0.06]">
-                    {this.state.componentStack}
-                  </pre>
-                )}
-              </div>
+              </details>
             )}
 
             <div className="flex items-center justify-center gap-2">

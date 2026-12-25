@@ -7,6 +7,7 @@ import {
   RENDER_ERROR_LOG_KEY,
   RETRY_WINDOW_MS,
   computeBoundaryRetryAction,
+  extractFirstStackLines,
   formatDiagnosticSummary,
   isStaleChunkError,
   recordRenderErrorDiagnostic,
@@ -26,6 +27,9 @@ import {
   formatTimeHHMMInTimezone,
 } from './timezonePreference.ts';
 import { resolveSafeSpotlightRect } from './onboardingTour.ts';
+import { formatMobileAccountBalance } from './quotexMobile.ts';
+import { formatFullDateHHMM, formatShortDateHHMM, formatTimeHHMM } from './tradeRowFormatter.ts';
+import { calculateLiveAccountEquity } from './propRules.ts';
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -327,4 +331,64 @@ test('timezonePreference never throws on null, undefined, invalid dates, or unsu
   const valid = formatDateTimePartsInTimezone(1735000000000, 'Asia/Colombo');
   assert.match(valid.dateLine, /^\d{2}\/\d{2}\/\d{4}$/);
   assert.match(valid.timeLine, /^\d{2}:\d{2}$/);
+});
+
+test('extractFirstStackLines returns at most 3 trimmed non-empty stack lines and formatDiagnosticSummary includes pathname', () => {
+  const stack = '\n\n  at Chart\n  at Terminal\n  at App\n  at Root\n';
+  assert.equal(extractFirstStackLines(stack, 3), 'at Chart\nat Terminal\nat App');
+  assert.equal(extractFirstStackLines('', 3), '');
+  assert.equal(extractFirstStackLines(null, 3), '');
+
+  const summary = formatDiagnosticSummary({
+    scope: 'Trading Terminal',
+    name: 'TypeError',
+    message: 'Cannot read properties of undefined',
+    componentStack: stack,
+    buildId: 'bft-2026-12-25',
+    pathname: '/terminal',
+    accountMode: 'demo',
+    timezone: 'UTC',
+  });
+  assert.match(summary, /Error: TypeError: Cannot read properties of undefined/);
+  assert.match(summary, /Build: bft-2026-12-25/);
+  assert.match(summary, /Path: \/terminal/);
+  assert.match(summary, /at Chart\nat Terminal\nat App/);
+  assert.doesNotMatch(summary, /at Root/);
+});
+
+test('formatMobileAccountBalance and tradeRowFormatter stay safe on invalid decimals, balances, and timezones', () => {
+  assert.equal(formatMobileAccountBalance(1234.5, 2), '1,234.50');
+  assert.equal(formatMobileAccountBalance(Number.NaN, 2), '0.00');
+  assert.equal(formatMobileAccountBalance(null, -5), '0');
+  assert.equal(formatMobileAccountBalance(42.123456789, 99), '42.12345679');
+
+  const epochMs = Date.UTC(2026, 11, 25, 14, 30, 0);
+  assert.equal(formatTimeHHMM(epochMs, ''), '14:30');
+  assert.equal(formatTimeHHMM(epochMs, 'UTC'), '14:30');
+  assert.match(formatTimeHHMM(epochMs, 'Invalid/Timezone'), /^\d{2}:\d{2}$/);
+  assert.match(formatShortDateHHMM(epochMs, 'Invalid/Timezone'), /^\d{2} [A-Z]{3} \d{2}:\d{2}$/);
+  assert.match(formatFullDateHHMM(epochMs, 'Invalid/Timezone'), /^[A-Z][a-z]{2} \d{1,2}, \d{4} \d{2}:\d{2}$/);
+});
+
+test('calculateLiveAccountEquity never returns NaN or throws on malformed trades or balances', () => {
+  const resEmpty = calculateLiveAccountEquity(Number.NaN, null as unknown as [], () => Number.NaN, true);
+  assert.deepEqual(resEmpty, { liveEquity: 0, floatingReturn: 0, netFloatingPnL: 0 });
+
+  const resMalformed = calculateLiveAccountEquity(
+    1000,
+    [
+      {
+        id: 't1',
+        asset: 'EUR/USD (OTC)',
+        direction: 'CALL',
+        investment: 50,
+        payoutPercentage: Number.NaN,
+        strikePrice: Number.NaN,
+        status: 'active',
+      } as unknown as Parameters<typeof calculateLiveAccountEquity>[1][number],
+    ],
+    () => Number.POSITIVE_INFINITY,
+    true
+  );
+  assert.deepEqual(resMalformed, { liveEquity: 1000, floatingReturn: 0, netFloatingPnL: 0 });
 });

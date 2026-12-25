@@ -86,10 +86,15 @@ export function formatMobileAccountBalance(
   decimals: number = 2
 ): string {
   const safeVal = typeof balance === 'number' && Number.isFinite(balance) ? balance : 0;
-  return safeVal.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
+  const safeDecimals = Math.max(0, Math.min(8, Math.floor(Number.isFinite(decimals) ? decimals : 2)));
+  try {
+    return safeVal.toLocaleString('en-US', {
+      minimumFractionDigits: safeDecimals,
+      maximumFractionDigits: safeDecimals,
+    });
+  } catch {
+    return safeVal.toFixed(safeDecimals);
+  }
 }
 
 export type MobileTradesTab = 'trades' | 'history';

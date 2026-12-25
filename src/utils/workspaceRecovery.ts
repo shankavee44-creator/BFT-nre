@@ -63,6 +63,18 @@ export interface RenderErrorDiagnostic {
   timestamp: number;
 }
 
+export function extractFirstStackLines(rawStack: unknown, maxLines = 3): string {
+  const text = String(rawStack || '').trim();
+  if (!text) return '';
+  const limit = Math.max(1, Math.min(10, Math.floor(safeFiniteNumber(maxLines, 3))));
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return '';
+  return lines.slice(0, limit).join('\n');
+}
+
 export function truncateDiagnosticStack(rawStack: unknown, maxChars = 600): string {
   const text = String(rawStack || '').trim();
   if (!text) return '';
@@ -104,6 +116,7 @@ export function formatDiagnosticSummary(diag: {
   message?: string;
   componentStack?: string;
   buildId?: string;
+  pathname?: string;
   accountMode?: string;
   timezone?: string;
 }): string {
@@ -115,13 +128,17 @@ export function formatDiagnosticSummary(diag: {
       : rawMsg.startsWith(`${errName} `)
       ? rawMsg.slice(errName.length + 1)
       : rawMsg;
+  const resolvedPath =
+    diag.pathname ||
+    (typeof window !== 'undefined' && window.location ? window.location.pathname : 'unknown');
   const lines = [
     `Scope: ${diag.scope || 'Unknown'}`,
     `Error: ${errName}: ${cleanMsg}`,
     `Build: ${diag.buildId || 'dev'}`,
+    `Path: ${resolvedPath}`,
     `Mode: ${diag.accountMode || 'unknown'} | TZ: ${diag.timezone || 'unknown'}`,
   ];
-  const stack = truncateDiagnosticStack(diag.componentStack, 480);
+  const stack = extractFirstStackLines(diag.componentStack, 3);
   if (stack) lines.push(`Stack:\n${stack}`);
   return lines.join('\n');
 }

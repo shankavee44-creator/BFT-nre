@@ -1628,18 +1628,23 @@ export function calculateLiveAccountEquity(
 } {
   let floatingReturn = 0;
   let netFloatingPnL = 0;
+  const safeTrades = Array.isArray(activeTrades) ? activeTrades : [];
 
-  for (const t of activeTrades) {
+  for (const t of safeTrades) {
     if (!t || t.status !== 'active') continue;
-    const livePrice = getPriceForAsset(t.asset, t.strikePrice);
-    const diff = livePrice - t.strikePrice;
+    const strike = Number(t.strikePrice);
+    if (!Number.isFinite(strike)) continue;
+    const rawLivePrice = getPriceForAsset(t.asset, strike);
+    const livePrice = Number.isFinite(rawLivePrice) ? rawLivePrice : strike;
+    const diff = livePrice - strike;
     const isTie = Math.abs(diff) < 1e-7;
     const isWin =
       !isTie &&
       ((t.direction === 'CALL' && diff > 0) || (t.direction === 'PUT' && diff < 0));
 
-    const stake = Number(t.investment || 0);
-    const profit = Number(((stake * Number(t.payoutPercentage || 85)) / 100).toFixed(2));
+    const stake = Number.isFinite(Number(t.investment)) ? Number(t.investment) : 0;
+    const payoutPct = Number.isFinite(Number(t.payoutPercentage)) ? Number(t.payoutPercentage) : 85;
+    const profit = Number(((stake * payoutPct) / 100).toFixed(2));
 
     if (isTie) {
       floatingReturn += stake;
@@ -1653,15 +1658,15 @@ export function calculateLiveAccountEquity(
     }
   }
 
-  const baseBal = Number(currentBalance || 0);
+  const baseBal = Number.isFinite(Number(currentBalance)) ? Number(currentBalance) : 0;
   const liveEquity = stakesAlreadyDeducted
     ? Number(Math.max(0, baseBal + floatingReturn).toFixed(2))
     : Number(Math.max(0, baseBal + netFloatingPnL).toFixed(2));
 
   return {
-    liveEquity,
-    floatingReturn: Number(floatingReturn.toFixed(2)),
-    netFloatingPnL: Number(netFloatingPnL.toFixed(2)),
+    liveEquity: Number.isFinite(liveEquity) ? liveEquity : 0,
+    floatingReturn: Number.isFinite(floatingReturn) ? Number(floatingReturn.toFixed(2)) : 0,
+    netFloatingPnL: Number.isFinite(netFloatingPnL) ? Number(netFloatingPnL.toFixed(2)) : 0,
   };
 }
 

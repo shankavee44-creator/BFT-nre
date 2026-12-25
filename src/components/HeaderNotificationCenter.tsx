@@ -53,10 +53,21 @@ export const HeaderNotificationCenter: React.FC<HeaderNotificationCenterProps> =
     if (!opts?.silent) setIsLoading(true);
     try {
       const res = await apiGetNotifications();
-      if (res.ok) {
-        setItems(res.notifications);
-        setUnreadCount(res.unreadCount);
+      if (res && res.ok) {
+        const safeItems = Array.isArray(res.notifications)
+          ? res.notifications.filter(
+              (item): item is NotificationFeedItem => Boolean(item && typeof item === 'object')
+            )
+          : [];
+        const safeUnread =
+          typeof res.unreadCount === 'number' && Number.isFinite(res.unreadCount)
+            ? Math.max(0, Math.floor(res.unreadCount))
+            : 0;
+        setItems(safeItems);
+        setUnreadCount(safeUnread);
       }
+    } catch {
+      // Preserve last known state on transient network failure
     } finally {
       inFlightRef.current = false;
       if (!opts?.silent) setIsLoading(false);

@@ -1031,55 +1031,59 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       const dtMs = candleAnimLastTsRef.current > 0 ? ts - candleAnimLastTsRef.current : 16.67;
       candleAnimLastTsRef.current = ts;
 
-      // Single unified displayPrice drives BOTH the active candle (close/high/low/body)
-      // AND every live price-line overlay (hairline, bright ray, diamond, countdown, right-axis pill).
-      const frame = stepUnifiedLiveFrame(
-        {
-          currentDisplayPrice: interpolatedPriceRef.current,
-          currentBar: displayedBarRef.current,
-          targetBar,
-          targetPrice: desiredPrice,
-          prevClosedClose: prevClosedCloseRef.current,
-          snapRolloverOpen: state.chartType !== 'heikin-ashi',
-          dtMs,
-        },
-        {
-          speed: DEFAULT_INTERPOLATION_SPEED,
-          maxDtMs: 50,
-          pipDecimals: decimals,
-        }
-      );
-
-      if (frame.changed) {
-        displayedBarRef.current = frame.bar;
-        interpolatedPriceRef.current = frame.displayPrice;
-        try {
-          if (state.chartType === 'line') {
-            series.update({
-              time: frame.bar.time as UTCTimestamp,
-              value: frame.displayPrice,
-            });
-          } else {
-            series.update({
-              time: frame.bar.time as UTCTimestamp,
-              open: frame.bar.open,
-              high: frame.bar.high,
-              low: frame.bar.low,
-              close: frame.displayPrice,
-            });
+      try {
+        // Single unified displayPrice drives BOTH the active candle (close/high/low/body)
+        // AND every live price-line overlay (hairline, bright ray, diamond, countdown, right-axis pill).
+        const frame = stepUnifiedLiveFrame(
+          {
+            currentDisplayPrice: interpolatedPriceRef.current,
+            currentBar: displayedBarRef.current,
+            targetBar,
+            targetPrice: desiredPrice,
+            prevClosedClose: prevClosedCloseRef.current,
+            snapRolloverOpen: state.chartType !== 'heikin-ashi',
+            dtMs,
+          },
+          {
+            speed: DEFAULT_INTERPOLATION_SPEED,
+            maxDtMs: 50,
+            pipDecimals: decimals,
           }
-        } catch {
-          // ignore
-        }
-        syncLiveOverlayDOMRef.current(frame.displayPrice);
-      }
+        );
 
-      if (!frame.settled) {
-        candleAnimRafRef.current = requestAnimationFrame(animateFrame);
-      } else {
-        displayedBarRef.current = frame.bar;
-        interpolatedPriceRef.current = frame.displayPrice;
-        syncLiveOverlayDOMRef.current(frame.displayPrice);
+        if (frame.changed) {
+          displayedBarRef.current = frame.bar;
+          interpolatedPriceRef.current = frame.displayPrice;
+          try {
+            if (state.chartType === 'line') {
+              series.update({
+                time: frame.bar.time as UTCTimestamp,
+                value: frame.displayPrice,
+              });
+            } else {
+              series.update({
+                time: frame.bar.time as UTCTimestamp,
+                open: frame.bar.open,
+                high: frame.bar.high,
+                low: frame.bar.low,
+                close: frame.displayPrice,
+              });
+            }
+          } catch {
+            // ignore
+          }
+          syncLiveOverlayDOMRef.current(frame.displayPrice);
+        }
+
+        if (!frame.settled) {
+          candleAnimRafRef.current = requestAnimationFrame(animateFrame);
+        } else {
+          displayedBarRef.current = frame.bar;
+          interpolatedPriceRef.current = frame.displayPrice;
+          syncLiveOverlayDOMRef.current(frame.displayPrice);
+          candleAnimLastTsRef.current = 0;
+        }
+      } catch {
         candleAnimLastTsRef.current = 0;
       }
     };
@@ -1093,20 +1097,28 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   stopLiveCandleAnimationRef.current = stopLiveCandleAnimation;
 
   const pumpLiveSync = useCallback((durationMs: number = 320) => {
-    syncLiveOverlayDOMRef.current();
+    try {
+      syncLiveOverlayDOMRef.current();
+    } catch {
+      // ignore transient chart sizing errors
+    }
     const targetUntil = performance.now() + durationMs;
     if (targetUntil > liveSyncUntilMsRef.current) {
       liveSyncUntilMsRef.current = targetUntil;
     }
     if (liveSyncRafRef.current !== null) return;
     const step = () => {
-      syncLiveOverlayDOMRef.current();
-      redrawDrawingsRef.current();
-      if (performance.now() < liveSyncUntilMsRef.current) {
-        liveSyncRafRef.current = requestAnimationFrame(step);
-      } else {
+      try {
+        syncLiveOverlayDOMRef.current();
+        redrawDrawingsRef.current();
+        if (performance.now() < liveSyncUntilMsRef.current) {
+          liveSyncRafRef.current = requestAnimationFrame(step);
+        } else {
+          liveSyncRafRef.current = null;
+          updateCoordinatesRef.current(true);
+        }
+      } catch {
         liveSyncRafRef.current = null;
-        updateCoordinatesRef.current(true);
       }
     };
     liveSyncRafRef.current = requestAnimationFrame(step);
@@ -1448,7 +1460,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     const attachDprListener = () => {
       if (dprMql) {
         try {
-          dprMql.removeEventListener('change', handleDprChange);
+          if (typeof dprMql.removeEventListener === 'function') {
+            dprMql.removeEventListener('change', handleDprChange);
+          } else if (typeof dprMql.removeListener === 'function') {
+            dprMql.removeListener(handleDprChange);
+          }
         } catch {
           // ignore
         }
@@ -1457,7 +1473,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         try {
           const safeDpr = safeDevicePixelRatio(window.devicePixelRatio);
           dprMql = window.matchMedia(`(resolution: ${safeDpr}dppx)`);
-          dprMql.addEventListener('change', handleDprChange);
+          if (typeof dprMql.addEventListener === 'function') {
+            dprMql.addEventListener('change', handleDprChange);
+          } else if (typeof dprMql.addListener === 'function') {
+            dprMql.addListener(handleDprChange);
+          }
         } catch {
           dprMql = null;
         }

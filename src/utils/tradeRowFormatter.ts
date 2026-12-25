@@ -31,7 +31,11 @@ export function formatTimeHHMM(
   const d = rawValue instanceof Date ? rawValue : new Date(rawValue);
   if (Number.isNaN(d.getTime())) return '--:--';
   if (timeZone) {
-    return getDatePartsInTimezone(d, timeZone).timeHHMM;
+    try {
+      return getDatePartsInTimezone(d, timeZone).timeHHMM;
+    } catch {
+      // Fallback to UTC below
+    }
   }
   const hours = String(d.getUTCHours()).padStart(2, '0');
   const minutes = String(d.getUTCMinutes()).padStart(2, '0');
@@ -46,10 +50,14 @@ export function formatShortDateHHMM(
   const d = rawValue instanceof Date ? rawValue : new Date(rawValue);
   if (Number.isNaN(d.getTime())) return '-- --:--';
   if (timeZone) {
-    const parts = getDatePartsInTimezone(d, timeZone);
-    const day = String(parts.day).padStart(2, '0');
-    const month = MONTHS_UPPER[parts.month - 1] || 'JAN';
-    return `${day} ${month} ${parts.timeHHMM}`;
+    try {
+      const parts = getDatePartsInTimezone(d, timeZone);
+      const day = String(parts.day).padStart(2, '0');
+      const month = MONTHS_UPPER[parts.month - 1] || 'JAN';
+      return `${day} ${month} ${parts.timeHHMM}`;
+    } catch {
+      // Fallback to UTC below
+    }
   }
   const day = String(d.getUTCDate()).padStart(2, '0');
   const month = MONTHS_UPPER[d.getUTCMonth()] || 'JAN';
@@ -64,9 +72,13 @@ export function formatFullDateHHMM(
   const d = rawValue instanceof Date ? rawValue : new Date(rawValue);
   if (Number.isNaN(d.getTime())) return String(rawValue);
   if (timeZone) {
-    const parts = getDatePartsInTimezone(d, timeZone);
-    const month = MONTHS_TITLE[parts.month - 1] || 'Jan';
-    return `${month} ${parts.day}, ${parts.year} ${parts.timeHHMM}`;
+    try {
+      const parts = getDatePartsInTimezone(d, timeZone);
+      const month = MONTHS_TITLE[parts.month - 1] || 'Jan';
+      return `${month} ${parts.day}, ${parts.year} ${parts.timeHHMM}`;
+    } catch {
+      // Fallback to UTC below
+    }
   }
   const month = MONTHS_TITLE[d.getUTCMonth()] || 'Jan';
   const day = d.getUTCDate();

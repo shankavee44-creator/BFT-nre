@@ -97,38 +97,54 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
       return;
     }
 
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const firstPass = resolveSafeSpotlightRect(
-      currentStep?.targetSelectors || [],
-      (sel) => document.querySelector(sel) as HTMLElement | null,
-      { width: vw, height: vh },
-      6
-    );
-    const matchedEl = firstPass.matchedElement as HTMLElement | null;
-    if (!matchedEl || !firstPass.rect) {
-      setSpotlightRect(null);
-      return;
-    }
+    const safeQuery = (sel: string): HTMLElement | null => {
+      try {
+        return typeof sel === 'string' && sel.length > 0
+          ? (document.querySelector(sel) as HTMLElement | null)
+          : null;
+      } catch {
+        return null;
+      }
+    };
 
     try {
-      const rect = matchedEl.getBoundingClientRect();
-      if (rect && Number.isFinite(rect.top) && Number.isFinite(rect.bottom)) {
-        if (rect.top < 8 || rect.bottom > vh - 8) {
-          matchedEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
+      const vw = Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : 390;
+      const vh = Number.isFinite(window.innerHeight) && window.innerHeight > 0 ? window.innerHeight : 844;
+      const firstPass = resolveSafeSpotlightRect(
+        Array.isArray(currentStep?.targetSelectors) ? currentStep.targetSelectors : [],
+        safeQuery,
+        { width: vw, height: vh },
+        6
+      );
+      const matchedEl = firstPass.matchedElement as HTMLElement | null;
+      if (!matchedEl || matchedEl.isConnected === false || !firstPass.rect) {
+        setSpotlightRect(null);
+        return;
       }
-    } catch {
-      // ignore scroll errors
-    }
 
-    const refreshed = resolveSafeSpotlightRect(
-      currentStep?.targetSelectors || [],
-      (sel) => document.querySelector(sel) as HTMLElement | null,
-      { width: vw, height: vh },
-      6
-    );
-    setSpotlightRect(refreshed.rect);
+      try {
+        if (typeof matchedEl.getBoundingClientRect === 'function') {
+          const rect = matchedEl.getBoundingClientRect();
+          if (rect && Number.isFinite(rect.top) && Number.isFinite(rect.bottom)) {
+            if (rect.top < 8 || rect.bottom > vh - 8) {
+              matchedEl.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            }
+          }
+        }
+      } catch {
+        // ignore scroll errors
+      }
+
+      const refreshed = resolveSafeSpotlightRect(
+        Array.isArray(currentStep?.targetSelectors) ? currentStep.targetSelectors : [],
+        safeQuery,
+        { width: vw, height: vh },
+        6
+      );
+      setSpotlightRect(refreshed.rect);
+    } catch {
+      setSpotlightRect(null);
+    }
   }, [isOpen, currentStep]);
 
   useEffect(() => {

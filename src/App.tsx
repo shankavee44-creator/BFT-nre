@@ -105,6 +105,7 @@ import {
 } from './utils/affiliateEngine';
 import { registerDynamicAssets } from './utils/storage';
 import { supabaseMarketSync } from './utils/supabaseMarketSync';
+import { liveMarketFeed } from './utils/liveMarketFeed';
 import {
   fetchUserTrades,
   fetchActiveOpenTradesFromSupabase,
@@ -420,6 +421,11 @@ export default function App() {
   const handleRetryTerminal = React.useCallback(() => {
     setTerminalPanelHasError(false);
     setTerminalRetryKey((prev) => prev + 1);
+    try {
+      liveMarketFeed.reconnectAndCatchUp({ force: true, reason: 'resume' });
+    } catch {
+      // ignore stream reconnect errors during recovery
+    }
     requestAccountStateSync('terminal_retry');
   }, []);
   const [isOnboardingTourOpen, setIsOnboardingTourOpen] = useState<boolean>(() =>
@@ -3349,7 +3355,7 @@ export default function App() {
             resetKeys={[activeAccountId, userProfile?.id, terminalRetryKey]}
             onRetry={handleRetryTerminal}
             onErrorStateChange={setTerminalPanelHasError}
-            showDiagnosticDetails={Boolean(userProfile?.isAdmin)}
+            showDiagnosticDetails={true}
             diagnosticContext={{
               accountMode: activeAccount?.accountType || activeAccount?.tier || 'unknown',
               timezone: userProfile?.timezone || getActiveUserTimezone(),

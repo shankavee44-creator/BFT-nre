@@ -638,33 +638,35 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       (isResolvingAccount || isFetchingExternalAccount)
   );
 
-  const rawEffectiveAccount = matchedRequestedAccount || (!hasExplicitNonDemoRequest ? demoPracticeAccount : account || demoPracticeAccount);
+  const rawEffectiveAccount =
+    matchedRequestedAccount || (!hasExplicitNonDemoRequest ? demoPracticeAccount : account || demoPracticeAccount);
+  const safeBaseAccount = rawEffectiveAccount || demoPracticeAccount;
   const authoritativeEffectiveBalance = getAuthoritativeAccountBalance(
-    rawEffectiveAccount,
+    safeBaseAccount,
     userProfile
   );
-  const profileBonusState = extractProfileBonusState(userProfile, rawEffectiveAccount);
+  const profileBonusState = extractProfileBonusState(userProfile, safeBaseAccount);
   const effectiveAccount: TradingAccount = React.useMemo(() => {
-    const isPersonal = isPersonalLiveAccount(rawEffectiveAccount);
-    const nextBonusBal = isPersonal ? profileBonusState.bonus_balance : (rawEffectiveAccount.bonusBalance ?? 0);
+    const isPersonal = isPersonalLiveAccount(safeBaseAccount);
+    const nextBonusBal = isPersonal ? profileBonusState.bonus_balance : (safeBaseAccount?.bonusBalance ?? 0);
     const nextTurnoverReq = isPersonal
       ? profileBonusState.total_turnover_required
-      : (rawEffectiveAccount.totalTurnoverRequired ?? 0);
+      : (safeBaseAccount?.totalTurnoverRequired ?? 0);
     const nextCurrTurnover = isPersonal
       ? profileBonusState.current_turnover
-      : (rawEffectiveAccount.currentTurnover ?? 0);
+      : (safeBaseAccount?.currentTurnover ?? 0);
 
     if (
-      rawEffectiveAccount.currentBalance === authoritativeEffectiveBalance &&
-      rawEffectiveAccount.equity === authoritativeEffectiveBalance &&
-      (rawEffectiveAccount.bonusBalance ?? 0) === nextBonusBal &&
-      (rawEffectiveAccount.totalTurnoverRequired ?? 0) === nextTurnoverReq &&
-      (rawEffectiveAccount.currentTurnover ?? 0) === nextCurrTurnover
+      safeBaseAccount.currentBalance === authoritativeEffectiveBalance &&
+      safeBaseAccount.equity === authoritativeEffectiveBalance &&
+      (safeBaseAccount.bonusBalance ?? 0) === nextBonusBal &&
+      (safeBaseAccount.totalTurnoverRequired ?? 0) === nextTurnoverReq &&
+      (safeBaseAccount.currentTurnover ?? 0) === nextCurrTurnover
     ) {
-      return rawEffectiveAccount;
+      return safeBaseAccount;
     }
     return {
-      ...rawEffectiveAccount,
+      ...safeBaseAccount,
       currentBalance: authoritativeEffectiveBalance,
       equity: authoritativeEffectiveBalance,
       bonusBalance: nextBonusBal,
@@ -675,7 +677,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       current_turnover: nextCurrTurnover,
     };
   }, [
-    rawEffectiveAccount,
+    safeBaseAccount,
     authoritativeEffectiveBalance,
     profileBonusState.bonus_balance,
     profileBonusState.total_turnover_required,
@@ -865,12 +867,39 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mq = window.matchMedia('(max-width: 767px)');
-    const update = () => setIsMobileViewport(mq.matches);
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    let mq: MediaQueryList;
+    try {
+      mq = window.matchMedia('(max-width: 767px)');
+    } catch {
+      return;
+    }
+    const update = () => setIsMobileViewport(Boolean(mq.matches));
     update();
-    mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
+    try {
+      if (typeof mq.addEventListener === 'function') {
+        mq.addEventListener('change', update);
+        return () => {
+          try {
+            mq.removeEventListener('change', update);
+          } catch {
+            // ignore
+          }
+        };
+      }
+      if (typeof mq.addListener === 'function') {
+        mq.addListener(update);
+        return () => {
+          try {
+            mq.removeListener(update);
+          } catch {
+            // ignore
+          }
+        };
+      }
+    } catch {
+      // ignore unsupported MediaQueryList listener errors
+    }
   }, []);
 
   // Investment parameters & Quotex Right-Panel controls
@@ -1117,7 +1146,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           fetchUserTrades(userProfile?.id),
         ]);
         if (isCancelled) return;
-        const combined = [...openFromDb, ...accountFromDb, ...allFromDb];
+        const combined = [
+          ...(Array.isArray(openFromDb) ? openFromDb : []),
+          ...(Array.isArray(accountFromDb) ? accountFromDb : []),
+          ...(Array.isArray(allFromDb) ? allFromDb : []),
+        ];
         if (combined.length > 0 && onSyncTrades) {
           onSyncTrades(combined);
         }
@@ -1597,7 +1630,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       }
       lastAcceptedTickTsRef.current = Math.max(lastAcceptedTickTsRef.current, effectiveTs);
 
-      const decimals = selectedAssetRef.current.pipDecimals ?? 5;
+      const rawDecimals = safeFiniteNumber(selectedAssetRef.current?.pipDecimals, 5);
+      const decimals = Math.max(0, Math.min(8, Math.floor(rawDecimals)));
       const roundedPrice = Number(price.toFixed(decimals));
       // Always keep authoritative ref synced on every tick (even during UI throttling)
       targetPriceRef.current = roundedPrice;
@@ -1718,7 +1752,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
     // Subscribe to Deriv WebSocket feed if it's a Deriv asset; otherwise OTC assets use unified server stream
     const isDerivAsset =
-      selectedAsset.symbol.includes('R_') || selectedAsset.category.includes('Deriv');
+      String(selectedAsset?.symbol || '').includes('R_') ||
+      String(selectedAsset?.category || '').includes('Deriv');
     let unsubDeriv = () => {};
     if (isDerivAsset) {
       unsubDeriv = derivClient.subscribeTicks(selectedAsset.symbol, (tick) => {
@@ -1858,16 +1893,22 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         (t) => t.asset === activeAsset.symbol && t.status === 'active'
       );
 
-      const newPrice = stepOrganicLiveTick(activeAsset, {
-        timeframeSeconds: sec,
-        activeTrades: assetActiveTrades,
-        nowMs,
-      });
+      let newPrice = 0;
+      try {
+        newPrice = stepOrganicLiveTick(activeAsset, {
+          timeframeSeconds: sec,
+          activeTrades: assetActiveTrades,
+          nowMs,
+        });
+      } catch {
+        return;
+      }
 
       if (!isValidPriceForAsset(activeAsset, newPrice)) return;
 
       lastUiTickUpdateMsRef.current = nowMs;
-      const decimals = activeAsset.pipDecimals ?? 5;
+      const rawDecimals = safeFiniteNumber(activeAsset?.pipDecimals, 5);
+      const decimals = Math.max(0, Math.min(8, Math.floor(rawDecimals)));
       const roundedPrice = Number(newPrice.toFixed(decimals));
       setCurrentPrice((prev) => (prev === roundedPrice ? prev : roundedPrice));
       targetPriceRef.current = roundedPrice;
@@ -1957,7 +1998,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         if (triggered) {
           anyAlertTriggered = true;
           soundEngine.playTradeWin();
-          const msg = `🔔 Alert: ${alt.symbol} reached ${alt.targetPrice.toFixed(activeAsset.pipDecimals)} (${alt.condition})`;
+          const msg = `🔔 Alert: ${alt.symbol} reached ${safeFormatFixed(alt.targetPrice, activeAsset?.pipDecimals ?? 5, '0')} (${alt.condition})`;
           setActiveAlertToast(msg);
           setTimeout(() => setActiveAlertToast(null), 5000);
 
@@ -3297,9 +3338,15 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     const width = Math.max(300, Math.floor(containerRect.width || canvasSize.width || 390));
     const height = Math.max(220, Math.floor(containerRect.height || canvasSize.height || 360));
 
-    const dpr = Math.max(1, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
-    const targetWidth = Math.floor(width * dpr);
-    const targetHeight = Math.floor(height * dpr);
+    const safeDprRaw =
+      typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
+        ? window.devicePixelRatio
+        : 1;
+    const dpr = Math.max(1, Math.min(2, safeDprRaw));
+    const safeW = Number.isFinite(width) && width > 0 ? width : 1;
+    const safeH = Number.isFinite(height) && height > 0 ? height : 1;
+    const targetWidth = Math.max(1, Math.floor(safeW * dpr));
+    const targetHeight = Math.max(1, Math.floor(safeH * dpr));
 
     if (canvas.width !== targetWidth) {
       canvas.width = targetWidth;
@@ -3307,36 +3354,44 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     if (canvas.height !== targetHeight) {
       canvas.height = targetHeight;
     }
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
+    canvas.style.width = `${safeW}px`;
+    canvas.style.height = `${safeH}px`;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    let savedCtx = false;
     try {
       ctx.save();
+      savedCtx = true;
       ctx.scale(dpr, dpr);
 
     // Terminal Background: Deep Matte Black `#0a0a0a`
     ctx.fillStyle = '#0a0a0a';
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(0, 0, safeW, safeH);
 
     // Compute visible slice of candles based on panOffset and zoomLevel
-    const maxVisibleCandles = Math.max(18, Math.floor((width - 75) / (11 * zoomLevel)));
-    const totalCandles = candles.length;
+    const safeZoom = Number.isFinite(zoomLevel) && zoomLevel > 0 ? zoomLevel : 1;
+    const maxVisibleCandles = Math.max(18, Math.floor((safeW - 75) / (11 * safeZoom)));
+    const safeCandles = Array.isArray(candles) ? candles : [];
+    const totalCandles = safeCandles.length;
+    if (totalCandles === 0) {
+      ctx.restore();
+      return;
+    }
     const endIndex = Math.max(maxVisibleCandles, totalCandles - panOffset);
     const startIndex = Math.max(0, endIndex - maxVisibleCandles);
-    const rawVisibleCandles = candles.slice(startIndex, endIndex);
+    const rawVisibleCandles = safeCandles.slice(startIndex, endIndex);
     // Apply 60fps smoothPrice interpolation to the active live candle when at latest view
     const visibleCandles =
-      panOffset === 0 && rawVisibleCandles.length > 0
+      panOffset === 0 && rawVisibleCandles.length > 0 && Number.isFinite(smoothPrice) && smoothPrice > 0
         ? rawVisibleCandles.map((c, idx) =>
             idx === rawVisibleCandles.length - 1
               ? {
                   ...c,
                   close: smoothPrice,
-                  high: Math.max(c.high, smoothPrice),
-                  low: Math.min(c.low, smoothPrice),
+                  high: Math.max(safeFiniteNumber(c.high, smoothPrice), smoothPrice),
+                  low: Math.min(safeFiniteNumber(c.low, smoothPrice), smoothPrice),
                 }
               : c
           )
@@ -3344,16 +3399,30 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
     const displayCandles = chartType === 'heikin-ashi' ? calculateHeikinAshi(visibleCandles) : visibleCandles;
 
-    // Price scaling isolated strictly to current asset
-    const prices = displayCandles.map((c) => [c.high, c.low]).flat();
-    const currentAssetActiveTrades = activeTrades.filter((t) => t.asset === selectedAsset.symbol);
+    // Price scaling isolated strictly to current asset (safe against empty/NaN arrays)
+    const prices: number[] = [];
+    for (const c of displayCandles) {
+      if (Number.isFinite(c?.high)) prices.push(c.high);
+      if (Number.isFinite(c?.low)) prices.push(c.low);
+    }
+    const currentAssetActiveTrades = activeTrades.filter((t) => t.asset === selectedAsset?.symbol);
     if (panOffset === 0) {
-      prices.push(smoothPrice);
-      currentAssetActiveTrades.forEach((t) => prices.push(t.strikePrice));
+      if (Number.isFinite(smoothPrice) && smoothPrice > 0) prices.push(smoothPrice);
+      for (const t of currentAssetActiveTrades) {
+        if (Number.isFinite(t?.strikePrice)) prices.push(t.strikePrice);
+      }
+    }
+    if (prices.length === 0) {
+      ctx.restore();
+      return;
     }
 
-    let minPrice = Math.min(...prices);
-    let maxPrice = Math.max(...prices);
+    let minPrice = prices[0];
+    let maxPrice = prices[0];
+    for (let i = 1; i < prices.length; i++) {
+      if (prices[i] < minPrice) minPrice = prices[i];
+      if (prices[i] > maxPrice) maxPrice = prices[i];
+    }
     const padding = (maxPrice - minPrice) * 0.14 || 0.0005;
     minPrice -= padding;
     maxPrice += padding;
@@ -3380,7 +3449,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
       ctx.font = '10px JetBrains Mono, monospace';
       ctx.textAlign = 'right';
-      ctx.fillText(priceAtY.toFixed(selectedAsset.pipDecimals), width - 8, y + 3);
+      ctx.fillText(safeFormatFixed(priceAtY, selectedAsset?.pipDecimals ?? 5, '0'), width - 8, y + 3);
     }
 
     // 2. Candlestick / Line / Bars rendering (Crisp Mint Green `#00e676` & Crimson Red `#ff3355` with prominent wicks)
@@ -3575,7 +3644,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           ctx.stroke();
           ctx.setLineDash([]);
           ctx.fillStyle = '#9BA3AF';
-          ctx.fillText(`Fib ${lvl.label} (${lvl.price.toFixed(selectedAsset.pipDecimals)})`, width - 72, y - 3);
+          ctx.fillText(`Fib ${lvl.label} (${safeFormatFixed(lvl.price, selectedAsset?.pipDecimals ?? 5, '0')})`, width - 72, y - 3);
         });
         ctx.restore();
       }
@@ -3598,7 +3667,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     ctx.fillStyle = '#07080a';
     ctx.font = 'bold 10px JetBrains Mono, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(currentPrice.toFixed(selectedAsset.pipDecimals), width - 32, curY + 4);
+    ctx.fillText(safeFormatFixed(currentPrice, selectedAsset?.pipDecimals ?? 5, '0'), width - 32, curY + 4);
 
     // Live Candle Expiry Countdown Timer rendered directly next to/above the active live candle & on price axis
     if (displayCandles.length > 0 && panOffset === 0) {
@@ -3731,7 +3800,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         ctx.fillStyle = '#ffffff';
         ctx.font = isCompactMobile ? 'bold 8px JetBrains Mono, monospace' : isMobile ? 'bold 8.5px JetBrains Mono, monospace' : 'bold 9.5px JetBrains Mono, monospace';
         ctx.textAlign = 'center';
-        ctx.fillText(trade.strikePrice.toFixed(selectedAsset.pipDecimals), axisTagX + axisTagW / 2, axisTagY + axisTagH / 2 + 3);
+        ctx.fillText(safeFormatFixed(trade.strikePrice, selectedAsset?.pipDecimals ?? 5, '0'), axisTagX + axisTagW / 2, axisTagY + axisTagH / 2 + 3);
         ctx.restore();
 
         // 4. Responsive compact badge displaying trade direction (PUT/CALL), amount, and live countdown timer
@@ -4049,7 +4118,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       ctx.fillStyle = indicators.rsiColor || '#00e5ff';
       ctx.font = '10px JetBrains Mono, monospace';
       ctx.textAlign = 'right';
-      ctx.fillText(`RSI (${indicators.rsiPeriod}): ${lastRsi ? lastRsi.toFixed(1) : '--'}`, width - 70, rsiYStart + 14);
+      ctx.fillText(`RSI (${indicators.rsiPeriod}): ${Number.isFinite(lastRsi) ? safeFormatFixed(lastRsi, 1, '--') : '--'}`, width - 70, rsiYStart + 14);
     }
 
     // 8. MACD Sub-Pane at Bottom (if enabled)
@@ -4163,12 +4232,18 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 9.5px JetBrains Mono, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(hoverPrice.toFixed(selectedAsset.pipDecimals), width - 33, crosshairPos.y + 3);
+      ctx.fillText(safeFormatFixed(hoverPrice, selectedAsset?.pipDecimals ?? 5, '0'), width - 33, crosshairPos.y + 3);
       ctx.restore();
     }
     } catch (err) {
       console.error('Canvas render error:', err);
-      ctx.restore();
+      if (savedCtx) {
+        try {
+          ctx.restore();
+        } catch {
+          // ignore
+        }
+      }
     }
   }, [
     candles,
@@ -4201,21 +4276,35 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     if (!container) return;
 
     const updateDimensions = () => {
-      const rect = container.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setCanvasSize((prev) => {
-          const w = Math.floor(rect.width);
-          const h = Math.floor(rect.height);
-          return prev.width === w && prev.height === h ? prev : { width: w, height: h };
-        });
+      try {
+        const rect = container.getBoundingClientRect();
+        if (
+          rect &&
+          Number.isFinite(rect.width) &&
+          Number.isFinite(rect.height) &&
+          rect.width > 0 &&
+          rect.height > 0
+        ) {
+          setCanvasSize((prev) => {
+            const w = Math.max(1, Math.floor(rect.width));
+            const h = Math.max(1, Math.floor(rect.height));
+            return prev.width === w && prev.height === h ? prev : { width: w, height: h };
+          });
+        }
+      } catch {
+        // ignore transient layout read errors during mobile rotation/bfcache
       }
     };
 
     updateDimensions();
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => updateDimensions());
-      observer.observe(container);
+      try {
+        observer = new ResizeObserver(() => updateDimensions());
+        observer.observe(container);
+      } catch {
+        observer = null;
+      }
     }
     window.addEventListener('resize', updateDimensions);
     return () => {
@@ -4543,9 +4632,14 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             className="w-8 h-8 rounded-lg bg-[#11151d] border border-white/10 hover:border-white/25 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-colors"
           >
             {(() => {
-              const mobileTermAvatar =
-                resolveCustomAvatarUrl(userProfile?.avatarUrl, BUILTIN_AVATARS) ||
-                resolveCustomAvatarUrl(loadCustomAvatarBackup(userProfile), BUILTIN_AVATARS);
+              let mobileTermAvatar: string | null = null;
+              try {
+                mobileTermAvatar =
+                  resolveCustomAvatarUrl(userProfile?.avatarUrl, BUILTIN_AVATARS) ||
+                  resolveCustomAvatarUrl(loadCustomAvatarBackup(userProfile), BUILTIN_AVATARS);
+              } catch {
+                mobileTermAvatar = null;
+              }
               return mobileTermAvatar ? (
                 <img
                   data-testid="terminal-mobile-profile-avatar-img"
@@ -4828,20 +4922,24 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
           {/* Minimalist Live Symbol Selector & Quiet OHLC Inspector Bar */}
           {(() => {
+            const safeCandleList = Array.isArray(candles) ? candles : [];
             const inspectedCandle =
-              hoveredCandle || (candles.length > 0 ? candles[candles.length - 1] : null);
-            if (!inspectedCandle) return null;
+              hoveredCandle || (safeCandleList.length > 0 ? safeCandleList[safeCandleList.length - 1] : null);
+            if (!inspectedCandle || !Number.isFinite(inspectedCandle.open) || !Number.isFinite(inspectedCandle.close)) {
+              return null;
+            }
             const isBull = inspectedCandle.close >= inspectedCandle.open;
             const changeAbs = inspectedCandle.close - inspectedCandle.open;
             const changePct =
               inspectedCandle.open !== 0
                 ? (changeAbs / inspectedCandle.open) * 100
                 : 0;
+            const assetSym = String(selectedAsset?.symbol || 'EUR/USD (OTC)');
             const tvResolved = resolveTradingViewSymbol(
-              selectedAsset.symbol,
-              selectedAsset.category
+              assetSym,
+              selectedAsset?.category || 'Forex'
             );
-            const cleanSymbol = selectedAsset.symbol.replace(/\s*\(OTC\)/i, '');
+            const cleanSymbol = assetSym.replace(/\s*\(OTC\)/i, '');
             return (
               <div
                 data-testid="chart-ohlc-bar"

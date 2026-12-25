@@ -244,7 +244,12 @@ export function getDatePartsInTimezone(
   rawValue: number | string | Date,
   timeZone: string = getActiveUserTimezone()
 ): ZonedDateParts {
-  const safeTz = normalizeUserTimezone(timeZone);
+  let safeTz = 'UTC';
+  try {
+    safeTz = normalizeUserTimezone(timeZone);
+  } catch {
+    safeTz = 'UTC';
+  }
   const d = rawValue instanceof Date ? rawValue : new Date(rawValue);
   if (Number.isNaN(d.getTime())) {
     return {
@@ -259,17 +264,7 @@ export function getDatePartsInTimezone(
   }
 
   let parts: Intl.DateTimeFormatPart[] | null = null;
-  try {
-    parts = new Intl.DateTimeFormat('en-GB', {
-      timeZone: safeTz,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(d);
-  } catch {
+  if (isValidIanaTimezone(safeTz)) {
     try {
       parts = new Intl.DateTimeFormat('en-GB', {
         timeZone: safeTz,
@@ -278,10 +273,22 @@ export function getDatePartsInTimezone(
         day: '2-digit',
         hour: '2-digit',
         minute: '2-digit',
-        hour12: false,
+        hourCycle: 'h23',
       }).formatToParts(d);
     } catch {
-      parts = null;
+      try {
+        parts = new Intl.DateTimeFormat('en-GB', {
+          timeZone: safeTz,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        }).formatToParts(d);
+      } catch {
+        parts = null;
+      }
     }
   }
 
