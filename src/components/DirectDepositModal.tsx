@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { ScopedErrorBoundary } from './ScopedErrorBoundary';
 import {
   X,
   ChevronRight,
@@ -376,11 +377,13 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
         {/* HISTORY TAB VIEW */}
         {activeModalTab === 'history' && (
           <div className="flex-1 p-5 sm:p-6 overflow-y-auto overflow-x-hidden">
-            <DepositHistoryTable
-              userId={userProfile?.id}
-              email={userProfile?.email}
-              accountId={activeAccount?.id}
-            />
+            <ScopedErrorBoundary scope="Deposit History" compact resetKeys={[userProfile?.id, activeAccount?.id]}>
+              <DepositHistoryTable
+                userId={userProfile?.id}
+                email={userProfile?.email}
+                accountId={activeAccount?.id}
+              />
+            </ScopedErrorBoundary>
           </div>
         )}
 

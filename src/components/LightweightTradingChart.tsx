@@ -23,6 +23,11 @@ import {
   DEFAULT_INDICATOR_SETTINGS,
   type IndicatorSettings,
 } from '../utils/technicalIndicators';
+import {
+  safeCanvasDimension,
+  safeDevicePixelRatio,
+  safeFormatFixed,
+} from '../utils/workspaceRecovery';
 import type { IndicatorToggleKey } from '../utils/indicatorPersistence';
 import {
   type DrawingToolId,
@@ -116,16 +121,32 @@ function parseTimeframeSeconds(tf: string): number {
 }
 
 function formatSingleCandle(c: Candle, decimals: number): FormattedBar | null {
-  if (!c || typeof c.time !== 'number' || Number.isNaN(c.open) || Number.isNaN(c.close)) return null;
+  if (!c || typeof c.time !== 'number') return null;
   const rawTime = Number(c.time);
-  if (!rawTime || Number.isNaN(rawTime)) return null;
+  const openNum = Number(c.open);
+  const closeNum = Number(c.close);
+  if (
+    !Number.isFinite(rawTime) ||
+    rawTime <= 0 ||
+    !Number.isFinite(openNum) ||
+    !Number.isFinite(closeNum) ||
+    openNum <= 0 ||
+    closeNum <= 0
+  ) {
+    return null;
+  }
+  const highRaw = Number(c.high);
+  const lowRaw = Number(c.low);
+  const highNum = Number.isFinite(highRaw) && highRaw > 0 ? highRaw : Math.max(openNum, closeNum);
+  const lowNum = Number.isFinite(lowRaw) && lowRaw > 0 ? lowRaw : Math.min(openNum, closeNum);
+  const safeDecimals = Math.max(0, Math.min(8, Math.floor(Number.isFinite(decimals) ? decimals : 5)));
   const sec = rawTime > 1e11 ? Math.floor(rawTime / 1000) : Math.floor(rawTime);
   return {
     time: sec as UTCTimestamp,
-    open: Number(Number(c.open).toFixed(decimals)),
-    high: Number(Math.max(Number(c.open), Number(c.close), Number(c.high)).toFixed(decimals)),
-    low: Number(Math.min(Number(c.open), Number(c.close), Number(c.low)).toFixed(decimals)),
-    close: Number(Number(c.close).toFixed(decimals)),
+    open: Number(openNum.toFixed(safeDecimals)),
+    high: Number(Math.max(openNum, closeNum, highNum).toFixed(safeDecimals)),
+    low: Number(Math.min(openNum, closeNum, lowNum).toFixed(safeDecimals)),
+    close: Number(closeNum.toFixed(safeDecimals)),
   };
 }
 
@@ -611,7 +632,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         livePriceBadgeRef.current.style.borderColor = 'rgba(0, 0, 0, 0.15)';
         livePriceBadgeRef.current.title = '';
       }
-      const priceText = Number(visualPrice || 0).toFixed(state.asset.pipDecimals);
+      const priceText = safeFormatFixed(visualPrice, state.asset?.pipDecimals ?? 5, '--');
       const formattedText =
         layout.edgeState === 'above'
           ? `↑ ${priceText}`
@@ -1377,11 +1398,12 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         }
       }
       if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-        dprMql = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
         try {
+          const safeDpr = safeDevicePixelRatio(window.devicePixelRatio);
+          dprMql = window.matchMedia(`(resolution: ${safeDpr}dppx)`);
           dprMql.addEventListener('change', handleDprChange);
         } catch {
-          // ignore
+          dprMql = null;
         }
       }
     };
@@ -2753,11 +2775,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       return;
     }
 
-    const w = Math.max(1, containerSize.width);
-    const h = Math.max(1, containerSize.height);
-    const dpr = typeof window !== 'undefined' ? Math.max(1, Math.min(2, window.devicePixelRatio || 1)) : 1;
-    const pixelW = Math.round(w * dpr);
-    const pixelH = Math.round(h * dpr);
+    const w = safeCanvasDimension(containerSize.width, 1);
+    const h = safeCanvasDimension(containerSize.height, 1);
+    const dpr = safeDevicePixelRatio(typeof window !== 'undefined' ? window.devicePixelRatio : 1, 2);
+    const pixelW = safeCanvasDimension(w * dpr, 1);
+    const pixelH = safeCanvasDimension(h * dpr, 1);
     if (canvas.width !== pixelW || canvas.height !== pixelH) {
       canvas.width = pixelW;
       canvas.height = pixelH;
@@ -3044,8 +3066,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         toggleKey: 'showSma',
         label: `SMA(${indicators.smaPeriod})`,
         value:
-          computedIndicators.lastSma !== null
-            ? computedIndicators.lastSma.toFixed(asset.pipDecimals)
+          typeof computedIndicators.lastSma === 'number' && Number.isFinite(computedIndicators.lastSma)
+            ? safeFormatFixed(computedIndicators.lastSma, asset?.pipDecimals ?? 5)
             : undefined,
         color: indicators.smaColor || '#2962ff',
       });
@@ -3056,8 +3078,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         toggleKey: 'showEma',
         label: `EMA(${indicators.emaPeriod})`,
         value:
-          computedIndicators.lastEma !== null
-            ? computedIndicators.lastEma.toFixed(asset.pipDecimals)
+          typeof computedIndicators.lastEma === 'number' && Number.isFinite(computedIndicators.lastEma)
+            ? safeFormatFixed(computedIndicators.lastEma, asset?.pipDecimals ?? 5)
             : undefined,
         color: indicators.emaColor || '#ff9800',
       });
@@ -3212,7 +3234,9 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           />
           <span className="text-[#8B94A3]">RSI({indicators.rsiPeriod})</span>
           <span className="font-semibold text-white">
-            {computedIndicators.lastRsi !== null ? computedIndicators.lastRsi.toFixed(1) : '--'}
+            {typeof computedIndicators.lastRsi === 'number' && Number.isFinite(computedIndicators.lastRsi)
+              ? safeFormatFixed(computedIndicators.lastRsi, 1, '--')
+              : '--'}
           </span>
           {onRemoveIndicator && (
             <button
@@ -3246,9 +3270,13 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           <span className="text-[#8B94A3]">
             MACD({indicators.macdFast},{indicators.macdSlow},{indicators.macdSignal})
           </span>
-          {computedIndicators.lastMacd !== null && (
+          {typeof computedIndicators.lastMacd === 'number' && Number.isFinite(computedIndicators.lastMacd) && (
             <span className="font-semibold text-white">
-              {computedIndicators.lastMacd.toFixed(Math.min(5, Math.max(2, asset.pipDecimals)))}
+              {safeFormatFixed(
+                computedIndicators.lastMacd,
+                Math.min(5, Math.max(2, asset?.pipDecimals ?? 5)),
+                '--'
+              )}
             </span>
           )}
           {onRemoveIndicator && (

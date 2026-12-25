@@ -1,6 +1,7 @@
 import React from 'react';
 import type { TradingAccount, UserProfile } from '../types/index.ts';
 import { HeaderNotificationCenter } from './HeaderNotificationCenter';
+import { ScopedErrorBoundary } from './ScopedErrorBoundary';
 
 export interface NotificationBellDropdownProps {
   userProfile: UserProfile;
@@ -21,5 +22,9 @@ export interface NotificationBellDropdownProps {
 export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> = ({
   userProfile,
 }) => {
-  return <HeaderNotificationCenter userId={userProfile?.id} />;
+  return (
+    <ScopedErrorBoundary scope="Notifications" compact resetKeys={[userProfile?.id]}>
+      <HeaderNotificationCenter userId={userProfile?.id} />
+    </ScopedErrorBoundary>
+  );
 };

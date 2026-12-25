@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { safeFormatCurrency } from '../utils/workspaceRecovery';
 import {
   Zap,
   ChevronDown,
@@ -406,10 +407,7 @@ export const Header: React.FC<HeaderProps> = ({
                     <div className="text-[11px] text-slate-400 mt-0.5 truncate">
                       Balance:{' '}
                       <span className="text-[#00c864] font-semibold tabular-nums">
-                        ${authoritativeActiveBalance.toLocaleString('en-US', {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}
+                        ${safeFormatCurrency(authoritativeActiveBalance)}
                       </span>{' '}
                       ({isPersonalModeActive
                         ? 'Live'

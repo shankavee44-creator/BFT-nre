@@ -25,6 +25,7 @@ import { GitHubSyncModal } from './components/GitHubSyncModal';
 import { FAQSection } from './components/FAQSection';
 import { Footer } from './components/Footer';
 import { LandingAiChatWidget } from './components/LandingAiChatWidget';
+import { ScopedErrorBoundary } from './components/ScopedErrorBoundary';
 import { WORKSPACE_RESUME_EVENT } from './utils/workspaceRecovery';
 import {
   TradingAccount,
@@ -3231,93 +3232,105 @@ export default function App() {
         {currentTab === 'faq' && <FAQSection />}
 
         {currentTab === 'terminal' && (
-          <TradingTerminal
-            account={activeAccount || null}
-            accounts={userAccounts}
-            requestedAccountId={explicitTerminalAccountId || null}
-            isResolvingAccount={isResolvingUrlAccount}
-            onSelectAccount={handleSelectAccount}
-            onUpdateAccount={handleUpdateSingleAccount}
-            trades={activeTerminalTrades}
-            onAddTrade={handleAddTrade}
-            onUpdateTrade={handleUpdateTrade}
-            onSyncTrades={handleSyncIncomingTrades}
-            onOpenWithdrawalModal={() => setIsWithdrawalModalOpen(true)}
-            onOpenDepositModal={() => setIsDepositModalOpen(true)}
-            onOpenChallengeModal={handleNavigateToPricingSection}
-            onNavigateTab={handleNavigateTab}
-            userProfile={userProfile}
-            onUpdateProfile={handleUpdateProfile}
-            onPassChallengePhase={handlePassChallengePhase}
-            onNavigateToPricing={handleNavigateToPricingSection}
-          />
+          <ScopedErrorBoundary
+            scope="Trading Terminal"
+            resetKeys={[activeAccountId, userProfile?.id]}
+          >
+            <TradingTerminal
+              account={activeAccount || null}
+              accounts={Array.isArray(userAccounts) ? userAccounts : []}
+              requestedAccountId={explicitTerminalAccountId || null}
+              isResolvingAccount={isResolvingUrlAccount}
+              onSelectAccount={handleSelectAccount}
+              onUpdateAccount={handleUpdateSingleAccount}
+              trades={Array.isArray(activeTerminalTrades) ? activeTerminalTrades : []}
+              onAddTrade={handleAddTrade}
+              onUpdateTrade={handleUpdateTrade}
+              onSyncTrades={handleSyncIncomingTrades}
+              onOpenWithdrawalModal={() => setIsWithdrawalModalOpen(true)}
+              onOpenDepositModal={() => setIsDepositModalOpen(true)}
+              onOpenChallengeModal={handleNavigateToPricingSection}
+              onNavigateTab={handleNavigateTab}
+              userProfile={userProfile}
+              onUpdateProfile={handleUpdateProfile}
+              onPassChallengePhase={handlePassChallengePhase}
+              onNavigateToPricing={handleNavigateToPricingSection}
+            />
+          </ScopedErrorBoundary>
         )}
 
         {currentTab === 'rules' && <TradingRules />}
 
         {currentTab === 'withdrawals' && (
           <div className="py-4 sm:py-8 max-w-6xl mx-auto px-2 sm:px-6 lg:px-8">
-            <WithdrawalModal
-              account={activeAccount || null}
-              accounts={userAccounts}
-              onSelectAccount={handleSelectAccount}
-              onClose={() => handleNavigateTab('dashboard')}
-              onUpdateAccount={handleUpdateSingleAccount}
-              withdrawals={withdrawals}
-              purchases={purchases}
-              onAddWithdrawal={handleAddWithdrawal}
-              onUpdateWithdrawal={handleUpdateWithdrawal}
-              onWithdrawalCommissionTriggered={handleWithdrawalCommission}
-              inlineMode={true}
-              userProfile={userProfile}
-              onUpdateProfile={handleUpdateProfile}
-              onNavigateToKyc={() => handleNavigateTab('kyc')}
-              onOpenChallengeModal={handleNavigateToPricingSection}
-              onOpenDepositModal={() => setIsDepositModalOpen(true)}
-              onNavigateTab={handleNavigateTab}
-              trades={trades}
-            />
+            <ScopedErrorBoundary scope="Withdrawals" resetKeys={[activeAccountId, userProfile?.id]}>
+              <WithdrawalModal
+                account={activeAccount || null}
+                accounts={Array.isArray(userAccounts) ? userAccounts : []}
+                onSelectAccount={handleSelectAccount}
+                onClose={() => handleNavigateTab('dashboard')}
+                onUpdateAccount={handleUpdateSingleAccount}
+                withdrawals={Array.isArray(withdrawals) ? withdrawals : []}
+                purchases={Array.isArray(purchases) ? purchases : []}
+                onAddWithdrawal={handleAddWithdrawal}
+                onUpdateWithdrawal={handleUpdateWithdrawal}
+                onWithdrawalCommissionTriggered={handleWithdrawalCommission}
+                inlineMode={true}
+                userProfile={userProfile}
+                onUpdateProfile={handleUpdateProfile}
+                onNavigateToKyc={() => handleNavigateTab('kyc')}
+                onOpenChallengeModal={handleNavigateToPricingSection}
+                onOpenDepositModal={() => setIsDepositModalOpen(true)}
+                onNavigateTab={handleNavigateTab}
+                trades={Array.isArray(trades) ? trades : []}
+              />
+            </ScopedErrorBoundary>
           </div>
         )}
 
         {(currentTab === 'dashboard' || currentTab === 'affiliate') && (
-          <UserDashboard
-            userProfile={userProfile}
-            onUpdateProfile={handleUpdateProfile}
-            accounts={userAccounts}
-            activeAccountId={activeAccountId}
-            onUpdateAccount={handleUpdateSingleAccount}
-            trades={trades}
-            referrals={affiliateReferrals}
-            payouts={affiliatePayouts}
-            purchases={purchases}
-            onAddPayout={handleAddAffiliatePayout}
-            onSelectAccount={handleSelectAccount}
-            onOpenTerminal={(accountId?: string) =>
-              handleNavigateTab('terminal', accountId ? { accountId } : undefined)
-            }
-            onOpenChallengeModal={handleNavigateToPricingSection}
-            onOpenWithdrawalModal={() => handleNavigateTab('withdrawals')}
-            onNavigateToPricing={handleNavigateToPricingSection}
-            onPassChallengePhase={handlePassChallengePhase}
-            onOpenPassedCertificate={(acc: TradingAccount) => {
-              const linkedRealFunded = userAccounts.find(
-                (a) =>
-                  a.sourceChallengeAccountId === acc.id &&
-                  (a.account_tier === 'REAL_FUNDED' || a.isRealFunded || a.is_real_funded)
-              );
-              setPassedCertificateRecord(
-                buildPassedCertificateRecord(acc, userProfile, linkedRealFunded?.id)
-              );
-            }}
-            initialTab={currentTab === 'affiliate' ? 'affiliate' : dashboardSubTab}
-            onLogout={handleLogout}
-            onAccountDeleted={handleAccountDeleted}
-            onOpenAdminDashboard={() => setIsAdminDashboardOpen(true)}
-            isProfileLoading={isProfileHydrating}
-            lastSyncedAt={lastSyncedAt}
-            syncStatus={syncStatus}
-          />
+          <ScopedErrorBoundary
+            scope="Dashboard"
+            resetKeys={[currentTab, dashboardSubTab, userProfile?.id]}
+          >
+            <UserDashboard
+              userProfile={userProfile}
+              onUpdateProfile={handleUpdateProfile}
+              accounts={Array.isArray(userAccounts) ? userAccounts : []}
+              activeAccountId={activeAccountId}
+              onUpdateAccount={handleUpdateSingleAccount}
+              trades={Array.isArray(trades) ? trades : []}
+              referrals={Array.isArray(affiliateReferrals) ? affiliateReferrals : []}
+              payouts={Array.isArray(affiliatePayouts) ? affiliatePayouts : []}
+              purchases={Array.isArray(purchases) ? purchases : []}
+              onAddPayout={handleAddAffiliatePayout}
+              onSelectAccount={handleSelectAccount}
+              onOpenTerminal={(accountId?: string) =>
+                handleNavigateTab('terminal', accountId ? { accountId } : undefined)
+              }
+              onOpenChallengeModal={handleNavigateToPricingSection}
+              onOpenWithdrawalModal={() => handleNavigateTab('withdrawals')}
+              onNavigateToPricing={handleNavigateToPricingSection}
+              onPassChallengePhase={handlePassChallengePhase}
+              onOpenPassedCertificate={(acc: TradingAccount) => {
+                const linkedRealFunded = userAccounts.find(
+                  (a) =>
+                    a.sourceChallengeAccountId === acc.id &&
+                    (a.account_tier === 'REAL_FUNDED' || a.isRealFunded || a.is_real_funded)
+                );
+                setPassedCertificateRecord(
+                  buildPassedCertificateRecord(acc, userProfile, linkedRealFunded?.id)
+                );
+              }}
+              initialTab={currentTab === 'affiliate' ? 'affiliate' : dashboardSubTab}
+              onLogout={handleLogout}
+              onAccountDeleted={handleAccountDeleted}
+              onOpenAdminDashboard={() => setIsAdminDashboardOpen(true)}
+              isProfileLoading={isProfileHydrating}
+              lastSyncedAt={lastSyncedAt}
+              syncStatus={syncStatus}
+            />
+          </ScopedErrorBoundary>
         )}
       </main>
 
@@ -3622,27 +3635,29 @@ export default function App() {
 
       {/* Institutional Admin Dashboard (Protected by RBAC & Key Challenge) */}
       {isAdminDashboardOpen && (
-        <AdminDashboard
-          currentUser={userProfile}
-          onClose={() => setIsAdminDashboardOpen(false)}
-          onRefreshUserData={() => {
-            if (userProfile.id) {
-              apiGetMe({ userId: userProfile.id, email: userProfile.email })
-                .then((res) => {
-                  if (res?.ok && res.user) {
-                    setUserProfile((prev) => ({
-                      ...prev,
-                      role: res.user.role || prev.role,
-                      isAdmin: res.user.isAdmin ?? prev.isAdmin,
-                      kycStatus: res.user.kycStatus || prev.kycStatus,
-                    }));
-                  }
-                })
-                .catch(() => {});
-            }
-          }}
-          onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
-        />
+        <ScopedErrorBoundary scope="Admin Console" resetKeys={[userProfile?.id]}>
+          <AdminDashboard
+            currentUser={userProfile}
+            onClose={() => setIsAdminDashboardOpen(false)}
+            onRefreshUserData={() => {
+              if (userProfile.id) {
+                apiGetMe({ userId: userProfile.id, email: userProfile.email })
+                  .then((res) => {
+                    if (res?.ok && res.user) {
+                      setUserProfile((prev) => ({
+                        ...prev,
+                        role: res.user.role || prev.role,
+                        isAdmin: res.user.isAdmin ?? prev.isAdmin,
+                        kycStatus: res.user.kycStatus || prev.kycStatus,
+                      }));
+                    }
+                  })
+                  .catch(() => {});
+              }
+            }}
+            onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
+          />
+        </ScopedErrorBoundary>
       )}
 
       {/* GitHub Sync & Push Repository Modal */}

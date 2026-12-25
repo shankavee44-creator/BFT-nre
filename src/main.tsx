@@ -10,6 +10,7 @@ import {
   isStaleChunkError,
   isWorkspaceHiddenOrResuming,
   markWorkspaceResuming,
+  recordRenderErrorDiagnostic,
   tryGuardedChunkReload,
 } from './utils/workspaceRecovery.ts';
 
@@ -109,11 +110,24 @@ class RootErrorBoundary extends React.Component<
     }, RETRY_WINDOW_MS);
   }
 
+  componentDidMount() {
+    if (this.state.autoRetryCount > 0 || this.state.lastErrorAtMs > 0) {
+      this.setState({ autoRetryCount: 0, lastErrorAtMs: 0 });
+    }
+  }
+
   componentWillUnmount() {
     this.clearTimers();
   }
 
-  componentDidCatch(error: Error) {
+  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    recordRenderErrorDiagnostic({
+      scope: 'Root',
+      error,
+      componentStack: errorInfo?.componentStack || '',
+      buildId: getActiveBuildId(),
+    });
+
     const decision = computeBoundaryRetryAction({
       error,
       retryCount: this.state.autoRetryCount,

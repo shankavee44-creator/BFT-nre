@@ -258,18 +258,52 @@ export function getDatePartsInTimezone(
     };
   }
 
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: safeTz,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(d);
+  let parts: Intl.DateTimeFormatPart[] | null = null;
+  try {
+    parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: safeTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(d);
+  } catch {
+    try {
+      parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: safeTz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(d);
+    } catch {
+      parts = null;
+    }
+  }
+
+  if (!parts) {
+    const yearStr = String(d.getUTCFullYear());
+    const monthStr = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const dayStr = String(d.getUTCDate()).padStart(2, '0');
+    const hourStr = String(d.getUTCHours()).padStart(2, '0');
+    const minuteStr = String(d.getUTCMinutes()).padStart(2, '0');
+    return {
+      year: Number(yearStr),
+      month: Number(monthStr),
+      day: Number(dayStr),
+      hour: Number(hourStr),
+      minute: Number(minuteStr),
+      dateDDMMYYYY: `${dayStr}/${monthStr}/${yearStr}`,
+      timeHHMM: `${hourStr}:${minuteStr}`,
+    };
+  }
 
   const lookup = (type: Intl.DateTimeFormatPartTypes): string =>
-    parts.find((p) => p.type === type)?.value || '';
+    parts!.find((p) => p.type === type)?.value || '';
 
   const yearStr = lookup('year') || '1970';
   const monthStr = lookup('month').padStart(2, '0') || '01';
@@ -280,11 +314,11 @@ export function getDatePartsInTimezone(
   const minuteStr = lookup('minute').padStart(2, '0') || '00';
 
   return {
-    year: Number(yearStr),
-    month: Number(monthStr),
-    day: Number(dayStr),
-    hour: Number(hourStr),
-    minute: Number(minuteStr),
+    year: Number(yearStr) || 1970,
+    month: Number(monthStr) || 1,
+    day: Number(dayStr) || 1,
+    hour: Number(hourStr) || 0,
+    minute: Number(minuteStr) || 0,
     dateDDMMYYYY: `${dayStr}/${monthStr}/${yearStr}`,
     timeHHMM: `${hourStr}:${minuteStr}`,
   };

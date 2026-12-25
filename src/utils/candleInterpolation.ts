@@ -127,13 +127,27 @@ export function computeConvergenceEpsilon(pipDecimals: number = 5, snapEpsilon?:
   return Math.pow(10, -safeDecimals) * 0.15;
 }
 
-function normalizeBarOhlc(bar: InterpolatableCandleBar): InterpolatableCandleBar {
-  const open = Number(bar.open);
-  const close = Number(bar.close);
-  const high = Math.max(open, close, Number(bar.high));
-  const low = Math.min(open, close, Number(bar.low));
+function safePositiveFinite(value: unknown, fallback: number): number {
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 ? num : fallback;
+}
+
+function normalizeBarOhlc(bar: InterpolatableCandleBar): InterpolatableCandleBar | null {
+  if (!bar || typeof bar !== 'object') return null;
+  const rawTime = Number(bar.time);
+  if (!Number.isFinite(rawTime) || rawTime <= 0) return null;
+
+  const anchor = [bar.close, bar.open, bar.high, bar.low]
+    .map((v) => Number(v))
+    .find((v) => Number.isFinite(v) && v > 0);
+  if (anchor === undefined) return null;
+
+  const open = safePositiveFinite(bar.open, anchor);
+  const close = safePositiveFinite(bar.close, open);
+  const high = Math.max(open, close, safePositiveFinite(bar.high, Math.max(open, close)));
+  const low = Math.min(open, close, safePositiveFinite(bar.low, Math.min(open, close)));
   return {
-    time: bar.time,
+    time: rawTime,
     open,
     high,
     low,
@@ -158,10 +172,27 @@ export function stepUnifiedLiveFrame(
   options: CandleInterpolationOptions = {}
 ): UnifiedLiveFrameResult {
   const safeTargetBar = normalizeBarOhlc(input.targetBar);
-  const validTargetPrice =
-    Number.isFinite(input.targetPrice) && input.targetPrice > 0
-      ? input.targetPrice
-      : safeTargetBar.close;
+  if (!safeTargetBar) {
+    const safeCurrent = input.currentBar ? normalizeBarOhlc(input.currentBar) : null;
+    const fallbackPrice =
+      safeCurrent?.close ??
+      safePositiveFinite(input.currentDisplayPrice, safePositiveFinite(input.targetPrice, 0));
+    return {
+      displayPrice: fallbackPrice,
+      bar: safeCurrent ?? {
+        time: Number.isFinite(Number(input.targetBar?.time)) ? Number(input.targetBar.time) : 0,
+        open: fallbackPrice,
+        high: fallbackPrice,
+        low: fallbackPrice,
+        close: fallbackPrice,
+      },
+      rolledOver: false,
+      changed: false,
+      settled: true,
+    };
+  }
+  const safeCurrentBar = input.currentBar ? normalizeBarOhlc(input.currentBar) : null;
+  const validTargetPrice = safePositiveFinite(input.targetPrice, safeTargetBar.close);
   const eps = computeConvergenceEpsilon(options.pipDecimals ?? 5, options.snapEpsilon);
   const maxDtMs = options.maxDtMs ?? DEFAULT_MAX_FRAME_DT_MS;
   const clampedDt = clampFrameDeltaMs(input.dtMs, maxDtMs);
@@ -172,7 +203,7 @@ export function stepUnifiedLiveFrame(
   );
 
   // Fresh load or symbol/timeframe reset: lock both displayPrice & candle directly onto shared target.
-  if (!input.currentBar || input.targetBar.time < input.currentBar.time) {
+  if (!safeCurrentBar || safeTargetBar.time < safeCurrentBar.time) {
     const exactHigh = Math.max(safeTargetBar.open, safeTargetBar.high, validTargetPrice);
     const exactLow = Math.min(safeTargetBar.open, safeTargetBar.low, validTargetPrice);
     return {
@@ -192,13 +223,13 @@ export function stepUnifiedLiveFrame(
 
   // New candle bucket rollover: snap open cleanly to previous close boundary (if requested)
   // and re-anchor displayPrice to the new candle's open so there is zero ghost gap.
-  if (safeTargetBar.time > input.currentBar.time) {
+  if (safeTargetBar.time > safeCurrentBar.time) {
     const prevCloseCandidate =
       typeof input.prevClosedClose === 'number' &&
       Number.isFinite(input.prevClosedClose) &&
       input.prevClosedClose > 0
         ? input.prevClosedClose
-        : input.currentBar.close;
+        : safeCurrentBar.close;
     const useSnappedOpen =
       Boolean(input.snapRolloverOpen) &&
       Number.isFinite(prevCloseCandidate) &&
@@ -251,13 +282,13 @@ export function stepUnifiedLiveFrame(
   }
 
   // Same active candle bucket: step ONE scalar `displayPrice` and derive the entire active candle from it.
-  const activeOpen = input.currentBar.open;
+  const activeOpen = safeCurrentBar.open;
   const startPrice =
     input.currentDisplayPrice !== null &&
     Number.isFinite(input.currentDisplayPrice) &&
     input.currentDisplayPrice > 0
       ? input.currentDisplayPrice
-      : input.currentBar.close;
+      : safeCurrentBar.close;
 
   const diff = validTargetPrice - startPrice;
   const alreadyAtTarget = Math.abs(diff) <= eps;
@@ -282,11 +313,11 @@ export function stepUnifiedLiveFrame(
   // Keep candle close locked identically to displayPrice.
   // Keep historical intra-candle wicks without letting unreached future spikes jump ahead of displayPrice.
   const nextHigh = priceSettled
-    ? Math.max(activeOpen, input.currentBar.high, safeTargetBar.high, nextDisplayPrice)
-    : Math.max(activeOpen, input.currentBar.high, nextDisplayPrice);
+    ? Math.max(activeOpen, safeCurrentBar.high, safeTargetBar.high, nextDisplayPrice)
+    : Math.max(activeOpen, safeCurrentBar.high, nextDisplayPrice);
   const nextLow = priceSettled
-    ? Math.min(activeOpen, input.currentBar.low, safeTargetBar.low, nextDisplayPrice)
-    : Math.min(activeOpen, input.currentBar.low, nextDisplayPrice);
+    ? Math.min(activeOpen, safeCurrentBar.low, safeTargetBar.low, nextDisplayPrice)
+    : Math.min(activeOpen, safeCurrentBar.low, nextDisplayPrice);
 
   const nextBar: InterpolatableCandleBar = {
     time: safeTargetBar.time,
@@ -298,10 +329,10 @@ export function stepUnifiedLiveFrame(
 
   const changed =
     nextDisplayPrice !== input.currentDisplayPrice ||
-    nextBar.open !== input.currentBar.open ||
-    nextBar.high !== input.currentBar.high ||
-    nextBar.low !== input.currentBar.low ||
-    nextBar.close !== input.currentBar.close;
+    nextBar.open !== safeCurrentBar.open ||
+    nextBar.high !== safeCurrentBar.high ||
+    nextBar.low !== safeCurrentBar.low ||
+    nextBar.close !== safeCurrentBar.close;
 
   return {
     displayPrice: nextDisplayPrice,
@@ -323,6 +354,14 @@ export function stepInterpolatedCandleBar(
   options: CandleInterpolationOptions = {}
 ): CandleStepResult {
   const safeTarget = normalizeBarOhlc(target);
+  if (!safeTarget) {
+    const safeCurrent = current ? normalizeBarOhlc(current) : null;
+    return {
+      bar: safeCurrent ?? { time: 0, open: 0, high: 0, low: 0, close: 0 },
+      changed: false,
+      settled: true,
+    };
+  }
   const res = stepUnifiedLiveFrame(
     {
       currentDisplayPrice: current ? current.close : null,

@@ -1,6 +1,8 @@
 export const WORKSPACE_RESUME_EVENT = 'bft-workspace-resume';
+export const RENDER_ERROR_EVENT = 'bft-render-error';
 export const CHUNK_RELOAD_HASH_KEY = 'bft_chunk_reload_hash_v1';
 export const CHUNK_RELOAD_TS_KEY = 'bft_chunk_reload_ts_v1';
+export const RENDER_ERROR_LOG_KEY = 'bft_last_render_errors_v1';
 
 export const MAX_RAPID_AUTO_RETRIES = 2;
 export const RETRY_WINDOW_MS = 15_000;
@@ -46,6 +48,17 @@ export interface BoundaryRetryDecision {
   nextRetryCount: number;
   nextLastErrorAtMs: number;
   delayMs: number;
+}
+
+export interface RenderErrorDiagnostic {
+  scope: string;
+  name: string;
+  message: string;
+  componentStack: string;
+  buildId: string;
+  route: string;
+  viewport: string;
+  timestamp: number;
 }
 
 const STALE_CHUNK_PATTERNS: RegExp[] = [
@@ -141,12 +154,7 @@ export function tryGuardedChunkReload(options: ChunkReloadOptions): ChunkReloadR
 }
 
 /**
- * Pure retry state-machine decision for the root ErrorBoundary.
- *
- * - Never burns fatal retry budget on hidden/bfcache-resuming mobile tabs.
- * - Resets the retry budget automatically after `windowMs` of stability so isolated
- *   hiccups across a long trading day never lock the user onto a fallback screen.
- * - Flags stale chunk errors for a one-time guarded build reload.
+ * Pure retry state-machine decision for scoped and root ErrorBoundaries.
  */
 export function computeBoundaryRetryAction(input: BoundaryRetryInput): BoundaryRetryDecision {
   const {
@@ -201,17 +209,10 @@ export function computeBoundaryRetryAction(input: BoundaryRetryInput): BoundaryR
 let resumeGraceUntilMs = 0;
 let lastResumeDispatchMs = 0;
 
-/**
- * Marks the app as resuming from background/bfcache for a brief grace window
- * so transient detached-DOM/canvas errors auto-recover silently.
- */
 export function markWorkspaceResuming(nowMs = Date.now(), graceMs = RESUME_GRACE_MS): void {
   resumeGraceUntilMs = Math.max(resumeGraceUntilMs, nowMs + graceMs);
 }
 
-/**
- * Returns true if the page is currently hidden or within the post-resume grace window.
- */
 export function isWorkspaceHiddenOrResuming(nowMs = Date.now()): boolean {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
     return true;
@@ -219,10 +220,6 @@ export function isWorkspaceHiddenOrResuming(nowMs = Date.now()): boolean {
   return nowMs < resumeGraceUntilMs;
 }
 
-/**
- * Dispatches a coalesced silent workspace resume event so Neon hydration,
- * realtime SSE/WS streams, and chart feeds re-attach cleanly without user prompts.
- */
 export function dispatchWorkspaceResumeEvent(
   source: 'visibility' | 'pageshow' | 'online',
   nowMs = Date.now()
@@ -255,4 +252,143 @@ export function getActiveBuildId(): string {
     // ignore
   }
   return 'dev';
+}
+
+/**
+ * Non-blocking structured error diagnostic recorder for scoped/root ErrorBoundaries.
+ * Writes the exact error message, component stack, buildId, and route to console,
+ * window debug reference, and sessionStorage (never throws).
+ */
+export function recordRenderErrorDiagnostic(input: {
+  scope: string;
+  error: unknown;
+  componentStack?: string | null;
+  buildId?: string;
+  route?: string;
+  storage?: StorageLike | null;
+  nowMs?: number;
+}): RenderErrorDiagnostic {
+  const errObj = input.error as { name?: unknown; message?: unknown } | null | undefined;
+  const route =
+    input.route ??
+    (typeof window !== 'undefined'
+      ? `${window.location.pathname}${window.location.search}${window.location.hash}`
+      : 'unknown');
+  const viewport =
+    typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : 'unknown';
+
+  const entry: RenderErrorDiagnostic = {
+    scope: String(input.scope || 'Unknown').trim() || 'Unknown',
+    name: typeof errObj?.name === 'string' && errObj.name ? errObj.name : 'Error',
+    message: extractErrorText(input.error) || 'Unknown render error',
+    componentStack: String(input.componentStack || '').slice(0, 1200),
+    buildId: String(input.buildId || getActiveBuildId()),
+    route,
+    viewport,
+    timestamp: input.nowMs ?? Date.now(),
+  };
+
+  try {
+    if (typeof console !== 'undefined' && typeof console.error === 'function') {
+      console.error(`[BFT RenderError:${entry.scope}]`, {
+        name: entry.name,
+        message: entry.message,
+        buildId: entry.buildId,
+        route: entry.route,
+        viewport: entry.viewport,
+        componentStack: entry.componentStack,
+      });
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    if (typeof window !== 'undefined') {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (window as any).__BFT_LAST_RENDER_ERROR__ = entry;
+      window.dispatchEvent(new CustomEvent(RENDER_ERROR_EVENT, { detail: entry }));
+    }
+  } catch {
+    // ignore
+  }
+
+  const storage = input.storage !== undefined ? input.storage : getSafeSessionStorage();
+  if (storage) {
+    try {
+      const existingRaw = storage.getItem(RENDER_ERROR_LOG_KEY);
+      const existing = existingRaw ? (JSON.parse(existingRaw) as RenderErrorDiagnostic[]) : [];
+      const list = Array.isArray(existing) ? existing.slice(-9) : [];
+      list.push(entry);
+      storage.setItem(RENDER_ERROR_LOG_KEY, JSON.stringify(list));
+    } catch {
+      // Ignore quota / privacy errors
+    }
+  }
+
+  return entry;
+}
+
+/**
+ * Returns a finite number or the safe fallback (guards null, undefined, NaN, Infinity).
+ */
+export function safeFiniteNumber(value: unknown, fallback = 0): number {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : fallback;
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  return fallback;
+}
+
+/**
+ * Safely formats a number with fixed decimals without ever throwing on null/undefined/NaN/Infinity.
+ */
+export function safeFormatFixed(value: unknown, decimals = 2, fallback = '0.00'): string {
+  const num = safeFiniteNumber(value, Number.NaN);
+  if (!Number.isFinite(num)) return fallback;
+  const safeDecimals = Math.max(0, Math.min(8, Math.floor(safeFiniteNumber(decimals, 2))));
+  try {
+    return num.toFixed(safeDecimals);
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Safely formats a USD currency balance string without ever throwing on null/undefined/NaN.
+ */
+export function safeFormatCurrency(value: unknown, fallback = '0.00'): string {
+  const num = safeFiniteNumber(value, Number.NaN);
+  if (!Number.isFinite(num)) return fallback;
+  try {
+    return num.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  } catch {
+    return safeFormatFixed(num, 2, fallback);
+  }
+}
+
+/**
+ * Safely clamps window.devicePixelRatio into [1, maxDpr], defaulting to 1 on 0/NaN/Infinity.
+ */
+export function safeDevicePixelRatio(rawDpr: unknown, maxDpr = 2): number {
+  const num = safeFiniteNumber(rawDpr, 1);
+  if (num <= 0) return 1;
+  const safeMax = Math.max(1, safeFiniteNumber(maxDpr, 2));
+  return Math.max(1, Math.min(safeMax, num));
+}
+
+/**
+ * Safely computes a positive integer canvas dimension (>= 1px), never returning 0/NaN/Infinity.
+ */
+export function safeCanvasDimension(rawDim: unknown, fallback = 1): number {
+  const safeFallback = Math.max(1, Math.round(safeFiniteNumber(fallback, 1)));
+  const num = safeFiniteNumber(rawDim, safeFallback);
+  if (num <= 0) return safeFallback;
+  return Math.max(1, Math.round(num));
 }

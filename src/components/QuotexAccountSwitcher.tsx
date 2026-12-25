@@ -41,6 +41,7 @@ import {
 } from '../utils/propRules';
 import { resolveUserNumericId } from '../utils/p2pTransfer';
 import { HeaderNotificationCenter } from './HeaderNotificationCenter';
+import { ScopedErrorBoundary } from './ScopedErrorBoundary';
 import { readLocalFundedWallets } from '../utils/fundedWalletAnalytics';
 import { isBreachedOrTerminatedAccount } from './BreachStatusBadge';
 import { BUILTIN_AVATARS } from '../utils/storage';
@@ -273,7 +274,9 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
   return (
     <div className="relative inline-flex items-center gap-1.5 sm:gap-2" ref={dropdownRef}>
       {/* Header Notification Center (Neon Personal Payment Alerts + Admin Global Announcements) */}
-      <HeaderNotificationCenter userId={userProfile?.id} />
+      <ScopedErrorBoundary scope="Notifications" compact resetKeys={[userProfile?.id]}>
+        <HeaderNotificationCenter userId={userProfile?.id} />
+      </ScopedErrorBoundary>
 
       {/* Account Switcher Trigger Pill */}
       <button

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ScopedErrorBoundary } from './ScopedErrorBoundary';
 import { motion, AnimatePresence } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -1357,10 +1358,12 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
 
           {/* RIGHT MIDDLE (Desktop Row 2) / MOBILE #3: COMPACT TRADING TIMEZONE SELECTOR */}
           <div className="order-3 lg:col-span-6 lg:col-start-7 lg:row-start-2 min-w-0">
-            <ProfileTimezoneCard
-              profileTimezone={userProfile.timezone}
-              onTimezoneSaved={onTimezoneSaved}
-            />
+            <ScopedErrorBoundary scope="Timezone" compact resetKeys={[userProfile?.id, userProfile?.timezone]}>
+              <ProfileTimezoneCard
+                profileTimezone={userProfile?.timezone}
+                onTimezoneSaved={onTimezoneSaved}
+              />
+            </ScopedErrorBoundary>
           </div>
 
           {/* LEFT BOTTOM (Desktop Row 3) / MOBILE #4: ACCOUNT & SECURITY SUMMARY */}

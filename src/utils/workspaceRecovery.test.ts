@@ -4,12 +4,24 @@ import {
   CHUNK_RELOAD_COOLDOWN_MS,
   CHUNK_RELOAD_HASH_KEY,
   CHUNK_RELOAD_TS_KEY,
+  RENDER_ERROR_LOG_KEY,
   RETRY_WINDOW_MS,
   computeBoundaryRetryAction,
   isStaleChunkError,
+  recordRenderErrorDiagnostic,
+  safeCanvasDimension,
+  safeDevicePixelRatio,
+  safeFiniteNumber,
+  safeFormatCurrency,
+  safeFormatFixed,
   tryGuardedChunkReload,
   type StorageLike,
 } from './workspaceRecovery.ts';
+import { stepInterpolatedCandleBar, stepUnifiedLiveFrame } from './candleInterpolation.ts';
+import {
+  formatDateTimePartsInTimezone,
+  formatTimeHHMMInTimezone,
+} from './timezonePreference.ts';
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -29,7 +41,6 @@ test('isStaleChunkError matches Vite/SPA dynamic import and CSS preload failures
   chunkErr.name = 'ChunkLoadError';
   assert.equal(isStaleChunkError(chunkErr), true);
 
-  // Normal runtime or network errors must NOT trigger full-page chunk reloads
   assert.equal(isStaleChunkError(new Error('Cannot read properties of null (reading width)')), false);
   assert.equal(isStaleChunkError(new Error('401 Unauthorized')), false);
   assert.equal(isStaleChunkError(null), false);
@@ -42,24 +53,20 @@ test('tryGuardedChunkReload reloads once per build hash and blocks loops within 
     reloads += 1;
   };
 
-  // First stale-chunk error for build A -> reload allowed
   const first = tryGuardedChunkReload({ buildId: 'build-A', storage, reload, nowMs: 1000 });
   assert.deepEqual(first, { reloaded: true, reason: 'reloaded' });
   assert.equal(reloads, 1);
   assert.equal(storage.getItem(CHUNK_RELOAD_HASH_KEY), 'build-A');
   assert.equal(storage.getItem(CHUNK_RELOAD_TS_KEY), '1000');
 
-  // Repeated error for SAME build A within cooldown -> blocked
   const second = tryGuardedChunkReload({ buildId: 'build-A', storage, reload, nowMs: 5000 });
   assert.deepEqual(second, { reloaded: false, reason: 'already_reloaded_for_build' });
   assert.equal(reloads, 1);
 
-  // New deploy build B -> allowed immediately
   const third = tryGuardedChunkReload({ buildId: 'build-B', storage, reload, nowMs: 6000 });
   assert.deepEqual(third, { reloaded: true, reason: 'reloaded' });
   assert.equal(reloads, 2);
 
-  // Same build B after cooldown expires -> allowed once more
   const fourth = tryGuardedChunkReload({
     buildId: 'build-B',
     storage,
@@ -105,7 +112,6 @@ test('computeBoundaryRetryAction retries silently on hidden/resuming tabs withou
 });
 
 test('computeBoundaryRetryAction resets retry budget after stability window expires', () => {
-  // Prior crash exhausted budget, then app stayed healthy past RETRY_WINDOW_MS
   const d = computeBoundaryRetryAction({
     error: new Error('transient render glitch'),
     retryCount: 2,
@@ -160,4 +166,101 @@ test('computeBoundaryRetryAction routes stale chunk errors to chunk_reload', () 
     isHiddenOrResuming: false,
   });
   assert.equal(d.action, 'chunk_reload');
+});
+
+test('recordRenderErrorDiagnostic captures scope, message, stack, buildId, route and caps history at 10', () => {
+  const storage = createMemoryStorage();
+  for (let i = 0; i < 12; i++) {
+    recordRenderErrorDiagnostic({
+      scope: 'Chart',
+      error: new TypeError(`boom-${i}`),
+      componentStack: `\n    at LightweightTradingChart\n    at TradingTerminal`,
+      buildId: 'b-test',
+      route: '/terminal',
+      storage,
+      nowMs: 1000 + i,
+    });
+  }
+  const saved = JSON.parse(storage.getItem(RENDER_ERROR_LOG_KEY) || '[]');
+  assert.equal(saved.length, 10);
+  assert.equal(saved[9].scope, 'Chart');
+  assert.equal(saved[9].buildId, 'b-test');
+  assert.equal(saved[9].route, '/terminal');
+  assert.match(saved[9].message, /boom-11/);
+  assert.match(saved[9].componentStack, /LightweightTradingChart/);
+});
+
+test('safe numeric, currency, DPR, and canvas helpers never throw or emit NaN/Infinity', () => {
+  assert.equal(safeFiniteNumber(null, 5), 5);
+  assert.equal(safeFiniteNumber(undefined, 5), 5);
+  assert.equal(safeFiniteNumber(Number.NaN, 5), 5);
+  assert.equal(safeFiniteNumber(Number.POSITIVE_INFINITY, 5), 5);
+  assert.equal(safeFiniteNumber('42.5', 0), 42.5);
+
+  assert.equal(safeFormatFixed(null, 5, '--'), '--');
+  assert.equal(safeFormatFixed(Number.NaN, 2, '0.00'), '0.00');
+  assert.equal(safeFormatFixed(1.084219, 5), '1.08422');
+  assert.equal(safeFormatFixed(1.23, 99), '1.23000000');
+
+  assert.equal(safeFormatCurrency(undefined), '0.00');
+  assert.equal(safeFormatCurrency(Number.POSITIVE_INFINITY), '0.00');
+  assert.equal(safeFormatCurrency(25000.5), '25,000.50');
+
+  assert.equal(safeDevicePixelRatio(0), 1);
+  assert.equal(safeDevicePixelRatio(Number.NaN), 1);
+  assert.equal(safeDevicePixelRatio(Number.POSITIVE_INFINITY), 1);
+  assert.equal(safeDevicePixelRatio(3.5, 2), 2);
+
+  assert.equal(safeCanvasDimension(0, 300), 300);
+  assert.equal(safeCanvasDimension(-50, 300), 300);
+  assert.equal(safeCanvasDimension(Number.NaN, 300), 300);
+  assert.equal(safeCanvasDimension(390.4, 1), 390);
+});
+
+test('candleInterpolation holds last valid bar cleanly when given NaN/Infinity/0 OHLC inputs', () => {
+  const prev = { time: 1000, open: 1.084, high: 1.085, low: 1.083, close: 1.0842 };
+  const badTarget = {
+    time: 1060,
+    open: Number.NaN,
+    high: Number.POSITIVE_INFINITY,
+    low: 0,
+    close: Number.NaN,
+  };
+  const res = stepUnifiedLiveFrame({
+    currentDisplayPrice: 1.0842,
+    currentBar: prev,
+    targetBar: badTarget,
+    targetPrice: Number.NaN,
+    dtMs: 16.67,
+  });
+  assert.equal(Number.isFinite(res.displayPrice), true);
+  assert.equal(Number.isFinite(res.bar.open), true);
+  assert.equal(Number.isFinite(res.bar.high), true);
+  assert.equal(Number.isFinite(res.bar.low), true);
+  assert.equal(Number.isFinite(res.bar.close), true);
+  assert.equal(res.displayPrice, prev.close);
+  assert.equal(res.changed, false);
+
+  const partial = stepInterpolatedCandleBar(
+    prev,
+    { time: 1000, open: 1.084, high: Number.NaN, low: Number.NEGATIVE_INFINITY, close: 1.0845 },
+    16.67
+  );
+  assert.equal(Number.isFinite(partial.bar.high), true);
+  assert.equal(Number.isFinite(partial.bar.low), true);
+  assert.ok(partial.bar.high >= partial.bar.close);
+  assert.ok(partial.bar.low <= partial.bar.close);
+});
+
+test('timezonePreference never throws on null, undefined, invalid dates, or unsupported zones', () => {
+  assert.equal(formatTimeHHMMInTimezone(null, 'Mars/Olympus'), '--:--');
+  assert.equal(formatTimeHHMMInTimezone(undefined, ''), '--:--');
+  assert.equal(formatTimeHHMMInTimezone('not-a-date', 'Asia/Colombo'), '--:--');
+  assert.deepEqual(formatDateTimePartsInTimezone(Number.NaN, 'Invalid/Zone'), {
+    dateLine: '--/--/----',
+    timeLine: '--:--',
+  });
+  const valid = formatDateTimePartsInTimezone(1735000000000, 'Asia/Colombo');
+  assert.match(valid.dateLine, /^\d{2}\/\d{2}\/\d{4}$/);
+  assert.match(valid.timeLine, /^\d{2}:\d{2}$/);
 });

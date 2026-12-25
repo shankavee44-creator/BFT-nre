@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { ScopedErrorBoundary } from './ScopedErrorBoundary';
 import {
   X,
   CheckCircle2,
@@ -1826,22 +1827,24 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
             VIEW 2: PAYMENTS & TRANSACTION HISTORY TABLE VIEW (Redesigned 6-Col Matte-Dark Ledger)
             ===================================================================== */}
         {activePortalTab === 'payments' && (
-          <PaymentsHistoryTable
-            transactions={pagination.pageItems}
-            typeFilter={typeFilter}
-            onChangeTypeFilter={(next) => {
-              setTypeFilter(next);
-              setCurrentPage(1);
-            }}
-            currentPage={pagination.currentPage}
-            totalPages={pagination.totalPages}
-            hasPrev={pagination.hasPrev}
-            hasNext={pagination.hasNext}
-            onPrevPage={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            onNextPage={() => setCurrentPage((p) => p + 1)}
-            copiedKey={copiedHash}
-            onCopyText={(val, key) => handleCopyText(val, key)}
-          />
+          <ScopedErrorBoundary scope="Payments History" compact resetKeys={[typeFilter, pagination.currentPage]}>
+            <PaymentsHistoryTable
+              transactions={Array.isArray(pagination?.pageItems) ? pagination.pageItems : []}
+              typeFilter={typeFilter}
+              onChangeTypeFilter={(next) => {
+                setTypeFilter(next);
+                setCurrentPage(1);
+              }}
+              currentPage={pagination?.currentPage || 1}
+              totalPages={pagination?.totalPages || 1}
+              hasPrev={Boolean(pagination?.hasPrev)}
+              hasNext={Boolean(pagination?.hasNext)}
+              onPrevPage={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              onNextPage={() => setCurrentPage((p) => p + 1)}
+              copiedKey={copiedHash}
+              onCopyText={(val, key) => handleCopyText(val, key)}
+            />
+          </ScopedErrorBoundary>
         )}
 
         {/* =====================================================================

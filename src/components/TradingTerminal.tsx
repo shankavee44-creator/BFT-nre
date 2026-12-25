@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { ScopedErrorBoundary } from './ScopedErrorBoundary';
+import { safeFormatCurrency, safeFormatFixed } from '../utils/workspaceRecovery';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   TrendingUp,
@@ -4293,7 +4295,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                         Self-Capital
                       </div>
                       <div className="text-[11px] font-bold text-white mt-0.5 tabular-nums">
-                        ${personalLiveBalance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        ${safeFormatCurrency(personalLiveBalance)}
                       </div>
                     </button>
                     <button
@@ -4314,7 +4316,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                         Demo Mode
                       </div>
                       <div className="text-[11px] font-bold text-white mt-0.5 tabular-nums">
-                        ${demoModeBalance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        ${safeFormatCurrency(demoModeBalance)}
                       </div>
                     </button>
                   </div>
@@ -4387,7 +4389,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                               </span>
                             </div>
                             <div className="text-[10.5px] text-[#1ECB7B] font-mono tabular-nums">
-                              ${accBal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                              ${safeFormatCurrency(accBal)}
                             </div>
                           </div>
                           {!isRealFunded && (
@@ -4442,11 +4444,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
         {/* Right Action Buttons (Notification Center, Price Alerts & Expand/Fullscreen) */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <HeaderNotificationCenter
-            userId={userProfile?.id}
-            compact
-            buttonTestId="mobile-terminal-notifications-bell-btn"
-          />
+          <ScopedErrorBoundary scope="Notifications" compact resetKeys={[userProfile?.id]}>
+            <HeaderNotificationCenter
+              userId={userProfile?.id}
+              compact
+              buttonTestId="mobile-terminal-notifications-bell-btn"
+            />
+          </ScopedErrorBoundary>
 
           <button
             type="button"
@@ -4759,25 +4763,25 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   <span className="text-[#6E7681] pointer-events-none hidden sm:inline tabular-nums">
                     O{' '}
                     <strong className={isBull ? 'text-[#1ECB7B] font-semibold' : 'text-[#F6465D] font-semibold'}>
-                      {inspectedCandle.open.toFixed(selectedAsset.pipDecimals)}
+                      {safeFormatFixed(inspectedCandle?.open, selectedAsset?.pipDecimals ?? 5, '--')}
                     </strong>
                   </span>
                   <span className="text-[#6E7681] pointer-events-none hidden sm:inline tabular-nums">
                     H{' '}
                     <strong className={isBull ? 'text-[#1ECB7B] font-semibold' : 'text-[#F6465D] font-semibold'}>
-                      {inspectedCandle.high.toFixed(selectedAsset.pipDecimals)}
+                      {safeFormatFixed(inspectedCandle?.high, selectedAsset?.pipDecimals ?? 5, '--')}
                     </strong>
                   </span>
                   <span className="text-[#6E7681] pointer-events-none hidden sm:inline tabular-nums">
                     L{' '}
                     <strong className={isBull ? 'text-[#1ECB7B] font-semibold' : 'text-[#F6465D] font-semibold'}>
-                      {inspectedCandle.low.toFixed(selectedAsset.pipDecimals)}
+                      {safeFormatFixed(inspectedCandle?.low, selectedAsset?.pipDecimals ?? 5, '--')}
                     </strong>
                   </span>
                   <span className="text-[#6E7681] pointer-events-none tabular-nums">
                     C{' '}
                     <strong className={isBull ? 'text-[#1ECB7B] font-semibold' : 'text-[#F6465D] font-semibold'}>
-                      {inspectedCandle.close.toFixed(selectedAsset.pipDecimals)}
+                      {safeFormatFixed(inspectedCandle?.close, selectedAsset?.pipDecimals ?? 5, '--')}
                     </strong>
                   </span>
                   <button
@@ -4801,8 +4805,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                       isBull ? 'text-[#1ECB7B]/90' : 'text-[#F6465D]/90'
                     }`}
                   >
-                    {changePct >= 0 ? '+' : ''}
-                    {changePct.toFixed(2)}%
+                    {Number.isFinite(changePct) && changePct >= 0 ? '+' : ''}
+                    {safeFormatFixed(changePct, 2, '0.00')}%
                   </span>
                 </div>
                 {isMobileOhlcExpanded && (
@@ -4811,13 +4815,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     className="sm:hidden inline-flex items-center gap-1.5 px-1.5 py-[2px] rounded bg-[#0d1016]/95 border border-white/10 text-[9px] tabular-nums w-fit"
                   >
                     <span className="text-[#6E7681]">
-                      O <strong className={isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}>{inspectedCandle.open.toFixed(selectedAsset.pipDecimals)}</strong>
+                      O <strong className={isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}>{safeFormatFixed(inspectedCandle?.open, selectedAsset?.pipDecimals ?? 5, '--')}</strong>
                     </span>
                     <span className="text-[#6E7681]">
-                      H <strong className={isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}>{inspectedCandle.high.toFixed(selectedAsset.pipDecimals)}</strong>
+                      H <strong className={isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}>{safeFormatFixed(inspectedCandle?.high, selectedAsset?.pipDecimals ?? 5, '--')}</strong>
                     </span>
                     <span className="text-[#6E7681]">
-                      L <strong className={isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}>{inspectedCandle.low.toFixed(selectedAsset.pipDecimals)}</strong>
+                      L <strong className={isBull ? 'text-[#1ECB7B]' : 'text-[#F6465D]'}>{safeFormatFixed(inspectedCandle?.low, selectedAsset?.pipDecimals ?? 5, '--')}</strong>
                     </span>
                   </div>
                 )}
@@ -4837,50 +4841,55 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               transform: 'translateZ(0)',
             }}
           >
-            <LightweightTradingChart
-              asset={selectedAsset}
-              candles={
-                candlesAssetSymbol === selectedAsset.symbol && candlesTimeframe === timeframe
-                  ? candles
-                  : []
-              }
-              currentPrice={currentPrice}
-              liveTargetPriceRef={targetPriceRef}
-              timeframe={timeframe}
-              chartType={chartType}
-              activeTrades={activeTrades}
-              tradeResultOverlay={tradeResultOverlay}
-              indicators={indicators}
-              onRemoveIndicator={handleRemoveIndicator}
-              zoomLevel={zoomLevel}
-              tradeDurationSeconds={effectiveChartDurationSeconds}
-              clockExpiryLabel={expiryMode === 'time' ? clockExpiryDisplayHHMM : null}
-              onHoverCandle={setHoveredCandle}
-              drawings={drawings}
-              activeDrawingTool={activeDrawingTool}
-              drawingColor={drawingColor}
-              drawingWidth={drawingWidth}
-              drawingLineStyle={drawingLineStyle}
-              selectedDrawingId={selectedDrawingId}
-              onSelectDrawing={setSelectedDrawingId}
-              onAddDrawing={handleAddNewDrawing}
-              onUpdateDrawing={handleUpdateDrawing}
-              onCompleteDrawingTool={() => setActiveDrawingTool('none')}
-              onLoadMoreHistory={handleLoadMoreHistory}
-              onZoomOut={() => {
-                soundEngine.playUiClick();
-                setZoomLevel((prev) => Number(Math.max(0.2, prev - 0.18).toFixed(2)));
-              }}
-              onZoomIn={() => {
-                soundEngine.playUiClick();
-                setZoomLevel((prev) => Number(Math.min(3.5, prev + 0.22).toFixed(2)));
-              }}
-              onResetView={() => {
-                soundEngine.playUiClick();
-                setPanOffset(0);
-                setZoomLevel(1);
-              }}
-            />
+            <ScopedErrorBoundary
+              scope="Chart"
+              resetKeys={[selectedAsset?.symbol, timeframe, chartType]}
+            >
+              <LightweightTradingChart
+                asset={selectedAsset}
+                candles={
+                  candlesAssetSymbol === selectedAsset.symbol && candlesTimeframe === timeframe
+                    ? candles
+                    : []
+                }
+                currentPrice={currentPrice}
+                liveTargetPriceRef={targetPriceRef}
+                timeframe={timeframe}
+                chartType={chartType}
+                activeTrades={activeTrades}
+                tradeResultOverlay={tradeResultOverlay}
+                indicators={indicators}
+                onRemoveIndicator={handleRemoveIndicator}
+                zoomLevel={zoomLevel}
+                tradeDurationSeconds={effectiveChartDurationSeconds}
+                clockExpiryLabel={expiryMode === 'time' ? clockExpiryDisplayHHMM : null}
+                onHoverCandle={setHoveredCandle}
+                drawings={drawings}
+                activeDrawingTool={activeDrawingTool}
+                drawingColor={drawingColor}
+                drawingWidth={drawingWidth}
+                drawingLineStyle={drawingLineStyle}
+                selectedDrawingId={selectedDrawingId}
+                onSelectDrawing={setSelectedDrawingId}
+                onAddDrawing={handleAddNewDrawing}
+                onUpdateDrawing={handleUpdateDrawing}
+                onCompleteDrawingTool={() => setActiveDrawingTool('none')}
+                onLoadMoreHistory={handleLoadMoreHistory}
+                onZoomOut={() => {
+                  soundEngine.playUiClick();
+                  setZoomLevel((prev) => Number(Math.max(0.2, prev - 0.18).toFixed(2)));
+                }}
+                onZoomIn={() => {
+                  soundEngine.playUiClick();
+                  setZoomLevel((prev) => Number(Math.min(3.5, prev + 0.22).toFixed(2)));
+                }}
+                onResetView={() => {
+                  soundEngine.playUiClick();
+                  setPanOffset(0);
+                  setZoomLevel(1);
+                }}
+              />
+            </ScopedErrorBoundary>
 
             {/* Minimal Bottom-Left Vertical Chart Control Stack (Timeframe, Chart Type, Indicators, Drawing Tools) */}
             <div
@@ -5116,7 +5125,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     }`}
                   >
                     {activeInspectedMarker.direction === 'CALL' ? '▲ BUY (CALL)' : '▼ SELL (PUT)'} • $
-                    {activeInspectedMarker.investment.toFixed(2)}
+                    {safeFormatFixed(activeInspectedMarker?.investment, 2, '0.00')}
                   </span>
                 </div>
 
@@ -5130,7 +5139,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   >
                     <span>● Executed ({formatTimeHHMM(activeInspectedMarker.startTime, userTimezone)}):</span>
                     <span className="font-bold text-[#F5F7FA]">
-                      {activeInspectedMarker.strikePrice.toFixed(selectedAsset.pipDecimals)}
+                      {safeFormatFixed(activeInspectedMarker?.strikePrice, selectedAsset?.pipDecimals ?? 5, '--')}
                     </span>
                   </div>
                   <div
@@ -5142,7 +5151,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   >
                     <span>◉ Settled ({formatTimeHHMM(activeInspectedMarker.endTime, userTimezone)}):</span>
                     <span className="font-bold text-[#F5F7FA]">
-                      {activeInspectedMarker.closePrice.toFixed(selectedAsset.pipDecimals)}
+                      {safeFormatFixed(activeInspectedMarker?.closePrice, selectedAsset?.pipDecimals ?? 5, '--')}
                     </span>
                   </div>
                 </div>
@@ -5947,10 +5956,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           <div className="flex items-center gap-1.5 shrink-0" data-testid="terminal-bottom-capital">
             <span className="text-[#8B94A3]">Capital</span>
             <span className="text-white font-semibold">
-              ${(effectiveAccount?.currentBalance || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              ${safeFormatCurrency(effectiveAccount?.currentBalance)}
             </span>
             <span className="text-[#64748B]">
-              (${liveEquity.toFixed(2)} Eq)
+              (${safeFormatFixed(liveEquity, 2, '0.00')} Eq)
             </span>
           </div>
 
@@ -5967,11 +5976,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             ) : (
               <span className="font-semibold text-[#1ECB7B]">
                 {effectiveAccount.profitTargetPercent}% ($
-                {(
+                {safeFormatCurrency(
                   ((effectiveAccount.initialBalance || effectiveAccount.size || 10000) *
                     effectiveAccount.profitTargetPercent) /
-                  100
-                ).toLocaleString()}
+                    100
+                )}
                 )
               </span>
             )}
@@ -5988,17 +5997,17 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               <>
                 <span
                   className={`font-semibold ${
-                    metrics.dailyDrawdownPercent >= effectiveAccount.dailyLossLimitPercent
+                    (metrics?.dailyDrawdownPercent ?? 0) >= effectiveAccount.dailyLossLimitPercent
                       ? 'text-rose-400'
-                      : metrics.dailyDrawdownPercent >= effectiveAccount.dailyLossLimitPercent * 0.8
+                      : (metrics?.dailyDrawdownPercent ?? 0) >= effectiveAccount.dailyLossLimitPercent * 0.8
                       ? 'text-white'
                       : 'text-[#1ECB7B]'
                   }`}
                 >
-                  {metrics.dailyDrawdownPercent.toFixed(2)}% / {effectiveAccount.dailyLossLimitPercent}%
+                  {safeFormatFixed(metrics?.dailyDrawdownPercent, 2, '0.00')}% / {effectiveAccount.dailyLossLimitPercent}%
                 </span>
                 <span className="text-[#64748B] hidden sm:inline">
-                  (Rem ${Number.isFinite(metrics.remainingDailyBuffer) ? metrics.remainingDailyBuffer.toFixed(0) : '0'})
+                  (Rem ${safeFormatFixed(metrics?.remainingDailyBuffer, 0, '0')})
                 </span>
               </>
             )}
@@ -6015,15 +6024,15 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               <>
                 <span
                   className={`font-semibold ${
-                    metrics.overallLossPercent >= effectiveAccount.maxOverallLossPercent
+                    (metrics?.overallLossPercent ?? 0) >= effectiveAccount.maxOverallLossPercent
                       ? 'text-rose-400'
                       : 'text-white'
                   }`}
                 >
-                  {metrics.overallLossPercent.toFixed(2)}% / {effectiveAccount.maxOverallLossPercent}%
+                  {safeFormatFixed(metrics?.overallLossPercent, 2, '0.00')}% / {effectiveAccount.maxOverallLossPercent}%
                 </span>
                 <span className="text-[#64748B]">
-                  (Rem ${Number.isFinite(metrics.remainingOverallBuffer) ? metrics.remainingOverallBuffer.toFixed(0) : '0'})
+                  (Rem ${safeFormatFixed(metrics?.remainingOverallBuffer, 0, '0')})
                 </span>
               </>
             )}
