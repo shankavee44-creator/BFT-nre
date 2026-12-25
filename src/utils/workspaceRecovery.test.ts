@@ -392,3 +392,23 @@ test('calculateLiveAccountEquity never returns NaN or throws on malformed trades
   );
   assert.deepEqual(resMalformed, { liveEquity: 1000, floatingReturn: 0, netFloatingPnL: 0 });
 });
+
+test('TradingTerminal declares live refs before first reference (no TDZ) and excludes LandingAiChatWidget', async () => {
+  const fs = await import('node:fs');
+  const terminalSrc = fs.readFileSync('src/components/TradingTerminal.tsx', 'utf8');
+  const appSrc = fs.readFileSync('src/App.tsx', 'utf8');
+
+  for (const refName of ['currentPriceRef', 'openTradesRef', 'activeTradesRef', 'accountRef']) {
+    const declIdx = terminalSrc.search(new RegExp(`const\\s+${refName}\\s*=`));
+    assert.ok(declIdx >= 0, `${refName} declaration should exist in TradingTerminal.tsx`);
+    const firstUseIdx = terminalSrc.indexOf(refName);
+    assert.ok(
+      firstUseIdx >= declIdx,
+      `${refName} must be declared before its first reference (firstUse=${firstUseIdx}, decl=${declIdx})`
+    );
+  }
+
+  assert.equal(/LandingAiChatWidget/.test(terminalSrc), false);
+  assert.match(appSrc, /React\.lazy\([\s\S]*LandingAiChatWidget/);
+});
+

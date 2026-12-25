@@ -104,6 +104,8 @@ test("mergeServerProfileOverLocal overwrites stale local cache and preserves ref
     selfBalance: 10,
     demoBalance: 10000,
     fundedBalance: 0,
+    onboardingCompleted: false,
+    onboarding_completed: false,
     updatedAt: "2026-12-22T10:00:00.000Z",
   };
 
@@ -156,4 +158,21 @@ test("mergeServerProfileOverLocal overwrites stale local cache and preserves ref
   );
   assert.equal(forced.selfBalance, 777.55);
   assert.equal(forced.kycStatus, "pending");
+
+  // onboardingCompleted / onboarding_completed syncs across devices
+  const onboarded = mergeServerProfileOverLocal(
+    forced,
+    {
+      ...server,
+      selfBalance: 777.55,
+      kycStatus: "pending",
+      onboardingCompleted: true,
+      updatedAt: "2026-12-22T12:00:00.000Z",
+    },
+    { resolvedKycStatus: "pending" }
+  );
+  assert.notEqual(onboarded, forced);
+  assert.equal(onboarded.onboardingCompleted, true);
+  assert.equal(onboarded.onboarding_completed, true);
 });
+

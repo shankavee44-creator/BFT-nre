@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Compass,
-  TrendingUp,
-  CreditCard,
+  Layers,
+  Clock,
+  Bell,
   ShieldCheck,
   ChevronLeft,
   ChevronRight,
-  CheckCircle2,
+  Check,
   X,
   ArrowUpRight,
 } from 'lucide-react';
@@ -16,8 +16,10 @@ import {
   OnboardingStepId,
   resolveNextTourStepIndex,
   resolveSafeSpotlightRect,
+  persistOnboardingCompletedToNeon,
   persistOnboardingCompletedToSupabase,
 } from '../utils/onboardingTour';
+import { requestAccountStateSync } from '../utils/accountSync';
 import { soundEngine } from '../utils/soundEffects';
 
 interface OnboardingTourModalProps {
@@ -38,10 +40,10 @@ interface SpotlightRect {
 }
 
 const STEP_ICONS: Record<OnboardingStepId, React.ReactNode> = {
-  welcome: <Compass className="w-5 h-5 text-sky-300" />,
-  terminal: <TrendingUp className="w-5 h-5 text-[#22C55E]" />,
-  deposits: <CreditCard className="w-5 h-5 text-[#22C55E]" />,
-  security_kyc: <ShieldCheck className="w-5 h-5 text-[#22C55E]" />,
+  accounts_parity: <Layers className="w-4 h-4 text-[#7dd3fc]" />,
+  clock_timezone: <Clock className="w-4 h-4 text-[#10b981]" />,
+  payments_alerts: <Bell className="w-4 h-4 text-[#7dd3fc]" />,
+  rules_affiliate: <ShieldCheck className="w-4 h-4 text-[#10b981]" />,
 };
 
 export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
@@ -60,37 +62,16 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
   const currentStep = ONBOARDING_TOUR_STEPS[currentIndex] || ONBOARDING_TOUR_STEPS[0];
   const isFirstStep = currentIndex === 0;
   const isLastStep = currentIndex === ONBOARDING_TOUR_STEPS.length - 1;
+  const isIceAccent = currentStep.accent === 'ice';
 
-  // Reset to Step 1 when opened
+  // Reset to Step 1 whenever opened
   useEffect(() => {
     if (isOpen) {
       setCurrentIndex(0);
     }
   }, [isOpen]);
 
-  // Synchronize recommended view / sub-tab when step changes so target UI elements are visible
-  useEffect(() => {
-    if (!isOpen) return;
-
-    if (
-      currentStep.recommendedTab &&
-      currentTab !== currentStep.recommendedTab &&
-      currentTab !== 'dashboard' &&
-      currentTab !== 'terminal'
-    ) {
-      onNavigateTab(currentStep.recommendedTab);
-    }
-
-    if (currentStep.dashboardSubTab && typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('bft-select-dashboard-subtab', {
-          detail: { subTab: currentStep.dashboardSubTab },
-        })
-      );
-    }
-  }, [isOpen, currentIndex, currentStep, currentTab, onNavigateTab]);
-
-  // Locate and measure the target UI element for the active step
+  // Measure target spotlight element safely without throwing on mobile/unmounted nodes
   const updateTargetSpotlight = useCallback(() => {
     if (!isOpen || typeof document === 'undefined' || typeof window === 'undefined') {
       setSpotlightRect(null);
@@ -108,98 +89,114 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
     };
 
     try {
-      const vw = Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : 390;
-      const vh = Number.isFinite(window.innerHeight) && window.innerHeight > 0 ? window.innerHeight : 844;
-      const firstPass = resolveSafeSpotlightRect(
+      const vw =
+        Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : 390;
+      const vh =
+        Number.isFinite(window.innerHeight) && window.innerHeight > 0 ? window.innerHeight : 844;
+      const result = resolveSafeSpotlightRect(
         Array.isArray(currentStep?.targetSelectors) ? currentStep.targetSelectors : [],
         safeQuery,
         { width: vw, height: vh },
-        6
+        4
       );
-      const matchedEl = firstPass.matchedElement as HTMLElement | null;
-      if (!matchedEl || matchedEl.isConnected === false || !firstPass.rect) {
-        setSpotlightRect(null);
-        return;
-      }
-
-      try {
-        if (typeof matchedEl.getBoundingClientRect === 'function') {
-          const rect = matchedEl.getBoundingClientRect();
-          if (rect && Number.isFinite(rect.top) && Number.isFinite(rect.bottom)) {
-            if (rect.top < 8 || rect.bottom > vh - 8) {
-              matchedEl.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-            }
-          }
-        }
-      } catch {
-        // ignore scroll errors
-      }
-
-      const refreshed = resolveSafeSpotlightRect(
-        Array.isArray(currentStep?.targetSelectors) ? currentStep.targetSelectors : [],
-        safeQuery,
-        { width: vw, height: vh },
-        6
-      );
-      setSpotlightRect(refreshed.rect);
+      setSpotlightRect(result.rect);
     } catch {
       setSpotlightRect(null);
     }
   }, [isOpen, currentStep]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setSpotlightRect(null);
+      return;
+    }
 
-    const timer1 = setTimeout(updateTargetSpotlight, 60);
-    const timer2 = setTimeout(updateTargetSpotlight, 260);
+    const timer1 = window.setTimeout(updateTargetSpotlight, 80);
+    const timer2 = window.setTimeout(updateTargetSpotlight, 300);
 
-    window.addEventListener('resize', updateTargetSpotlight);
+    window.addEventListener('resize', updateTargetSpotlight, { passive: true });
     window.addEventListener('scroll', updateTargetSpotlight, true);
 
     return () => {
-      clearTimeout(timer1);
-      clearTimeout(timer2);
+      window.clearTimeout(timer1);
+      window.clearTimeout(timer2);
       window.removeEventListener('resize', updateTargetSpotlight);
       window.removeEventListener('scroll', updateTargetSpotlight, true);
     };
   }, [isOpen, currentIndex, currentTab, updateTargetSpotlight]);
 
-  const handleCompleteOrSkipTour = async () => {
+  // Persist permanent dismissal/completion to Neon PostgreSQL (`no-store`) for PC <-> Mobile parity
+  const handlePersistDismiss = async () => {
     if (isPersisting) return;
     setIsPersisting(true);
-    soundEngine.playUiClick();
+    try {
+      soundEngine.playUiClick();
+    } catch {
+      // ignore audio errors
+    }
 
+    const dismissedAt = new Date().toISOString();
     const updatedProfile: UserProfile = {
       ...userProfile,
       onboarding_completed: true,
       onboardingCompleted: true,
+      updatedAt: dismissedAt,
     };
     onUpdateProfile(updatedProfile);
+    onClose();
 
-    await persistOnboardingCompletedToSupabase({
-      userId: userProfile.id,
-      email: userProfile.email,
-    }).catch(() => {});
+    try {
+      await Promise.allSettled([
+        persistOnboardingCompletedToNeon({
+          userId: userProfile?.id,
+          email: userProfile?.email,
+          completed: true,
+          nowIso: dismissedAt,
+        }),
+        persistOnboardingCompletedToSupabase({
+          userId: userProfile?.id,
+          email: userProfile?.email,
+        }),
+      ]);
+      requestAccountStateSync('onboarding_completed');
+    } finally {
+      setIsPersisting(false);
+    }
+  };
 
-    setIsPersisting(false);
+  // Temporary non-permanent close (`Skip` button closes cleanly for now without blocking workspace)
+  const handleSkipForNow = () => {
+    try {
+      soundEngine.playUiClick();
+    } catch {
+      // ignore audio errors
+    }
     onClose();
   };
 
   const handleNext = () => {
-    soundEngine.playUiClick();
+    try {
+      soundEngine.playUiClick();
+    } catch {
+      // ignore audio errors
+    }
     const { nextIndex, isCompleted } = resolveNextTourStepIndex({
       currentIndex,
       action: 'next',
     });
     if (isCompleted) {
-      handleCompleteOrSkipTour();
+      void handlePersistDismiss();
       return;
     }
     setCurrentIndex(nextIndex);
   };
 
   const handleBack = () => {
-    soundEngine.playUiClick();
+    try {
+      soundEngine.playUiClick();
+    } catch {
+      // ignore audio errors
+    }
     const { nextIndex } = resolveNextTourStepIndex({
       currentIndex,
       action: 'back',
@@ -208,7 +205,11 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
   };
 
   const handleStepDotClick = (targetIdx: number) => {
-    soundEngine.playUiClick();
+    try {
+      soundEngine.playUiClick();
+    } catch {
+      // ignore audio errors
+    }
     const { nextIndex } = resolveNextTourStepIndex({
       currentIndex,
       action: 'goto',
@@ -217,91 +218,73 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
     setCurrentIndex(nextIndex);
   };
 
-  if (!isOpen) return null;
-
-  // Compute smart tooltip position anchored near the spotlight target on desktop, or centered safely
-  const getTooltipPositionClasses = (): React.CSSProperties => {
-    if (typeof window === 'undefined' || !spotlightRect || window.innerWidth < 768) {
-      return {};
+  const handleQuickNavigate = (tab: string, subTab?: string) => {
+    try {
+      soundEngine.playUiClick();
+    } catch {
+      // ignore audio errors
     }
-
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const cardWidth = 460;
-    const estimatedCardHeight = 380;
-
-    // Place below target if target is in top half, otherwise place above or centered
-    const preferBelow = spotlightRect.top + spotlightRect.height + estimatedCardHeight + 28 < vh;
-    const topPos = preferBelow
-      ? Math.max(24, spotlightRect.top + spotlightRect.height + 16)
-      : Math.max(24, Math.min(vh - estimatedCardHeight - 24, spotlightRect.top - estimatedCardHeight - 16));
-
-    const centeredLeft = spotlightRect.left + spotlightRect.width / 2 - cardWidth / 2;
-    const clampedLeft = Math.max(24, Math.min(vw - cardWidth - 24, centeredLeft));
-
-    return {
-      position: 'fixed',
-      top: `${Math.round(topPos)}px`,
-      left: `${Math.round(clampedLeft)}px`,
-      width: `${cardWidth}px`,
-    };
+    onNavigateTab(tab);
+    if (subTab && typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        window.dispatchEvent(
+          new CustomEvent('bft-select-dashboard-subtab', {
+            detail: { subTab },
+          })
+        );
+      }, 40);
+    }
   };
 
-  const desktopPositionStyle = getTooltipPositionClasses();
-  const hasAnchoredPosition = Object.keys(desktopPositionStyle).length > 0;
+  if (!isOpen) return null;
 
   return (
     <div
       data-testid="onboarding-tour-overlay"
-      className="fixed inset-0 z-[120] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[115] pointer-events-none flex items-end md:items-end justify-center md:justify-end p-3 sm:p-5"
     >
-      {/* Backdrop & Spotlight Cutout */}
-      <div
-        className="fixed inset-0 bg-[#060911]/75 backdrop-blur-[2px]"
-        onClick={handleCompleteOrSkipTour}
-        aria-hidden="true"
-      />
+      {/* Subtle non-blocking spotlight highlight ring (never covers or locks the workspace) */}
       {spotlightRect && (
         <div
           data-testid="onboarding-spotlight-ring"
           style={{
-            position: 'fixed',
-            top: `${spotlightRect.top}px`,
-            left: `${spotlightRect.left}px`,
-            width: `${spotlightRect.width}px`,
-            height: `${spotlightRect.height}px`,
+            transform: `translate3d(${Math.round(spotlightRect.left)}px, ${Math.round(spotlightRect.top)}px, 0)`,
+            width: `${Math.round(spotlightRect.width)}px`,
+            height: `${Math.round(spotlightRect.height)}px`,
           }}
-          className="rounded-xl border-2 border-sky-400 bg-sky-400/10 pointer-events-none transition-all duration-200 z-[121]"
-        >
-          <span className="absolute -top-6 left-0 px-2 py-0.5 rounded bg-sky-400 text-slate-950 text-[10px] font-mono font-bold tracking-wider whitespace-nowrap shadow-md">
-            Step {currentStep.stepNumber} Focus
-          </span>
-        </div>
+          className={`fixed top-0 left-0 rounded-xl border pointer-events-none z-[114] transition-[transform,opacity] duration-200 ${
+            isIceAccent
+              ? 'border-[#7dd3fc]/80 bg-[#7dd3fc]/[0.06] shadow-[0_0_0_1px_rgba(125,211,252,0.18)]'
+              : 'border-[#10b981]/80 bg-[#10b981]/[0.06] shadow-[0_0_0_1px_rgba(16,185,129,0.18)]'
+          }`}
+          aria-hidden="true"
+        />
       )}
 
-      {/* Interactive Tooltip / Modal Card */}
-      <div
+      {/* Compact floating card on desktop (max 380px) / compact bottom sheet on mobile */}
+      <aside
         role="dialog"
-        aria-modal="true"
+        aria-modal="false"
         aria-labelledby="onboarding-tour-step-title"
         data-testid="onboarding-tour-dialog"
-        style={hasAnchoredPosition ? desktopPositionStyle : undefined}
-        className={`relative z-[122] w-full max-w-[460px] rounded-2xl bg-[#11141A] border border-white/[0.12] shadow-2xl p-5 sm:p-6 text-white font-sans transition-all duration-200`}
+        className="pointer-events-auto relative z-[116] w-full max-w-[380px] rounded-2xl bg-[#090b0f]/95 backdrop-blur-md border border-white/[0.12] shadow-[0_18px_48px_rgba(0,0,0,0.75)] p-4 text-slate-100 font-sans transition-[transform,opacity] duration-200 will-change-transform"
       >
-        {/* Top Header: Step Progress & Prominent Skip Tour Button */}
-        <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08]">
-          <div className="flex items-center gap-2">
+        {/* Top Row: Progress dots + step counter + Close */}
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+          <div className="flex items-center gap-2 min-w-0">
             <span
               data-testid="onboarding-step-counter"
-              className="text-xs font-mono font-bold text-sky-300 tabular-nums"
+              className={`text-[10.5px] font-mono font-semibold tabular-nums whitespace-nowrap ${
+                isIceAccent ? 'text-[#7dd3fc]' : 'text-[#10b981]'
+              }`}
             >
-              Step {currentStep.stepNumber} of {ONBOARDING_TOUR_STEPS.length}
+              {currentStep.stepNumber} / {ONBOARDING_TOUR_STEPS.length}
             </span>
-            <span className="text-white/20" aria-hidden="true">
-              ·
-            </span>
-            {/* Interactive Step Progress Dots */}
-            <div className="flex items-center gap-1.5" role="tablist" aria-label="Onboarding Tour Steps">
+            <div
+              className="flex items-center gap-1"
+              role="tablist"
+              aria-label="Onboarding Tutorial Steps"
+            >
               {ONBOARDING_TOUR_STEPS.map((step, idx) => {
                 const isActive = idx === currentIndex;
                 const isDone = idx < currentIndex;
@@ -311,15 +294,17 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    aria-label={`Go to Step ${step.stepNumber}: ${step.title}`}
+                    aria-label={`Step ${step.stepNumber}: ${step.title}`}
                     data-testid={`onboarding-step-dot-${step.stepNumber}`}
                     onClick={() => handleStepDotClick(idx)}
-                    className={`h-2 rounded-full transition-all cursor-pointer ${
+                    className={`h-1.5 rounded-full cursor-pointer transition-[transform,opacity] duration-200 ${
                       isActive
-                        ? 'w-6 bg-[#0066ff]'
+                        ? step.accent === 'ice'
+                          ? 'w-5 bg-[#7dd3fc]'
+                          : 'w-5 bg-[#10b981]'
                         : isDone
-                        ? 'w-2 bg-[#00e676]'
-                        : 'w-2 bg-white/20 hover:bg-white/40'
+                        ? 'w-2 bg-[#10b981]/60'
+                        : 'w-2 bg-white/15 hover:bg-white/30'
                     }`}
                   />
                 );
@@ -327,40 +312,37 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="onboarding-skip-btn"
-              onClick={handleCompleteOrSkipTour}
-              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-slate-300 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Skip Tour
-            </button>
-            <button
-              type="button"
-              aria-label="Close Onboarding Tour"
-              onClick={handleCompleteOrSkipTour}
-              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            data-testid="onboarding-skip-btn"
+            onClick={handleSkipForNow}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium text-slate-400 hover:text-white hover:bg-white/[0.06] transition-opacity cursor-pointer whitespace-nowrap"
+          >
+            <span>Skip</span>
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
 
-        {/* Step Content Body */}
-        <div className="py-4 space-y-3.5">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#0b0f19] border border-white/10 flex items-center justify-center shrink-0 mt-0.5">
+        {/* Body */}
+        <div className="py-3 space-y-2.5">
+          <div className="flex items-start gap-2.5">
+            <div
+              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 border ${
+                isIceAccent
+                  ? 'bg-[#7dd3fc]/10 border-[#7dd3fc]/25'
+                  : 'bg-[#10b981]/10 border-[#10b981]/25'
+              }`}
+            >
               {STEP_ICONS[currentStep.id]}
             </div>
             <div className="min-w-0">
-              <div className="text-[11px] font-mono text-slate-400">
+              <div className="text-[10px] font-mono text-slate-400 leading-none">
                 {currentStep.kicker}
               </div>
               <h2
                 id="onboarding-tour-step-title"
                 data-testid="onboarding-step-title"
-                className="text-base sm:text-lg font-bold text-white leading-snug mt-0.5"
+                className="text-sm font-semibold text-white tracking-tight leading-snug mt-1"
               >
                 {currentStep.title}
               </h2>
@@ -369,98 +351,109 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
 
           <p
             data-testid="onboarding-step-description"
-            className="text-xs sm:text-sm text-slate-300 leading-relaxed"
+            className="text-[11.5px] text-slate-300 leading-relaxed"
           >
             {currentStep.description}
           </p>
 
-          {/* Key Highlights List */}
-          <div className="rounded-xl bg-[#0b0f19] border border-white/[0.08] p-3.5 space-y-2">
+          <ul className="rounded-xl bg-white/[0.025] border border-white/[0.07] px-3 py-2.5 space-y-1.5">
             {currentStep.highlights.map((item, i) => (
-              <div key={i} className="flex items-start gap-2 text-xs text-slate-200">
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#00e676] shrink-0 mt-0.5" />
+              <li
+                key={i}
+                className="flex items-start gap-2 text-[11px] leading-snug text-slate-200"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`mt-1.5 w-1 h-1 rounded-full shrink-0 ${
+                    isIceAccent ? 'bg-[#7dd3fc]' : 'bg-[#10b981]'
+                  }`}
+                />
                 <span>{item}</span>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
 
-          {/* Contextual Interactive Action Shortcut per Step */}
-          <div className="pt-0.5 flex flex-wrap items-center gap-2">
-            {currentStep.id === 'terminal' && currentTab !== 'terminal' && (
+          {/* Compact Contextual Jump Link */}
+          <div className="flex flex-wrap items-center gap-3 pt-0.5">
+            {currentStep.id === 'accounts_parity' && currentTab !== 'terminal' && (
               <button
                 type="button"
                 data-testid="onboarding-action-open-terminal"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  onNavigateTab('terminal');
-                }}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#00e676] hover:underline cursor-pointer"
+                onClick={() => handleQuickNavigate('terminal')}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7dd3fc] hover:text-sky-200 transition-opacity cursor-pointer"
               >
-                <span>Switch to Trading Terminal View</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
+                <span>Open Terminal</span>
+                <ArrowUpRight className="w-3 h-3" />
               </button>
             )}
 
-            {currentStep.id === 'deposits' && onOpenDepositModal && (
+            {currentStep.id === 'clock_timezone' && (
+              <button
+                type="button"
+                data-testid="onboarding-action-open-timezone"
+                onClick={() => handleQuickNavigate('dashboard', 'profile')}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#10b981] hover:text-emerald-300 transition-opacity cursor-pointer"
+              >
+                <span>Profile Timezone</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </button>
+            )}
+
+            {currentStep.id === 'payments_alerts' && onOpenDepositModal && (
               <button
                 type="button"
                 data-testid="onboarding-action-open-deposit"
                 onClick={() => {
-                  soundEngine.playUiClick();
+                  try {
+                    soundEngine.playUiClick();
+                  } catch {
+                    // ignore
+                  }
                   onOpenDepositModal();
                 }}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#22C55E] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7dd3fc] hover:text-sky-200 transition-opacity cursor-pointer"
               >
-                <span>Preview NOWPayments Deposit Modal</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
+                <span>Deposit Popup</span>
+                <ArrowUpRight className="w-3 h-3" />
               </button>
             )}
 
-            {currentStep.id === 'security_kyc' && (
+            {currentStep.id === 'rules_affiliate' && (
               <button
                 type="button"
-                data-testid="onboarding-action-open-security"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  if (currentTab !== 'dashboard') {
-                    onNavigateTab('dashboard');
-                  }
-                  window.dispatchEvent(
-                    new CustomEvent('bft-select-dashboard-subtab', {
-                      detail: { subTab: 'security' },
-                    })
-                  );
-                }}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:underline cursor-pointer"
+                data-testid="onboarding-action-open-affiliate"
+                onClick={() => handleQuickNavigate('dashboard', 'affiliate')}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#10b981] hover:text-emerald-300 transition-opacity cursor-pointer"
               >
-                <span>Open Security &amp; 2FA Settings</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
+                <span>Affiliate Tiers</span>
+                <ArrowUpRight className="w-3 h-3" />
               </button>
             )}
           </div>
         </div>
 
-        {/* Footer Controls: Skip Tour, Back, Next / Complete Tour */}
-        <div className="pt-3.5 border-t border-white/10 flex items-center justify-between gap-2">
+        {/* Footer: Don't show again + Back + Next/Done */}
+        <div className="pt-2.5 border-t border-white/[0.08] flex items-center justify-between gap-2">
           <button
             type="button"
-            data-testid="onboarding-footer-skip-btn"
-            onClick={handleCompleteOrSkipTour}
-            className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
+            data-testid="onboarding-dont-show-again-btn"
+            disabled={isPersisting}
+            onClick={() => void handlePersistDismiss()}
+            className="text-[10.5px] font-medium text-slate-400 hover:text-white transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-50"
           >
-            Skip Tour
+            Don&apos;t show again
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               data-testid="onboarding-back-btn"
               disabled={isFirstStep}
               onClick={handleBack}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1 border transition-colors whitespace-nowrap ${
+              className={`h-8 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 border transition-opacity whitespace-nowrap ${
                 isFirstStep
-                  ? 'border-white/5 bg-white/[0.02] text-slate-600 cursor-not-allowed'
-                  : 'border-white/15 bg-[#0b0f19] hover:bg-white/10 text-slate-200 hover:text-white cursor-pointer'
+                  ? 'border-white/[0.06] text-slate-600 cursor-not-allowed'
+                  : 'border-white/[0.12] bg-white/[0.03] hover:bg-white/[0.08] text-slate-200 cursor-pointer'
               }`}
             >
               <ChevronLeft className="w-3.5 h-3.5" />
@@ -471,18 +464,23 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
               <button
                 type="button"
                 data-testid="onboarding-finish-btn"
-                onClick={handleCompleteOrSkipTour}
-                className="px-4 py-2 rounded-xl bg-[#00e676] hover:bg-[#00c853] text-slate-950 text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                disabled={isPersisting}
+                onClick={() => void handlePersistDismiss()}
+                className="h-8 px-3 rounded-lg bg-[#10b981] hover:bg-[#34d399] text-[#05120d] text-[11px] font-semibold inline-flex items-center gap-1 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-60"
               >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Complete Tour</span>
+                <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>Done</span>
               </button>
             ) : (
               <button
                 type="button"
                 data-testid="onboarding-next-btn"
                 onClick={handleNext}
-                className="px-4 py-2 rounded-xl bg-[#0066ff] hover:bg-[#1a75ff] text-white text-xs font-extrabold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                className={`h-8 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-opacity cursor-pointer whitespace-nowrap ${
+                  isIceAccent
+                    ? 'bg-[#7dd3fc] hover:bg-sky-200 text-[#051018]'
+                    : 'bg-[#10b981] hover:bg-[#34d399] text-[#05120d]'
+                }`}
               >
                 <span>Next</span>
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -490,7 +488,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
             )}
           </div>
         </div>
-      </div>
+      </aside>
     </div>
   );
 };

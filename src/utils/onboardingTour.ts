@@ -2,10 +2,18 @@ import { supabase } from './supabase.ts';
 import type { UserProfile } from '../types/index.ts';
 
 export type OnboardingStepId =
-  | 'welcome'
-  | 'terminal'
-  | 'deposits'
-  | 'security_kyc';
+  | 'accounts_parity'
+  | 'clock_timezone'
+  | 'payments_alerts'
+  | 'rules_affiliate';
+
+export const OPEN_ONBOARDING_TOUR_EVENT = 'bft-open-onboarding-tour';
+
+export function dispatchOpenOnboardingTour(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OPEN_ONBOARDING_TOUR_EVENT));
+  }
+}
 
 export interface OnboardingTourStep {
   stepNumber: number;
@@ -14,9 +22,10 @@ export interface OnboardingTourStep {
   title: string;
   description: string;
   highlights: string[];
+  accent: 'ice' | 'emerald';
   targetSelectors: string[];
   recommendedTab?: 'dashboard' | 'terminal' | 'home';
-  dashboardSubTab?: 'accounts' | 'kyc' | 'security';
+  dashboardSubTab?: 'accounts' | 'kyc' | 'security' | 'affiliate' | 'profile';
 }
 
 export interface SpotlightRect {
@@ -82,79 +91,87 @@ export function resolveSafeSpotlightRect(
 export const ONBOARDING_TOUR_STEPS: OnboardingTourStep[] = [
   {
     stepNumber: 1,
-    id: 'welcome',
-    kicker: 'Step 1 of 4 · Platform Introduction',
-    title: 'Welcome to Binary Funded Trader',
+    id: 'accounts_parity',
+    kicker: 'Step 1 of 4 · Accounts',
+    title: 'Accounts & Parity',
     description:
-      'Binary Funded Trader (BFT) is an institutional binary options prop firm and personal trading ecosystem. Trade Direct Live Funded Accounts up to $200,000 with zero challenge phase or fund your own Personal Live account with up to 97% contract payouts.',
+      'Switch smoothly between your trading accounts with live PC & Mobile balance parity.',
     highlights: [
-      'Direct Live Funded accounts from $5,000 to $200,000 with no profit target',
-      'Keep 90% reward split on funded accounts with fast weekly or daily crypto payouts',
-      'Trade 260+ Forex, Crypto, Commodities, and OTC pairs 24/7',
+      'Funded Account (ice-blue diamond) appears first for instant access',
+      'Self Capital (emerald diamond) trades with 5s+ expiry',
+      'Demo stays untouched for risk-free practice',
     ],
+    accent: 'ice',
     targetSelectors: [
-      '[data-testid="header-brand-lockup"]',
+      '[data-testid="mobile-account-switcher"]',
+      '[data-testid="header-account-switcher"]',
       '[data-testid="dashboard-trades-summary-card"]',
+    ],
+    recommendedTab: 'terminal',
+    dashboardSubTab: 'accounts',
+  },
+  {
+    stepNumber: 2,
+    id: 'clock_timezone',
+    kicker: 'Step 2 of 4 · Timing',
+    title: 'Clock Mode & Timezone',
+    description:
+      'Pick your exact HH:MM expiry slot aligned to your saved Profile timezone.',
+    highlights: [
+      'Set your zone in Profile (e.g., Asia/Colombo UTC+05:30)',
+      'Clock Mode locks exact wall-clock expiry timestamps',
+      'Identical countdown & settlement across PC and Mobile',
+    ],
+    accent: 'emerald',
+    targetSelectors: [
+      '[data-testid="clock-mode-toggle"]',
+      '[data-testid="profile-timezone-card"]',
+      '[data-testid="nav-terminal-btn"]',
+    ],
+    recommendedTab: 'terminal',
+    dashboardSubTab: 'profile',
+  },
+  {
+    stepNumber: 3,
+    id: 'payments_alerts',
+    kicker: 'Step 3 of 4 · Funding',
+    title: 'Payments & Alerts',
+    description:
+      'Manage crypto funding and real-time updates from clean, isolated views.',
+    highlights: [
+      'Compact 2-step Deposit popup (deposits only in History)',
+      'Isolated Payments, Withdrawals & Trades tabs — no P2P',
+      'Notification Center tracks deposits, payouts & site updates',
+    ],
+    accent: 'ice',
+    targetSelectors: [
+      '[data-testid="header-notifications-bell-btn"]',
+      '[data-testid="mobile-terminal-notifications-bell-btn"]',
+      '[data-testid="header-deposit-btn"]',
     ],
     recommendedTab: 'dashboard',
     dashboardSubTab: 'accounts',
   },
   {
-    stepNumber: 2,
-    id: 'terminal',
-    kicker: 'Step 2 of 4 · Execution Engine',
-    title: 'Exploring the Live & Demo Trading Terminal',
-    description:
-      'Launch the high-speed Trading Terminal to analyze live multi-timeframe charts, apply technical indicators, and switch effortlessly between your $10,000 Demo Practice balance and Live accounts.',
-    highlights: [
-      'Instant 1-click CALL (Higher) and PUT (Lower) trade execution',
-      'Switch between $10,000 Demo Practice, Self-Funded Live, and Direct Live Funded accounts',
-      'Custom expiry timers from 5 seconds to 4 hours with real-time P&L tracking',
-    ],
-    targetSelectors: [
-      '[data-testid="nav-terminal-btn"]',
-      '[data-testid="mobile-header-nav-select"]',
-    ],
-    recommendedTab: 'dashboard',
-  },
-  {
-    stepNumber: 3,
-    id: 'deposits',
-    kicker: 'Step 3 of 4 · Instant Crypto Funding',
-    title: 'Making Deposits via NOWPayments',
-    description:
-      'Fund your Self-Funded Personal Live account or activate Direct Live Funded packages seamlessly using our integrated NOWPayments cryptocurrency gateway.',
-    highlights: [
-      'Instant USDT (TRC-20), BTC, ETH, and multi-chain crypto deposits via NOWPayments',
-      '0% platform deposit fees with automated blockchain transaction verification',
-      'Unlock promotional deposit bonuses with transparent turnover tracking',
-    ],
-    targetSelectors: [
-      '[data-testid="header-deposit-btn"]',
-      '[data-testid="dashboard-buy-challenge-btn"]',
-    ],
-    recommendedTab: 'dashboard',
-  },
-  {
     stepNumber: 4,
-    id: 'security_kyc',
-    kicker: 'Step 4 of 4 · Account Protection & Compliance',
-    title: 'Setting Up 2FA & Verifying KYC',
+    id: 'rules_affiliate',
+    kicker: 'Step 4 of 4 · Rules & Rewards',
+    title: 'Rules & Affiliate Tiers',
     description:
-      'Protect your trading capital and unlock unrestricted instant withdrawals by completing automated KYC identity verification and enabling Two-Factor Authentication (2FA).',
+      'Follow funded risk rules and earn tiered commissions from every active referral.',
     highlights: [
-      'Lock your personal details and upload dual-sided ID for 2-minute automated KYC',
-      'Enable Google Authenticator TOTP or Email 6-digit OTP under Profile & Personal Details',
-      'Verified KYC + active 2FA unlocks instant automated USDT TRC-20 payouts',
+      'Funded rules: >= 30s trades, no Martingale, no Hedging',
+      '5% Self Capital turnover · 10% Funded Purchase',
+      '8% Funded Withdrawal commission — reopen anytime via Profile',
     ],
+    accent: 'emerald',
     targetSelectors: [
-      '[data-testid="dashboard-kyc-lock-banner"]',
-      '[data-testid="dashboard-tab-kyc"]',
+      '[data-testid="dashboard-tab-affiliate"]',
       '[data-testid="dashboard-tab-profile"]',
       '[data-testid="nav-dashboard-btn"]',
     ],
     recommendedTab: 'dashboard',
-    dashboardSubTab: 'kyc',
+    dashboardSubTab: 'affiliate',
   },
 ];
 
@@ -300,6 +317,75 @@ export function resolveNextTourStepIndex(params: {
   }
 
   return { nextIndex: safeCurrent, isCompleted: false };
+}
+
+const TUTORIAL_DISMISSED_AT_PREFIX = 'bft_tutorial_dismissed_at_';
+
+/**
+ * Persists `onboarding_completed: true` to Neon PostgreSQL via the existing
+ * `POST /api/profile/update` endpoint (`Cache-Control: no-store, no-cache, must-revalidate, max-age=0`)
+ * plus local storage hints (`tutorial_dismissed_at`) for zero-flash cross-device parity.
+ */
+export async function persistOnboardingCompletedToNeon(params: {
+  userId?: string | null;
+  email?: string | null;
+  completed?: boolean;
+  updateProfileFn?: (data: {
+    userId?: string;
+    email?: string;
+    onboardingCompleted?: boolean;
+  }) => Promise<{ ok?: boolean; error?: string }>;
+  nowIso?: string;
+}): Promise<{ ok: boolean; updatedInNeon: boolean; dismissedAt: string; error?: string }> {
+  const {
+    userId,
+    email,
+    completed = true,
+    updateProfileFn,
+    nowIso = new Date().toISOString(),
+  } = params;
+
+  if (completed) {
+    markLocalOnboardingCompleted({ userId, email });
+    const keys = normalizeIdentityKeys({ userId, email });
+    for (const key of keys) {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(`${TUTORIAL_DISMISSED_AT_PREFIX}${key}`, nowIso);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+  } else {
+    clearLocalOnboardingCompleted({ userId, email });
+  }
+
+  let updatedInNeon = false;
+  try {
+    const updater =
+      updateProfileFn ??
+      (await import('./apiClient.ts')).apiUpdateProfile;
+    const res = await updater({
+      userId: userId || undefined,
+      email: email || undefined,
+      onboardingCompleted: completed,
+    });
+    updatedInNeon = Boolean(res?.ok);
+    return {
+      ok: true,
+      updatedInNeon,
+      dismissedAt: nowIso,
+      ...(res?.ok ? {} : { error: res?.error || 'Deferred remote sync' }),
+    };
+  } catch (err: any) {
+    return {
+      ok: true,
+      updatedInNeon: false,
+      dismissedAt: nowIso,
+      error: err?.message || 'Saved locally; remote sync deferred',
+    };
+  }
 }
 
 /**

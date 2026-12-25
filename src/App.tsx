@@ -24,7 +24,9 @@ import {
 import { GitHubSyncModal } from './components/GitHubSyncModal';
 import { FAQSection } from './components/FAQSection';
 import { Footer } from './components/Footer';
-import { LandingAiChatWidget } from './components/LandingAiChatWidget';
+const LandingAiChatWidget = React.lazy(() =>
+  import('./components/LandingAiChatWidget').then((m) => ({ default: m.LandingAiChatWidget }))
+);
 import { ScopedErrorBoundary } from './components/ScopedErrorBoundary';
 import { WORKSPACE_RESUME_EVENT } from './utils/workspaceRecovery';
 import {
@@ -436,13 +438,35 @@ export default function App() {
     })
   );
 
+  const [isManualTutorialOpen, setIsManualTutorialOpen] = useState(false);
+
   useEffect(() => {
-    const handleOpenTour = () => setIsOnboardingTourOpen(true);
+    const handleOpenTour = () => {
+      setIsManualTutorialOpen(true);
+      setIsOnboardingTourOpen(true);
+    };
     window.addEventListener('bft-open-onboarding-tour', handleOpenTour);
     return () => {
       window.removeEventListener('bft-open-onboarding-tour', handleOpenTour);
     };
   }, []);
+
+  // Cross-device parity: if Neon returns onboardingCompleted=true (e.g. skipped on PC),
+  // automatically close any non-manual tutorial popup on Phone (and vice versa).
+  useEffect(() => {
+    if (
+      isOnboardingTourOpen &&
+      !isManualTutorialOpen &&
+      (userProfile?.onboardingCompleted === true || userProfile?.onboarding_completed === true)
+    ) {
+      setIsOnboardingTourOpen(false);
+    }
+  }, [
+    isOnboardingTourOpen,
+    isManualTutorialOpen,
+    userProfile?.onboardingCompleted,
+    userProfile?.onboarding_completed,
+  ]);
 
   // One-time cleanup of stale Live Chat / Signals browser storage keys
   useEffect(() => {
@@ -3330,7 +3354,9 @@ export default function App() {
             <RegulatedBrokerBanner />
             <TradingRules />
             <FAQSection />
-            <LandingAiChatWidget />
+            <React.Suspense fallback={null}>
+              <LandingAiChatWidget />
+            </React.Suspense>
           </div>
         )}
 
@@ -3749,16 +3775,21 @@ export default function App() {
         }}
       />
 
-      {/* Interactive 4-Step Onboarding & Platform Demo Tour */}
-      <OnboardingTourModal
-        isOpen={isOnboardingTourOpen}
-        onClose={() => setIsOnboardingTourOpen(false)}
-        userProfile={userProfile}
-        onUpdateProfile={handleUpdateProfile}
-        currentTab={currentTab}
-        onNavigateTab={handleNavigateTab}
-        onOpenDepositModal={() => setIsDepositModalOpen(true)}
-      />
+      {/* Compact Non-Blocking 4-Step Onboarding Tutorial (isolated so it can never crash workspace) */}
+      <ScopedErrorBoundary scope="Onboarding Tutorial" compact resetKeys={[userProfile?.id, isOnboardingTourOpen]}>
+        <OnboardingTourModal
+          isOpen={isOnboardingTourOpen}
+          onClose={() => {
+            setIsOnboardingTourOpen(false);
+            setIsManualTutorialOpen(false);
+          }}
+          userProfile={userProfile}
+          onUpdateProfile={handleUpdateProfile}
+          currentTab={currentTab}
+          onNavigateTab={handleNavigateTab}
+          onOpenDepositModal={() => setIsDepositModalOpen(true)}
+        />
+      </ScopedErrorBoundary>
 
       {/* Institutional Admin Dashboard (Protected by RBAC & Key Challenge) */}
       {isAdminDashboardOpen && (

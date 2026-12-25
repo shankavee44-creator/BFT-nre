@@ -256,6 +256,11 @@ export function mergeServerProfileOverLocal<T extends Record<string, any>>(
       : prev.avatarUrl;
   const nextLocked = Boolean(serverUser.detailsConfirmed || serverUser.profileLocked);
   const nextFullName = serverUser.fullName || prev.fullName;
+  const hasServerOnboarding =
+    serverUser.onboardingCompleted !== undefined || serverUser.onboarding_completed !== undefined;
+  const nextOnboardingCompleted = hasServerOnboarding
+    ? Boolean(serverUser.onboardingCompleted ?? serverUser.onboarding_completed)
+    : Boolean(prev.onboardingCompleted ?? prev.onboarding_completed);
   const nextBonus =
     typeof serverUser.bonusBalance === "number"
       ? serverUser.bonusBalance
@@ -312,6 +317,7 @@ export function mergeServerProfileOverLocal<T extends Record<string, any>>(
     prev.totalTurnoverRequired === nextTurnoverReq &&
     prev.currentTurnover === nextTurnoverCur &&
     prev.hasUsedBft100 === nextHasUsedBft100 &&
+    Boolean(prev.onboardingCompleted ?? prev.onboarding_completed) === nextOnboardingCompleted &&
     prev.affiliateBalance === nextAffiliate &&
     prev.totalReferralEarnings === nextTotalRef;
 
@@ -351,6 +357,8 @@ export function mergeServerProfileOverLocal<T extends Record<string, any>>(
     current_turnover: nextTurnoverCur,
     hasUsedBft100: nextHasUsedBft100,
     has_used_bft100: nextHasUsedBft100,
+    onboardingCompleted: nextOnboardingCompleted,
+    onboarding_completed: nextOnboardingCompleted,
     ...(nextAffiliate !== undefined ? { affiliateBalance: nextAffiliate } : {}),
     ...(nextTotalRef !== undefined ? { totalReferralEarnings: nextTotalRef } : {}),
     ...(nextUpdatedAt ? { updatedAt: nextUpdatedAt } : {}),

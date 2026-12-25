@@ -1058,6 +1058,17 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     [accounts]
   );
 
+  // Hoisted live refs declared before closedTrades useMemo and effects to prevent TDZ ReferenceErrors
+  const currentPriceRef = useRef(currentPrice);
+  currentPriceRef.current = currentPrice;
+
+  const openTradesRef = useRef<BinaryTrade[]>([]);
+  openTradesRef.current = safeTrades.filter((t) => isTradeActiveOrOpen(t));
+  const activeTradesRef = openTradesRef;
+
+  const accountRef = useRef(effectiveAccount);
+  accountRef.current = effectiveAccount;
+
   // Tick interval for trade expiration & countdown precision (authoritative synchronized clock, paused when tab is hidden)
   const [terminalTick, setTerminalTick] = useState(() => getSynchronizedNowMs());
   useEffect(() => {
@@ -2027,17 +2038,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     };
   }, [selectedAsset, timeframe]);
 
-  // 3. Trade resolution timer with stable refs & Inline On-Chart Coordinate Outcome Badge
-  const currentPriceRef = useRef(currentPrice);
-  currentPriceRef.current = currentPrice;
-
-  const openTradesRef = useRef<BinaryTrade[]>([]);
-  openTradesRef.current = safeTrades.filter((t) => isTradeActiveOrOpen(t));
-  const activeTradesRef = openTradesRef;
-
-  const accountRef = useRef(effectiveAccount);
-  accountRef.current = effectiveAccount;
-
+  // 3. Trade resolution timer with stable refs (hoisted above to prevent TDZ) & Inline On-Chart Coordinate Outcome Badge
   useEffect(() => {
     const timer = setInterval(() => {
       const now = getSynchronizedNowMs();

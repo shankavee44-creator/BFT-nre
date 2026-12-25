@@ -17,6 +17,7 @@ import {
   ArrowRight,
   Trash2,
   Pencil,
+  HelpCircle,
 } from 'lucide-react';
 import { KYCDocumentType, UserProfile } from '../types';
 import { BUILTIN_AVATARS, SUPPORTED_COUNTRIES } from '../utils/storage';
@@ -36,6 +37,7 @@ import { resolveUserNumericId } from '../utils/p2pTransfer';
 import { apiDeleteAccount } from '../utils/apiClient';
 import { DeleteAccountModal } from './DeleteAccountModal';
 import { ProfileTimezoneCard } from './ProfileTimezoneCard';
+import { dispatchOpenOnboardingTour } from '../utils/onboardingTour';
 
 export interface ProfileKycViewProps {
   userProfile: UserProfile;
@@ -387,6 +389,18 @@ export const ProfileKycView: React.FC<ProfileKycViewProps> = ({
             >
               <Pencil className="w-3 h-3 shrink-0" />
               <span>Edit Profile</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="open-onboarding-tutorial-btn"
+              onClick={dispatchOpenOnboardingTour}
+              title="Open Quick Tutorial"
+              aria-label="Open Quick Tutorial"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-medium text-[#9BA3AF] hover:text-[#7dd3fc] hover:bg-[#7dd3fc]/[0.08] border border-transparent hover:border-[#7dd3fc]/25 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>Tutorial</span>
             </button>
 
             {customAvatarUrl && (

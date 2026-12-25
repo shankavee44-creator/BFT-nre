@@ -535,7 +535,11 @@ export async function apiUpdateProfile(data: {
   try {
     const res = await fetch(`${API_BASE}/api/profile/update`, {
       method: 'POST',
-      headers: getAuthHeaders(),
+      headers: {
+        ...getAuthHeaders(),
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        Pragma: 'no-cache',
+      },
       credentials: 'include',
       cache: 'no-store',
       body: JSON.stringify(data),

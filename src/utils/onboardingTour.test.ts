@@ -7,49 +7,48 @@ import {
   clearLocalOnboardingCompleted,
   shouldShowOnboardingTour,
   resolveNextTourStepIndex,
+  persistOnboardingCompletedToNeon,
   persistOnboardingCompletedToSupabase,
+  resolveSafeSpotlightRect,
 } from './onboardingTour.ts';
 
-test('Onboarding Tour defines the 4 core guided steps without Leaderboard or Copy Trading', () => {
+test('Onboarding Tour defines the 4 compact guided steps with emerald/ice accents', () => {
   assert.equal(ONBOARDING_TOUR_STEPS.length, 4);
 
   assert.equal(ONBOARDING_TOUR_STEPS[0].stepNumber, 1);
-  assert.equal(ONBOARDING_TOUR_STEPS[0].id, 'welcome');
-  assert.ok(ONBOARDING_TOUR_STEPS[0].title.includes('Welcome'));
+  assert.equal(ONBOARDING_TOUR_STEPS[0].id, 'accounts_parity');
+  assert.equal(ONBOARDING_TOUR_STEPS[0].title, 'Accounts & Parity');
+  assert.equal(ONBOARDING_TOUR_STEPS[0].accent, 'ice');
 
   assert.equal(ONBOARDING_TOUR_STEPS[1].stepNumber, 2);
-  assert.equal(ONBOARDING_TOUR_STEPS[1].id, 'terminal');
-  assert.ok(ONBOARDING_TOUR_STEPS[1].title.includes('Trading Terminal'));
+  assert.equal(ONBOARDING_TOUR_STEPS[1].id, 'clock_timezone');
+  assert.equal(ONBOARDING_TOUR_STEPS[1].title, 'Clock Mode & Timezone');
+  assert.equal(ONBOARDING_TOUR_STEPS[1].accent, 'emerald');
 
   assert.equal(ONBOARDING_TOUR_STEPS[2].stepNumber, 3);
-  assert.equal(ONBOARDING_TOUR_STEPS[2].id, 'deposits');
-  assert.ok(ONBOARDING_TOUR_STEPS[2].title.includes('NOWPayments'));
+  assert.equal(ONBOARDING_TOUR_STEPS[2].id, 'payments_alerts');
+  assert.equal(ONBOARDING_TOUR_STEPS[2].title, 'Payments & Alerts');
+  assert.equal(ONBOARDING_TOUR_STEPS[2].accent, 'ice');
 
   assert.equal(ONBOARDING_TOUR_STEPS[3].stepNumber, 4);
-  assert.equal(ONBOARDING_TOUR_STEPS[3].id, 'security_kyc');
-  assert.ok(
-    ONBOARDING_TOUR_STEPS[3].title.includes('2FA') &&
-      ONBOARDING_TOUR_STEPS[3].title.includes('KYC')
-  );
+  assert.equal(ONBOARDING_TOUR_STEPS[3].id, 'rules_affiliate');
+  assert.equal(ONBOARDING_TOUR_STEPS[3].title, 'Rules & Affiliate Tiers');
+  assert.equal(ONBOARDING_TOUR_STEPS[3].accent, 'emerald');
 });
 
 test('resolveNextTourStepIndex advances forward, steps backward, and marks completion after Step 4', () => {
-  // Step 1 (index 0) -> Back stays at 0
   const backAtStart = resolveNextTourStepIndex({ currentIndex: 0, action: 'back' });
   assert.equal(backAtStart.nextIndex, 0);
   assert.equal(backAtStart.isCompleted, false);
 
-  // Step 1 -> Step 2
   const toStep2 = resolveNextTourStepIndex({ currentIndex: 0, action: 'next' });
   assert.equal(toStep2.nextIndex, 1);
   assert.equal(toStep2.isCompleted, false);
 
-  // Step 3 (index 2) -> Step 4 (index 3)
   const toStep4 = resolveNextTourStepIndex({ currentIndex: 2, action: 'next' });
   assert.equal(toStep4.nextIndex, 3);
   assert.equal(toStep4.isCompleted, false);
 
-  // Step 4 (index 3) -> Next completes the tour
   const completeFromStep4 = resolveNextTourStepIndex({ currentIndex: 3, action: 'next' });
   assert.equal(completeFromStep4.isCompleted, true);
 });
@@ -64,16 +63,13 @@ test('shouldShowOnboardingTour triggers on first login and suppresses once onboa
 
   clearLocalOnboardingCompleted({ userId: testUser.id, email: testUser.email });
 
-  // Unauthenticated user does not trigger tour
   assert.equal(
     shouldShowOnboardingTour({ profile: { ...testUser, isLoggedIn: false } }),
     false
   );
 
-  // Logged-in first-time user triggers tour
   assert.equal(shouldShowOnboardingTour({ profile: testUser }), true);
 
-  // ?autostart=1 suppresses automatic intro popup unless forceTourParam is set
   assert.equal(
     shouldShowOnboardingTour({ profile: testUser, isAutostart: true }),
     false
@@ -83,13 +79,103 @@ test('shouldShowOnboardingTour triggers on first login and suppresses once onboa
     true
   );
 
-  // Profile with onboarding_completed: true does not trigger tour
   assert.equal(
     shouldShowOnboardingTour({
       profile: { ...testUser, onboarding_completed: true },
     }),
     false
   );
+
+  assert.equal(
+    shouldShowOnboardingTour({
+      profile: { ...testUser, onboardingCompleted: true } as any,
+    }),
+    false
+  );
+});
+
+test('persistOnboardingCompletedToNeon calls updateProfileFn with onboardingCompleted: true and stores dismissedAt locally', async () => {
+  const userId = '77777777-6666-4555-8444-333333333333';
+  const email = 'neon_onboard@bft.io';
+  clearLocalOnboardingCompleted({ userId, email });
+
+  const originalLocalStorage = (globalThis as any).localStorage;
+  const store = new Map<string, string>();
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+
+  try {
+    let capturedPayload: Record<string, any> | null = null;
+    const nowIso = '2026-12-25T12:00:00.000Z';
+
+    assert.equal(isUserOnboardingCompleted({ id: userId, email }), false);
+
+    const res = await persistOnboardingCompletedToNeon({
+      userId,
+      email,
+      completed: true,
+      nowIso,
+      updateProfileFn: async (data) => {
+        capturedPayload = data;
+        return { ok: true };
+      },
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.updatedInNeon, true);
+    assert.equal(res.dismissedAt, nowIso);
+    assert.deepEqual(capturedPayload, {
+      userId,
+      email,
+      onboardingCompleted: true,
+    });
+    assert.equal(isUserOnboardingCompleted({ id: userId, email }), true);
+    assert.equal(store.get(`bft_tutorial_dismissed_at_id:${userId}`), nowIso);
+    assert.equal(store.get(`bft_tutorial_dismissed_at_email:${email}`), nowIso);
+  } finally {
+    if (originalLocalStorage === undefined) {
+      delete (globalThis as any).localStorage;
+    } else {
+      (globalThis as any).localStorage = originalLocalStorage;
+    }
+  }
+});
+
+test('resolveSafeSpotlightRect safely ignores missing, disconnected, or zero/NaN rects', () => {
+  const missing = resolveSafeSpotlightRect(
+    ['[data-missing="true"]'],
+    () => null,
+    { width: 390, height: 844 }
+  );
+  assert.equal(missing.rect, null);
+
+  const nanRect = resolveSafeSpotlightRect(
+    ['[data-nan="true"]'],
+    () => ({
+      isConnected: true,
+      getBoundingClientRect: () => ({ top: NaN, left: 10, width: 100, height: 40 }),
+    }),
+    { width: 390, height: 844 }
+  );
+  assert.equal(nanRect.rect, null);
+
+  const valid = resolveSafeSpotlightRect(
+    ['[data-ok="true"]'],
+    () => ({
+      isConnected: true,
+      getBoundingClientRect: () => ({ top: 20, left: 16, width: 120, height: 44 }),
+    }),
+    { width: 390, height: 844 },
+    6
+  );
+  assert.deepEqual(valid.rect, { top: 14, left: 10, width: 132, height: 56 });
 });
 
 test('persistOnboardingCompletedToSupabase updates Supabase profiles table with onboarding_completed: true and persists locally', async () => {
@@ -141,3 +227,4 @@ test('persistOnboardingCompletedToSupabase updates Supabase profiles table with 
   assert.equal(capturedFilterVal, userId);
   assert.equal(isUserOnboardingCompleted({ id: userId, email }), true);
 });
+
