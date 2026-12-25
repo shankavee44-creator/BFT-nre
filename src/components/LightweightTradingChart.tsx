@@ -1348,33 +1348,51 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     container.addEventListener('touchmove', onTouchMove, { passive: true });
 
     let resizeRaf = 0;
-    const resizeObserver = new ResizeObserver((entries) => {
-      if (resizeRaf) cancelAnimationFrame(resizeRaf);
-      resizeRaf = requestAnimationFrame(() => {
-        for (const entry of entries) {
-          const { width, height } = entry.contentRect;
-          const w = Math.floor(width);
-          const h = Math.floor(height);
-          if (w > 0 && h > 0 && chartRef.current) {
-            try {
-              chartRef.current.resize(w, h, true);
-              chartRef.current.timeScale().applyOptions({
-                rightOffset: w < 640 ? 10 : 22,
-              });
-              setContainerSize((prev) =>
-                prev.width === w && prev.height === h ? prev : { width: w, height: h }
-              );
-              updateCoordinatesRef.current(true);
-              redrawDrawingsRef.current();
-              pumpLiveSyncRef.current(180);
-            } catch {
-              // ignore
+    let lastObservedW = 0;
+    let lastObservedH = 0;
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver((entries) => {
+        if (resizeRaf) cancelAnimationFrame(resizeRaf);
+        resizeRaf = requestAnimationFrame(() => {
+          for (const entry of entries) {
+            const rawW = entry?.contentRect?.width;
+            const rawH = entry?.contentRect?.height;
+            if (!Number.isFinite(rawW) || !Number.isFinite(rawH) || rawW <= 0 || rawH <= 0) {
+              continue;
+            }
+            const w = safeCanvasDimension(Math.floor(rawW), 1);
+            const h = safeCanvasDimension(Math.floor(rawH), 1);
+            if (Math.abs(w - lastObservedW) < 1 && Math.abs(h - lastObservedH) < 1) {
+              continue;
+            }
+            lastObservedW = w;
+            lastObservedH = h;
+            if (chartRef.current) {
+              try {
+                chartRef.current.resize(w, h, true);
+                chartRef.current.timeScale().applyOptions({
+                  rightOffset: w < 640 ? 10 : 22,
+                });
+                setContainerSize((prev) =>
+                  prev.width === w && prev.height === h ? prev : { width: w, height: h }
+                );
+                updateCoordinatesRef.current(true);
+                redrawDrawingsRef.current();
+                pumpLiveSyncRef.current(180);
+              } catch {
+                // ignore
+              }
             }
           }
-        }
+        });
       });
-    });
-    resizeObserver.observe(container);
+      try {
+        resizeObserver.observe(container);
+      } catch {
+        resizeObserver = null;
+      }
+    }
 
     // Re-sync DPR canvas backing buffer & overlay projection on browser zoom / display DPR changes
     let dprMql: MediaQueryList | null = null;
@@ -1431,7 +1449,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         cancelAnimationFrame(liveSyncRafRef.current);
         liveSyncRafRef.current = null;
       }
-      resizeObserver.disconnect();
+      resizeObserver?.disconnect();
       try {
         chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleLogicalRangeChange);
         chart.remove();
@@ -3786,10 +3804,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
             </span>
             <span className="tabular-nums font-extrabold">
               {tradeResultOverlay.isWin
-                ? `+$${Number(tradeResultOverlay.profitAmount || 0).toFixed(2)}`
+                ? `+$${safeFormatFixed(tradeResultOverlay.profitAmount, 2, '0.00')}`
                 : tradeResultOverlay.isTie
                 ? '±$0.00'
-                : `-$${Number(tradeResultOverlay.investment || 0).toFixed(2)}`}
+                : `-$${safeFormatFixed(tradeResultOverlay.investment, 2, '0.00')}`}
             </span>
           </div>
         </div>

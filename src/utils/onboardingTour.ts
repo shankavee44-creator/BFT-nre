@@ -19,6 +19,66 @@ export interface OnboardingTourStep {
   dashboardSubTab?: 'accounts' | 'kyc' | 'security';
 }
 
+export interface SpotlightRect {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Safely resolves the first visible, connected DOM target matching `selectors`.
+ * Returns null cleanly if selectors fail, elements are detached, or rects are 0/NaN/Infinity.
+ */
+export function resolveSafeSpotlightRect(
+  selectors: ReadonlyArray<string>,
+  queryFn: (selector: string) => {
+    isConnected?: boolean;
+    getBoundingClientRect?: () => { top: number; left: number; width: number; height: number } | null;
+  } | null,
+  viewport: { width: number; height: number },
+  pad = 6
+): { rect: SpotlightRect | null; matchedElement: unknown | null } {
+  const vw = Number.isFinite(viewport?.width) && viewport.width > 0 ? viewport.width : 0;
+  const vh = Number.isFinite(viewport?.height) && viewport.height > 0 ? viewport.height : 0;
+  if (vw <= 0 || vh <= 0 || !Array.isArray(selectors)) {
+    return { rect: null, matchedElement: null };
+  }
+  for (const selector of selectors) {
+    if (typeof selector !== 'string' || !selector.trim()) continue;
+    try {
+      const el = queryFn(selector);
+      if (!el || el.isConnected === false || typeof el.getBoundingClientRect !== 'function') {
+        continue;
+      }
+      const r = el.getBoundingClientRect();
+      if (
+        !r ||
+        !Number.isFinite(r.top) ||
+        !Number.isFinite(r.left) ||
+        !Number.isFinite(r.width) ||
+        !Number.isFinite(r.height) ||
+        r.width <= 0 ||
+        r.height <= 0
+      ) {
+        continue;
+      }
+      return {
+        matchedElement: el,
+        rect: {
+          top: Math.max(4, r.top - pad),
+          left: Math.max(4, r.left - pad),
+          width: Math.min(Math.max(1, vw - 8), r.width + pad * 2),
+          height: Math.min(Math.max(1, vh - 8), r.height + pad * 2),
+        },
+      };
+    } catch {
+      continue;
+    }
+  }
+  return { rect: null, matchedElement: null };
+}
+
 export const ONBOARDING_TOUR_STEPS: OnboardingTourStep[] = [
   {
     stepNumber: 1,

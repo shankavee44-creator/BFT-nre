@@ -84,7 +84,7 @@ import {
   mergeServerProfileOverLocal,
   requestAccountStateSync,
 } from './utils/accountSync';
-import { setActiveUserTimezone } from './utils/timezonePreference';
+import { getActiveUserTimezone, setActiveUserTimezone } from './utils/timezonePreference';
 import {
   fetchAuthoritativeRealtimeSnapshot,
   startAuthenticatedRealtimeStream,
@@ -415,6 +415,13 @@ export default function App() {
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
   const [isAdminDashboardOpen, setIsAdminDashboardOpen] = useState(false);
   const [isGitHubSyncOpen, setIsGitHubSyncOpen] = useState(false);
+  const [terminalRetryKey, setTerminalRetryKey] = useState(0);
+  const [terminalPanelHasError, setTerminalPanelHasError] = useState(false);
+  const handleRetryTerminal = React.useCallback(() => {
+    setTerminalPanelHasError(false);
+    setTerminalRetryKey((prev) => prev + 1);
+    requestAccountStateSync('terminal_retry');
+  }, []);
   const [isOnboardingTourOpen, setIsOnboardingTourOpen] = useState<boolean>(() =>
     shouldShowOnboardingTour({
       profile: userProfile,
@@ -3202,8 +3209,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#090b0f] text-white flex flex-col selection:bg-[#00c864] selection:text-[#07110b] w-full max-w-[100vw] overflow-x-hidden relative">
-      {/* Top Header (Hidden on mobile when inside full-screen Trading Terminal) */}
-      <div className={currentTab === 'terminal' ? 'hidden md:block' : 'block'}>
+      {/* Top Header (Hidden on mobile when inside healthy full-screen Trading Terminal; kept visible on fallback) */}
+      <div className={currentTab === 'terminal' && !terminalPanelHasError ? 'hidden md:block' : 'block'}>
         <Header
           currentTab={currentTab}
           setCurrentTab={handleNavigateTab}
@@ -3339,9 +3346,18 @@ export default function App() {
         {currentTab === 'terminal' && (
           <ScopedErrorBoundary
             scope="Trading Terminal"
-            resetKeys={[activeAccountId, userProfile?.id]}
+            resetKeys={[activeAccountId, userProfile?.id, terminalRetryKey]}
+            onRetry={handleRetryTerminal}
+            onErrorStateChange={setTerminalPanelHasError}
+            showDiagnosticDetails={Boolean(userProfile?.isAdmin)}
+            diagnosticContext={{
+              accountMode: activeAccount?.accountType || activeAccount?.tier || 'unknown',
+              timezone: userProfile?.timezone || getActiveUserTimezone(),
+            }}
+            fallbackClassName="min-h-[calc(100dvh-64px)] md:min-h-[calc(100vh-98px)]"
           >
             <TradingTerminal
+              key={`terminal-${terminalRetryKey}`}
               account={activeAccount || null}
               accounts={Array.isArray(userAccounts) ? userAccounts : []}
               requestedAccountId={explicitTerminalAccountId || null}

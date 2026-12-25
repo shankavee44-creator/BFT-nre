@@ -15,6 +15,7 @@ import {
   computeAssetActiveTradeBadge,
   normalizeTradeAssetKey,
 } from '../utils/supabaseTradeSync';
+import { safeFiniteNumber, safeFormatFixed } from '../utils/workspaceRecovery';
 
 export interface AssetFavoriteTabBarProps {
   openTabs: AssetInfo[];
@@ -38,11 +39,13 @@ export const AssetFavoriteTabBar: React.FC<AssetFavoriteTabBarProps> = React.mem
     onSelectTab,
     onCloseTab,
   }) => {
-    const selectedKey = normalizeTradeAssetKey(selectedAsset.symbol);
-    const activeIndex = openTabs.findIndex(
+    const safeOpenTabs = Array.isArray(openTabs) ? openTabs.filter(Boolean) : [];
+    const safeActiveTrades = Array.isArray(activeTrades) ? activeTrades.filter(Boolean) : [];
+    const selectedKey = normalizeTradeAssetKey(selectedAsset?.symbol || '');
+    const activeIndex = safeOpenTabs.findIndex(
       (tab) => normalizeTradeAssetKey(tab.symbol) === selectedKey
     );
-    const showLeadDivider = shouldShowLeadingAddDivider(activeIndex, openTabs.length);
+    const showLeadDivider = shouldShowLeadingAddDivider(activeIndex, safeOpenTabs.length);
 
     return (
       <div
@@ -77,26 +80,29 @@ export const AssetFavoriteTabBar: React.FC<AssetFavoriteTabBarProps> = React.mem
 
         {/* Asset favorite tabs */}
         <div className="flex items-end gap-0.5 shrink-0">
-          {openTabs.map((tabAsset, index) => {
+          {safeOpenTabs.map((tabAsset, index) => {
             const isTabActive = index === activeIndex;
             const livePayout = getLivePayoutPercentage(tabAsset, payoutSeed);
             const tabState = getAssetMarketState(tabAsset.symbol);
             const feedPrice = liveMarketFeed.getLatestPrice(tabAsset.symbol);
-            const displayPrice = isTabActive
-              ? smoothPrice
-              : (feedPrice ?? tabState?.lastPrice ?? tabAsset.basePrice);
+            const displayPrice = safeFiniteNumber(
+              isTabActive
+                ? smoothPrice
+                : (feedPrice ?? tabState?.lastPrice ?? tabAsset.basePrice),
+              safeFiniteNumber(tabAsset.basePrice, 0)
+            );
             const tabTv = resolveTradingViewSymbol(tabAsset.symbol, tabAsset.category);
             const cleanTestKey = tabTv.cleanTicker.replace(/[^A-Z0-9]/g, '');
             const cleanLabel = formatAssetTabDisplayLabel(tabAsset.symbol);
             const activeBadge = computeAssetActiveTradeBadge(
               tabAsset.symbol,
-              activeTrades,
+              safeActiveTrades,
               displayPrice
             );
             const isOtcAsset =
               tabAsset.symbol.toUpperCase().includes('OTC') || tabAsset.category === 'forex';
-            const showRightDivider = shouldShowTabDivider(index, activeIndex, openTabs.length);
-            const canClose = openTabs.length > 1 && !activeBadge.hasActiveTrades;
+            const showRightDivider = shouldShowTabDivider(index, activeIndex, safeOpenTabs.length);
+            const canClose = safeOpenTabs.length > 1 && !activeBadge.hasActiveTrades;
 
             return (
               <React.Fragment key={tabAsset.symbol}>
@@ -104,7 +110,7 @@ export const AssetFavoriteTabBar: React.FC<AssetFavoriteTabBarProps> = React.mem
                   data-testid={`open-asset-tab-${cleanTestKey}`}
                   data-active={isTabActive ? 'true' : 'false'}
                   data-has-active-trade={activeBadge.hasActiveTrades ? 'true' : 'false'}
-                  title={`${cleanLabel} • ${isOtcAsset ? 'OTC Market' : tabAsset.category.toUpperCase()} • ${displayPrice.toFixed(tabAsset.pipDecimals)}`}
+                  title={`${cleanLabel} • ${isOtcAsset ? 'OTC Market' : tabAsset.category.toUpperCase()} • ${safeFormatFixed(displayPrice, tabAsset.pipDecimals ?? 5, '--')}`}
                   className={`group relative flex items-center shrink-0 transition-[transform,background-color,border-color,color,opacity] duration-[170ms] ease-out ${
                     isTabActive
                       ? 'h-[33px] md:h-[34px] rounded-t-[7px] rounded-b-none bg-[#161b23] hover:bg-[#191f29] border-t border-x border-white/[0.09] text-white z-10'

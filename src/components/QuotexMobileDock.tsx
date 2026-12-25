@@ -18,6 +18,7 @@ import { MobileTradesTab } from '../utils/quotexMobile';
 import { AssetFlagIcon } from './CountryFlagIcon';
 import { MAX_SINGLE_TRADE_INVESTMENT_USD } from '../utils/propRules';
 import { CLOCK_QUICK_PRESETS } from '../utils/clockExpiry';
+import { safeFiniteNumber, safeFormatFixed } from '../utils/workspaceRecovery';
 
 interface QuotexMobileDockProps {
   selectedAsset: AssetInfo;
@@ -111,9 +112,12 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
     onSelectTradesTab,
     onDismissNotice,
   }) => {
-    const potentialProfit = (effectiveInvestment * selectedAsset.payout) / 100;
-    const totalPayout = effectiveInvestment + potentialProfit;
-    const cleanSymbol = selectedAsset.symbol.replace(/\s*\(OTC\)/i, '');
+    const safeInvestment = safeFiniteNumber(effectiveInvestment, 0);
+    const safePayoutPct = safeFiniteNumber(selectedAsset?.payout, 0);
+    const potentialProfit = (safeInvestment * safePayoutPct) / 100;
+    const totalPayout = safeInvestment + potentialProfit;
+    const safeDailyDrawdown = safeFiniteNumber(dailyDrawdownPercent, 0);
+    const cleanSymbol = String(selectedAsset?.symbol || 'EUR/USD').replace(/\s*\(OTC\)/i, '');
 
     return (
       <div
@@ -187,9 +191,11 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
               className="flex items-center gap-1 text-[11px] font-mono tabular-nums min-w-0 truncate"
             >
               <span className="text-[#8B94A3] font-sans text-[10.5px] shrink-0">Payout:</span>
-              <span className="font-semibold text-white shrink-0">${totalPayout.toFixed(2)}</span>
+              <span className="font-semibold text-white shrink-0">
+                ${safeFormatFixed(totalPayout, 2, '0.00')}
+              </span>
               <span className="text-[#1ECB7B] font-medium text-[10.5px] truncate">
-                (+${potentialProfit.toFixed(2)})
+                (+${safeFormatFixed(potentialProfit, 2, '0.00')})
               </span>
             </div>
           </div>
@@ -568,14 +574,14 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
             Daily DD:{' '}
             <span
               className={`font-semibold ${
-                dailyDrawdownPercent >= 8
+                safeDailyDrawdown >= 8
                   ? 'text-rose-400'
-                  : dailyDrawdownPercent >= 5
+                  : safeDailyDrawdown >= 5
                   ? 'text-amber-400'
                   : 'text-[#1ECB7B]'
               }`}
             >
-              {dailyDrawdownPercent.toFixed(1)}%
+              {safeFormatFixed(safeDailyDrawdown, 1, '0.0')}%
             </span>
           </div>
         </div>

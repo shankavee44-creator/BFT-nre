@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ScopedErrorBoundary } from './ScopedErrorBoundary';
-import { safeFormatCurrency, safeFormatFixed } from '../utils/workspaceRecovery';
+import { safeFiniteNumber, safeFormatCurrency, safeFormatFixed } from '../utils/workspaceRecovery';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   TrendingUp,
@@ -675,8 +675,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     profileBonusState.total_turnover_required,
     profileBonusState.current_turnover,
   ]);
-  const personalLiveAccount = accounts.find((a) => isPersonalLiveAccount(a));
-  const demoModeAccount = accounts.find((a) => isDemoAccount(a));
+  const safeAccountsProp = Array.isArray(accounts)
+    ? accounts.filter((a): a is TradingAccount => Boolean(a && typeof a === 'object'))
+    : [];
+  const personalLiveAccount = safeAccountsProp.find((a) => isPersonalLiveAccount(a));
+  const demoModeAccount = safeAccountsProp.find((a) => isDemoAccount(a));
   const personalLiveBalance =
     userProfile?.selfBalance !== undefined && userProfile?.selfBalance !== null
       ? Number(userProfile.selfBalance)
@@ -1011,15 +1014,24 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const [selectedTradeMarker, setSelectedTradeMarker] = useState<TradeChartMarkerPoint | null>(null);
   const tradeMarkersRef = useRef<TradeChartMarkerPoint[]>([]);
 
+  const safeTrades = React.useMemo(
+    () => (Array.isArray(trades) ? trades.filter((t): t is BinaryTrade => Boolean(t && typeof t === 'object')) : []),
+    [trades]
+  );
+  const safeAccounts = React.useMemo(
+    () => (Array.isArray(accounts) ? accounts.filter((a): a is TradingAccount => Boolean(a && typeof a === 'object')) : []),
+    [accounts]
+  );
+
   // Tick interval for trade expiration & countdown precision (authoritative synchronized clock, paused when tab is hidden)
   const [terminalTick, setTerminalTick] = useState(() => getSynchronizedNowMs());
   useEffect(() => {
-    const openTrades = trades.filter((t) => isTradeActiveOrOpen(t));
+    const openTrades = safeTrades.filter((t) => isTradeActiveOrOpen(t));
     if (openTrades.length === 0) return;
     const nowInit = getSynchronizedNowMs();
     setTerminalTick(nowInit);
     const soonestRemaining = openTrades.reduce(
-      (min, t) => Math.min(min, Math.max(0, t.endTime - nowInit)),
+      (min, t) => Math.min(min, Math.max(0, safeFiniteNumber(t.endTime, nowInit) - nowInit)),
       Infinity
     );
     const cadenceMs = soonestRemaining <= 3500 ? 250 : 500;
@@ -1028,27 +1040,27 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       setTerminalTick(getSynchronizedNowMs());
     }, cadenceMs);
     return () => clearInterval(interval);
-  }, [trades]);
+  }, [safeTrades]);
 
   // Active and real closed trades for this account (zero fake seeded trades)
   const activeTrades = React.useMemo(
-    () => trades.filter((t) => isTradeActiveOrOpen(t) && terminalTick < t.endTime),
-    [trades, terminalTick]
+    () => safeTrades.filter((t) => isTradeActiveOrOpen(t) && terminalTick < safeFiniteNumber(t.endTime, 0)),
+    [safeTrades, terminalTick]
   );
   // Avoid re-mapping & re-sorting the entire closed trades list on every price tick unless a trade just hit expiry
   const hasExpiredOpenTrade = React.useMemo(
-    () => trades.some((t) => isTradeActiveOrOpen(t) && terminalTick >= t.endTime),
-    [trades, terminalTick]
+    () => safeTrades.some((t) => isTradeActiveOrOpen(t) && terminalTick >= safeFiniteNumber(t.endTime, 0)),
+    [safeTrades, terminalTick]
   );
   const closedTrades = React.useMemo(() => {
-    return trades
-      .filter((t) => !isTradeActiveOrOpen(t) || terminalTick >= t.endTime)
+    return safeTrades
+      .filter((t) => !isTradeActiveOrOpen(t) || terminalTick >= safeFiniteNumber(t.endTime, 0))
       .map((t) => {
-        if (isTradeActiveOrOpen(t) && terminalTick >= t.endTime) {
+        if (isTradeActiveOrOpen(t) && terminalTick >= safeFiniteNumber(t.endTime, 0)) {
           const livePriceFromFeed = liveMarketFeed.getLatestPrice(t.asset);
           const tradeMarket = getAssetMarketState(t.asset);
           const finalPrice =
-            (t.asset === selectedAsset.symbol ? currentPriceRef.current : undefined) ??
+            (t.asset === selectedAsset?.symbol ? currentPriceRef.current : undefined) ??
             livePriceFromFeed ??
             tradeMarket?.lastPrice ??
             (t.closePrice && t.closePrice !== t.strikePrice ? t.closePrice : undefined) ??
@@ -1057,8 +1069,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         }
         return t;
       })
-      .sort((a, b) => (b.endTime || b.startTime) - (a.endTime || a.startTime));
-  }, [trades, hasExpiredOpenTrade, terminalTick, selectedAsset.symbol]);
+      .sort(
+        (a, b) =>
+          safeFiniteNumber(b.endTime || b.startTime, 0) -
+          safeFiniteNumber(a.endTime || a.startTime, 0)
+      );
+  }, [safeTrades, hasExpiredOpenTrade, terminalTick, selectedAsset?.symbol]);
 
   // Ensure any asset with a running/active trade is automatically present in the top asset tabs bar
   useEffect(() => {
@@ -1136,15 +1152,24 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const activeInspectedMarker = hoveredTradeMarker || selectedTradeMarker;
   const effectiveInvestment =
     investmentMode === 'percent'
-      ? Math.max(1, Number(((effectiveAccount.currentBalance * investment) / 100).toFixed(2)))
-      : investment;
+      ? Math.max(
+          1,
+          Number(
+            safeFormatFixed(
+              (safeFiniteNumber(effectiveAccount?.currentBalance, 0) * safeFiniteNumber(investment, 0)) / 100,
+              2,
+              '1'
+            )
+          ) || 1
+        )
+      : safeFiniteNumber(investment, 1);
 
   // Calculate live mark-to-market equity on every tick without double-deducting active stakes
   const { liveEquity, netFloatingPnL: liveUnrealizedPnL } = calculateLiveAccountEquity(
-    effectiveAccount?.currentBalance || 0,
+    safeFiniteNumber(effectiveAccount?.currentBalance, 0),
     activeTrades,
     (sym, strike) => {
-      if (sym === selectedAsset.symbol) return currentPrice;
+      if (sym === selectedAsset?.symbol) return currentPrice;
       const feedPrice = liveMarketFeed.getLatestPrice(sym);
       const tradeMarket = getAssetMarketState(sym);
       return feedPrice ?? tradeMarket?.lastPrice ?? strike;
@@ -1175,10 +1200,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const localTerminalWallets = readLocalFundedWallets();
   const otherActiveAccounts = React.useMemo(
     () =>
-      accounts.filter(
+      safeAccounts.filter(
         (a) => a.id !== account?.id && !isBreachedOrTerminatedAccount(a, localTerminalWallets)
       ),
-    [accounts, account?.id]
+    [safeAccounts, account?.id]
   );
   const [terminalBreachNotice, setTerminalBreachNotice] = useState<{
     accountId: string;
@@ -1928,7 +1953,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   currentPriceRef.current = currentPrice;
 
   const openTradesRef = useRef<BinaryTrade[]>([]);
-  openTradesRef.current = trades.filter((t) => isTradeActiveOrOpen(t));
+  openTradesRef.current = safeTrades.filter((t) => isTradeActiveOrOpen(t));
   const activeTradesRef = openTradesRef;
 
   const accountRef = useRef(effectiveAccount);
@@ -4379,8 +4404,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   <div className="text-[10px] text-[#8B94A3] font-semibold px-1.5 py-1 uppercase tracking-wider border-t border-white/[0.08]">
                     Trading Accounts
                   </div>
-                  {accounts &&
-                    accounts
+                  {safeAccounts
                       .filter((acc) => !isBreachedOrTerminatedAccount(acc, localTerminalWallets))
                       .sort((a, b) => {
                         const rank = (item: typeof a) => {
@@ -4573,19 +4597,21 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         <div className="flex-1 flex flex-col relative overflow-hidden bg-[#090b0f] min-h-0">
 
           {/* 1. TOP MULTI-ASSET SCROLLING FAVORITE TAB BAR */}
-          <AssetFavoriteTabBar
-            openTabs={openTabs}
-            selectedAsset={selectedAsset}
-            smoothPrice={smoothPrice}
-            payoutSeed={payoutSeed}
-            activeTrades={activeTrades}
-            onOpenAssetModal={() => {
-              soundEngine.playUiClick();
-              setIsAssetModalOpen(true);
-            }}
-            onSelectTab={handleSelectTabAsset}
-            onCloseTab={handleCloseTab}
-          />
+          <ScopedErrorBoundary scope="Asset Tabs" compact resetKeys={[selectedAsset?.symbol]}>
+            <AssetFavoriteTabBar
+              openTabs={openTabs}
+              selectedAsset={selectedAsset}
+              smoothPrice={smoothPrice}
+              payoutSeed={payoutSeed}
+              activeTrades={activeTrades}
+              onOpenAssetModal={() => {
+                soundEngine.playUiClick();
+                setIsAssetModalOpen(true);
+              }}
+              onSelectTab={handleSelectTabAsset}
+              onCloseTab={handleCloseTab}
+            />
+          </ScopedErrorBoundary>
 
           {/* Active Price Alert Floating Toast Notification */}
           {activeAlertToast && (
@@ -4900,6 +4926,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             <ScopedErrorBoundary
               scope="Chart"
               resetKeys={[selectedAsset?.symbol, timeframe, chartType]}
+              diagnosticContext={{
+                accountMode: effectiveAccount?.accountType || effectiveAccount?.tier || 'unknown',
+                timezone: userTimezone,
+              }}
+              fallbackClassName="h-full min-h-[220px]"
             >
               <LightweightTradingChart
                 asset={selectedAsset}
@@ -5377,7 +5408,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   onClick={() => {
                     soundEngine.playUiClick();
                     if (!pendingOrderEnabled && !pendingTriggerPrice) {
-                      setPendingTriggerPrice(currentPrice.toFixed(selectedAsset.pipDecimals));
+                      setPendingTriggerPrice(
+                        safeFormatFixed(currentPrice, selectedAsset?.pipDecimals ?? 5, '0')
+                      );
                     }
                     setPendingOrderEnabled(!pendingOrderEnabled);
                   }}
@@ -5787,10 +5820,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   <div className="flex items-center gap-1.5 font-mono">
                     <span className="text-white font-semibold">
                       $
-                      {(
-                        effectiveInvestment +
-                        (effectiveInvestment * selectedAsset.payout) / 100
-                      ).toFixed(2)}
+                      {safeFormatFixed(
+                        safeFiniteNumber(effectiveInvestment, 0) +
+                          (safeFiniteNumber(effectiveInvestment, 0) * safeFiniteNumber(selectedAsset?.payout, 0)) / 100,
+                        2,
+                        '0.00'
+                      )}
                     </span>
                     <span className="text-[#1ECB7B] font-semibold">
                       (+{selectedAsset.payout}%)
@@ -5815,27 +5850,29 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
           {/* 5. LOWER TRADES & HISTORY TABS + EMPTY / ACTIVE TRADES LIST */}
           <div className="flex-1 flex flex-col min-h-[140px] overflow-hidden">
-            <QuotexCompactTradeHistory
-              trades={trades}
-              currentPrice={currentPrice}
-              selectedAssetSymbol={selectedAsset.symbol}
-              onDoubleUp={handleDoubleUp}
-              onSelectTradeForChart={(t) => {
-                soundEngine.playUiClick();
-                setShowHistoryOverlay(true);
-                const marker =
-                  tradeMarkersRef.current.find(
-                    (m) => m.tradeId === t.id && m.pointType === 'settlement'
-                  ) ||
-                  tradeMarkersRef.current.find((m) => m.tradeId === t.id) ||
-                  null;
-                if (marker) {
-                  setSelectedTradeMarker(marker);
-                }
-              }}
-              initialTab={rightPanelTab}
-              onTabChange={(tab) => setRightPanelTab(tab)}
-            />
+            <ScopedErrorBoundary scope="Trades Panel" compact resetKeys={[rightPanelTab, effectiveAccount?.id]}>
+              <QuotexCompactTradeHistory
+                trades={safeTrades}
+                currentPrice={currentPrice}
+                selectedAssetSymbol={selectedAsset.symbol}
+                onDoubleUp={handleDoubleUp}
+                onSelectTradeForChart={(t) => {
+                  soundEngine.playUiClick();
+                  setShowHistoryOverlay(true);
+                  const marker =
+                    tradeMarkersRef.current.find(
+                      (m) => m.tradeId === t.id && m.pointType === 'settlement'
+                    ) ||
+                    tradeMarkersRef.current.find((m) => m.tradeId === t.id) ||
+                    null;
+                  if (marker) {
+                    setSelectedTradeMarker(marker);
+                  }
+                }}
+                initialTab={rightPanelTab}
+                onTabChange={(tab) => setRightPanelTab(tab)}
+              />
+            </ScopedErrorBoundary>
           </div>
 
           {/* 6. SLIM BOTTOM STATUS LINE */}
@@ -5869,84 +5906,98 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       </div>
 
       {/* MOBILE COMPACT ORDER EXECUTION DOCK & 3-ITEM BOTTOM NAVIGATION */}
-      <QuotexMobileDock
-        selectedAsset={selectedAsset}
-        currentPrice={currentPrice}
-        effectiveInvestment={effectiveInvestment}
-        duration={duration}
-        expiryMode={expiryMode}
-        clockExpiryMs={resolvedClockExpiryMs}
-        clockExpiryLabel={clockExpiryDisplayHHMM}
-        activeClockIntervalSeconds={activeClockIntervalSeconds}
-        investment={investment}
-        investmentMode={investmentMode}
-        pendingOrderEnabled={pendingOrderEnabled}
-        pendingTriggerPrice={pendingTriggerPrice}
-        onChangePendingTriggerPrice={setPendingTriggerPrice}
-        isSoftBreached={isSoftBreached}
-        isHardBreached={isHardBreached}
-        riskBarricaded={riskBarricade.barricaded}
-        isFundedRestricted={isFundedDurationRestrictedAccount(effectiveAccount)}
-        tradeError={tradeError}
-        tradeSuccess={tradeSuccess}
-        activeTradesCount={activeTrades.length}
-        closedTradesCount={closedTrades.length}
-        dailyDrawdownPercent={metrics.dailyDrawdownPercent}
-        isTradesDrawerOpen={isTradesDrawerOpen}
-        activeTradesTab={mobileTradesTab}
-        onOpenAssetModal={() => setIsAssetModalOpen(true)}
-        onTogglePendingTrade={() => {
-          if (!pendingOrderEnabled && !pendingTriggerPrice) {
-            setPendingTriggerPrice(currentPrice.toFixed(selectedAsset.pipDecimals));
-          }
-          setPendingOrderEnabled((prev) => !prev);
+      <ScopedErrorBoundary
+        scope="Order Dock"
+        compact
+        resetKeys={[selectedAsset?.symbol, effectiveAccount?.id, expiryMode]}
+        diagnosticContext={{
+          accountMode: effectiveAccount?.accountType || effectiveAccount?.tier || 'unknown',
+          timezone: userTimezone,
         }}
-        onChangeDuration={(sec) => handleSelectDuration(sec)}
-        onToggleExpiryMode={handleMobileToggleExpiryMode}
-        onSelectClockInterval={handleMobileSelectClockInterval}
-        onStepDuration={handleMobileStepDuration}
-        onOpenTimeSelector={() => setIsTimeSelectorOpen(true)}
-        onChangeInvestment={(amt) => handleChangeInvestmentAmount(amt)}
-        onToggleInvestmentMode={() => {
-          if (investmentMode === 'usd') {
-            setInvestmentMode('percent');
-            setInvestment(2);
-          } else {
-            setInvestmentMode('usd');
-            setInvestment(50);
-          }
-        }}
-        onTriggerTrade={handleMobileTriggerTrade}
-        onToggleTradesDrawer={() => setIsTradesDrawerOpen((prev) => !prev)}
-        onSelectTradesTab={(tab) => {
-          const next = resolveMobileTradesDrawerAction(isTradesDrawerOpen, mobileTradesTab, tab);
-          setIsTradesDrawerOpen(next.isOpen);
-          setMobileTradesTab(next.activeTab);
-        }}
-        onDismissNotice={() => {
-          setTradeError(null);
-          setTradeSuccess(null);
-        }}
-      />
+      >
+        <QuotexMobileDock
+          selectedAsset={selectedAsset}
+          currentPrice={currentPrice}
+          effectiveInvestment={effectiveInvestment}
+          duration={duration}
+          expiryMode={expiryMode}
+          clockExpiryMs={resolvedClockExpiryMs}
+          clockExpiryLabel={clockExpiryDisplayHHMM}
+          activeClockIntervalSeconds={activeClockIntervalSeconds}
+          investment={investment}
+          investmentMode={investmentMode}
+          pendingOrderEnabled={pendingOrderEnabled}
+          pendingTriggerPrice={pendingTriggerPrice}
+          onChangePendingTriggerPrice={setPendingTriggerPrice}
+          isSoftBreached={isSoftBreached}
+          isHardBreached={isHardBreached}
+          riskBarricaded={riskBarricade.barricaded}
+          isFundedRestricted={isFundedDurationRestrictedAccount(effectiveAccount)}
+          tradeError={tradeError}
+          tradeSuccess={tradeSuccess}
+          activeTradesCount={activeTrades.length}
+          closedTradesCount={closedTrades.length}
+          dailyDrawdownPercent={safeFiniteNumber(metrics?.dailyDrawdownPercent, 0)}
+          isTradesDrawerOpen={isTradesDrawerOpen}
+          activeTradesTab={mobileTradesTab}
+          onOpenAssetModal={() => setIsAssetModalOpen(true)}
+          onTogglePendingTrade={() => {
+            if (!pendingOrderEnabled && !pendingTriggerPrice) {
+              setPendingTriggerPrice(
+                safeFormatFixed(currentPrice, selectedAsset?.pipDecimals ?? 5, '0')
+              );
+            }
+            setPendingOrderEnabled((prev) => !prev);
+          }}
+          onChangeDuration={(sec) => handleSelectDuration(sec)}
+          onToggleExpiryMode={handleMobileToggleExpiryMode}
+          onSelectClockInterval={handleMobileSelectClockInterval}
+          onStepDuration={handleMobileStepDuration}
+          onOpenTimeSelector={() => setIsTimeSelectorOpen(true)}
+          onChangeInvestment={(amt) => handleChangeInvestmentAmount(amt)}
+          onToggleInvestmentMode={() => {
+            if (investmentMode === 'usd') {
+              setInvestmentMode('percent');
+              setInvestment(2);
+            } else {
+              setInvestmentMode('usd');
+              setInvestment(50);
+            }
+          }}
+          onTriggerTrade={handleMobileTriggerTrade}
+          onToggleTradesDrawer={() => setIsTradesDrawerOpen((prev) => !prev)}
+          onSelectTradesTab={(tab) => {
+            const next = resolveMobileTradesDrawerAction(isTradesDrawerOpen, mobileTradesTab, tab);
+            setIsTradesDrawerOpen(next.isOpen);
+            setMobileTradesTab(next.activeTab);
+          }}
+          onDismissNotice={() => {
+            setTradeError(null);
+            setTradeSuccess(null);
+          }}
+        />
+      </ScopedErrorBoundary>
 
-      <QuotexMobileNav
-        activeTab={mobileNavTab}
-        onChangeTab={(tab) => {
-          setMobileNavTab(tab);
-          if (tab === 'chart') {
-            setIsTradesDrawerOpen(false);
-          }
-        }}
-        onNavigateToHub={() => onNavigateTab?.('profile')}
-        onNavigateTab={onNavigateTab}
-        onOpenDepositModal={onOpenDepositModal}
-        isSoundMuted={!soundEnabled}
-        onToggleSound={() => {
-          const next = !soundEnabled;
-          setSoundEnabled(next);
-          soundEngine.setEnabled(next);
-        }}
-      />
+      <ScopedErrorBoundary scope="Navigation" compact resetKeys={[mobileNavTab]}>
+        <QuotexMobileNav
+          activeTab={mobileNavTab}
+          onChangeTab={(tab) => {
+            setMobileNavTab(tab);
+            if (tab === 'chart') {
+              setIsTradesDrawerOpen(false);
+            }
+          }}
+          onNavigateToHub={() => onNavigateTab?.('profile')}
+          onNavigateTab={onNavigateTab}
+          onOpenDepositModal={onOpenDepositModal}
+          isSoundMuted={!soundEnabled}
+          onToggleSound={() => {
+            const next = !soundEnabled;
+            setSoundEnabled(next);
+            soundEngine.setEnabled(next);
+          }}
+        />
+      </ScopedErrorBoundary>
 
       {/* Mobile Slide-Up Trades & History Sheet */}
       {isTradesDrawerOpen && (
@@ -5977,28 +6028,30 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               </button>
             </div>
             <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-              <QuotexCompactTradeHistory
-                trades={trades}
-                currentPrice={currentPrice}
-                selectedAssetSymbol={selectedAsset.symbol}
-                onDoubleUp={handleDoubleUp}
-                onSelectTradeForChart={(t) => {
-                  soundEngine.playUiClick();
-                  setIsTradesDrawerOpen(false);
-                  setShowHistoryOverlay(true);
-                  const marker =
-                    tradeMarkersRef.current.find(
-                      (m) => m.tradeId === t.id && m.pointType === 'settlement'
-                    ) ||
-                    tradeMarkersRef.current.find((m) => m.tradeId === t.id) ||
-                    null;
-                  if (marker) {
-                    setSelectedTradeMarker(marker);
-                  }
-                }}
-                initialTab={mobileTradesTab}
-                onTabChange={(tab) => setMobileTradesTab(tab)}
-              />
+              <ScopedErrorBoundary scope="Trades Drawer" compact resetKeys={[mobileTradesTab, effectiveAccount?.id]}>
+                <QuotexCompactTradeHistory
+                  trades={safeTrades}
+                  currentPrice={currentPrice}
+                  selectedAssetSymbol={selectedAsset.symbol}
+                  onDoubleUp={handleDoubleUp}
+                  onSelectTradeForChart={(t) => {
+                    soundEngine.playUiClick();
+                    setIsTradesDrawerOpen(false);
+                    setShowHistoryOverlay(true);
+                    const marker =
+                      tradeMarkersRef.current.find(
+                        (m) => m.tradeId === t.id && m.pointType === 'settlement'
+                      ) ||
+                      tradeMarkersRef.current.find((m) => m.tradeId === t.id) ||
+                      null;
+                    if (marker) {
+                      setSelectedTradeMarker(marker);
+                    }
+                  }}
+                  initialTab={mobileTradesTab}
+                  onTabChange={(tab) => setMobileTradesTab(tab)}
+                />
+              </ScopedErrorBoundary>
             </div>
           </div>
         </div>

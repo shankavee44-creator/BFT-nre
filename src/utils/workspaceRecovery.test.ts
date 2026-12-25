@@ -7,6 +7,7 @@ import {
   RENDER_ERROR_LOG_KEY,
   RETRY_WINDOW_MS,
   computeBoundaryRetryAction,
+  formatDiagnosticSummary,
   isStaleChunkError,
   recordRenderErrorDiagnostic,
   safeCanvasDimension,
@@ -14,6 +15,8 @@ import {
   safeFiniteNumber,
   safeFormatCurrency,
   safeFormatFixed,
+  shouldDisplayDiagnosticDetails,
+  truncateDiagnosticStack,
   tryGuardedChunkReload,
   type StorageLike,
 } from './workspaceRecovery.ts';
@@ -22,6 +25,7 @@ import {
   formatDateTimePartsInTimezone,
   formatTimeHHMMInTimezone,
 } from './timezonePreference.ts';
+import { resolveSafeSpotlightRect } from './onboardingTour.ts';
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -250,6 +254,66 @@ test('candleInterpolation holds last valid bar cleanly when given NaN/Infinity/0
   assert.equal(Number.isFinite(partial.bar.low), true);
   assert.ok(partial.bar.high >= partial.bar.close);
   assert.ok(partial.bar.low <= partial.bar.close);
+});
+
+test('recordRenderErrorDiagnostic records accountMode, timezone, and truncated componentStack', () => {
+  const storage = createMemoryStorage();
+  const longStack = '\n    at TradingTerminal'.repeat(120);
+  const entry = recordRenderErrorDiagnostic({
+    scope: 'Trading Terminal',
+    error: new RangeError('Invalid fraction digits'),
+    componentStack: longStack,
+    buildId: 'build-mobile-1',
+    route: '/terminal',
+    accountMode: 'live_funded',
+    timezone: 'Asia/Colombo',
+    storage,
+    nowMs: 2500,
+  });
+  assert.equal(entry.scope, 'Trading Terminal');
+  assert.equal(entry.name, 'RangeError');
+  assert.equal(entry.accountMode, 'live_funded');
+  assert.equal(entry.timezone, 'Asia/Colombo');
+  assert.equal(entry.buildId, 'build-mobile-1');
+  assert.ok(entry.componentStack.length <= 1201);
+  assert.equal(truncateDiagnosticStack('a'.repeat(500), 120).length, 121);
+
+  const summary = formatDiagnosticSummary(entry);
+  assert.match(summary, /Trading Terminal/);
+  assert.match(summary, /RangeError: Invalid fraction digits/);
+  assert.match(summary, /build-mobile-1/);
+  assert.match(summary, /live_funded/);
+  assert.match(summary, /Asia\/Colombo/);
+});
+
+test('shouldDisplayDiagnosticDetails only enables diagnostic badge for dev, admin, or ?debug=1', () => {
+  assert.equal(shouldDisplayDiagnosticDetails({ isDev: false, isAdmin: false, search: '' }), false);
+  assert.equal(shouldDisplayDiagnosticDetails({ isDev: false, isAdmin: false, search: '?tab=terminal' }), false);
+  assert.equal(shouldDisplayDiagnosticDetails({ isDev: true, isAdmin: false, search: '' }), true);
+  assert.equal(shouldDisplayDiagnosticDetails({ isDev: false, isAdmin: true, search: '' }), true);
+  assert.equal(shouldDisplayDiagnosticDetails({ isDev: false, isAdmin: false, search: '?debug=1' }), true);
+  assert.equal(shouldDisplayDiagnosticDetails({ isDev: false, isAdmin: false, search: '?bft_debug=true' }), true);
+  assert.equal(shouldDisplayDiagnosticDetails({ explicitFlag: true }), true);
+});
+
+test('resolveSafeSpotlightRect safely ignores missing, detached, throwing, or zero/NaN DOM nodes', () => {
+  const resMissing = resolveSafeSpotlightRect(['.missing'], () => null, { width: 390, height: 844 });
+  assert.equal(resMissing.rect, null);
+  assert.equal(resMissing.matchedElement, null);
+
+  const resThrowing = resolveSafeSpotlightRect(
+    ['.throws', '.zero', '.detached', '.nan', '.valid'],
+    (sel) => {
+      if (sel === '.throws') throw new Error('Invalid selector');
+      if (sel === '.zero') return { isConnected: true, getBoundingClientRect: () => ({ top: 10, left: 10, width: 0, height: 20 }) };
+      if (sel === '.detached') return { isConnected: false, getBoundingClientRect: () => ({ top: 10, left: 10, width: 100, height: 40 }) };
+      if (sel === '.nan') return { isConnected: true, getBoundingClientRect: () => ({ top: Number.NaN, left: 10, width: 100, height: 40 }) };
+      return { isConnected: true, getBoundingClientRect: () => ({ top: 20, left: 16, width: 120, height: 40 }) };
+    },
+    { width: 390, height: 844 },
+    6
+  );
+  assert.deepEqual(resThrowing.rect, { top: 14, left: 10, width: 132, height: 52 });
 });
 
 test('timezonePreference never throws on null, undefined, invalid dates, or unsupported zones', () => {

@@ -17,6 +17,7 @@ import { AssetFlagIcon } from './CountryFlagIcon';
 import { soundEngine } from '../utils/soundEffects';
 import { formatTradeCountdown } from '../utils/tradeCountdown';
 import { formatTimeHHMM } from '../utils/tradeRowFormatter';
+import { safeFiniteNumber, safeFormatFixed } from '../utils/workspaceRecovery';
 
 export interface QuotexCompactTradeHistoryProps {
   trades: BinaryTrade[];
@@ -49,11 +50,16 @@ export function formatDurationToClock(durationSeconds: number): string {
  * Formats date into uppercase Quotex date string e.g. "5 NOVEMBER 24".
  */
 export function formatDateGroupTitle(timestampMs: number): string {
-  if (!timestampMs || isNaN(timestampMs)) return 'TODAY';
-  const date = new Date(timestampMs);
+  if (!timestampMs || !Number.isFinite(Number(timestampMs))) return 'TODAY';
+  const date = new Date(Number(timestampMs));
+  if (Number.isNaN(date.getTime())) return 'TODAY';
+  const MONTHS = [
+    'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE',
+    'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER',
+  ];
   const day = date.getDate();
-  const month = date.toLocaleString('en-US', { month: 'long' }).toUpperCase();
-  const year = date.getFullYear().toString().slice(-2);
+  const month = MONTHS[date.getMonth()] || 'JANUARY';
+  const year = String(date.getFullYear()).slice(-2);
   return `${day} ${month} ${year}`;
 }
 
@@ -75,25 +81,30 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
     setActiveTab(initialTab);
   }, [initialTab]);
 
+  const safeTrades = React.useMemo(
+    () => (Array.isArray(trades) ? trades.filter((t): t is BinaryTrade => Boolean(t && typeof t === 'object')) : []),
+    [trades]
+  );
+
   // Periodic tick for live open trade timers
   useEffect(() => {
-    const hasOpen = trades.some((t) => isTradeActiveOrOpen(t));
+    const hasOpen = safeTrades.some((t) => isTradeActiveOrOpen(t));
     if (!hasOpen) return;
     const interval = setInterval(() => {
       setNowMs(Date.now());
     }, 250);
     return () => clearInterval(interval);
-  }, [trades]);
+  }, [safeTrades]);
 
   const activeTrades = React.useMemo(() => {
-    return trades.filter((t) => isTradeActiveOrOpen(t) && nowMs < t.endTime);
-  }, [trades, nowMs]);
+    return safeTrades.filter((t) => isTradeActiveOrOpen(t) && nowMs < safeFiniteNumber(t.endTime, 0));
+  }, [safeTrades, nowMs]);
 
   const closedTrades = React.useMemo(() => {
-    return trades
-      .filter((t) => !isTradeActiveOrOpen(t) || nowMs >= t.endTime)
+    return safeTrades
+      .filter((t) => !isTradeActiveOrOpen(t) || nowMs >= safeFiniteNumber(t.endTime, 0))
       .map((t) => {
-        if (isTradeActiveOrOpen(t) && nowMs >= t.endTime) {
+        if (isTradeActiveOrOpen(t) && nowMs >= safeFiniteNumber(t.endTime, 0)) {
           const livePriceFromFeed = liveMarketFeed.getLatestPrice(t.asset);
           const tradeMarket = getAssetMarketState(t.asset);
           const livePrice =
@@ -106,8 +117,12 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
         }
         return t;
       })
-      .sort((a, b) => (b.endTime || b.startTime) - (a.endTime || a.startTime));
-  }, [trades, nowMs, currentPrice, selectedAssetSymbol]);
+      .sort(
+        (a, b) =>
+          safeFiniteNumber(b.endTime || b.startTime, 0) -
+          safeFiniteNumber(a.endTime || a.startTime, 0)
+      );
+  }, [safeTrades, nowMs, currentPrice, selectedAssetSymbol]);
 
   const handleSelectTab = (tab: 'trades' | 'history') => {
     soundEngine.playUiClick();
@@ -313,7 +328,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                             isInTheMoney ? 'text-[#22C55E]' : 'text-[#F43F5E]'
                           }`}
                         >
-                          {isInTheMoney ? `+$${potentialPayout.toFixed(2)}` : '0.00 $'}
+                          {isInTheMoney ? `+$${safeFormatFixed(potentialPayout, 2, '0.00')}` : '0.00 $'}
                         </span>
                       </div>
                     </div>
@@ -327,7 +342,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                         <div className="flex items-center justify-between">
                           <span>Strike (Entry):</span>
                           <span className="text-white font-bold">
-                            {t.strikePrice.toFixed(assetObj?.pipDecimals ?? 2)}
+                            {safeFormatFixed(t.strikePrice, assetObj?.pipDecimals ?? 2, '--')}
                           </span>
                         </div>
                         <div className="flex items-center justify-between">
@@ -337,7 +352,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                               isInTheMoney ? 'text-[#22C55E]' : 'text-[#F43F5E]'
                             }`}
                           >
-                            {livePrice.toFixed(assetObj?.pipDecimals ?? 2)}
+                            {safeFormatFixed(livePrice, assetObj?.pipDecimals ?? 2, '--')}
                           </span>
                         </div>
                         <div className="flex items-center justify-between">
@@ -408,16 +423,19 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                       const payoutRate = t.payoutPercentage || 85;
 
                       // Calculate payout display
+                      const safeInv = safeFiniteNumber(t.investment, 0);
+                      const safePayoutRate = safeFiniteNumber(payoutRate, 85);
                       const grossPayout = isWin
-                        ? t.potentialPayout || Number((t.investment * (1 + payoutRate / 100)).toFixed(2))
+                        ? safeFiniteNumber(t.potentialPayout, 0) ||
+                          Number((safeInv * (1 + safePayoutRate / 100)).toFixed(2))
                         : isTie
-                        ? t.investment
+                        ? safeInv
                         : 0;
 
                       const formattedPayout = isWin
-                        ? `+${grossPayout.toFixed(2)} $`
+                        ? `+${safeFormatFixed(grossPayout, 2, '0.00')} $`
                         : isTie
-                        ? `${grossPayout.toFixed(2)} $`
+                        ? `${safeFormatFixed(grossPayout, 2, '0.00')} $`
                         : '0.00 $';
 
                       const durationStr = t.durationSeconds
@@ -498,7 +516,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                               <div className="flex items-center justify-between">
                                 <span>Strike (Entry):</span>
                                 <span className="text-white font-bold">
-                                  {t.strikePrice.toFixed(assetObj?.pipDecimals ?? 2)}
+                                  {safeFormatFixed(t.strikePrice, assetObj?.pipDecimals ?? 2, '--')}
                                 </span>
                               </div>
                               <div className="flex items-center justify-between">
@@ -512,7 +530,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                                       : 'text-[#F43F5E]'
                                   }`}
                                 >
-                                  {exitPrice.toFixed(assetObj?.pipDecimals ?? 2)}
+                                  {safeFormatFixed(exitPrice, assetObj?.pipDecimals ?? 2, '--')}
                                 </span>
                               </div>
                               <div className="flex items-center justify-between">

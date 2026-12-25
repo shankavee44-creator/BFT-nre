@@ -58,7 +58,72 @@ export interface RenderErrorDiagnostic {
   buildId: string;
   route: string;
   viewport: string;
+  accountMode?: string;
+  timezone?: string;
   timestamp: number;
+}
+
+export function truncateDiagnosticStack(rawStack: unknown, maxChars = 600): string {
+  const text = String(rawStack || '').trim();
+  if (!text) return '';
+  const limit = Math.max(80, Math.floor(safeFiniteNumber(maxChars, 600)));
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+
+/**
+ * Pure gate controlling whether the compact technical diagnostic badge is rendered
+ * inside a ScopedErrorBoundary fallback (dev, admin users, or explicit ?debug=1 only).
+ */
+export function shouldDisplayDiagnosticDetails(options?: {
+  explicitFlag?: boolean;
+  isDev?: boolean;
+  isAdmin?: boolean;
+  search?: string;
+}): boolean {
+  if (options?.explicitFlag === true) return true;
+  if (options?.isDev === true) return true;
+  if (options?.isAdmin === true) return true;
+  const rawSearch =
+    options?.search ??
+    (typeof window !== 'undefined' && window.location ? window.location.search : '');
+  if (typeof rawSearch === 'string' && rawSearch.length > 0) {
+    try {
+      const params = new URLSearchParams(rawSearch);
+      const dbg = params.get('debug') || params.get('bft_debug');
+      if (dbg === '1' || dbg === 'true') return true;
+    } catch {
+      // ignore invalid query strings
+    }
+  }
+  return false;
+}
+
+export function formatDiagnosticSummary(diag: {
+  scope?: string;
+  name?: string;
+  message?: string;
+  componentStack?: string;
+  buildId?: string;
+  accountMode?: string;
+  timezone?: string;
+}): string {
+  const errName = diag.name || 'Error';
+  const rawMsg = String(diag.message || 'Unknown render error').trim();
+  const cleanMsg =
+    rawMsg.startsWith(`${errName}: `)
+      ? rawMsg.slice(errName.length + 2)
+      : rawMsg.startsWith(`${errName} `)
+      ? rawMsg.slice(errName.length + 1)
+      : rawMsg;
+  const lines = [
+    `Scope: ${diag.scope || 'Unknown'}`,
+    `Error: ${errName}: ${cleanMsg}`,
+    `Build: ${diag.buildId || 'dev'}`,
+    `Mode: ${diag.accountMode || 'unknown'} | TZ: ${diag.timezone || 'unknown'}`,
+  ];
+  const stack = truncateDiagnosticStack(diag.componentStack, 480);
+  if (stack) lines.push(`Stack:\n${stack}`);
+  return lines.join('\n');
 }
 
 const STALE_CHUNK_PATTERNS: RegExp[] = [
@@ -265,6 +330,8 @@ export function recordRenderErrorDiagnostic(input: {
   componentStack?: string | null;
   buildId?: string;
   route?: string;
+  accountMode?: string;
+  timezone?: string;
   storage?: StorageLike | null;
   nowMs?: number;
 }): RenderErrorDiagnostic {
@@ -281,10 +348,12 @@ export function recordRenderErrorDiagnostic(input: {
     scope: String(input.scope || 'Unknown').trim() || 'Unknown',
     name: typeof errObj?.name === 'string' && errObj.name ? errObj.name : 'Error',
     message: extractErrorText(input.error) || 'Unknown render error',
-    componentStack: String(input.componentStack || '').slice(0, 1200),
+    componentStack: truncateDiagnosticStack(input.componentStack, 1200),
     buildId: String(input.buildId || getActiveBuildId()),
     route,
     viewport,
+    accountMode: input.accountMode ? String(input.accountMode) : undefined,
+    timezone: input.timezone ? String(input.timezone) : undefined,
     timestamp: input.nowMs ?? Date.now(),
   };
 
@@ -296,6 +365,8 @@ export function recordRenderErrorDiagnostic(input: {
         buildId: entry.buildId,
         route: entry.route,
         viewport: entry.viewport,
+        accountMode: entry.accountMode,
+        timezone: entry.timezone,
         componentStack: entry.componentStack,
       });
     }
