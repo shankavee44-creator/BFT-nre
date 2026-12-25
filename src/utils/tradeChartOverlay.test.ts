@@ -376,4 +376,65 @@ test('computeMultiTradeCardLayout stays pan-locked without side-flip jump and st
   }
 });
 
+test('compact right-side capsule layout keeps short leader gap, avoids price axis, and stacks overlapping trades', () => {
+  // Desktop open space right of live candle -> capsule sits right of entry with exact 28px gap and no redundant elbow
+  const rightAligned = computeMultiTradeCardLayout({
+    trades: [{ id: 'r1', startTime: 1000, entryX: 700, entryY: 220, direction: 'CALL' }],
+    containerWidth: 1090,
+    paneHeight: 620,
+    plotRightEdge: 1020,
+    isMobile: false,
+    livePriceY: 215,
+    cardWidth: 138,
+    cardHeight: 28,
+    cardGap: 6,
+    preferSide: 'right',
+    entryGapPx: 28,
+  });
+  assert.equal(rightAligned.r1.placedLeftOfEntry, false);
+  assert.equal(rightAligned.r1.cardLeft, 728);
+  assert.equal(rightAligned.r1.needsConnector, false);
+
+  // Near right price axis -> flips smoothly left so it never blocks the price axis pill
+  const nearRightEdge = computeMultiTradeCardLayout({
+    trades: [{ id: 'r2', startTime: 1000, entryX: 900, entryY: 220, direction: 'PUT' }],
+    containerWidth: 1090,
+    paneHeight: 620,
+    plotRightEdge: 1020,
+    isMobile: false,
+    livePriceY: 215,
+    cardWidth: 138,
+    cardHeight: 28,
+    cardGap: 6,
+    preferSide: 'right',
+    entryGapPx: 28,
+  });
+  assert.equal(nearRightEdge.r2.placedLeftOfEntry, true);
+  assert.ok(nearRightEdge.r2.cardLeft + nearRightEdge.r2.cardWidth <= 1010);
+
+  // Two overlapping compact capsules on mobile stack cleanly with cardHeight + cardGap (24 + 4 = 28px)
+  const mobileStacked = computeMultiTradeCardLayout({
+    trades: [
+      { id: 'm1', startTime: 1000, entryX: 160, entryY: 180, direction: 'CALL' },
+      { id: 'm2', startTime: 2000, entryX: 160, entryY: 182, direction: 'PUT' },
+    ],
+    containerWidth: 390,
+    paneHeight: 420,
+    plotRightEdge: 325,
+    isMobile: true,
+    livePriceY: 181,
+    cardWidth: 120,
+    cardHeight: 24,
+    cardGap: 4,
+    preferSide: 'right',
+    entryGapPx: 20,
+  });
+  const mSorted = [mobileStacked.m1, mobileStacked.m2].sort((a, b) => a.cardTop - b.cardTop);
+  assert.equal(mSorted[0].placedLeftOfEntry, false);
+  assert.equal(mSorted[1].placedLeftOfEntry, false);
+  assert.ok(mSorted[1].cardTop - mSorted[0].cardTop >= 27.5);
+  assert.ok(mSorted[0].cardLeft + mSorted[0].cardWidth <= 315);
+});
+
+
 

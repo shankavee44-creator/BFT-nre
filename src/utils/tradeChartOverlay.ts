@@ -786,6 +786,8 @@ export interface MultiTradeCardLayoutParams {
   cardHeight?: number;
   cardGap?: number;
   axisBadgeGap?: number;
+  preferSide?: 'left' | 'right';
+  entryGapPx?: number;
 }
 
 export interface ComputedTradeCardLayout {
@@ -825,6 +827,8 @@ export function computeMultiTradeCardLayout(
     cardHeight = 46,
     cardGap = 8,
     axisBadgeGap = 22,
+    preferSide = 'left',
+    entryGapPx,
   } = params;
 
   const result: Record<string, ComputedTradeCardLayout> = {};
@@ -836,7 +840,7 @@ export function computeMultiTradeCardLayout(
 
   // Keep cards clear of top OHLC bar and bottom zoom controls / edge
   const horizontalMargin = 10;
-  const entryGap = isMobile ? 10 : 14;
+  const entryGap = entryGapPx !== undefined ? entryGapPx : isMobile ? 10 : 14;
   const maxRightLimit = Math.max(horizontalMargin + cardWidth, safePlotRight - 10);
   const minTop = Math.round(cardHeight / 2) + 12;
   const maxTop = Math.max(minTop, Math.round(safePaneH - cardHeight / 2 - 14));
@@ -864,16 +868,31 @@ export function computeMultiTradeCardLayout(
 
     if (!lineGeom.isVerticallyVisible) continue;
 
-    // Consistently prefer placing the card to the LEFT of the entry point so
-    // dragging/panning the chart never flips the card across the candle in the
-    // opposite direction. Only flip right if entryX is near the far-left edge.
+    // Prefer the requested side of the entry marker so panning never jumps the
+    // capsule across candles. Default remains 'left' for backward compatibility;
+    // 'right' sits in the open future space to the right of the entry candle
+    // and only flips left when near the right price axis.
     const leftSideCandidate = trade.entryX - cardWidth - entryGap;
     const rightSideCandidate = trade.entryX + entryGap;
 
     let cardLeft: number;
     let placedLeftOfEntry = true;
 
-    if (leftSideCandidate >= horizontalMargin && leftSideCandidate + cardWidth <= maxRightLimit) {
+    if (preferSide === 'right') {
+      if (rightSideCandidate >= horizontalMargin && rightSideCandidate + cardWidth <= maxRightLimit) {
+        cardLeft = rightSideCandidate;
+        placedLeftOfEntry = false;
+      } else if (
+        rightSideCandidate + cardWidth > maxRightLimit &&
+        leftSideCandidate >= horizontalMargin
+      ) {
+        cardLeft = leftSideCandidate;
+        placedLeftOfEntry = true;
+      } else {
+        cardLeft = Math.max(horizontalMargin, Math.min(maxRightLimit - cardWidth, rightSideCandidate));
+        placedLeftOfEntry = cardLeft + cardWidth / 2 <= trade.entryX;
+      }
+    } else if (leftSideCandidate >= horizontalMargin && leftSideCandidate + cardWidth <= maxRightLimit) {
       cardLeft = leftSideCandidate;
       placedLeftOfEntry = true;
     } else if (
@@ -1030,7 +1049,8 @@ export function computeMultiTradeCardLayout(
     const horizontalGapToDot = Math.abs(node.lineGeom.dotX - cardAnchorEdgeX);
 
     const needsConnector =
-      node.lineGeom.isEntryDotVisible && (verticalDelta > 3.5 || horizontalGapToDot > 24);
+      node.lineGeom.isEntryDotVisible &&
+      (verticalDelta > 3.5 || horizontalGapToDot > Math.max(24, entryGap + 8));
 
     let connectorPath = '';
     if (needsConnector) {

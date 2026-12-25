@@ -711,10 +711,71 @@ button:active:not(:disabled),
   animation: activeTradeDotPulse 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
 
+/* Compact open-trade capsule markers & concentric pulsing target rings */
+@keyframes bftTargetRingPulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.78;
+  }
+  70% {
+    transform: scale(1.42);
+    opacity: 0.14;
+  }
+  100% {
+    transform: scale(1.52);
+    opacity: 0;
+  }
+}
+
+.bft-target-ring-call {
+  border-color: rgba(16, 185, 129, 0.85);
+  background-color: rgba(16, 185, 129, 0.14);
+  animation: bftTargetRingPulse 1.85s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.bft-target-ring-put {
+  border-color: rgba(239, 68, 68, 0.85);
+  background-color: rgba(239, 68, 68, 0.14);
+  animation: bftTargetRingPulse 1.85s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.bft-target-dot-call {
+  background-color: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
+}
+
+.bft-target-dot-put {
+  background-color: #f87171;
+  box-shadow: 0 0 8px rgba(248, 113, 113, 0.7);
+}
+
+.bft-trade-capsule-call {
+  background: linear-gradient(180deg, rgba(16, 48, 39, 0.90) 0%, rgba(10, 29, 24, 0.92) 100%);
+  border: 1px solid rgba(16, 185, 129, 0.68);
+  box-shadow: 0 0 11px rgba(16, 185, 129, 0.28), inset 0 1px 0 rgba(110, 231, 183, 0.24);
+}
+
+.bft-trade-capsule-put {
+  background: linear-gradient(180deg, rgba(56, 22, 28, 0.90) 0%, rgba(34, 14, 18, 0.92) 100%);
+  border: 1px solid rgba(239, 68, 68, 0.68);
+  box-shadow: 0 0 11px rgba(239, 68, 68, 0.28), inset 0 1px 0 rgba(252, 165, 165, 0.24);
+}
+
+html.perf-mode-low .bft-target-ring-call,
+html.perf-mode-low .bft-target-ring-put {
+  animation: none !important;
+  opacity: 0.45 !important;
+  transform: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .active-trade-badge-pulse,
   .pulse-active-trade-badge,
-  .active-trade-dot-pulse {
+  .active-trade-dot-pulse,
+  .bft-target-ring-call,
+  .bft-target-ring-put {
     animation: none !important;
     will-change: auto !important;
   }

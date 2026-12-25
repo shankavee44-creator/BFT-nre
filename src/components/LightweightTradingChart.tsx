@@ -868,6 +868,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         plotRightEdge: layout.plotWidth,
         isMobile: isMobileNow,
         livePriceY: showLine ? layout.priceY : null,
+        cardWidth: isMobileNow ? 120 : 138,
+        cardHeight: isMobileNow ? 24 : 28,
+        cardGap: isMobileNow ? 4 : 6,
+        preferSide: 'right',
+        entryGapPx: isMobileNow ? 20 : 28,
       });
 
       for (const trade of activeList) {
@@ -3941,7 +3946,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           })
           .filter((item): item is NonNullable<typeof item> => item !== null);
 
-        const cardWidthPx = isMobileChart ? 166 : 196;
+        const cardWidthPx = isMobileChart ? 120 : 138;
+        const cardHeightPx = isMobileChart ? 24 : 28;
+        const cardGapPx = isMobileChart ? 4 : 6;
+        const entryGapPx = isMobileChart ? 20 : 28;
 
         const tradeLayouts = computeMultiTradeCardLayout({
           trades: layoutInputs,
@@ -3951,6 +3959,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           isMobile: isMobileChart,
           livePriceY: isDataValidAndReady && lastPriceYRef.current >= 0 ? lastPriceYRef.current : null,
           cardWidth: cardWidthPx,
+          cardHeight: cardHeightPx,
+          cardGap: cardGapPx,
+          preferSide: 'right',
+          entryGapPx,
         });
 
         return (
@@ -3975,7 +3987,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
                     data-trade-id={trade.id}
                     d={itemLayout?.needsConnector ? itemLayout.connectorPath : ''}
                     fill="none"
-                    stroke={isCall ? 'rgba(34, 197, 94, 0.52)' : 'rgba(239, 68, 68, 0.52)'}
+                    stroke={isCall ? 'rgba(16, 185, 129, 0.72)' : 'rgba(239, 68, 68, 0.72)'}
                     strokeWidth="1"
                     strokeDasharray="2.5 2.5"
                     strokeLinecap="round"
@@ -4037,7 +4049,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
                   <div
                     ref={(el) => setActiveTradeDomNode(trade.id, 'leftHairline', el)}
                     className={`absolute top-0 left-0 h-px ${
-                      visual.isCall ? 'bg-[#22C55E]/[0.16]' : 'bg-[#EF4444]/[0.16]'
+                      visual.isCall ? 'bg-[#10b981]/[0.16]' : 'bg-[#ef4444]/[0.16]'
                     }`}
                     style={{
                       opacity: isVisible && leftHairlineW > 0.5 ? 1 : 0,
@@ -4055,7 +4067,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
                     data-trade-direction={trade.direction}
                     data-strike-price={visual.formattedStrikePrice}
                     className={`absolute top-0 left-0 h-0 border-t border-dashed ${
-                      visual.isCall ? 'border-[#22C55E]/75' : 'border-[#EF4444]/75'
+                      visual.isCall ? 'border-[#10b981]/80' : 'border-[#ef4444]/80'
                     }`}
                     style={{
                       opacity: isVisible && lineWidth > 0.5 ? 1 : 0,
@@ -4065,7 +4077,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
                     }}
                   />
 
-                  {/* Crisp circular entry anchor dot locked to exact entry candle & strike price */}
+                  {/* Concentric pulsing target ring locked to exact entry candle & strike price */}
                   <div
                     ref={(el) => setActiveTradeDomNode(trade.id, 'entryMarker', el)}
                     data-testid="trade-entry-marker"
@@ -4074,17 +4086,34 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
                     data-strike-price={visual.formattedStrikePrice}
                     data-entry-x={coords.entryX.toFixed(2)}
                     data-entry-y={yVal.toFixed(2)}
-                    className={`absolute top-0 left-0 z-[24] w-2.5 h-2.5 rounded-full border-[1.5px] border-[#090B0F] ${
-                      visual.isCall
-                        ? 'bg-[#22C55E] ring-[3px] ring-[#22C55E]/20'
-                        : 'bg-[#EF4444] ring-[3px] ring-[#EF4444]/20'
-                    }`}
+                    className="absolute top-0 left-0 z-[24] w-[20px] h-[20px] sm:w-[24px] sm:h-[24px] flex items-center justify-center"
                     style={{
                       opacity: isVisible && lineGeom?.isEntryDotVisible ? 1 : 0,
                       transform: `translate3d(${dotXVal.toFixed(2)}px, ${yVal.toFixed(2)}px, 0) translate(-50%, -50%)`,
                       willChange: 'transform, opacity',
                     }}
-                  />
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`absolute inset-0 rounded-full border-[1.5px] ${
+                        visual.isCall ? 'bft-target-ring-call' : 'bft-target-ring-put'
+                      }`}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`absolute inset-[1px] rounded-full border-[1.5px] ${
+                        visual.isCall
+                          ? 'border-[#10b981]/80 bg-[#10b981]/20'
+                          : 'border-[#ef4444]/80 bg-[#ef4444]/20'
+                      }`}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`relative w-[7px] h-[7px] sm:w-[8px] sm:h-[8px] rounded-full ${
+                        visual.isCall ? 'bft-target-dot-call' : 'bft-target-dot-put'
+                      }`}
+                    />
+                  </div>
 
                   {/* Compact right-axis pill badge: CALL $50 | 259.98 (or PUT in red/coral) */}
                   <div
