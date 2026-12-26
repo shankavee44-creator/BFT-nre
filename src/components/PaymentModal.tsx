@@ -82,6 +82,25 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
   if (!effectiveResult) return null;
 
+  const dailyEnabled = Boolean(
+    effectiveResult.ok
+      ? effectiveResult.dailyWithdrawalAddon ??
+          effectiveResult.account?.dailyWithdrawalsUnlocked ??
+          initialDailyWithdrawals
+      : effectiveResult.dailyWithdrawalAddon ?? initialDailyWithdrawals
+  );
+  const payoutLabel = dailyEnabled ? 'Daily' : 'Weekly';
+  const totalFee = Number(
+    effectiveResult.ok
+      ? effectiveResult.finalPrice ?? effectiveResult.deductedAmount
+      : effectiveResult.finalPrice ?? effectiveResult.requiredAmount
+  );
+  const dailyAddonFee = Number(effectiveResult.dailyAddonFee ?? 0);
+  const basePackageFee =
+    typeof effectiveResult.basePrice === 'number' && effectiveResult.basePrice > 0
+      ? effectiveResult.basePrice
+      : Number(Math.max(0, totalFee - dailyAddonFee).toFixed(2));
+
   // 1. INSUFFICIENT SELF CAPITAL BALANCE VIEW
   if (!effectiveResult.ok) {
     return (
@@ -140,6 +159,36 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 <span className="text-[#9BA3AF] font-medium">Selected Funded Plan</span>
                 <span className="text-white font-bold">{effectiveResult.packageName}</span>
               </div>
+
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#9BA3AF] font-medium">Payout Cycle</span>
+                <span
+                  data-testid="checkout-payout-cycle"
+                  className={`font-bold ${dailyEnabled ? 'text-[#22C55E]' : 'text-white'}`}
+                >
+                  {payoutLabel}
+                </span>
+              </div>
+
+              {dailyEnabled && (
+                <>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#9BA3AF] font-medium">Base Package</span>
+                    <span className="text-slate-200 font-semibold tabular-nums">
+                      ${basePackageFee.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#9BA3AF] font-medium">Daily Withdrawal Add-On (+30%)</span>
+                    <span
+                      data-testid="checkout-daily-addon-fee"
+                      className="text-[#22C55E] font-semibold tabular-nums"
+                    >
+                      +${dailyAddonFee.toFixed(2)}
+                    </span>
+                  </div>
+                </>
+              )}
 
               <div className="flex items-center justify-between text-xs">
                 <span className="text-[#9BA3AF] font-medium">Package Price Required</span>
@@ -301,6 +350,36 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             </div>
 
             <div className="flex items-center justify-between text-xs">
+              <span className="text-[#9BA3AF] font-medium">Payout Cycle</span>
+              <span
+                data-testid="checkout-payout-cycle"
+                className={`font-bold ${dailyEnabled ? 'text-[#22C55E]' : 'text-white'}`}
+              >
+                {payoutLabel}
+              </span>
+            </div>
+
+            {dailyEnabled && (
+              <>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#9BA3AF] font-medium">Base Package</span>
+                  <span className="text-slate-200 font-semibold tabular-nums">
+                    ${basePackageFee.toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#9BA3AF] font-medium">Daily Withdrawal Add-On (+30%)</span>
+                  <span
+                    data-testid="checkout-daily-addon-fee"
+                    className="text-[#22C55E] font-semibold tabular-nums"
+                  >
+                    +${dailyAddonFee.toFixed(2)}
+                  </span>
+                </div>
+              </>
+            )}
+
+            <div className="flex items-center justify-between text-xs">
               <span className="text-[#9BA3AF] font-medium">Live Funded Starting Capital</span>
               <span
                 data-testid="activated-challenge-capital"
@@ -359,7 +438,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 <Timer className="w-3 h-3 text-[#22C55E]" />
                 <span>Reward Split</span>
               </div>
-              <div className="text-xs font-bold text-[#22C55E] mt-1">90% / Weekly</div>
+              <div
+                data-testid="activated-reward-split"
+                className="text-xs font-bold text-[#22C55E] mt-1"
+              >
+                90% / {payoutLabel}
+              </div>
             </div>
           </div>
 

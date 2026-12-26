@@ -229,7 +229,7 @@ export const HeaderNotificationCenter: React.FC<HeaderNotificationCenterProps> =
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             style={{ willChange: 'transform, opacity' }}
             className={`fixed inset-x-3 ${
-              compact ? 'top-[50px]' : 'top-[62px]'
+              compact ? 'top-[64px]' : 'top-[62px]'
             } sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-[390px] z-[90] rounded-2xl bg-[#090b0f] border border-white/[0.10] shadow-none sm:shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[min(520px,calc(100vh-88px))]`}
           >
             {/* Header */}

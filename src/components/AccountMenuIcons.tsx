@@ -393,3 +393,81 @@ export const FundedIceDiamondIcon: React.FC<MenuIconProps> = ({
   className = 'w-7 h-7',
 }) => <True3DDiamondGem className={className} palette={ICE_BLUE_GEM_PALETTE} />;
 
+export const MobileLiveDiamondIcon: React.FC<MenuIconProps> = ({
+  className = 'w-4 h-4',
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    aria-hidden="true"
+    className={`shrink-0 ${className}`}
+  >
+    <polygon points="7,4.2 17,4.2 21.2,9.8 12,20.8 2.8,9.8" fill="#10b981" />
+    <polygon points="7,4.2 17,4.2 15.2,9.8 8.8,9.8" fill="#6ee7b7" />
+    <polygon points="7,4.2 8.8,9.8 2.8,9.8" fill="#a7f3d0" />
+    <polygon points="8.8,9.8 15.2,9.8 12,20.8" fill="#34d399" />
+    <polygon points="15.2,9.8 21.2,9.8 12,20.8" fill="#047857" />
+    <polyline
+      points="7,4.2 17,4.2 21.2,9.8 12,20.8 2.8,9.8 7,4.2"
+      stroke="#a7f3d0"
+      strokeOpacity="0.65"
+      strokeWidth="0.9"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+export const MobileFundedDiamondIcon: React.FC<MenuIconProps> = ({
+  className = 'w-4 h-4',
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    aria-hidden="true"
+    className={`shrink-0 ${className}`}
+  >
+    <polygon points="7,4.2 17,4.2 21.2,9.8 12,20.8 2.8,9.8" fill="#38bdf8" />
+    <polygon points="7,4.2 17,4.2 15.2,9.8 8.8,9.8" fill="#bae6fd" />
+    <polygon points="7,4.2 8.8,9.8 2.8,9.8" fill="#e0f2fe" />
+    <polygon points="8.8,9.8 15.2,9.8 12,20.8" fill="#7dd3fc" />
+    <polygon points="15.2,9.8 21.2,9.8 12,20.8" fill="#0284c7" />
+    <polyline
+      points="7,4.2 17,4.2 21.2,9.8 12,20.8 2.8,9.8 7,4.2"
+      stroke="#e0f2fe"
+      strokeOpacity="0.7"
+      strokeWidth="0.9"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+export const DemoAccountBadgeIcon: React.FC<MenuIconProps> = ({
+  className = 'w-4 h-4',
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    aria-hidden="true"
+    className={`shrink-0 ${className}`}
+  >
+    <rect
+      x="2.5"
+      y="2.5"
+      width="19"
+      height="19"
+      rx="5.5"
+      fill="#2a1f0a"
+      stroke="#f5b749"
+      strokeWidth="1.6"
+    />
+    <path
+      d="M8.5 7.2H12.2C14.7 7.2 16.4 9.1 16.4 12C16.4 14.9 14.7 16.8 12.2 16.8H8.5V7.2Z"
+      stroke="#f5b749"
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+    />
+    <circle cx="12.1" cy="12" r="1.4" fill="#fcd34d" />
+  </svg>
+);
+
+

@@ -99,9 +99,13 @@ export interface BftPricingCardSpec {
   refundBadge: string | null;
   rewardsLabel: string;
   originalPriceUsd: number;
+  baseAfterPromoUsd: number;
   finalPriceUsd: number;
   discountSavedUsd: number;
   dailyAddonFeeUsd: number;
+  dailyWithdrawalAddon: boolean;
+  payoutCycle: 'daily' | 'weekly';
+  payoutLabel: 'Daily' | 'Weekly';
   avgRewardUsd: number;
 }
 
@@ -150,6 +154,9 @@ export function getUnifiedChallengeCards(
 
     const avgRewardUsd = Math.round(pkg.size * 0.145);
 
+    const payoutCycle: 'daily' | 'weekly' = dailyWithdrawalsAddOn ? 'daily' : 'weekly';
+    const payoutLabel: 'Daily' | 'Weekly' = dailyWithdrawalsAddOn ? 'Daily' : 'Weekly';
+
     return {
       pkg,
       size: pkg.size,
@@ -170,9 +177,13 @@ export function getUnifiedChallengeCards(
       refundBadge,
       rewardsLabel,
       originalPriceUsd: pricing.originalPrice,
+      baseAfterPromoUsd: pricing.discountedBasePrice,
       finalPriceUsd: pricing.totalFinalPrice,
       discountSavedUsd: pricing.discountSaved,
       dailyAddonFeeUsd: pricing.dailyWithdrawalAddOnFee,
+      dailyWithdrawalAddon: Boolean(dailyWithdrawalsAddOn),
+      payoutCycle,
+      payoutLabel,
       avgRewardUsd,
     };
   });

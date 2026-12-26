@@ -195,8 +195,8 @@ export const Header: React.FC<HeaderProps> = ({
           />
           {userProfile.isLoggedIn ? (
             <>
-              <span className="sm:hidden text-sm font-bold tracking-tight text-white leading-none whitespace-nowrap">
-                BFT
+              <span className="sm:hidden text-[12.5px] font-bold tracking-tight text-white leading-none whitespace-nowrap">
+                Binaryfundedtrader
               </span>
               <span className="hidden sm:inline text-lg font-bold tracking-[-0.015em] text-white leading-none whitespace-nowrap">
                 Binaryfundedtrader

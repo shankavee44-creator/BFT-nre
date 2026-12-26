@@ -465,6 +465,8 @@ export function mapNeonAccountsToTradingAccounts(params: {
       winRate: Number(f.win_rate ?? 0),
       tradingDaysCompleted: 1,
       dailyWithdrawalsUnlocked: Boolean(f.daily_withdrawals_unlocked),
+      withdrawalFrequency: Boolean(f.daily_withdrawals_unlocked) ? "DAILY" : "WEEKLY",
+      payoutCycle: Boolean(f.daily_withdrawals_unlocked) ? "daily" : "weekly",
       firstWithdrawalCompleted: Boolean(f.first_withdrawal_completed),
       createdDate: f.created_at
         ? new Date(f.created_at).toISOString().split("T")[0]

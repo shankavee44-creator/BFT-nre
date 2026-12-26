@@ -303,11 +303,17 @@ export function resolveFallbackActiveAccount<T extends Record<string, any>>(
     return phase === 'funded' || tier === 'instant' || tier === 'live_funded';
   };
 
+  const hasPositiveBalance = (acc: Record<string, any>) => {
+    const bal = Number(acc.currentBalance ?? acc.balance ?? acc.equity ?? 0);
+    return Number.isFinite(bal) && bal > 0;
+  };
+
   return (
     eligible.find((a) => isRealFunded(a)) ||
     eligible.find((a) => !isDemoAccountLike(a) && !isPersonalLiveAccountLike(a)) ||
-    eligible.find((a) => isPersonalLiveAccountLike(a)) ||
+    eligible.find((a) => isPersonalLiveAccountLike(a) && hasPositiveBalance(a)) ||
     eligible.find((a) => isDemoAccountLike(a)) ||
+    eligible.find((a) => isPersonalLiveAccountLike(a)) ||
     eligible[0]
   );
 }

@@ -12,7 +12,10 @@ import {
   evaluateAffiliateCommissionRule,
   LIVE_FUNDED_ACCOUNT_RULES,
 } from "./neonLedgerEngine";
-import { listUserDepositsFromNeon } from "./neonLedgerOperations";
+import {
+  listUserDepositsFromNeon,
+  purchaseLiveFundedFromSelfCapitalAtomic,
+} from "./neonLedgerOperations";
 
 test("deterministicUuidFromSeed produces valid stable UUIDs for legacy text IDs and preserves UUIDs", () => {
   const existingUuid = "550e8400-e29b-41d4-a716-446655440000";
@@ -26,26 +29,183 @@ test("deterministicUuidFromSeed produces valid stable UUIDs for legacy text IDs 
   assert.notEqual(mapped1, deterministicUuidFromSeed("usr_different_user"));
 });
 
-test("validateSelfCapitalPurchaseInput rejects invalid prices/sizes and normalizes valid funded orders", () => {
+test("validateSelfCapitalPurchaseInput enforces catalog pricing, Daily Withdrawal Add-On (+30%), and rejects price tampering", () => {
   const badPrice = validateSelfCapitalPurchaseInput({ price: 0, size: 5000 });
   assert.equal(badPrice.ok, false);
 
-  const badSize = validateSelfCapitalPurchaseInput({ price: 83.4, size: 100 });
+  const badSize = validateSelfCapitalPurchaseInput({ price: 139, size: 100 });
   assert.equal(badSize.ok, false);
 
-  const valid = validateSelfCapitalPurchaseInput({
+  const tamperedPrice = validateSelfCapitalPurchaseInput({
+    size: 5000,
+    price: 0.01,
+    daily_withdrawal_addon: true,
+    payout_cycle: "daily",
+  });
+  assert.equal(tamperedPrice.ok, false);
+  if (!tamperedPrice.ok) {
+    assert.equal(tamperedPrice.code, "PRICE_MISMATCH");
+  }
+
+  const mismatchedCycle = validateSelfCapitalPurchaseInput({
+    size: 5000,
+    final_price: 180.7,
+    daily_withdrawal_addon: true,
+    payout_cycle: "weekly",
+  });
+  assert.equal(mismatchedCycle.ok, false);
+  if (!mismatchedCycle.ok) {
+    assert.equal(mismatchedCycle.code, "INVALID_PAYOUT_CYCLE");
+  }
+
+  const validWeekly = validateSelfCapitalPurchaseInput({
+    tier: "funded-challenge",
+    size: 5000,
+    final_price: 139,
+    daily_withdrawal_addon: false,
+    payout_cycle: "weekly",
+  });
+  assert.equal(validWeekly.ok, true);
+  if (validWeekly.ok) {
+    assert.equal(validWeekly.data.price, 139);
+    assert.equal(validWeekly.data.basePrice, 139);
+    assert.equal(validWeekly.data.dailyAddonFee, 0);
+    assert.equal(validWeekly.data.dailyWithdrawalsUnlocked, false);
+    assert.equal(validWeekly.data.payoutCycle, "weekly");
+  }
+
+  const validDaily = validateSelfCapitalPurchaseInput({
     tier: "funded-challenge",
     tierName: "$5,000 Direct Live Funded",
     size: 5000,
-    price: 83.4,
-    dailyWithdrawalsUnlocked: true,
+    final_price: 180.7,
+    daily_withdrawal_addon: true,
+    payout_cycle: "daily",
   });
-  assert.equal(valid.ok, true);
-  if (valid.ok) {
-    assert.equal(valid.data.price, 83.4);
-    assert.equal(valid.data.size, 5000);
-    assert.equal(valid.data.dailyWithdrawalsUnlocked, true);
+  assert.equal(validDaily.ok, true);
+  if (validDaily.ok) {
+    assert.equal(validDaily.data.price, 180.7);
+    assert.equal(validDaily.data.basePrice, 139);
+    assert.equal(validDaily.data.dailyAddonFee, 41.7);
+    assert.equal(validDaily.data.size, 5000);
+    assert.equal(validDaily.data.dailyWithdrawalsUnlocked, true);
+    assert.equal(validDaily.data.dailyWithdrawalAddon, true);
+    assert.equal(validDaily.data.payoutCycle, "daily");
   }
+
+  const validPromoDaily = validateSelfCapitalPurchaseInput({
+    size: 5000,
+    promoCode: "SPOOKY40",
+    daily_withdrawal_addon: true,
+    payout_cycle: "daily",
+  });
+  assert.equal(validPromoDaily.ok, true);
+  if (validPromoDaily.ok) {
+    // 5000 base = 139; 40% off = 83; +30% addon = 24.90; total = 107.90
+    assert.equal(validPromoDaily.data.basePrice, 83);
+    assert.equal(validPromoDaily.data.dailyAddonFee, 24.9);
+    assert.equal(validPromoDaily.data.price, 107.9);
+    assert.equal(validPromoDaily.data.payoutCycle, "daily");
+  }
+});
+
+test("purchaseLiveFundedFromSelfCapitalAtomic charges +30% Daily Withdrawal Add-On, unlocks daily_withdrawals_unlocked, and computes 10% affiliate commission on total charged", async () => {
+  const insertedFunded: any[] = [];
+  const insertedCommissions: any[] = [];
+  const canonicalUserUuid = "550e8400-e29b-41d4-a716-446655440000";
+  const selfAccountUuid = "660e8400-e29b-41d4-a716-446655440001";
+  const createdFundedUuid = "770e8400-e29b-41d4-a716-446655440002";
+  const sponsorProfileId = "usr_sponsor_001";
+  const sponsorUuid = "880e8400-e29b-41d4-a716-446655440003";
+
+  const mockRunTx = async (fn: (q: (sql: string, params?: any[]) => Promise<any[]>) => Promise<any>) => {
+    const q = async (sql: string, params: any[] = []) => {
+      if (sql.includes("FROM user_profiles")) {
+        if (sql.includes("UPPER(referral_code)") || String(params[0]) === "PARTNER1") {
+          return [{ id: sponsorProfileId, email: "sponsor@example.com", referral_code: "PARTNER1" }];
+        }
+        return [
+          {
+            id: "usr_buyer_001",
+            email: "buyer@example.com",
+            full_name: "Buyer Trader",
+            self_balance: 500,
+            referred_by: "PARTNER1",
+          },
+        ];
+      }
+      if (sql.includes("FROM users WHERE")) {
+        if (String(params[0] || "").toLowerCase().includes("sponsor")) {
+          return [{ id: sponsorUuid, email: "sponsor@example.com", legacy_user_id: sponsorProfileId }];
+        }
+        return [{ id: canonicalUserUuid, email: "buyer@example.com", legacy_user_id: "usr_buyer_001" }];
+      }
+      if (sql.includes("FROM trading_accounts") && sql.includes("account_type = 'self_capital'")) {
+        return [
+          {
+            id: selfAccountUuid,
+            user_id: canonicalUserUuid,
+            account_type: "self_capital",
+            status: "active",
+            balance: 500,
+            legacy_account_id: "LIVE-001",
+          },
+        ];
+      }
+      if (sql.includes("UPDATE trading_accounts") && sql.includes("balance = balance - $3")) {
+        const deducted = Number(params[2]);
+        return [{ id: selfAccountUuid, balance: Number((500 - deducted).toFixed(2)) }];
+      }
+      if (sql.includes("INSERT INTO trading_accounts")) {
+        return [{ id: createdFundedUuid, account_type: "live_funded", balance: params[3], status: "active" }];
+      }
+      if (sql.includes("INSERT INTO funded_accounts")) {
+        insertedFunded.push(params);
+        return [
+          {
+            id: params[0],
+            account_size: params[3],
+            daily_withdrawals_unlocked: params[5],
+            trading_account_uuid: params[6],
+          },
+        ];
+      }
+      if (sql.includes("INSERT INTO wallet_transactions")) {
+        return [{ id: "990e8400-e29b-41d4-a716-446655440004", amount: params[3], notes: params[4] }];
+      }
+      if (sql.includes("INSERT INTO affiliate_commissions")) {
+        insertedCommissions.push(params);
+        return [{ id: "comm_1", commission_amount: params[6], base_amount: params[5] }];
+      }
+      return [];
+    };
+    return fn(q);
+  };
+
+  const res = await purchaseLiveFundedFromSelfCapitalAtomic(mockRunTx as any, {
+    userProfile: { id: "usr_buyer_001", email: "buyer@example.com", self_balance: 500 },
+    body: {
+      size: 5000,
+      final_price: 180.7,
+      daily_withdrawal_addon: true,
+      payout_cycle: "daily",
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.basePrice, 139);
+  assert.equal(res.dailyAddonFee, 41.7);
+  assert.equal(res.finalPrice, 180.7);
+  assert.equal(res.deductedAmount, 180.7);
+  assert.equal(res.remainingSelfBalance, 319.3);
+  assert.equal(res.dailyWithdrawalAddon, true);
+  assert.equal(res.payoutCycle, "daily");
+  assert.equal(insertedFunded[0]?.[5], true, "funded_accounts.daily_withdrawals_unlocked must be true");
+  assert.ok(insertedCommissions.length === 1, "10% affiliate commission must be credited");
+  assert.equal(
+    Number(res.affiliateCommission?.commissionAmount ?? res.affiliateCommission?.commission_amount ?? insertedCommissions[0]?.[6]),
+    18.07
+  );
 });
 
 test("LIVE_FUNDED_ACCOUNT_RULES enforces 30s min duration, no martingale, and no hedging", () => {

@@ -1201,6 +1201,8 @@ async function getAccountsForUser(
       winRate: Number(f.win_rate ?? 0),
       tradingDaysCompleted: 1,
       dailyWithdrawalsUnlocked: Boolean(f.daily_withdrawals_unlocked),
+      withdrawalFrequency: Boolean(f.daily_withdrawals_unlocked) ? "DAILY" : "WEEKLY",
+      payoutCycle: Boolean(f.daily_withdrawals_unlocked) ? "daily" : "weekly",
       firstWithdrawalCompleted: Boolean(f.first_withdrawal_completed),
       createdDate: f.created_at
         ? new Date(f.created_at).toISOString().split("T")[0]
@@ -2589,6 +2591,13 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         accounts,
         tradingAccount: result.tradingAccount,
         walletTransaction: result.walletTransaction,
+        basePrice: result.basePrice,
+        dailyAddonFee: result.dailyAddonFee,
+        finalPrice: result.finalPrice,
+        dailyWithdrawalAddon: result.dailyWithdrawalAddon,
+        daily_withdrawal_addon: result.daily_withdrawal_addon,
+        payoutCycle: result.payoutCycle,
+        payout_cycle: result.payout_cycle,
         deductedAmount: result.deductedAmount,
         previousSelfBalance: result.previousSelfBalance,
         remainingSelfBalance: result.remainingSelfBalance,

@@ -1,275 +1,157 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
-  LineChart,
-  User,
-  MoreHorizontal,
-  LayoutDashboard,
-  Wallet,
-  CreditCard,
-  ShieldCheck,
-  Users,
-  Volume2,
-  VolumeX,
-  Plus,
-  X,
+  TrendingUp,
+  Briefcase,
+  History,
+  Gauge,
+  Layers,
 } from 'lucide-react';
 import { soundEngine } from '../utils/soundEffects';
-import { BftLogo } from './BftLogo';
+import { MobileTradesTab } from '../utils/quotexMobile';
 
 interface QuotexMobileNavProps {
   activeTab: 'chart' | 'hub';
+  activeTradesCount: number;
+  isTradesDrawerOpen: boolean;
+  activeTradesTab: MobileTradesTab;
   onChangeTab: (tab: 'chart' | 'hub') => void;
-  onOpenRules?: () => void;
-  onNavigateToHub: () => void;
+  onSelectTradesTab: (tab: MobileTradesTab) => void;
   onNavigateTab?: (tab: string) => void;
-  onOpenDepositModal?: () => void;
-  onResetChartPan?: () => void;
-  isSoundMuted: boolean;
-  onToggleSound: () => void;
+  onNavigateToPricing?: () => void;
 }
 
 export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
   ({
     activeTab,
+    activeTradesCount,
+    isTradesDrawerOpen,
+    activeTradesTab,
     onChangeTab,
-    onNavigateToHub,
+    onSelectTradesTab,
     onNavigateTab,
-    onOpenDepositModal,
-    isSoundMuted,
-    onToggleSound,
+    onNavigateToPricing,
   }) => {
-    const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+    const isTradeActive = activeTab === 'chart' && !isTradesDrawerOpen;
+    const isPositionsActive = isTradesDrawerOpen && activeTradesTab === 'trades';
+    const isHistoryActive = isTradesDrawerOpen && activeTradesTab === 'history';
 
     return (
-      <>
-        {/* Clean Balanced 3-Item Mobile Bottom Navigation Bar */}
-        <nav
-          data-testid="quotex-mobile-nav"
-          aria-label="Mobile Terminal Navigation"
-          className="md:hidden h-[54px] shrink-0 z-40 bg-[#090b0f] border-t border-white/10 px-2 grid grid-cols-3 items-center select-none safe-area-pb max-w-[100vw] overflow-x-hidden w-full mobile-trading-controls"
+      <nav
+        data-testid="quotex-mobile-nav"
+        aria-label="Mobile Terminal Navigation"
+        className="md:hidden h-[48px] shrink-0 z-40 bg-[#090b0f] border-t border-white/[0.09] px-1 grid grid-cols-5 items-center select-none safe-area-pb max-w-[100vw] overflow-x-hidden w-full mobile-trading-controls"
+      >
+        {/* 1. Trade */}
+        <button
+          type="button"
+          data-testid="mobile-nav-chart"
+          onClick={() => {
+            soundEngine.playUiClick();
+            onChangeTab('chart');
+          }}
+          className={`flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
+            isTradeActive ? 'text-[#0ECB81]' : 'text-[#8B94A3] hover:text-white'
+          }`}
         >
-          {/* 1. Chart */}
-          <button
-            type="button"
-            data-testid="mobile-nav-chart"
-            onClick={() => {
-              onChangeTab('chart');
-              soundEngine.playUiClick();
-            }}
-            className={`flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
-              activeTab === 'chart'
-                ? 'text-[#0ECB81]'
-                : 'text-[#8B94A3] hover:text-white'
+          <span
+            className={`w-[20px] h-[16px] rounded-[4px] border flex items-center justify-center mb-0.5 ${
+              isTradeActive
+                ? 'bg-[#0ECB81]/20 border-[#0ECB81]/60 text-[#0ECB81]'
+                : 'border-white/20 text-[#8B94A3]'
             }`}
           >
-            <LineChart className="w-[19px] h-[19px] mb-0.5 stroke-[2]" />
-            <span className="text-[10px] font-medium tracking-tight leading-none">Chart</span>
-          </button>
+            <TrendingUp className="w-3 h-3 stroke-[2.2]" />
+          </span>
+          <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
+            Trade
+          </span>
+        </button>
 
-          {/* 2. Profile / KYC */}
-          <button
-            type="button"
-            data-testid="mobile-nav-hub"
-            onClick={() => {
-              onChangeTab('hub');
-              onNavigateToHub();
-              soundEngine.playUiClick();
-            }}
-            className={`flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
-              activeTab === 'hub'
-                ? 'text-[#0ECB81]'
-                : 'text-[#8B94A3] hover:text-white'
-            }`}
-          >
-            <User className="w-[19px] h-[19px] mb-0.5 stroke-[1.9]" />
-            <span className="text-[10px] font-medium tracking-tight leading-none whitespace-nowrap">
-              Profile/KYC
-            </span>
-          </button>
-
-          {/* 3. More */}
-          <button
-            type="button"
-            data-testid="mobile-nav-more"
-            onClick={() => {
-              setIsMoreMenuOpen(true);
-              soundEngine.playUiClick();
-            }}
-            className={`flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
-              isMoreMenuOpen ? 'text-white' : 'text-[#8B94A3] hover:text-white'
-            }`}
-          >
-            <MoreHorizontal className="w-[19px] h-[19px] mb-0.5 stroke-[2]" />
-            <span className="text-[10px] font-medium tracking-tight leading-none">More</span>
-          </button>
-        </nav>
-
-        {/* Minimalist Matte-Dark Slide-Up Sheet for More Options (Strict PC Parity) */}
-        {isMoreMenuOpen && (
-          <div
-            data-testid="mobile-more-sheet-overlay"
-            className="fixed inset-0 bg-black/80 z-50 flex flex-col justify-end md:hidden animate-in fade-in duration-150"
-            onClick={() => setIsMoreMenuOpen(false)}
-          >
-            <div
-              data-testid="mobile-more-sheet"
-              style={{ willChange: 'transform, opacity' }}
-              className="bg-[#090b0f] border-t border-white/10 rounded-t-2xl p-4 shadow-none max-h-[80vh] overflow-y-auto animate-in slide-in-from-bottom-4 duration-150"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="w-10 h-1 bg-white/15 rounded-full mx-auto mb-3" />
-
-              <div className="flex items-center justify-between pb-3 border-b border-white/[0.08] mb-3">
-                <div className="flex items-center gap-2">
-                  <BftLogo
-                    imgClassName="h-6 w-6"
-                    testId="mobile-sheet-bft-logo"
-                    alt="BFT Logo"
-                  />
-                  <span className="text-sm font-semibold text-white tracking-tight">
-                    Navigation & Settings
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Close More Menu"
-                  onClick={() => setIsMoreMenuOpen(false)}
-                  className="text-[#8B94A3] hover:text-white p-1.5 rounded-lg cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <button
-                  type="button"
-                  data-testid="mobile-sheet-dashboard"
-                  onClick={() => {
-                    setIsMoreMenuOpen(false);
-                    soundEngine.playUiClick();
-                    onNavigateTab?.('dashboard');
-                  }}
-                  className="flex items-center gap-2.5 p-3 rounded-xl bg-[#11151d] hover:bg-[#171c26] border border-white/10 text-left transition-colors cursor-pointer"
-                >
-                  <LayoutDashboard className="w-4 h-4 text-[#0ECB81] shrink-0" />
-                  <div>
-                    <div className="font-semibold text-white">Dashboard</div>
-                    <div className="text-[10px] text-[#8B94A3]">Accounts & metrics</div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="mobile-sheet-withdrawals"
-                  onClick={() => {
-                    setIsMoreMenuOpen(false);
-                    soundEngine.playUiClick();
-                    onNavigateTab?.('withdrawals');
-                  }}
-                  className="flex items-center gap-2.5 p-3 rounded-xl bg-[#11151d] hover:bg-[#171c26] border border-white/10 text-left transition-colors cursor-pointer"
-                >
-                  <Wallet className="w-4 h-4 text-[#0ECB81] shrink-0" />
-                  <div>
-                    <div className="font-semibold text-white">Withdrawals</div>
-                    <div className="text-[10px] text-[#8B94A3]">Payouts & trades</div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="mobile-sheet-pricing"
-                  onClick={() => {
-                    setIsMoreMenuOpen(false);
-                    soundEngine.playUiClick();
-                    onNavigateTab?.('pricing');
-                  }}
-                  className="flex items-center gap-2.5 p-3 rounded-xl bg-[#11151d] hover:bg-[#171c26] border border-white/10 text-left transition-colors cursor-pointer"
-                >
-                  <CreditCard className="w-4 h-4 text-[#CBD5E1] shrink-0" />
-                  <div>
-                    <div className="font-semibold text-white">Funded Plans</div>
-                    <div className="text-[10px] text-[#8B94A3]">Direct funded tiers</div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="mobile-sheet-rules"
-                  onClick={() => {
-                    setIsMoreMenuOpen(false);
-                    soundEngine.playUiClick();
-                    onNavigateTab?.('rules');
-                  }}
-                  className="flex items-center gap-2.5 p-3 rounded-xl bg-[#11151d] hover:bg-[#171c26] border border-white/10 text-left transition-colors cursor-pointer"
-                >
-                  <ShieldCheck className="w-4 h-4 text-[#CBD5E1] shrink-0" />
-                  <div>
-                    <div className="font-semibold text-white">Trading Rules</div>
-                    <div className="text-[10px] text-[#8B94A3]">Drawdowns & limits</div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="mobile-sheet-affiliates"
-                  onClick={() => {
-                    setIsMoreMenuOpen(false);
-                    soundEngine.playUiClick();
-                    onNavigateTab?.('affiliate');
-                  }}
-                  className="flex items-center gap-2.5 p-3 rounded-xl bg-[#11151d] hover:bg-[#171c26] border border-white/10 text-left transition-colors cursor-pointer"
-                >
-                  <Users className="w-4 h-4 text-[#CBD5E1] shrink-0" />
-                  <div>
-                    <div className="font-semibold text-white">Affiliates</div>
-                    <div className="text-[10px] text-[#8B94A3]">10% / 5% / 8% rewards</div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="mobile-sheet-sound-toggle"
-                  onClick={() => {
-                    onToggleSound();
-                    soundEngine.playUiClick();
-                  }}
-                  className="flex items-center gap-2.5 p-3 rounded-xl bg-[#11151d] hover:bg-[#171c26] border border-white/10 text-left transition-colors cursor-pointer"
-                >
-                  {isSoundMuted ? (
-                    <VolumeX className="w-4 h-4 text-rose-400 shrink-0" />
-                  ) : (
-                    <Volume2 className="w-4 h-4 text-[#0ECB81] shrink-0" />
-                  )}
-                  <div>
-                    <div className="font-semibold text-white">
-                      Sound: {isSoundMuted ? 'Muted' : 'On'}
-                    </div>
-                    <div className="text-[10px] text-[#8B94A3]">Order audio cues</div>
-                  </div>
-                </button>
-              </div>
-
-              {onOpenDepositModal && (
-                <button
-                  type="button"
-                  data-testid="mobile-sheet-deposit-btn"
-                  onClick={() => {
-                    setIsMoreMenuOpen(false);
-                    soundEngine.playUiClick();
-                    onOpenDepositModal();
-                  }}
-                  className="mt-3 w-full h-10 rounded-xl bg-[#0ECB81] hover:bg-[#15db8d] text-[#05120A] font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Plus className="w-4 h-4 stroke-[2.5]" />
-                  <span>Deposit Funds</span>
-                </button>
-              )}
-            </div>
+        {/* 2. Positions */}
+        <button
+          type="button"
+          data-testid="mobile-nav-positions"
+          onClick={() => {
+            soundEngine.playUiClick();
+            onSelectTradesTab('trades');
+          }}
+          className={`relative flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
+            isPositionsActive ? 'text-[#0ECB81]' : 'text-[#8B94A3] hover:text-white'
+          }`}
+        >
+          <div className="relative flex items-center justify-center mb-0.5">
+            <Briefcase className="w-[16px] h-[16px] stroke-[1.8]" />
+            {activeTradesCount > 0 && (
+              <span
+                data-testid="mobile-nav-positions-badge"
+                className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#0ECB81] text-[#04140b] text-[8.5px] font-bold flex items-center justify-center leading-none tabular-nums"
+              >
+                {activeTradesCount}
+              </span>
+            )}
           </div>
-        )}
-      </>
+          <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
+            Positions
+          </span>
+        </button>
+
+        {/* 3. History */}
+        <button
+          type="button"
+          data-testid="mobile-nav-history"
+          onClick={() => {
+            soundEngine.playUiClick();
+            onSelectTradesTab('history');
+          }}
+          className={`flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
+            isHistoryActive ? 'text-[#0ECB81]' : 'text-[#8B94A3] hover:text-white'
+          }`}
+        >
+          <History className="w-[16px] h-[16px] mb-0.5 stroke-[1.8]" />
+          <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
+            History
+          </span>
+        </button>
+
+        {/* 4. Dashboard */}
+        <button
+          type="button"
+          data-testid="mobile-nav-dashboard"
+          onClick={() => {
+            soundEngine.playUiClick();
+            onNavigateTab?.('dashboard');
+          }}
+          className="flex flex-col items-center justify-center h-full text-[#8B94A3] hover:text-white transition-colors cursor-pointer"
+        >
+          <Gauge className="w-[16px] h-[16px] mb-0.5 stroke-[1.8]" />
+          <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
+            Dashboard
+          </span>
+        </button>
+
+        {/* 5. Funding Plans */}
+        <button
+          type="button"
+          data-testid="mobile-nav-funding-plans"
+          onClick={() => {
+            soundEngine.playUiClick();
+            if (onNavigateToPricing) {
+              onNavigateToPricing();
+            } else {
+              onNavigateTab?.('pricing');
+            }
+          }}
+          className="flex flex-col items-center justify-center h-full text-[#8B94A3] hover:text-white transition-colors cursor-pointer"
+        >
+          <Layers className="w-[16px] h-[16px] mb-0.5 stroke-[1.8]" />
+          <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
+            Funding Plans
+          </span>
+        </button>
+      </nav>
     );
   }
 );
 
 QuotexMobileNav.displayName = 'QuotexMobileNav';
+

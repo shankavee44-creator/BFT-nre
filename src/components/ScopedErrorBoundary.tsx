@@ -12,6 +12,7 @@ import {
   truncateDiagnosticStack,
   tryGuardedChunkReload,
 } from '../utils/workspaceRecovery.ts';
+import { apiReportClientError } from '../utils/apiClient.ts';
 
 export interface ScopedErrorBoundaryDiagnosticContext {
   accountMode?: string;
@@ -200,19 +201,15 @@ export class ScopedErrorBoundary extends React.Component<
       const cache = ((window as any).__bftErrReportTs ||= {}) as Record<string, number>;
       if (!cache[reportKey] || nowMs - cache[reportKey] > 10_000) {
         cache[reportKey] = nowMs;
-        void import('../utils/apiClient')
-          .then((m) =>
-            m.apiReportClientError({
-              scope: this.props.scope,
-              name: error?.name || 'Error',
-              message: String(error?.message || 'Unknown render error').slice(0, 220),
-              route: window.location?.pathname || '/',
-              buildId: getActiveBuildId(),
-              accountMode: this.props.diagnosticContext?.accountMode,
-              timezone: this.props.diagnosticContext?.timezone,
-            })
-          )
-          .catch(() => {});
+        void apiReportClientError({
+          scope: this.props.scope,
+          name: error?.name || 'Error',
+          message: String(error?.message || 'Unknown render error').slice(0, 220),
+          route: window.location?.pathname || '/',
+          buildId: getActiveBuildId(),
+          accountMode: this.props.diagnosticContext?.accountMode,
+          timezone: this.props.diagnosticContext?.timezone,
+        }).catch(() => {});
       }
     }
 

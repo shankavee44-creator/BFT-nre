@@ -1045,11 +1045,21 @@ export async function apiPurchaseChallengeFromSelfCapital(params: {
   tierName: string;
   size: number;
   price: number;
+  final_price?: number;
+  promoCode?: string | null;
   selfCapitalBalance?: number;
   remainingSelfCapital?: number;
   dailyWithdrawalsUnlocked?: boolean;
+  daily_withdrawal_addon?: boolean;
+  payout_cycle?: 'daily' | 'weekly';
   referralCode?: string | null;
 }): Promise<Record<string, any>> {
+  const dailyAddonEnabled = Boolean(
+    params.daily_withdrawal_addon ?? params.dailyWithdrawalsUnlocked
+  );
+  const payoutCycle: 'daily' | 'weekly' =
+    params.payout_cycle || (dailyAddonEnabled ? 'daily' : 'weekly');
+  const finalPrice = Number(params.final_price ?? params.price);
   try {
     const res = await fetch(`${API_BASE}/api/accounts/purchase-from-balance`, {
       method: 'POST',
@@ -1064,8 +1074,12 @@ export async function apiPurchaseChallengeFromSelfCapital(params: {
         tier: params.tier || 'instant',
         tierName: params.tierName,
         size: Number(params.size),
-        price: Number(params.price),
-        dailyWithdrawalsUnlocked: Boolean(params.dailyWithdrawalsUnlocked),
+        price: finalPrice,
+        final_price: finalPrice,
+        promoCode: params.promoCode && params.promoCode !== 'NONE' ? params.promoCode : 'NONE',
+        dailyWithdrawalsUnlocked: dailyAddonEnabled,
+        daily_withdrawal_addon: dailyAddonEnabled,
+        payout_cycle: payoutCycle,
         referralCode: params.referralCode || null,
       }),
     });

@@ -2853,8 +2853,14 @@ export default function App() {
     const {
       account: templateChallengeAccount,
       deductedAmount,
+      basePrice,
+      dailyAddonFee,
+      payoutCycle,
+      promoCode: appliedPromoCode,
       packageName,
     } = quoteOutcome;
+    const resolvedPayoutCycle: 'daily' | 'weekly' =
+      payoutCycle || (unlockDailyFlag ? 'daily' : 'weekly');
 
     purchaseInFlightRef.current = true;
     setPurchasePersistenceError(null);
@@ -2874,10 +2880,14 @@ export default function App() {
         fullName: currentProf.fullName,
         accountId: activeSelfAccount?.id,
         tier: pkg.tier,
-        tierName: pkg.name || packageName,
+        tierName: pkg.name || pkg.tierName || packageName,
         size: pkg.size,
         price: deductedAmount,
+        final_price: deductedAmount,
+        promoCode: appliedPromoCode || activePromoCode,
         dailyWithdrawalsUnlocked: unlockDailyFlag,
+        daily_withdrawal_addon: unlockDailyFlag,
+        payout_cycle: resolvedPayoutCycle,
         referralCode: currentProf.referredBy || getStoredReferralCode(),
       });
 
@@ -2915,8 +2925,14 @@ export default function App() {
             code: 'INSUFFICIENT_ACCOUNT_BALANCE',
             error: errMsg,
             message: errMsg,
-            packageName: pkg.name,
+            packageName: pkg.name || packageName,
             packageSize: pkg.size,
+            basePrice,
+            dailyAddonFee,
+            finalPrice: srvRequired,
+            dailyWithdrawalAddon: unlockDailyFlag,
+            payoutCycle: resolvedPayoutCycle,
+            promoCode: appliedPromoCode || activePromoCode,
             availableBalance: srvAvailable,
             requiredAmount: srvRequired,
             shortfallAmount: srvShortfall,
@@ -2935,6 +2951,22 @@ export default function App() {
           ? dbPurchase.remainingSelfBalance
           : remainingSelfCapital;
       const srvAccount = dbPurchase.account || {};
+      const finalDailyUnlocked = Boolean(
+        dbPurchase.dailyWithdrawalAddon ??
+          dbPurchase.daily_withdrawal_addon ??
+          srvAccount.dailyWithdrawalsUnlocked ??
+          unlockDailyFlag
+      );
+      const finalPayoutCycle: 'daily' | 'weekly' =
+        dbPurchase.payoutCycle === 'daily' || dbPurchase.payout_cycle === 'daily' || finalDailyUnlocked
+          ? 'daily'
+          : 'weekly';
+      const finalDeductedAmount =
+        typeof dbPurchase.finalPrice === 'number'
+          ? dbPurchase.finalPrice
+          : typeof dbPurchase.deductedAmount === 'number'
+          ? dbPurchase.deductedAmount
+          : deductedAmount;
       const activatedAccount: TradingAccount = {
         ...templateChallengeAccount,
         ...srvAccount,
@@ -2942,8 +2974,8 @@ export default function App() {
         fundedAccountId: String(srvAccount.id || templateChallengeAccount.id),
         ownerId: String(dbPurchase.user?.id || effectiveOwnerId),
         ownerEmail: effectiveOwnerEmail,
-        dailyWithdrawalsUnlocked: unlockDailyFlag,
-        withdrawalFrequency: unlockDailyFlag ? 'DAILY' : 'WEEKLY',
+        dailyWithdrawalsUnlocked: finalDailyUnlocked,
+        withdrawalFrequency: finalDailyUnlocked ? 'DAILY' : 'WEEKLY',
         sourceTable: 'funded_accounts',
       };
 
@@ -3027,6 +3059,12 @@ export default function App() {
       setSelectedPackageToBuy(pkg);
       setSelfCapitalPurchaseResult({
         ...quoteOutcome,
+        deductedAmount: finalDeductedAmount,
+        basePrice: typeof dbPurchase.basePrice === 'number' ? dbPurchase.basePrice : basePrice,
+        dailyAddonFee: typeof dbPurchase.dailyAddonFee === 'number' ? dbPurchase.dailyAddonFee : dailyAddonFee,
+        finalPrice: finalDeductedAmount,
+        dailyWithdrawalAddon: finalDailyUnlocked,
+        payoutCycle: finalPayoutCycle,
         remainingSelfCapital: srvSelfBalance,
         account: activatedAccount,
       });

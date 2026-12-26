@@ -8,7 +8,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { EvaluationPackage, PromoCodeType } from '../types';
-import { validatePromoCode } from '../utils/propRules';
+import { calculateDiscountedPrice, validatePromoCode } from '../utils/propRules';
 import {
   PricingCurrencyCode,
   PRICING_CURRENCIES,
@@ -116,6 +116,11 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
   const cards = [...getUnifiedChallengeCards(effectivePromoCode, dailyWithdrawalsAddOn)].sort(
     (a, b) => a.size - b.size
   );
+
+  const handleToggleGlobalDailyAddon = (checked: boolean) => {
+    soundEngine.playUiClick();
+    setDailyWithdrawalsAddOn(checked);
+  };
 
   const handleStartNow = (spec: BftPricingCardSpec, idx: number) => {
     soundEngine.playCardSelect(idx);
@@ -282,11 +287,9 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
             >
               <input
                 type="checkbox"
+                data-testid="daily-withdrawals-global-checkbox"
                 checked={dailyWithdrawalsAddOn}
-                onChange={(e) => {
-                  soundEngine.playUiClick();
-                  setDailyWithdrawalsAddOn(e.target.checked);
-                }}
+                onChange={(e) => handleToggleGlobalDailyAddon(e.target.checked)}
                 className="w-3.5 h-3.5 rounded accent-[#22C55E] cursor-pointer"
               />
               <CalendarClock className="w-3.5 h-3.5 shrink-0" />
@@ -377,7 +380,14 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
           {cards.map((spec, idx) => {
             const isActive = activeCardIndex === idx;
             const shiftState = computeDeckShift(idx, activeCardIndex);
-            const hasPromoDiscount = spec.discountSavedUsd > 0;
+            const isDailyEnabled = dailyWithdrawalsAddOn;
+            const livePricing = calculateDiscountedPrice(
+              spec.pkg.price,
+              effectivePromoCode,
+              isDailyEnabled
+            );
+            const hasPromoDiscount = livePricing.discountSaved > 0;
+            const payoutLabel: 'Daily' | 'Weekly' = isDailyEnabled ? 'Daily' : 'Weekly';
 
             const capitalDisplay = formatCompactCapital(
               spec.size * currencyCfg.accountMultiplier,
@@ -385,12 +395,12 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
             );
 
             const finalFeeFormatted = formatFtmoCurrencyAmount(
-              spec.finalPriceUsd * currencyCfg.feeMultiplier,
+              livePricing.totalFinalPrice * currencyCfg.feeMultiplier,
               currencyCfg.feeSymbol
             );
 
             const originalFeeFormatted = formatFtmoCurrencyAmount(
-              spec.originalPriceUsd * currencyCfg.feeMultiplier,
+              livePricing.originalPrice * currencyCfg.feeMultiplier,
               currencyCfg.feeSymbol
             );
 
@@ -405,6 +415,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                 data-best-value={spec.isBestValue ? 'true' : 'false'}
                 data-active={isActive ? 'true' : 'false'}
                 data-shift={shiftState}
+                data-payout-cycle={isDailyEnabled ? 'daily' : 'weekly'}
                 onMouseEnter={() => handleCardEnter(idx, false)}
                 onTouchStart={() => handleCardEnter(idx, true)}
                 onFocus={() => handleCardEnter(idx, false)}
@@ -454,8 +465,9 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                       className="mt-2.5 flex items-baseline gap-1.5 flex-wrap"
                     >
                       <span
+                        data-testid={`card-final-price-${spec.size}`}
                         className={`text-xl font-bold leading-none tabular-nums ${
-                          spec.isBestValue || isActive ? 'text-[#22C55E]' : 'text-white'
+                          spec.isBestValue || isActive || isDailyEnabled ? 'text-[#22C55E]' : 'text-white'
                         }`}
                       >
                         {finalFeeFormatted}
@@ -492,8 +504,13 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({
                       </li>
                       <li className="flex items-center justify-between gap-2">
                         <span className="text-[#9BA3AF] whitespace-nowrap">Payout</span>
-                        <span className="text-white font-semibold whitespace-nowrap">
-                          Weekly
+                        <span
+                          data-testid={`card-payout-cycle-${spec.size}`}
+                          className={`font-semibold whitespace-nowrap ${
+                            isDailyEnabled ? 'text-[#22C55E]' : 'text-white'
+                          }`}
+                        >
+                          {payoutLabel}
                         </span>
                       </li>
                     </ul>

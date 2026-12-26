@@ -661,6 +661,140 @@ export function calculateDiscountedPrice(
   };
 }
 
+export type PayoutCycleType = 'daily' | 'weekly';
+
+export interface AuthoritativeFundedPackagePricingSuccess {
+  ok: true;
+  pkg: EvaluationPackage;
+  size: number;
+  tier: string;
+  tierName: string;
+  basePrice: number;
+  discountedBasePrice: number;
+  promoCode: PromoCodeType;
+  promoDiscountPercent: number;
+  promoDiscountAmount: number;
+  courtesyDiscountAmount: number;
+  dailyWithdrawalAddon: boolean;
+  dailyAddonFee: number;
+  finalPrice: number;
+  payoutCycle: PayoutCycleType;
+}
+
+export interface AuthoritativeFundedPackagePricingFailure {
+  ok: false;
+  status: number;
+  code: string;
+  error: string;
+}
+
+export type AuthoritativeFundedPackagePricingResult =
+  | AuthoritativeFundedPackagePricingSuccess
+  | AuthoritativeFundedPackagePricingFailure;
+
+/**
+ * Authoritatively resolves a Direct Live Funded package and its exact pricing breakdown
+ * from the canonical `PACKAGES` catalog + `calculateDiscountedPrice`.
+ * Rejects unknown package sizes and contradictory `daily_withdrawal_addon` / `payout_cycle` flags.
+ */
+export function resolveAuthoritativeFundedPackagePricing(params: {
+  size?: unknown;
+  tier?: unknown;
+  promoCode?: string | null;
+  dailyWithdrawalAddon?: unknown;
+  dailyWithdrawalsUnlocked?: unknown;
+  payoutCycle?: unknown;
+  resetCourtesyDiscount?: boolean;
+}): AuthoritativeFundedPackagePricingResult {
+  const numericSize = Number(params.size);
+  if (!Number.isFinite(numericSize) || numericSize <= 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_ACCOUNT_SIZE',
+      error: 'A valid funded account size is required.',
+    };
+  }
+
+  const roundedSize = Math.round(numericSize);
+  const matchedPkg = PACKAGES.find((p) => Number(p.size) === roundedSize);
+  if (!matchedPkg) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_ACCOUNT_SIZE',
+      error: `Unsupported funded account size ($${roundedSize.toLocaleString('en-US')}). Select an eligible funded package.`,
+    };
+  }
+
+  const rawCycle =
+    params.payoutCycle !== undefined && params.payoutCycle !== null && String(params.payoutCycle).trim() !== ''
+      ? String(params.payoutCycle).trim().toLowerCase()
+      : null;
+  if (rawCycle !== null && rawCycle !== 'daily' && rawCycle !== 'weekly') {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_PAYOUT_CYCLE',
+      error: 'Payout cycle must be either "daily" or "weekly".',
+    };
+  }
+
+  const explicitAddon =
+    params.dailyWithdrawalAddon !== undefined && params.dailyWithdrawalAddon !== null
+      ? Boolean(params.dailyWithdrawalAddon)
+      : params.dailyWithdrawalsUnlocked !== undefined && params.dailyWithdrawalsUnlocked !== null
+      ? Boolean(params.dailyWithdrawalsUnlocked)
+      : null;
+
+  if (rawCycle !== null && explicitAddon !== null) {
+    const cycleIsDaily = rawCycle === 'daily';
+    if (cycleIsDaily !== explicitAddon) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_PAYOUT_CYCLE',
+        error: 'Submitted payout cycle does not match Daily Withdrawal add-on selection.',
+      };
+    }
+  }
+
+  const dailyWithdrawalAddon =
+    explicitAddon !== null ? explicitAddon : rawCycle === 'daily';
+  const payoutCycle: PayoutCycleType = dailyWithdrawalAddon ? 'daily' : 'weekly';
+
+  const pricing = calculateDiscountedPrice(
+    matchedPkg.price,
+    (params.promoCode as PromoCodeType) || 'NONE',
+    {
+      dailyWithdrawalsAddon: dailyWithdrawalAddon,
+      resetCourtesyDiscount: Boolean(params.resetCourtesyDiscount),
+    }
+  );
+
+  const tier = String(params.tier || matchedPkg.tier || 'funded-challenge').trim().slice(0, 48) || 'funded-challenge';
+  const cleanTitle = (matchedPkg.tierName || 'Direct Live Funded').trim();
+  const tierName = `$${matchedPkg.size.toLocaleString('en-US')} ${cleanTitle}`;
+
+  return {
+    ok: true,
+    pkg: matchedPkg,
+    size: matchedPkg.size,
+    tier,
+    tierName,
+    basePrice: Number(matchedPkg.price.toFixed(2)),
+    discountedBasePrice: Number(pricing.discountedBasePrice.toFixed(2)),
+    promoCode: pricing.promoCode,
+    promoDiscountPercent: pricing.promoDiscountPercent,
+    promoDiscountAmount: Number(pricing.promoDiscountAmount.toFixed(2)),
+    courtesyDiscountAmount: Number(pricing.courtesyDiscountAmount.toFixed(2)),
+    dailyWithdrawalAddon,
+    dailyAddonFee: Number(pricing.dailyWithdrawalAddOnFee.toFixed(2)),
+    finalPrice: Number(pricing.finalTotal.toFixed(2)),
+    payoutCycle,
+  };
+}
+
 /**
  * Calculates profit split (90% Direct Live Funded / 100% Personal Live)
  * and explicitly deducts the Withdrawal Fee from the requested payout amount.
@@ -2596,6 +2730,12 @@ export interface SelfCapitalChallengePurchaseSuccess {
   ok: true;
   code: 'CHALLENGE_ACTIVATED';
   deductedAmount: number;
+  basePrice?: number;
+  dailyAddonFee?: number;
+  finalPrice?: number;
+  dailyWithdrawalAddon?: boolean;
+  payoutCycle?: PayoutCycleType;
+  promoCode?: PromoCodeType;
   previousSelfCapital: number;
   remainingSelfCapital: number;
   account: TradingAccount;
@@ -2608,6 +2748,12 @@ export interface SelfCapitalChallengePurchaseFailure {
   ok: false;
   code: 'INSUFFICIENT_ACCOUNT_BALANCE';
   requiredAmount: number;
+  basePrice?: number;
+  dailyAddonFee?: number;
+  finalPrice?: number;
+  dailyWithdrawalAddon?: boolean;
+  payoutCycle?: PayoutCycleType;
+  promoCode?: PromoCodeType;
   availableBalance: number;
   shortfallAmount: number;
   packageName: string;
@@ -2634,17 +2780,21 @@ export function executeSelfCapitalChallengePurchase(
   params: SelfCapitalChallengePurchaseParams
 ): SelfCapitalChallengePurchaseResult {
   const { pkg } = params;
+  const dailyWithdrawalAddon = Boolean(params.unlockDailyWithdrawals);
+  const payoutCycle: PayoutCycleType = dailyWithdrawalAddon ? 'daily' : 'weekly';
   const pricing = calculateDiscountedPrice(pkg.price, params.promoCode || 'NONE', {
-    dailyWithdrawalsAddon: Boolean(params.unlockDailyWithdrawals),
+    dailyWithdrawalsAddon: dailyWithdrawalAddon,
     resetCourtesyDiscount: Boolean(params.applyBreachDiscount),
   });
 
   const requiredAmount = Number(Math.max(0, pricing.finalTotal).toFixed(2));
+  const discountedBasePrice = Number(Math.max(0, pricing.discountedBasePrice - pricing.courtesyDiscountAmount).toFixed(2));
+  const dailyAddonFee = Number(Math.max(0, pricing.dailyWithdrawalAddOnFee).toFixed(2));
   const safeBalance = Number(
     Math.max(0, Number.isFinite(Number(params.selfCapitalBalance)) ? Number(params.selfCapitalBalance) : 0).toFixed(2)
   );
   const packageSize = Number(pkg.size || 5000);
-  const cleanTitle = (pkg.name || 'Direct Live Funded').replace(/\s*\(\$[\d,]+\)/i, '').trim();
+  const cleanTitle = (pkg.name || pkg.tierName || 'Direct Live Funded').replace(/\s*\(\$[\d,]+\)/i, '').trim();
   const packageName = `${cleanTitle} ($${packageSize.toLocaleString('en-US')})`;
 
   if (safeBalance + 1e-6 < requiredAmount) {
@@ -2653,6 +2803,12 @@ export function executeSelfCapitalChallengePurchase(
       ok: false,
       code: 'INSUFFICIENT_ACCOUNT_BALANCE',
       requiredAmount,
+      basePrice: discountedBasePrice,
+      dailyAddonFee,
+      finalPrice: requiredAmount,
+      dailyWithdrawalAddon,
+      payoutCycle,
+      promoCode: pricing.promoCode,
       availableBalance: safeBalance,
       shortfallAmount,
       packageName,
@@ -2722,6 +2878,12 @@ export function executeSelfCapitalChallengePurchase(
     ok: true,
     code: 'CHALLENGE_ACTIVATED',
     deductedAmount: requiredAmount,
+    basePrice: discountedBasePrice,
+    dailyAddonFee,
+    finalPrice: requiredAmount,
+    dailyWithdrawalAddon,
+    payoutCycle,
+    promoCode: pricing.promoCode,
     previousSelfCapital: safeBalance,
     remainingSelfCapital,
     account: activatedAccount,

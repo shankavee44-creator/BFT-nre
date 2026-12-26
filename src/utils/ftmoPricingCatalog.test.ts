@@ -43,8 +43,22 @@ test('getUnifiedChallengeCards returns exact 6 Direct Live Funded packages and p
   // With +30% Daily Withdrawals Add-on
   const dailyCards = getUnifiedChallengeCards('NONE', true);
   const c5k = dailyCards.find((c) => c.size === 5000)!;
+  assert.equal(c5k.baseAfterPromoUsd, 139);
+  assert.equal(c5k.dailyAddonFeeUsd, Number((139 * 0.3).toFixed(2)));
   assert.equal(c5k.finalPriceUsd, Number((139 * 1.3).toFixed(2)));
+  assert.equal(c5k.dailyWithdrawalAddon, true);
+  assert.equal(c5k.payoutCycle, 'daily');
+  assert.equal(c5k.payoutLabel, 'Daily');
   assert.match(c5k.withdrawalCycleLabel, /Daily/i);
+
+  // Disabled again -> reverts cleanly to base price & Weekly payout
+  const revertedCards = getUnifiedChallengeCards('NONE', false);
+  const r5k = revertedCards.find((c) => c.size === 5000)!;
+  assert.equal(r5k.dailyAddonFeeUsd, 0);
+  assert.equal(r5k.finalPriceUsd, 139);
+  assert.equal(r5k.dailyWithdrawalAddon, false);
+  assert.equal(r5k.payoutCycle, 'weekly');
+  assert.equal(r5k.payoutLabel, 'Weekly');
 
   // Legacy getBftCardsForTier delegates cleanly to unified model
   const legacyCall = getBftCardsForTier('funded-challenge', 'NONE', false);

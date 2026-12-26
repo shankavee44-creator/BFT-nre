@@ -115,6 +115,9 @@ import { HeaderNotificationCenter } from './HeaderNotificationCenter';
 import {
   SelfCapitalDiamondIcon,
   FundedIceDiamondIcon,
+  MobileLiveDiamondIcon,
+  MobileFundedDiamondIcon,
+  DemoAccountBadgeIcon,
 } from './AccountMenuIcons';
 import {
   getAuthoritativeAccountBalance,
@@ -518,7 +521,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       tier: 'demo',
       accountType: 'demo',
       accountCategory: 'demo',
-      tierName: 'Demo Practice Account',
+      tierName: 'Demo Account',
       size: 10000,
       initialBalance: initialDemoBal,
       currentBalance: initialDemoBal,
@@ -3130,7 +3133,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       return;
     }
 
-    setTradeSuccess(`Trade opened with price: ${assetLivePrice.toFixed(assetToTrade.pipDecimals)} ${assetToTrade.symbol}`);
+    setTradeSuccess(`Trade opened with price: ${assetLivePrice.toFixed(assetToTrade.pipDecimals)} · ${assetToTrade.symbol}`);
     setTimeout(() => setTradeSuccess(null), 4000);
   };
 
@@ -4767,30 +4770,36 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           </div>
         </div>
       )}
-      {/* 0. COMPACT MOBILE TOP NAVIGATION HEADER (Reference Minimalist Matte-Dark Bar) */}
+      {/* 0. COMPACT MOBILE TOP NAVIGATION HEADER (2-Row Matte-Dark Bar: Brand Wordmark + Action Controls) */}
       <div
         data-testid="quotex-mobile-top-header"
-        className="flex md:hidden h-11 bg-[#090b0f] border-b border-white/10 items-center justify-between gap-1.5 px-2 shrink-0 z-40 mobile-trading-controls"
+        className="flex md:hidden flex-col bg-[#090b0f] border-b border-white/[0.08] shrink-0 z-40 mobile-trading-controls"
       >
-        <div className="flex items-center gap-1.5 min-w-0 flex-1">
-          {/* Green Hexagonal BFT Brand Badge */}
+        {/* Row 1: Compact Binaryfundedtrader Brand Lockup */}
+        <div className="h-[22px] px-2.5 flex items-center justify-between border-b border-white/[0.05]">
           <button
             type="button"
             onClick={() => {
               soundEngine.playUiClick();
               onNavigateTab?.('dashboard');
             }}
-            className="flex items-center gap-1.5 h-8 px-2 rounded-lg bg-[#11151d] border border-white/10 text-[11.5px] font-sans font-bold text-[#F5F7FA] shrink-0 cursor-pointer active:scale-[0.97] transition-transform"
+            className="flex items-center gap-1.5 bg-transparent hover:opacity-90 shrink-0 cursor-pointer active:scale-[0.98] transition-transform"
             title="Return to Dashboard"
+            aria-label="Binaryfundedtrader Dashboard"
           >
             <BftLogo
-              imgClassName="h-5 w-5"
+              imgClassName="h-[15px] w-[15px]"
               testId="terminal-mobile-bft-logo"
-              alt="BFT Logo"
+              alt="Binaryfundedtrader Logo"
             />
-            <span className="font-bold text-white text-[11.5px] tracking-tight">BFT</span>
+            <span className="text-[11px] font-bold tracking-tight text-white leading-none whitespace-nowrap">
+              Binaryfundedtrader
+            </span>
           </button>
+        </div>
 
+        {/* Row 2: Account Switcher Pill + Deposit + Notification Bell + Profile */}
+        <div className="h-[40px] px-2 flex items-center justify-between gap-1.5">
           {/* Compact Mobile Account Switcher Pill */}
           <div className="relative min-w-0">
             <button
@@ -4800,12 +4809,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 setAccountDropdownOpen(!accountDropdownOpen);
               }}
               data-testid="mobile-account-switcher"
-              className={`flex items-center gap-1.5 min-h-[34px] py-1 px-2.5 rounded-lg text-[11px] font-mono max-w-full cursor-pointer active:scale-[0.98] transition-transform border ${
+              className={`flex items-center gap-1.5 h-[32px] px-2 rounded-lg text-[10.5px] font-sans max-w-full cursor-pointer active:scale-[0.98] transition-transform border ${
                 resolveAccountBadgeMeta(effectiveAccount).account_tier === 'REAL_FUNDED'
-                  ? 'bg-[#0b1119] border-sky-300/35 shadow-[0_0_12px_-6px_rgba(56,189,248,0.3)]'
+                  ? 'bg-[#0b1119] border-sky-300/35'
                   : isPersonalLiveAccount(effectiveAccount)
-                  ? 'bg-[#0a1712] border-emerald-400/35 shadow-[0_0_12px_-6px_rgba(16,185,129,0.28)]'
-                  : 'bg-[#11151d] border-white/10'
+                  ? 'bg-[#0a1712] border-emerald-400/35'
+                  : 'bg-[#11151d] border-white/[0.1]'
               }`}
             >
               {(() => {
@@ -4813,65 +4822,54 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 const isDemoAcc = isDemoAccount(effectiveAccount);
                 const isSelfCapAcc = isPersonalLiveAccount(effectiveAccount);
                 const isRealFunded = effBadge.account_tier === 'REAL_FUNDED';
-                const dotColor = isBreached
-                  ? 'bg-rose-500'
-                  : isDemoAcc
-                  ? 'bg-amber-400'
-                  : isSelfCapAcc || effBadge.badge_color === 'green' || effBadge.isPassedChallenge
-                  ? 'bg-[#0ECB81]'
-                  : effBadge.badge_color === 'yellow'
-                  ? 'bg-amber-400'
-                  : isRealFunded
-                  ? 'bg-[#7dd3fc]'
-                  : 'bg-[#0ECB81]';
                 const labelText = isDemoAcc
-                  ? 'DEMO'
+                  ? 'Demo Account'
                   : isSelfCapAcc
-                  ? 'SELF-CAPITAL'
+                  ? 'Live Account'
                   : 'Funded Account';
                 const labelTone = isDemoAcc
-                  ? 'text-amber-300'
+                  ? 'text-[#f5b749]'
                   : isSelfCapAcc
                   ? 'text-[#0ECB81]'
                   : isRealFunded
                   ? 'text-[#7dd3fc]'
-                  : 'text-emerald-300';
+                  : 'text-[#0ECB81]';
                 return (
                   <>
-                    {isSelfCapAcc ? (
-                      <SelfCapitalDiamondIcon className="w-[22px] h-[22px] shrink-0" />
-                    ) : isRealFunded ? (
-                      <FundedIceDiamondIcon className="w-[22px] h-[22px] shrink-0" />
+                    {isDemoAcc ? (
+                      <DemoAccountBadgeIcon className="w-[18px] h-[18px] shrink-0" />
+                    ) : isSelfCapAcc ? (
+                      <MobileLiveDiamondIcon className="w-[18px] h-[18px] shrink-0" />
                     ) : (
-                      <div className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
+                      <MobileFundedDiamondIcon className="w-[18px] h-[18px] shrink-0" />
                     )}
                     <div className="flex flex-col items-start min-w-0 leading-none">
-                      <span
-                        data-testid="terminal-active-account-badge"
-                        data-badge-color={
-                          effBadge.isPassedChallenge
-                            ? 'emerald'
-                            : isRealFunded
-                            ? 'ice-blue'
-                            : effBadge.badge_color
-                        }
-                        className={`text-[9px] ${
-                          isDemoAcc || isSelfCapAcc ? 'uppercase ' : ''
-                        }font-bold tracking-wide leading-none whitespace-nowrap ${labelTone}`}
-                      >
-                        {labelText}
-                      </span>
-                      <span className="text-[11.5px] font-bold font-mono text-white tabular-nums leading-tight mt-0.5 whitespace-nowrap">
+                      <div className="flex items-center gap-1">
+                        <span
+                          data-testid="terminal-active-account-badge"
+                          data-badge-color={
+                            effBadge.isPassedChallenge
+                              ? 'emerald'
+                              : isRealFunded
+                              ? 'ice-blue'
+                              : effBadge.badge_color
+                          }
+                          className={`text-[9.5px] font-semibold leading-none whitespace-nowrap ${labelTone}`}
+                        >
+                          {labelText}
+                        </span>
+                        <ChevronDown className="w-2.5 h-2.5 text-[#9BA3AF] shrink-0" />
+                      </div>
+                      <span className="text-[11px] font-bold font-mono text-white tabular-nums leading-tight mt-0.5 whitespace-nowrap">
                         ${formatMobileAccountBalance(effectiveAccount.currentBalance, 2)}
                       </span>
                     </div>
                   </>
                 );
               })()}
-              <ChevronDown className="w-3 h-3 text-[#8B94A3] shrink-0" />
             </button>
 
-            {/* Compact Account Switcher Dropdown */}
+            {/* Compact Account Switcher Dropdown (Strictly Breached-Filtered) */}
             {accountDropdownOpen && (
               <>
                 <div
@@ -4881,7 +4879,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 />
                 <div
                   data-testid="mobile-account-switcher-dropdown"
-                  className="fixed inset-x-3 top-12 max-h-[calc(100dvh-68px)] overflow-y-auto bg-[#0D1016] border border-white/10 rounded-xl shadow-[0_20px_50px_rgba(0,0,0,0.85)] p-2.5 z-[70] font-mono"
+                  className="fixed inset-x-3 top-[64px] max-h-[calc(100dvh-76px)] overflow-y-auto bg-[#0D1016] border border-white/10 rounded-xl p-2.5 z-[70] font-mono"
                 >
                   <div className="grid grid-cols-2 gap-1.5 mb-2">
                     <button
@@ -4898,8 +4896,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                           : 'bg-[#141821] border-white/10 text-[#F5F7FA]'
                       }`}
                     >
-                      <div className="text-[9px] font-bold uppercase text-[#22C55E]">
-                        Self-Capital
+                      <div className="flex items-center gap-1 text-[9px] font-bold uppercase text-[#22C55E]">
+                        <MobileLiveDiamondIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>Live Account</span>
                       </div>
                       <div className="text-[11px] font-bold text-white mt-0.5 tabular-nums">
                         ${safeFormatCurrency(personalLiveBalance)}
@@ -4919,8 +4918,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                           : 'bg-[#141821]/70 border-white/10 text-[#F5F7FA]'
                       }`}
                     >
-                      <div className="text-[9px] font-bold uppercase text-[#9BA3AF]">
-                        Demo Mode
+                      <div className="flex items-center gap-1 text-[9px] font-bold uppercase text-[#f5b749]">
+                        <DemoAccountBadgeIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>Demo Account</span>
                       </div>
                       <div className="text-[11px] font-bold text-white mt-0.5 tabular-nums">
                         ${safeFormatCurrency(demoModeBalance)}
@@ -4972,7 +4972,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                           className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors mb-1 cursor-pointer ${
                             acc.id === effectiveAccount?.id
                               ? isRealFunded
-                                ? 'bg-[#0e1520] border border-sky-400/55 shadow-[0_0_16px_-6px_rgba(56,189,248,0.28)] text-white'
+                                ? 'bg-[#0e1520] border border-sky-400/55 text-white'
                                 : 'bg-[#171B23] border border-white/20 text-white'
                               : isRealFunded
                               ? 'bg-[#0b1119] hover:bg-[#101824] border border-sky-300/20 text-white'
@@ -4982,10 +4982,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                           <div className="min-w-0 pr-2">
                             <div className="font-semibold text-xs text-white truncate flex items-center gap-1.5">
                               {isPersonalLiveAccount(acc) && (
-                                <SelfCapitalDiamondIcon className="w-[22px] h-[22px] shrink-0" />
+                                <MobileLiveDiamondIcon className="w-[18px] h-[18px] shrink-0" />
                               )}
                               {isRealFunded && (
-                                <FundedIceDiamondIcon className="w-[22px] h-[22px] shrink-0" />
+                                <MobileFundedDiamondIcon className="w-[18px] h-[18px] shrink-0" />
+                              )}
+                              {isDemoAccount(acc) && (
+                                <DemoAccountBadgeIcon className="w-[18px] h-[18px] shrink-0" />
                               )}
                               <span className="truncate">
                                 {isPersonalLiveAccount(acc)
@@ -4997,7 +5000,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                                   : 'Funded Account'}
                               </span>
                             </div>
-                            <div className="text-[10.5px] text-[#1ECB7B] font-mono tabular-nums">
+                            <div className="text-[10.5px] text-[#0ECB81] font-mono tabular-nums">
                               ${safeFormatCurrency(accBal)}
                             </div>
                           </div>
@@ -5021,88 +5024,64 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               </>
             )}
           </div>
-          {/* Profile Icon Button */}
-          <button
-            type="button"
-            data-testid="terminal-mobile-profile-avatar-btn"
-            aria-label="Open Profile & KYC"
-            title="Profile & KYC Verification"
-            onClick={() => {
-              soundEngine.playUiClick();
-              onNavigateTab?.('profile');
-            }}
-            className="w-8 h-8 rounded-lg bg-[#11151d] border border-white/10 hover:border-white/25 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-colors"
-          >
-            {(() => {
-              let mobileTermAvatar: string | null = null;
-              try {
-                mobileTermAvatar =
-                  resolveCustomAvatarUrl(userProfile?.avatarUrl, BUILTIN_AVATARS) ||
-                  resolveCustomAvatarUrl(loadCustomAvatarBackup(userProfile), BUILTIN_AVATARS);
-              } catch {
-                mobileTermAvatar = null;
-              }
-              return mobileTermAvatar ? (
-                <img
-                  data-testid="terminal-mobile-profile-avatar-img"
-                  src={mobileTermAvatar}
-                  alt={userProfile?.fullName || 'Trader'}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <User className="w-4 h-4 text-[#9BA3AF]" />
-              );
-            })()}
-          </button>
-        </div>
 
-        {/* Right Action Buttons (Notification Center, Price Alerts & Expand/Fullscreen) */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <ScopedErrorBoundary scope="Notifications" compact resetKeys={[userProfile?.id]}>
-            <HeaderNotificationCenter
-              userId={userProfile?.id}
-              compact
-              buttonTestId="mobile-terminal-notifications-bell-btn"
-            />
-          </ScopedErrorBoundary>
+          {/* Right Action Cluster: + Deposit + Bell + Profile */}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              data-testid="mobile-terminal-deposit-btn"
+              onClick={() => {
+                soundEngine.playUiClick();
+                if (onOpenDepositModal) onOpenDepositModal();
+                else onOpenChallengeModal?.();
+              }}
+              className="h-8 px-2.5 rounded-lg bg-[#0ECB81] hover:bg-[#15db8d] text-[#05140b] font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer active:scale-[0.97] transition-transform whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[2.7]" />
+              <span>Deposit</span>
+            </button>
 
-          <button
-            type="button"
-            data-testid="mobile-alerts-btn"
-            onClick={() => {
-              soundEngine.playUiClick();
-              setIsPriceAlertModalOpen(true);
-            }}
-            className="w-8 h-8 rounded-lg bg-[#11151d] border border-white/10 hover:border-white/25 text-[#CBD5E1] hover:text-white flex items-center justify-center relative transition-colors cursor-pointer"
-            title="Price Alerts"
-            aria-label="Price Alerts"
-          >
-            <BellRing className="w-4 h-4" />
-            {alerts.filter((a) => a.active).length > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#0ECB81] text-[#05120A] text-[8.5px] font-bold flex items-center justify-center leading-none tabular-nums">
-                {alerts.filter((a) => a.active).length}
-              </span>
-            )}
-          </button>
+            <ScopedErrorBoundary scope="Notifications" compact resetKeys={[userProfile?.id]}>
+              <HeaderNotificationCenter
+                userId={userProfile?.id}
+                compact
+                buttonTestId="mobile-terminal-notifications-bell-btn"
+              />
+            </ScopedErrorBoundary>
 
-          <button
-            type="button"
-            data-testid="mobile-fullscreen-toggle-btn"
-            onClick={handleToggleTerminalFullscreen}
-            className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
-              isTerminalFullscreen
-                ? 'bg-[#0ECB81]/15 border-[#0ECB81]/45 text-[#0ECB81]'
-                : 'bg-[#11151d] border-white/10 hover:border-white/25 text-[#CBD5E1] hover:text-white'
-            }`}
-            title={isTerminalFullscreen ? 'Exit Fullscreen' : 'Expand Fullscreen'}
-            aria-label={isTerminalFullscreen ? 'Exit Fullscreen' : 'Expand Fullscreen'}
-          >
-            {isTerminalFullscreen ? (
-              <Minimize2 className="w-4 h-4" />
-            ) : (
-              <Maximize2 className="w-4 h-4" />
-            )}
-          </button>
+            <button
+              type="button"
+              data-testid="terminal-mobile-profile-avatar-btn"
+              aria-label="Open Profile & KYC"
+              title="Profile & KYC Verification"
+              onClick={() => {
+                soundEngine.playUiClick();
+                onNavigateTab?.('profile');
+              }}
+              className="w-8 h-8 rounded-lg bg-[#11151d] border border-white/[0.1] hover:border-white/25 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-colors"
+            >
+              {(() => {
+                let mobileTermAvatar: string | null = null;
+                try {
+                  mobileTermAvatar =
+                    resolveCustomAvatarUrl(userProfile?.avatarUrl, BUILTIN_AVATARS) ||
+                    resolveCustomAvatarUrl(loadCustomAvatarBackup(userProfile), BUILTIN_AVATARS);
+                } catch {
+                  mobileTermAvatar = null;
+                }
+                return mobileTermAvatar ? (
+                  <img
+                    data-testid="terminal-mobile-profile-avatar-img"
+                    src={mobileTermAvatar}
+                    alt={userProfile?.fullName || 'Trader'}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <User className="w-3.5 h-3.5 text-[#9BA3AF]" />
+                );
+              })()}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -5417,7 +5396,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               <div
                 data-testid="chart-ohlc-bar"
                 style={{ contain: 'layout paint' }}
-                className="absolute top-[42px] left-2 md:top-[48px] md:left-3 z-20 px-1.5 py-0.5 md:px-2.5 md:py-1 rounded-md bg-transparent md:bg-[#0B0D10]/88 md:border md:border-white/[0.06] flex flex-col gap-1 font-mono text-[10px] md:text-[10.5px] select-none"
+                className="hidden md:flex absolute top-[48px] left-3 z-20 px-2.5 py-1 rounded-md bg-[#0B0D10]/88 border border-white/[0.06] flex-col gap-1 font-mono text-[10.5px] select-none"
               >
                 <div className="flex items-center gap-1.5 md:gap-2.5">
                   <button
@@ -5588,10 +5567,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               />
             </ScopedErrorBoundary>
 
-            {/* Minimal Bottom-Left Vertical Chart Control Stack (Timeframe, Chart Type, Indicators, Drawing Tools) */}
+            {/* Floating Chart Controls: Horizontal [1m v][fx][pencil] on Mobile, Vertical Stack on Desktop */}
             <div
               data-testid="chart-floating-left-controls"
-              className="absolute bottom-7 left-2.5 sm:bottom-8 sm:left-3 z-25 flex flex-col items-start gap-1.5 select-none"
+              className="absolute bottom-8 left-2.5 md:bottom-8 md:left-3 z-25 flex flex-row md:flex-col items-center md:items-start gap-1.5 select-none"
             >
               {/* 1. Timeframe Selector Pill */}
               <div className="relative">
@@ -5602,20 +5581,21 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     soundEngine.playUiClick();
                     setMobileToolbarPopover((prev) => (prev === 'timeframe' ? 'none' : 'timeframe'));
                   }}
-                  className={`w-8 h-8 sm:w-9 sm:h-8 rounded-lg border font-mono text-[11px] font-bold flex items-center justify-center transition-colors cursor-pointer ${
+                  className={`h-8 px-2.5 md:w-9 md:px-0 rounded-lg border font-mono text-[11.5px] md:text-[11px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
                     mobileToolbarPopover === 'timeframe'
                       ? 'bg-[#262B34] border-white/25 text-white'
-                      : 'bg-[#13161C]/92 hover:bg-[#1E222A] border-white/[0.09] text-[#E5E7EB]'
+                      : 'bg-[#131720]/95 hover:bg-[#1E222A] border-white/[0.1] text-[#E5E7EB]'
                   }`}
                   title={`Timeframe: ${timeframe}`}
                 >
-                  {timeframe}
+                  <span>{timeframe}</span>
+                  <ChevronDown className="w-3 h-3 text-[#9BA3AF] md:hidden" />
                 </button>
                 {mobileToolbarPopover === 'timeframe' && (
                   <div
                     data-testid="chart-timeframe-popover"
                     style={{ contain: 'layout paint' }}
-                    className="absolute left-full bottom-0 ml-2 p-1.5 rounded-lg bg-[#11141A] border border-white/[0.12] shadow-lg flex items-center gap-1 z-40"
+                    className="absolute bottom-full left-0 mb-1.5 md:bottom-0 md:left-full md:mb-0 md:ml-2 p-1.5 rounded-lg bg-[#11141A] border border-white/[0.12] shadow-lg flex items-center gap-1 z-40"
                   >
                     {(['5s', '15s', '30s', '1m', '5m', '15m'] as Timeframe[]).map((tf) => (
                       <button
@@ -5640,8 +5620,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 )}
               </div>
 
-              {/* 2. Chart Type Selector */}
-              <div className="relative">
+              {/* 2. Chart Type Selector (Desktop Stack) */}
+              <div className="relative hidden md:block">
                 <button
                   type="button"
                   data-testid="mobile-chart-type-btn"
@@ -5649,7 +5629,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     soundEngine.playUiClick();
                     setMobileToolbarPopover((prev) => (prev === 'chartType' ? 'none' : 'chartType'));
                   }}
-                  className={`w-8 h-8 sm:w-9 sm:h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                  className={`w-9 h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
                     mobileToolbarPopover === 'chartType'
                       ? 'bg-[#262B34] border-white/25 text-white'
                       : 'bg-[#13161C]/92 hover:bg-[#1E222A] border-white/[0.09] text-[#D1D5DB] hover:text-white'
@@ -5702,7 +5682,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 )}
               </div>
 
-              {/* 3. Technical Indicators Overlay Button */}
+              {/* 3. Technical Indicators Overlay Button (fx on mobile, Radio on desktop) */}
               <button
                 type="button"
                 data-testid="mobile-chart-indicators-btn"
@@ -5711,12 +5691,15 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   setMobileToolbarPopover('none');
                   setIsIndicatorModalOpen(true);
                 }}
-                className="relative w-8 h-8 sm:w-9 sm:h-8 rounded-lg bg-[#13161C]/92 hover:bg-[#1E222A] border border-white/[0.09] flex items-center justify-center text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
+                className="relative w-8 h-8 md:w-9 md:h-8 rounded-lg bg-[#131720]/95 hover:bg-[#1E222A] border border-white/[0.1] flex items-center justify-center text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
                 title="Technical Indicators"
               >
-                <Radio className="w-4 h-4" />
+                <span className="md:hidden font-serif italic text-[14px] font-semibold leading-none tracking-tight">
+                  fx
+                </span>
+                <Radio className="hidden md:block w-4 h-4" />
                 {hasActiveIndicators(indicators) && (
-                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#1ECB7B]" />
+                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#0ECB81]" />
                 )}
               </button>
 
@@ -5729,16 +5712,16 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   setMobileToolbarPopover('none');
                   setIsDrawingDrawerOpen((prev) => !prev);
                 }}
-                className={`relative w-8 h-8 sm:w-9 sm:h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                className={`relative w-8 h-8 md:w-9 md:h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
                   isDrawingDrawerOpen || activeDrawingTool !== 'none'
-                    ? 'bg-[#1ECB7B]/20 border-[#1ECB7B]/50 text-[#1ECB7B]'
-                    : 'bg-[#13161C]/92 hover:bg-[#1E222A] border-white/[0.09] text-[#D1D5DB] hover:text-white'
+                    ? 'bg-[#0ECB81]/20 border-[#0ECB81]/50 text-[#0ECB81]'
+                    : 'bg-[#131720]/95 hover:bg-[#1E222A] border-white/[0.1] text-[#D1D5DB] hover:text-white'
                 }`}
                 title="Drawing Tools"
               >
                 <PenTool className="w-3.5 h-3.5" />
                 {drawings.length > 0 && (
-                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#1ECB7B]" />
+                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#0ECB81]" />
                 )}
               </button>
             </div>
@@ -6567,6 +6550,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           tradeError={tradeError}
           tradeSuccess={tradeSuccess}
           activeTradesCount={activeTrades.length}
+          latestActiveTrade={activeTrades[0] || null}
+          nowMs={terminalTick}
           closedTradesCount={closedTrades.length}
           dailyDrawdownPercent={safeFiniteNumber(metrics?.dailyDrawdownPercent, 0)}
           isTradesDrawerOpen={isTradesDrawerOpen}
@@ -6609,24 +6594,28 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         />
       </ScopedErrorBoundary>
 
-      <ScopedErrorBoundary scope="Navigation" compact resetKeys={[mobileNavTab]}>
+      <ScopedErrorBoundary scope="Navigation" compact resetKeys={[mobileNavTab, isTradesDrawerOpen, mobileTradesTab]}>
         <QuotexMobileNav
           activeTab={mobileNavTab}
+          activeTradesCount={activeTrades.length}
+          isTradesDrawerOpen={isTradesDrawerOpen}
+          activeTradesTab={mobileTradesTab}
           onChangeTab={(tab) => {
             setMobileNavTab(tab);
             if (tab === 'chart') {
               setIsTradesDrawerOpen(false);
             }
           }}
-          onNavigateToHub={() => onNavigateTab?.('profile')}
-          onNavigateTab={onNavigateTab}
-          onOpenDepositModal={onOpenDepositModal}
-          isSoundMuted={!soundEnabled}
-          onToggleSound={() => {
-            const next = !soundEnabled;
-            setSoundEnabled(next);
-            soundEngine.setEnabled(next);
+          onSelectTradesTab={(tab) => {
+            const next = resolveMobileTradesDrawerAction(isTradesDrawerOpen, mobileTradesTab, tab);
+            setIsTradesDrawerOpen(next.isOpen);
+            setMobileTradesTab(next.activeTab);
+            if (next.isOpen) {
+              setMobileNavTab('chart');
+            }
           }}
+          onNavigateTab={onNavigateTab}
+          onNavigateToPricing={onNavigateToPricing}
         />
       </ScopedErrorBoundary>
 

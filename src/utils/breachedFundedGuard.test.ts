@@ -278,6 +278,11 @@ test('filterEligibleActiveAccounts excludes ALL case-insensitive breach/inactive
     resolveFallbackActiveAccount([...breachedVariants, demoAcc], 'B-20', wallets)?.id,
     'BFT-DEMO-OK'
   );
+  const zeroSelfCapital = { ...selfCapital, currentBalance: 0, balance: 0, equity: 0 };
+  assert.equal(
+    resolveFallbackActiveAccount([...breachedVariants, zeroSelfCapital, demoAcc], 'B-20', wallets)?.id,
+    'BFT-DEMO-OK'
+  );
 
   // Stale cache purge removes breached funded accounts and updates nextActiveId
   const purged = purgeBreachedAccountsFromCacheList(

@@ -770,7 +770,18 @@ export async function purchaseLiveFundedFromSelfCapitalAtomic(
   if (!validation.ok) {
     throw new LedgerBusinessError(validation.status, validation.code, validation.error);
   }
-  const { tier, tierName, size, price, dailyWithdrawalsUnlocked } = validation.data;
+  const {
+    tier,
+    tierName,
+    size,
+    price,
+    basePrice,
+    dailyAddonFee,
+    dailyWithdrawalsUnlocked,
+    dailyWithdrawalAddon,
+    payoutCycle,
+    promoCode,
+  } = validation.data;
 
   return runTx(async (q) => {
     // 1. Fetch fresh user profile inside transaction
@@ -925,7 +936,10 @@ export async function purchaseLiveFundedFromSelfCapitalAtomic(
 
     // 7. Record purchase ledger entry in `wallet_transactions` (and `transaction_history`)
     const txHash = `SELF_CAPITAL_${Date.now()}_${randomShortHex(4)}`;
-    const purchaseNote = `Purchased ${tierName} ($${size.toLocaleString("en-US")}) from Self-Capital balance`;
+    const payoutTag = dailyWithdrawalAddon
+      ? `Daily Withdrawal Add-on (+30%, +$${dailyAddonFee.toFixed(2)})`
+      : "Weekly Payout";
+    const purchaseNote = `Purchased ${tierName} ($${size.toLocaleString("en-US")}) [${payoutTag}] from Self-Capital balance`;
     const walletTxRows = await q(
       `INSERT INTO wallet_transactions (
         user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
@@ -969,7 +983,7 @@ export async function purchaseLiveFundedFromSelfCapitalAtomic(
       baseAmount: price,
       accountType: "live_funded",
       status: "completed",
-      noteSuffix: tierName,
+      noteSuffix: `${tierName} (${payoutCycle})`,
     });
     const affiliateCommission: Record<string, any> | null = commRes.commission;
     const affiliateCommissions: Array<Record<string, any>> = commRes.commission ? [commRes.commission] : [];
@@ -980,6 +994,14 @@ export async function purchaseLiveFundedFromSelfCapitalAtomic(
       tradingAccount: createdTradingAccount,
       fundedMirror: fundedMirrorRows[0] || null,
       walletTransaction: purchaseWalletTx,
+      basePrice,
+      dailyAddonFee,
+      finalPrice: price,
+      dailyWithdrawalAddon,
+      daily_withdrawal_addon: dailyWithdrawalAddon,
+      payoutCycle,
+      payout_cycle: payoutCycle,
+      promoCode,
       deductedAmount: price,
       previousSelfBalance: availableBalance,
       remainingSelfBalance,

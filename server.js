@@ -15601,12 +15601,442 @@ async function fetchTronGridTrc20Transfers(options) {
   }
 }
 
+// src/utils/accountBreachFilter.ts
+var BREACHED_OR_INACTIVE_ACCOUNT_STATUSES = /* @__PURE__ */ new Set([
+  "breached",
+  "hard_breached",
+  "hard-breached",
+  "hard_breach",
+  "hard-breach",
+  "soft_breached",
+  "soft-breached",
+  "soft_breach",
+  "soft-breach",
+  "failed",
+  "disabled",
+  "closed",
+  "liquidated",
+  "suspended",
+  "archived",
+  "terminated",
+  "inactive"
+]);
+var PERSONAL_OR_DEMO_BLOCKED_STATUSES = /* @__PURE__ */ new Set([
+  "disabled",
+  "closed",
+  "liquidated",
+  "suspended",
+  "archived",
+  "terminated"
+]);
+function hasNonNullAccountTimestamp(value) {
+  if (value === void 0 || value === null) return false;
+  if (typeof value === "number") return Number.isFinite(value) && value !== 0;
+  if (value instanceof Date) return Number.isFinite(value.getTime()) && value.getTime() !== 0;
+  const s = String(value).trim();
+  if (!s) return false;
+  const lower = s.toLowerCase();
+  if (lower === "0" || lower === "null" || lower === "undefined" || lower === "false") {
+    return false;
+  }
+  return true;
+}
+function isBreachedOrInactiveStatusString(raw) {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (!s) return false;
+  if (BREACHED_OR_INACTIVE_ACCOUNT_STATUSES.has(s)) return true;
+  if (s.includes("breach")) return true;
+  return false;
+}
+function isDemoAccountLike(acc) {
+  const tier = String(acc.tier ?? acc.accountType ?? acc.account_type ?? "").trim().toLowerCase();
+  const cat = String(acc.accountCategory ?? acc.account_category ?? "").trim().toLowerCase();
+  const phase = String(acc.phase ?? "").trim().toLowerCase();
+  const id = String(acc.id ?? "").trim().toUpperCase();
+  return tier === "demo" || cat === "demo" || phase === "demo" || id.startsWith("BFT-DEMO");
+}
+function isPersonalLiveAccountLike(acc) {
+  const tier = String(acc.tier ?? acc.accountType ?? acc.account_type ?? "").trim().toLowerCase();
+  const cat = String(acc.accountCategory ?? acc.account_category ?? "").trim().toLowerCase();
+  const phase = String(acc.phase ?? "").trim().toLowerCase();
+  const id = String(acc.id ?? "").trim().toUpperCase();
+  return tier === "personal" || tier === "personal_live" || tier === "self_funded" || tier === "self_capital" || cat === "personal_live" || phase === "personal_live" || phase === "personal" || id.startsWith("BFT-LIVE") || id.startsWith("BFT-PERS") || id.startsWith("SELF-");
+}
+function isAccountRecordBreachedOrInactive(account) {
+  if (!account || typeof account !== "object") return false;
+  const a = account;
+  if (a.is_active === false || a.isActive === false || a.active === false || a.is_disabled === true || a.isDisabled === true || a.archived === true || a.is_closed === true || a.isClosed === true) {
+    return true;
+  }
+  if (hasNonNullAccountTimestamp(a.disabled_at ?? a.disabledAt) || hasNonNullAccountTimestamp(a.closed_at ?? a.closedAt)) {
+    return true;
+  }
+  const isDemoOrPersonal = isDemoAccountLike(a) || isPersonalLiveAccountLike(a);
+  if (isDemoOrPersonal) {
+    const candidates = [a.status, a.state, a.account_status, a.accountStatus];
+    for (const raw of candidates) {
+      const s = String(raw ?? "").trim().toLowerCase();
+      if (s && PERSONAL_OR_DEMO_BLOCKED_STATUSES.has(s)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (a.is_breached === true || a.isBreached === true || a.breached === true) {
+    return true;
+  }
+  if (hasNonNullAccountTimestamp(a.breached_at ?? a.breachedAt)) {
+    return true;
+  }
+  const breachType = String(a.breachType ?? a.breach_type ?? "").trim().toLowerCase();
+  if (breachType === "hard" || breachType === "soft" || breachType.includes("breach")) {
+    return true;
+  }
+  const statusCandidates = [
+    a.status,
+    a.state,
+    a.account_status,
+    a.accountStatus,
+    a.phase
+  ];
+  for (const raw of statusCandidates) {
+    if (isBreachedOrInactiveStatusString(raw)) {
+      return true;
+    }
+  }
+  return false;
+}
+function mergeFundedWithCanonicalRow(fundedRow, canonicalMatch) {
+  if (!canonicalMatch) return fundedRow;
+  const authBal = Number(
+    canonicalMatch.balance ?? fundedRow.balance ?? fundedRow.account_size ?? 1e4
+  );
+  const fundedBreached = isAccountRecordBreachedOrInactive(fundedRow);
+  const matchBreached = isAccountRecordBreachedOrInactive(canonicalMatch);
+  const pickStatus = () => {
+    const mStatus = String(canonicalMatch.status || "").trim().toLowerCase();
+    const fStatus = String(fundedRow.status || "").trim().toLowerCase();
+    if (matchBreached) {
+      if (isBreachedOrInactiveStatusString(mStatus)) return mStatus;
+      if (isBreachedOrInactiveStatusString(fStatus)) return fStatus;
+      return "breached";
+    }
+    if (fundedBreached) {
+      if (isBreachedOrInactiveStatusString(fStatus)) return fStatus;
+      if (isBreachedOrInactiveStatusString(mStatus)) return mStatus;
+      return "breached";
+    }
+    return mStatus || fStatus || "active";
+  };
+  const pickNonActiveOrFirst = (mVal, fVal) => {
+    const mStr = String(mVal ?? "").trim().toLowerCase();
+    const fStr = String(fVal ?? "").trim().toLowerCase();
+    if (mStr && isBreachedOrInactiveStatusString(mStr)) return mStr;
+    if (fStr && isBreachedOrInactiveStatusString(fStr)) return fStr;
+    return mStr || fStr || void 0;
+  };
+  const effectiveIsActive = canonicalMatch.is_active === false || fundedRow.is_active === false || canonicalMatch.active === false || fundedRow.active === false || canonicalMatch.is_disabled === true || fundedRow.is_disabled === true ? false : typeof canonicalMatch.is_active === "boolean" ? canonicalMatch.is_active : typeof fundedRow.is_active === "boolean" ? fundedRow.is_active : void 0;
+  const effectiveIsBreached = canonicalMatch.is_breached === true || canonicalMatch.isBreached === true || canonicalMatch.breached === true || fundedRow.is_breached === true || fundedRow.isBreached === true || fundedRow.breached === true || fundedBreached || matchBreached;
+  const mergedState = pickNonActiveOrFirst(canonicalMatch.state, fundedRow.state);
+  const mergedAccStatus = pickNonActiveOrFirst(
+    canonicalMatch.account_status ?? canonicalMatch.accountStatus,
+    fundedRow.account_status ?? fundedRow.accountStatus
+  );
+  return {
+    ...fundedRow,
+    balance: authBal,
+    equity: authBal,
+    status: pickStatus(),
+    ...mergedState ? { state: mergedState } : {},
+    ...mergedAccStatus ? { account_status: mergedAccStatus } : {},
+    breach_reason: canonicalMatch.breach_reason ?? fundedRow.breach_reason,
+    breached_at: canonicalMatch.breached_at ?? fundedRow.breached_at ?? null,
+    disabled_at: canonicalMatch.disabled_at ?? fundedRow.disabled_at ?? null,
+    closed_at: canonicalMatch.closed_at ?? fundedRow.closed_at ?? null,
+    ...effectiveIsBreached ? { is_breached: true } : {},
+    ...effectiveIsActive !== void 0 ? { is_active: effectiveIsActive } : {},
+    updated_at: canonicalMatch.updated_at || fundedRow.updated_at
+  };
+}
+
 // src/utils/propRules.ts
+var PROMO_CODES = {
+  SPOOKY40: {
+    code: "SPOOKY40",
+    discountPercent: 40,
+    label: "Flat 40% OFF",
+    audience: "BFT 40% Bonus Code"
+  },
+  BFT40: {
+    code: "BFT40",
+    discountPercent: 40,
+    label: "Flat 40% OFF",
+    audience: "BFT 40% Bonus Code"
+  }
+};
+function validatePromoCode(input) {
+  const clean = String(input ?? "").trim().toUpperCase();
+  if (!clean || clean === "NONE") {
+    return {
+      valid: false,
+      isCleared: true,
+      code: "NONE",
+      discountPercent: 0,
+      label: ""
+    };
+  }
+  const matched = PROMO_CODES[clean];
+  if (matched && matched.discountPercent === 40) {
+    return {
+      valid: true,
+      isCleared: false,
+      code: matched.code,
+      discountPercent: matched.discountPercent,
+      label: matched.label
+    };
+  }
+  return {
+    valid: false,
+    isCleared: false,
+    code: "NONE",
+    discountPercent: 0,
+    label: "",
+    error: "Invalid bonus code. Standard pricing applied."
+  };
+}
+var DAILY_WITHDRAWAL_ADDON_PERCENT = 30;
 var MAX_RISK_PER_TRADE_PERCENT = 2;
 var CHALLENGE_PROFIT_TARGET_PERCENT = 0;
 var CHALLENGE_MAX_OVERALL_LOSS_PERCENT = 12;
 var MIN_PROFITABLE_DAYS = 0;
 var MIN_PROFITABLE_DAY_PERCENT = 0;
+var PACKAGES = [
+  {
+    id: "funded-challenge-5000",
+    tier: "funded-challenge",
+    tierName: "Direct Live Funded",
+    size: 5e3,
+    price: 139,
+    profitTarget: 0,
+    profitDaysRequirement: 0,
+    minProfitableDayPercent: 0,
+    minTradingDaysText: "None",
+    maxDailyDrawdown: 0,
+    maxOverallLoss: 12,
+    maxRiskPerTradePercent: 2,
+    payoutSplit: 90,
+    upgradedPayoutSplit: 90,
+    withdrawalFrequency: "WEEKLY",
+    leverage: "1:100",
+    unlimitedTime: true,
+    refundOnFirstPayout: false,
+    resetCourtesyDiscount: 10
+  },
+  {
+    id: "funded-challenge-10000",
+    tier: "funded-challenge",
+    tierName: "Direct Live Funded",
+    size: 1e4,
+    price: 179,
+    profitTarget: 0,
+    profitDaysRequirement: 0,
+    minProfitableDayPercent: 0,
+    minTradingDaysText: "None",
+    maxDailyDrawdown: 0,
+    maxOverallLoss: 12,
+    maxRiskPerTradePercent: 2,
+    payoutSplit: 90,
+    upgradedPayoutSplit: 90,
+    withdrawalFrequency: "WEEKLY",
+    leverage: "1:100",
+    popular: true,
+    unlimitedTime: true,
+    refundOnFirstPayout: false,
+    resetCourtesyDiscount: 10
+  },
+  {
+    id: "funded-challenge-25000",
+    tier: "funded-challenge",
+    tierName: "Direct Live Funded",
+    size: 25e3,
+    price: 399,
+    profitTarget: 0,
+    profitDaysRequirement: 0,
+    minProfitableDayPercent: 0,
+    minTradingDaysText: "None",
+    maxDailyDrawdown: 0,
+    maxOverallLoss: 12,
+    maxRiskPerTradePercent: 2,
+    payoutSplit: 90,
+    upgradedPayoutSplit: 90,
+    withdrawalFrequency: "WEEKLY",
+    leverage: "1:100",
+    unlimitedTime: true,
+    refundOnFirstPayout: false,
+    resetCourtesyDiscount: 10
+  },
+  {
+    id: "funded-challenge-50000",
+    tier: "funded-challenge",
+    tierName: "Direct Live Funded",
+    size: 5e4,
+    price: 1199,
+    profitTarget: 0,
+    profitDaysRequirement: 0,
+    minProfitableDayPercent: 0,
+    minTradingDaysText: "None",
+    maxDailyDrawdown: 0,
+    maxOverallLoss: 12,
+    maxRiskPerTradePercent: 2,
+    payoutSplit: 90,
+    upgradedPayoutSplit: 90,
+    withdrawalFrequency: "WEEKLY",
+    leverage: "1:100",
+    unlimitedTime: true,
+    refundOnFirstPayout: false,
+    resetCourtesyDiscount: 10
+  },
+  {
+    id: "funded-challenge-100000",
+    tier: "funded-challenge",
+    tierName: "Direct Live Funded",
+    size: 1e5,
+    price: 2599,
+    profitTarget: 0,
+    profitDaysRequirement: 0,
+    minProfitableDayPercent: 0,
+    minTradingDaysText: "None",
+    maxDailyDrawdown: 0,
+    maxOverallLoss: 12,
+    maxRiskPerTradePercent: 2,
+    payoutSplit: 90,
+    upgradedPayoutSplit: 90,
+    withdrawalFrequency: "WEEKLY",
+    leverage: "1:100",
+    unlimitedTime: true,
+    refundOnFirstPayout: false,
+    resetCourtesyDiscount: 10
+  },
+  {
+    id: "funded-challenge-200000",
+    tier: "funded-challenge",
+    tierName: "Direct Live Funded",
+    size: 2e5,
+    price: 4499,
+    profitTarget: 0,
+    profitDaysRequirement: 0,
+    minProfitableDayPercent: 0,
+    minTradingDaysText: "None",
+    maxDailyDrawdown: 0,
+    maxOverallLoss: 12,
+    maxRiskPerTradePercent: 2,
+    payoutSplit: 90,
+    upgradedPayoutSplit: 90,
+    withdrawalFrequency: "WEEKLY",
+    leverage: "1:100",
+    unlimitedTime: true,
+    refundOnFirstPayout: false,
+    resetCourtesyDiscount: 10
+  }
+];
+function calculateDiscountedPrice(basePrice, promoCode = "NONE", optionsOrBoolean) {
+  const options = typeof optionsOrBoolean === "boolean" ? { dailyWithdrawalsAddon: optionsOrBoolean } : optionsOrBoolean;
+  const validation = validatePromoCode(promoCode);
+  const resolvedPromoCode = validation.valid ? validation.code : "NONE";
+  const promoDiscountPercent = validation.valid ? validation.discountPercent : 0;
+  const discountedBasePrice = promoDiscountPercent > 0 ? Math.round(basePrice * (1 - promoDiscountPercent / 100)) : basePrice;
+  const promoDiscountAmount = Number((basePrice - discountedBasePrice).toFixed(2));
+  const courtesyDiscountAmount = options?.resetCourtesyDiscount ? Number((discountedBasePrice * 0.1).toFixed(2)) : 0;
+  const priceAfterCourtesy = Number((discountedBasePrice - courtesyDiscountAmount).toFixed(2));
+  const dailyAddonAmount = options?.dailyWithdrawalsAddon ? Number((priceAfterCourtesy * (DAILY_WITHDRAWAL_ADDON_PERCENT / 100)).toFixed(2)) : 0;
+  const finalTotal = Number((priceAfterCourtesy + dailyAddonAmount).toFixed(2));
+  return {
+    basePrice,
+    originalPrice: basePrice,
+    promoCode: resolvedPromoCode,
+    promoDiscountPercent,
+    promoDiscountAmount,
+    discountSaved: promoDiscountAmount,
+    discountedBasePrice,
+    dailyAddonAmount,
+    dailyWithdrawalAddOnFee: dailyAddonAmount,
+    courtesyDiscountAmount,
+    finalTotal,
+    totalFinalPrice: finalTotal
+  };
+}
+function resolveAuthoritativeFundedPackagePricing(params) {
+  const numericSize = Number(params.size);
+  if (!Number.isFinite(numericSize) || numericSize <= 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_ACCOUNT_SIZE",
+      error: "A valid funded account size is required."
+    };
+  }
+  const roundedSize = Math.round(numericSize);
+  const matchedPkg = PACKAGES.find((p) => Number(p.size) === roundedSize);
+  if (!matchedPkg) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_ACCOUNT_SIZE",
+      error: `Unsupported funded account size ($${roundedSize.toLocaleString("en-US")}). Select an eligible funded package.`
+    };
+  }
+  const rawCycle = params.payoutCycle !== void 0 && params.payoutCycle !== null && String(params.payoutCycle).trim() !== "" ? String(params.payoutCycle).trim().toLowerCase() : null;
+  if (rawCycle !== null && rawCycle !== "daily" && rawCycle !== "weekly") {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_PAYOUT_CYCLE",
+      error: 'Payout cycle must be either "daily" or "weekly".'
+    };
+  }
+  const explicitAddon = params.dailyWithdrawalAddon !== void 0 && params.dailyWithdrawalAddon !== null ? Boolean(params.dailyWithdrawalAddon) : params.dailyWithdrawalsUnlocked !== void 0 && params.dailyWithdrawalsUnlocked !== null ? Boolean(params.dailyWithdrawalsUnlocked) : null;
+  if (rawCycle !== null && explicitAddon !== null) {
+    const cycleIsDaily = rawCycle === "daily";
+    if (cycleIsDaily !== explicitAddon) {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_PAYOUT_CYCLE",
+        error: "Submitted payout cycle does not match Daily Withdrawal add-on selection."
+      };
+    }
+  }
+  const dailyWithdrawalAddon = explicitAddon !== null ? explicitAddon : rawCycle === "daily";
+  const payoutCycle = dailyWithdrawalAddon ? "daily" : "weekly";
+  const pricing = calculateDiscountedPrice(
+    matchedPkg.price,
+    params.promoCode || "NONE",
+    {
+      dailyWithdrawalsAddon: dailyWithdrawalAddon,
+      resetCourtesyDiscount: Boolean(params.resetCourtesyDiscount)
+    }
+  );
+  const tier = String(params.tier || matchedPkg.tier || "funded-challenge").trim().slice(0, 48) || "funded-challenge";
+  const cleanTitle = (matchedPkg.tierName || "Direct Live Funded").trim();
+  const tierName = `$${matchedPkg.size.toLocaleString("en-US")} ${cleanTitle}`;
+  return {
+    ok: true,
+    pkg: matchedPkg,
+    size: matchedPkg.size,
+    tier,
+    tierName,
+    basePrice: Number(matchedPkg.price.toFixed(2)),
+    discountedBasePrice: Number(pricing.discountedBasePrice.toFixed(2)),
+    promoCode: pricing.promoCode,
+    promoDiscountPercent: pricing.promoDiscountPercent,
+    promoDiscountAmount: Number(pricing.promoDiscountAmount.toFixed(2)),
+    courtesyDiscountAmount: Number(pricing.courtesyDiscountAmount.toFixed(2)),
+    dailyWithdrawalAddon,
+    dailyAddonFee: Number(pricing.dailyWithdrawalAddOnFee.toFixed(2)),
+    finalPrice: Number(pricing.finalTotal.toFixed(2)),
+    payoutCycle
+  };
+}
 function normalizeChallengeAccountType(input) {
   if (!input) return "funded_challenge";
   const clean = String(input).toLowerCase().trim().replace(/[^a-z0-9_]/g, "_");
@@ -20868,7 +21298,17 @@ var NEON_UNIFIED_SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_kyc_verifications_user_submitted ON kyc_verifications(user_id, submitted_at DESC)`,
   // Unified 2FA verification timestamp columns (idempotent)
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS two_fa_verified_at TIMESTAMPTZ`,
-  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS two_fa_verified_at TIMESTAMPTZ`
+  `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS two_fa_verified_at TIMESTAMPTZ`,
+  // Cross-device chart drawings persistence (per canonical user_id + symbol)
+  `CREATE TABLE IF NOT EXISTS user_chart_drawings (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    symbol TEXT NOT NULL,
+    drawings_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    updated_at_ms BIGINT NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, symbol)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_chart_drawings_user_updated ON user_chart_drawings(user_id, updated_at DESC)`
 ];
 async function hashSessionTokenSha256(token) {
   const bytes = new TextEncoder().encode(String(token || ""));
@@ -21026,16 +21466,10 @@ function computeAffiliateCommission(kind, baseAmount) {
 }
 function validateSelfCapitalPurchaseInput(body) {
   const raw = body && typeof body === "object" ? body : {};
-  const size = Number(raw.size ?? raw.accountSize ?? 1e4);
-  const price = roundMoney(Number(raw.price ?? raw.paidAmount ?? 0));
-  if (!Number.isFinite(price) || price <= 0 || price > 5e5) {
-    return {
-      ok: false,
-      status: 400,
-      code: "INVALID_PRICE",
-      error: "A valid funded account purchase price greater than $0.00 is required."
-    };
-  }
+  const size = Number(raw.size ?? raw.accountSize ?? 0);
+  const rawClientPrice = raw.final_price ?? raw.finalPrice ?? raw.price ?? raw.paidAmount;
+  const hasExplicitClientPrice = rawClientPrice !== void 0 && rawClientPrice !== null && String(rawClientPrice).trim() !== "";
+  const clientPrice = roundMoney(Number(rawClientPrice ?? 0));
   if (!Number.isFinite(size) || size < 1e3 || size > 5e6) {
     return {
       ok: false,
@@ -21044,16 +21478,48 @@ function validateSelfCapitalPurchaseInput(body) {
       error: "A valid funded account size (minimum $1,000) is required."
     };
   }
-  const tier = String(raw.tier || "instant").trim().slice(0, 48) || "instant";
-  const tierName = String(raw.tierName || raw.planName || `$${size.toLocaleString("en-US")} Direct Live Funded`).trim().slice(0, 120) || `$${size.toLocaleString("en-US")} Direct Live Funded`;
+  if (hasExplicitClientPrice && (!Number.isFinite(clientPrice) || clientPrice <= 0 || clientPrice > 5e5)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_PRICE",
+      error: "A valid funded account purchase price greater than $0.00 is required."
+    };
+  }
+  const resolved = resolveAuthoritativeFundedPackagePricing({
+    size,
+    tier: raw.tier,
+    promoCode: raw.promoCode ?? raw.promo_code ?? "NONE",
+    dailyWithdrawalAddon: raw.daily_withdrawal_addon ?? raw.dailyWithdrawalAddon,
+    dailyWithdrawalsUnlocked: raw.dailyWithdrawalsUnlocked ?? raw.daily_withdrawals_unlocked,
+    payoutCycle: raw.payout_cycle ?? raw.payoutCycle
+  });
+  if (!resolved.ok) {
+    return resolved;
+  }
+  if (hasExplicitClientPrice && Math.abs(clientPrice - resolved.finalPrice) > 0.02) {
+    return {
+      ok: false,
+      status: 400,
+      code: "PRICE_MISMATCH",
+      error: `Package price mismatch for $${resolved.size.toLocaleString("en-US")} (${resolved.payoutCycle} payout). Expected $${resolved.finalPrice.toFixed(2)}, received $${clientPrice.toFixed(2)}.`
+    };
+  }
+  const tier = String(raw.tier || resolved.tier || "instant").trim().slice(0, 48) || "instant";
+  const tierName = String(raw.tierName || raw.planName || resolved.tierName).trim().slice(0, 120) || resolved.tierName;
   return {
     ok: true,
     data: {
       tier,
       tierName,
-      size: roundMoney(size),
-      price,
-      dailyWithdrawalsUnlocked: Boolean(raw.dailyWithdrawalsUnlocked)
+      size: resolved.size,
+      price: resolved.finalPrice,
+      basePrice: resolved.discountedBasePrice,
+      dailyAddonFee: resolved.dailyAddonFee,
+      dailyWithdrawalsUnlocked: resolved.dailyWithdrawalAddon,
+      dailyWithdrawalAddon: resolved.dailyWithdrawalAddon,
+      payoutCycle: resolved.payoutCycle,
+      promoCode: String(resolved.promoCode || "NONE")
     }
   };
 }
@@ -23474,7 +23940,18 @@ async function purchaseLiveFundedFromSelfCapitalAtomic(runTx, params) {
   if (!validation.ok) {
     throw new LedgerBusinessError(validation.status, validation.code, validation.error);
   }
-  const { tier, tierName, size, price, dailyWithdrawalsUnlocked } = validation.data;
+  const {
+    tier,
+    tierName,
+    size,
+    price,
+    basePrice,
+    dailyAddonFee,
+    dailyWithdrawalsUnlocked,
+    dailyWithdrawalAddon,
+    payoutCycle,
+    promoCode
+  } = validation.data;
   return runTx(async (q) => {
     const profileRows = await q(
       "SELECT * FROM user_profiles WHERE id = $1 LIMIT 1 FOR UPDATE",
@@ -23608,7 +24085,8 @@ async function purchaseLiveFundedFromSelfCapitalAtomic(runTx, params) {
       ]
     );
     const txHash = `SELF_CAPITAL_${Date.now()}_${randomShortHex(4)}`;
-    const purchaseNote = `Purchased ${tierName} ($${size.toLocaleString("en-US")}) from Self-Capital balance`;
+    const payoutTag = dailyWithdrawalAddon ? `Daily Withdrawal Add-on (+30%, +$${dailyAddonFee.toFixed(2)})` : "Weekly Payout";
+    const purchaseNote = `Purchased ${tierName} ($${size.toLocaleString("en-US")}) [${payoutTag}] from Self-Capital balance`;
     const walletTxRows = await q(
       `INSERT INTO wallet_transactions (
         user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
@@ -23649,7 +24127,7 @@ async function purchaseLiveFundedFromSelfCapitalAtomic(runTx, params) {
       baseAmount: price,
       accountType: "live_funded",
       status: "completed",
-      noteSuffix: tierName
+      noteSuffix: `${tierName} (${payoutCycle})`
     });
     const affiliateCommission = commRes.commission;
     const affiliateCommissions = commRes.commission ? [commRes.commission] : [];
@@ -23659,6 +24137,14 @@ async function purchaseLiveFundedFromSelfCapitalAtomic(runTx, params) {
       tradingAccount: createdTradingAccount,
       fundedMirror: fundedMirrorRows[0] || null,
       walletTransaction: purchaseWalletTx,
+      basePrice,
+      dailyAddonFee,
+      finalPrice: price,
+      dailyWithdrawalAddon,
+      daily_withdrawal_addon: dailyWithdrawalAddon,
+      payoutCycle,
+      payout_cycle: payoutCycle,
+      promoCode,
       deductedAmount: price,
       previousSelfBalance: availableBalance,
       remainingSelfBalance,
@@ -25108,6 +25594,142 @@ function evaluateMissedPayoutCandidate(input) {
     shortfall: 0,
     reason: "No verifiable missing payout evidence; skipped to prevent double-credit."
   };
+}
+
+// src/utils/chartDrawingsPersistence.ts
+var MAX_CHART_DRAWINGS_PER_SYMBOL = 200;
+var ALLOWED_DRAWING_TYPES = /* @__PURE__ */ new Set([
+  "trendline",
+  "horizontal-line",
+  "rectangle",
+  "gann-box",
+  "arc",
+  "curve",
+  "cross-line",
+  "parallel-channel",
+  "ray",
+  "extended-line",
+  "triangle",
+  "horizontal-ray",
+  "support-resistance",
+  "vertical-ray",
+  "fibonacci",
+  "brush"
+]);
+var ALLOWED_LINE_STYLES = /* @__PURE__ */ new Set([
+  "solid",
+  "dashed",
+  "dotted"
+]);
+function normalizeDrawingAssetScope(symbol) {
+  const clean = String(symbol ?? "").trim().toUpperCase();
+  if (!clean) return "EUR/USD_(OTC)";
+  return clean.replace(/\s+/g, "_").replace(/[^A-Z0-9/_-]/g, "");
+}
+function isFinitePositiveOrZero(v) {
+  return typeof v === "number" && Number.isFinite(v);
+}
+function isValidTimeMs(v) {
+  return typeof v === "number" && Number.isFinite(v) && v > 0;
+}
+function isValidPrice(v) {
+  return typeof v === "number" && Number.isFinite(v) && v > 0;
+}
+function sanitizePersistedDrawing(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw;
+  const rawType = String(obj.type ?? "").trim();
+  if (!ALLOWED_DRAWING_TYPES.has(rawType)) return null;
+  const id = String(obj.id ?? "").trim();
+  if (!id) return null;
+  const startPrice = isValidPrice(obj.startPrice) ? obj.startPrice : void 0;
+  const endPrice = isValidPrice(obj.endPrice) ? obj.endPrice : void 0;
+  const startTimeMs = isValidTimeMs(obj.startTimeMs) ? obj.startTimeMs : void 0;
+  const endTimeMs = isValidTimeMs(obj.endTimeMs) ? obj.endTimeMs : void 0;
+  const startX = isFinitePositiveOrZero(obj.startX) ? obj.startX : 0;
+  const startY = isFinitePositiveOrZero(obj.startY) ? obj.startY : 0;
+  const endX = isFinitePositiveOrZero(obj.endX) ? obj.endX : startX;
+  const endY = isFinitePositiveOrZero(obj.endY) ? obj.endY : startY;
+  let pointsWorld;
+  if (Array.isArray(obj.pointsWorld)) {
+    const validWorld = obj.pointsWorld.filter(
+      (pt) => Boolean(pt && typeof pt === "object") && isValidTimeMs(pt.timeMs) && isValidPrice(pt.price)
+    ).map((pt) => ({ timeMs: pt.timeMs, price: pt.price }));
+    if (validWorld.length > 0) pointsWorld = validWorld;
+  }
+  let points;
+  if (Array.isArray(obj.points)) {
+    const validScreen = obj.points.filter(
+      (pt) => Boolean(pt && typeof pt === "object") && isFinitePositiveOrZero(pt.x) && isFinitePositiveOrZero(pt.y)
+    ).map((pt) => ({ x: pt.x, y: pt.y }));
+    if (validScreen.length > 0) points = validScreen;
+  }
+  if (rawType === "brush") {
+    if ((!pointsWorld || pointsWorld.length < 2) && (!points || points.length < 2)) {
+      return null;
+    }
+  } else if (rawType === "horizontal-line" || rawType === "horizontal-ray" || rawType === "support-resistance") {
+    if (startPrice === void 0 && !isFinitePositiveOrZero(obj.startY)) {
+      return null;
+    }
+  } else if (rawType === "vertical-ray" || rawType === "cross-line") {
+    const hasWorldAnchor = startTimeMs !== void 0 && (rawType === "vertical-ray" || startPrice !== void 0);
+    const hasScreenFallback = isFinitePositiveOrZero(obj.startX) && isFinitePositiveOrZero(obj.startY);
+    if (!hasWorldAnchor && !hasScreenFallback) {
+      return null;
+    }
+  } else {
+    const hasWorldAnchors = startTimeMs !== void 0 && startPrice !== void 0 && endTimeMs !== void 0 && endPrice !== void 0;
+    const hasScreenFallback = isFinitePositiveOrZero(obj.startX) && isFinitePositiveOrZero(obj.startY) && isFinitePositiveOrZero(obj.endX) && isFinitePositiveOrZero(obj.endY);
+    if (!hasWorldAnchors && !hasScreenFallback) {
+      return null;
+    }
+  }
+  const rawColor = typeof obj.color === "string" && obj.color.trim() ? obj.color.trim() : "#ff8800";
+  const rawWidth = Number(obj.width);
+  const width = Number.isFinite(rawWidth) && rawWidth >= 1 && rawWidth <= 8 ? rawWidth : 2;
+  const rawStyle = String(obj.lineStyle ?? "solid");
+  const lineStyle = ALLOWED_LINE_STYLES.has(rawStyle) ? rawStyle : "solid";
+  const sanitized = {
+    id,
+    type: rawType,
+    startX,
+    startY,
+    endX,
+    endY,
+    color: rawColor,
+    width,
+    lineStyle,
+    fillOpacity: typeof obj.fillOpacity === "number" && Number.isFinite(obj.fillOpacity) ? Math.max(0.02, Math.min(0.8, obj.fillOpacity)) : 0.14,
+    ...isFinitePositiveOrZero(obj.controlX) ? { controlX: obj.controlX } : {},
+    ...isFinitePositiveOrZero(obj.controlY) ? { controlY: obj.controlY } : {},
+    ...isFinitePositiveOrZero(obj.startCandleIndex) ? { startCandleIndex: obj.startCandleIndex } : {},
+    ...isFinitePositiveOrZero(obj.endCandleIndex) ? { endCandleIndex: obj.endCandleIndex } : {},
+    ...isFinitePositiveOrZero(obj.controlCandleIndex) ? { controlCandleIndex: obj.controlCandleIndex } : {},
+    ...startPrice !== void 0 ? { startPrice } : {},
+    ...endPrice !== void 0 ? { endPrice } : {},
+    ...startTimeMs !== void 0 ? { startTimeMs } : {},
+    ...endTimeMs !== void 0 ? { endTimeMs } : {},
+    ...isValidPrice(obj.controlPrice) ? { controlPrice: obj.controlPrice } : {},
+    ...isValidTimeMs(obj.controlTimeMs) ? { controlTimeMs: obj.controlTimeMs } : {},
+    ...points ? { points } : {},
+    ...pointsWorld ? { pointsWorld } : {},
+    ...isValidTimeMs(obj.createdAt) ? { createdAt: obj.createdAt } : {}
+  };
+  return sanitized;
+}
+function sanitizeDrawingList(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const result = [];
+  for (const item of rawList) {
+    const clean = sanitizePersistedDrawing(item);
+    if (!clean || seen.has(clean.id)) continue;
+    seen.add(clean.id);
+    result.push(clean);
+    if (result.length >= MAX_CHART_DRAWINGS_PER_SYMBOL) break;
+  }
+  return result;
 }
 
 // src/utils/neonUnifiedOperations.ts
@@ -28112,6 +28734,113 @@ async function isNeonUserSessionRevoked(runQuery, token) {
   } catch {
     return false;
   }
+}
+async function getUserChartDrawingsFromNeon(runQuery, params) {
+  const cleanSymbol = normalizeDrawingAssetScope(params.symbol);
+  const canonicalUser = await ensureCanonicalNeonUser(runQuery, {
+    id: params.userProfile.id,
+    email: String(params.userProfile.email || ""),
+    full_name: params.userProfile.full_name || params.userProfile.name || "Trader"
+  });
+  const canonicalUserId = String(canonicalUser?.id || "");
+  if (!isValidUuid(canonicalUserId)) {
+    return { symbol: cleanSymbol, drawings: [], updatedAtMs: 0 };
+  }
+  const rows = await runQuery(
+    `SELECT symbol, drawings_json, updated_at_ms
+     FROM user_chart_drawings
+     WHERE user_id = $1::uuid AND symbol = $2
+     LIMIT 1`,
+    [canonicalUserId, cleanSymbol]
+  ).catch(() => []);
+  const row = rows[0];
+  if (!row) {
+    return { symbol: cleanSymbol, drawings: [], updatedAtMs: 0 };
+  }
+  let rawList = row.drawings_json;
+  if (typeof rawList === "string") {
+    try {
+      rawList = JSON.parse(rawList);
+    } catch {
+      rawList = [];
+    }
+  }
+  const cleanDrawings = sanitizeDrawingList(rawList);
+  const updatedAtMs = Number(row.updated_at_ms ?? 0);
+  return {
+    symbol: cleanSymbol,
+    drawings: cleanDrawings,
+    updatedAtMs: Number.isFinite(updatedAtMs) && updatedAtMs > 0 ? Math.floor(updatedAtMs) : 0
+  };
+}
+async function upsertUserChartDrawingsAtomic(runTx, params) {
+  if (!Array.isArray(params.drawings)) {
+    throw new LedgerBusinessError(400, "INVALID_DRAWINGS_PAYLOAD", "Drawings payload must be an array.");
+  }
+  const cleanSymbol = normalizeDrawingAssetScope(params.symbol);
+  const sanitizedDrawings = sanitizeDrawingList(params.drawings);
+  const nowMs = Date.now();
+  const rawTs = Number(params.updatedAtMs ?? nowMs);
+  const safeUpdatedAtMs = Number.isFinite(rawTs) && rawTs > 0 ? Math.min(nowMs + 6e4, Math.floor(rawTs)) : nowMs;
+  return runTx(async (q) => {
+    const canonicalUser = await ensureCanonicalNeonUser(q, {
+      id: params.userProfile.id,
+      email: String(params.userProfile.email || ""),
+      full_name: params.userProfile.full_name || params.userProfile.name || "Trader"
+    });
+    const canonicalUserId = String(canonicalUser?.id || "");
+    if (!isValidUuid(canonicalUserId)) {
+      throw new LedgerBusinessError(401, "UNAUTHENTICATED", "Authenticated user account not found.");
+    }
+    await q(
+      `CREATE TABLE IF NOT EXISTS user_chart_drawings (
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        symbol TEXT NOT NULL,
+        drawings_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+        updated_at_ms BIGINT NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (user_id, symbol)
+      )`
+    ).catch(() => {
+    });
+    const savedRows = await q(
+      `INSERT INTO user_chart_drawings (user_id, symbol, drawings_json, updated_at_ms, updated_at)
+       VALUES ($1::uuid, $2, $3::jsonb, $4::bigint, NOW())
+       ON CONFLICT (user_id, symbol) DO UPDATE
+         SET drawings_json = CASE
+               WHEN user_chart_drawings.updated_at_ms <= EXCLUDED.updated_at_ms
+                 THEN EXCLUDED.drawings_json
+               ELSE user_chart_drawings.drawings_json
+             END,
+             updated_at_ms = GREATEST(user_chart_drawings.updated_at_ms, EXCLUDED.updated_at_ms),
+             updated_at = NOW()
+       RETURNING symbol, drawings_json, updated_at_ms`,
+      [canonicalUserId, cleanSymbol, JSON.stringify(sanitizedDrawings), safeUpdatedAtMs]
+    );
+    const row = savedRows[0];
+    if (!row) {
+      return {
+        symbol: cleanSymbol,
+        drawings: sanitizedDrawings,
+        updatedAtMs: safeUpdatedAtMs
+      };
+    }
+    let rawList = row.drawings_json;
+    if (typeof rawList === "string") {
+      try {
+        rawList = JSON.parse(rawList);
+      } catch {
+        rawList = [];
+      }
+    }
+    const finalDrawings = sanitizeDrawingList(rawList);
+    const finalUpdatedAt = Number(row.updated_at_ms ?? safeUpdatedAtMs);
+    return {
+      symbol: cleanSymbol,
+      drawings: finalDrawings,
+      updatedAtMs: Number.isFinite(finalUpdatedAt) && finalUpdatedAt > 0 ? Math.floor(finalUpdatedAt) : safeUpdatedAtMs
+    };
+  });
 }
 
 // src/utils/timezonePreference.ts
@@ -31660,6 +32389,9 @@ function mapNeonAccountsToTradingAccounts(params) {
     const dailyLimit = Number(f.daily_loss_limit_percent ?? 5);
     const tier = String(f.tier || "instant");
     const phase = String(f.phase || "funded");
+    const rowIsBreached = isAccountRecordBreachedOrInactive(f);
+    const derivedIsBreached = typeof f.is_breached === "boolean" ? f.is_breached : rowIsBreached && !["disabled", "closed", "suspended", "archived", "inactive"].includes(status);
+    const derivedIsActive = typeof f.is_active === "boolean" ? f.is_active : rowIsBreached ? false : void 0;
     result.push({
       id: String(f.id),
       ownerId: userId,
@@ -31681,19 +32413,21 @@ function mapNeonAccountsToTradingAccounts(params) {
       phase,
       accountCategory: "funded",
       breachReason: f.breach_reason || void 0,
-      breachType: status.includes("breach") || status === "failed" || Boolean(f.breached_at) || Boolean(f.is_breached) ? status.includes("soft") ? "soft" : "hard" : void 0,
+      breachType: isBreachedOrInactiveStatusString(status) || Boolean(f.breached_at) || rowIsBreached ? status.includes("soft") ? "soft" : "hard" : void 0,
       breachedAt: f.breached_at ? new Date(f.breached_at).getTime() : void 0,
       breached_at: f.breached_at ? new Date(f.breached_at).toISOString() : null,
       disabled_at: f.disabled_at ? new Date(f.disabled_at).toISOString() : null,
       closed_at: f.closed_at ? new Date(f.closed_at).toISOString() : null,
-      ...typeof f.is_breached === "boolean" ? { is_breached: f.is_breached, isBreached: f.is_breached } : {},
-      is_active: typeof f.is_active === "boolean" ? f.is_active : void 0,
-      isActive: typeof f.is_active === "boolean" ? f.is_active : void 0,
+      ...derivedIsBreached ? { is_breached: true, isBreached: true } : typeof f.is_breached === "boolean" ? { is_breached: f.is_breached, isBreached: f.is_breached } : {},
+      is_active: derivedIsActive,
+      isActive: derivedIsActive,
       ...typeof f.active === "boolean" ? { active: f.active } : {},
       tradesCount: Number(f.trades_count ?? 0),
       winRate: Number(f.win_rate ?? 0),
       tradingDaysCompleted: 1,
       dailyWithdrawalsUnlocked: Boolean(f.daily_withdrawals_unlocked),
+      withdrawalFrequency: Boolean(f.daily_withdrawals_unlocked) ? "DAILY" : "WEEKLY",
+      payoutCycle: Boolean(f.daily_withdrawals_unlocked) ? "daily" : "weekly",
       firstWithdrawalCompleted: Boolean(f.first_withdrawal_completed),
       createdDate: f.created_at ? new Date(f.created_at).toISOString().split("T")[0] : (/* @__PURE__ */ new Date()).toISOString().split("T")[0],
       createdAt: f.created_at ? new Date(f.created_at).getTime() : Date.now()
@@ -32244,25 +32978,7 @@ async function getNeonAccountsForUser(userId, userEmail) {
   }
   const effectiveFundedRows = fundedRows.map((f) => {
     const match = f.trading_account_uuid && canonicalFundedByKey.get(String(f.trading_account_uuid)) || canonicalFundedByKey.get(String(f.id));
-    if (!match) return f;
-    const authBal = Number(match.balance ?? f.balance ?? f.account_size ?? 1e4);
-    const effectiveIsActive = match.is_active === false || f.is_active === false || match.active === false || f.active === false ? false : typeof match.is_active === "boolean" ? match.is_active : typeof f.is_active === "boolean" ? f.is_active : void 0;
-    const effectiveIsBreached = match.is_breached === true || match.isBreached === true || f.is_breached === true || f.isBreached === true;
-    return {
-      ...f,
-      balance: authBal,
-      equity: authBal,
-      status: String(match.status || f.status || "active").toLowerCase(),
-      ...match.state || f.state ? { state: String(match.state || f.state).toLowerCase() } : {},
-      ...match.account_status || f.account_status ? { account_status: String(match.account_status || f.account_status).toLowerCase() } : {},
-      breach_reason: match.breach_reason ?? f.breach_reason,
-      breached_at: match.breached_at ?? f.breached_at ?? null,
-      disabled_at: match.disabled_at ?? f.disabled_at ?? null,
-      closed_at: match.closed_at ?? f.closed_at ?? null,
-      ...effectiveIsBreached ? { is_breached: true } : {},
-      ...effectiveIsActive !== void 0 ? { is_active: effectiveIsActive } : {},
-      updated_at: match.updated_at || f.updated_at
-    };
+    return mergeFundedWithCanonicalRow(f, match);
   });
   const seenFundedIds = new Set(
     effectiveFundedRows.flatMap((f) => [String(f.id), f.trading_account_uuid ? String(f.trading_account_uuid) : ""])
@@ -33161,6 +33877,100 @@ function registerNeonRoutes(app, deps) {
   };
   app.patch("/api/profile/timezone", handleProfileTimezoneUpdate);
   app.post("/api/profile/timezone", handleProfileTimezoneUpdate);
+  app.get("/api/terminal/drawings", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true
+      });
+      if (!user) {
+        return res.status(401).json({
+          ok: false,
+          error: "Authentication required to load chart drawings.",
+          drawings: []
+        });
+      }
+      const symbol = typeof req.query?.symbol === "string" ? req.query.symbol : "";
+      const result = await getUserChartDrawingsFromNeon(queryNeon, {
+        userProfile: {
+          id: String(user.id),
+          email: user.email,
+          full_name: user.full_name
+        },
+        symbol
+      });
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        symbol: result.symbol,
+        drawings: result.drawings,
+        updatedAtMs: result.updatedAtMs,
+        serverTime: Date.now()
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load chart drawings.",
+        drawings: []
+      });
+    }
+  });
+  const handleSaveTerminalDrawings = async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true
+      });
+      if (!user) {
+        return res.status(401).json({
+          ok: false,
+          error: "Authentication required to save chart drawings."
+        });
+      }
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const symbol = typeof body.symbol === "string" ? body.symbol : "";
+      const drawings = body.drawings;
+      const updatedAtMs = body.updatedAtMs !== void 0 ? Number(body.updatedAtMs) : Date.now();
+      const saved = await upsertUserChartDrawingsAtomic(runNeonTransaction, {
+        userProfile: {
+          id: String(user.id),
+          email: user.email,
+          full_name: user.full_name
+        },
+        symbol,
+        drawings,
+        updatedAtMs
+      });
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        symbol: saved.symbol,
+        drawings: saved.drawings,
+        updatedAtMs: saved.updatedAtMs,
+        serverTime: Date.now()
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message
+        });
+      }
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to save chart drawings."
+      });
+    }
+  };
+  app.put("/api/terminal/drawings", handleSaveTerminalDrawings);
+  app.post("/api/terminal/drawings", handleSaveTerminalDrawings);
   app.post("/api/profile/lock", async (req, res) => {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: true });
@@ -33514,6 +34324,13 @@ function registerNeonRoutes(app, deps) {
         accounts,
         tradingAccount: result.tradingAccount,
         walletTransaction: result.walletTransaction,
+        basePrice: result.basePrice,
+        dailyAddonFee: result.dailyAddonFee,
+        finalPrice: result.finalPrice,
+        dailyWithdrawalAddon: result.dailyWithdrawalAddon,
+        daily_withdrawal_addon: result.daily_withdrawal_addon,
+        payoutCycle: result.payoutCycle,
+        payout_cycle: result.payout_cycle,
         deductedAmount: result.deductedAmount,
         previousSelfBalance: result.previousSelfBalance,
         remainingSelfBalance: result.remainingSelfBalance,

@@ -1,4 +1,5 @@
 import { supabase } from './supabase.ts';
+import { apiUpdateProfile } from './apiClient.ts';
 import type { UserProfile } from '../types/index.ts';
 
 export type OnboardingStepId =
@@ -363,9 +364,7 @@ export async function persistOnboardingCompletedToNeon(params: {
 
   let updatedInNeon = false;
   try {
-    const updater =
-      updateProfileFn ??
-      (await import('./apiClient.ts')).apiUpdateProfile;
+    const updater = updateProfileFn ?? apiUpdateProfile;
     const res = await updater({
       userId: userId || undefined,
       email: email || undefined,

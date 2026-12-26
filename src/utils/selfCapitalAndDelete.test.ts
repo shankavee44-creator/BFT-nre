@@ -148,7 +148,7 @@ test('Worker self_capital single source of truth, atomic funded buy, and passwor
     assert.equal(Boolean(buyBody.tradingAccount.allow_martingale), false);
     assert.equal(Boolean(buyBody.tradingAccount.allow_hedging), false);
 
-    // 5. Insufficient balance buy ($999 > $321) returns 400 with exact currentBalance and requiredAmount
+    // 5. Insufficient balance buy ($4,499 > $321) returns 400 with exact currentBalance and requiredAmount
     const failBuyRes = await handleApiRequest(
       new Request('https://bft-nre.pages.dev/api/accounts/purchase-from-balance', {
         method: 'POST',
@@ -161,7 +161,7 @@ test('Worker self_capital single source of truth, atomic funded buy, and passwor
           tier: 'instant',
           tierName: 'Direct Live $200K',
           size: 200000,
-          price: 999,
+          price: 4499,
         }),
       }),
       workerEnv
@@ -170,7 +170,7 @@ test('Worker self_capital single source of truth, atomic funded buy, and passwor
     assert.equal(failBuyRes.status, 400);
     assert.equal(failBuyBody.code, 'INSUFFICIENT_ACCOUNT_BALANCE');
     assert.equal(Number(failBuyBody.currentBalance), 321);
-    assert.equal(Number(failBuyBody.requiredAmount), 999);
+    assert.equal(Number(failBuyBody.requiredAmount), 4499);
 
     // 6. Delete account without 2FA enabled -> blocked with 403 TWO_FACTOR_REQUIRED
     const delNo2fa = await handleApiRequest(

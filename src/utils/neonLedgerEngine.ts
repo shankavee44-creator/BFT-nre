@@ -6,6 +6,7 @@
  * `self_funded_accounts`, `funded_accounts`, `deposits`).
  */
 import { formatCryptoNetworkLabel } from "./neonUnifiedEngine";
+import { resolveAuthoritativeFundedPackagePricing } from "./propRules";
 
 export const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -273,7 +274,12 @@ export interface ValidatedFundedPurchaseInput {
   tierName: string;
   size: number;
   price: number;
+  basePrice: number;
+  dailyAddonFee: number;
   dailyWithdrawalsUnlocked: boolean;
+  dailyWithdrawalAddon: boolean;
+  payoutCycle: "daily" | "weekly";
+  promoCode: string;
 }
 
 export function validateSelfCapitalPurchaseInput(
@@ -282,17 +288,11 @@ export function validateSelfCapitalPurchaseInput(
   | { ok: true; data: ValidatedFundedPurchaseInput }
   | { ok: false; status: number; code: string; error: string } {
   const raw = body && typeof body === "object" ? body : {};
-  const size = Number(raw.size ?? raw.accountSize ?? 10000);
-  const price = roundMoney(Number(raw.price ?? raw.paidAmount ?? 0));
-
-  if (!Number.isFinite(price) || price <= 0 || price > 500_000) {
-    return {
-      ok: false,
-      status: 400,
-      code: "INVALID_PRICE",
-      error: "A valid funded account purchase price greater than $0.00 is required.",
-    };
-  }
+  const size = Number(raw.size ?? raw.accountSize ?? 0);
+  const rawClientPrice = raw.final_price ?? raw.finalPrice ?? raw.price ?? raw.paidAmount;
+  const hasExplicitClientPrice =
+    rawClientPrice !== undefined && rawClientPrice !== null && String(rawClientPrice).trim() !== "";
+  const clientPrice = roundMoney(Number(rawClientPrice ?? 0));
 
   if (!Number.isFinite(size) || size < 1000 || size > 5_000_000) {
     return {
@@ -303,20 +303,56 @@ export function validateSelfCapitalPurchaseInput(
     };
   }
 
-  const tier = String(raw.tier || "instant").trim().slice(0, 48) || "instant";
+  if (hasExplicitClientPrice && (!Number.isFinite(clientPrice) || clientPrice <= 0 || clientPrice > 500_000)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_PRICE",
+      error: "A valid funded account purchase price greater than $0.00 is required.",
+    };
+  }
+
+  const resolved = resolveAuthoritativeFundedPackagePricing({
+    size,
+    tier: raw.tier,
+    promoCode: raw.promoCode ?? raw.promo_code ?? "NONE",
+    dailyWithdrawalAddon: raw.daily_withdrawal_addon ?? raw.dailyWithdrawalAddon,
+    dailyWithdrawalsUnlocked: raw.dailyWithdrawalsUnlocked ?? raw.daily_withdrawals_unlocked,
+    payoutCycle: raw.payout_cycle ?? raw.payoutCycle,
+  });
+
+  if (!resolved.ok) {
+    return resolved;
+  }
+
+  if (hasExplicitClientPrice && Math.abs(clientPrice - resolved.finalPrice) > 0.02) {
+    return {
+      ok: false,
+      status: 400,
+      code: "PRICE_MISMATCH",
+      error: `Package price mismatch for $${resolved.size.toLocaleString("en-US")} (${resolved.payoutCycle} payout). Expected $${resolved.finalPrice.toFixed(2)}, received $${clientPrice.toFixed(2)}.`,
+    };
+  }
+
+  const tier = String(raw.tier || resolved.tier || "instant").trim().slice(0, 48) || "instant";
   const tierName =
-    String(raw.tierName || raw.planName || `$${size.toLocaleString("en-US")} Direct Live Funded`)
+    String(raw.tierName || raw.planName || resolved.tierName)
       .trim()
-      .slice(0, 120) || `$${size.toLocaleString("en-US")} Direct Live Funded`;
+      .slice(0, 120) || resolved.tierName;
 
   return {
     ok: true,
     data: {
       tier,
       tierName,
-      size: roundMoney(size),
-      price,
-      dailyWithdrawalsUnlocked: Boolean(raw.dailyWithdrawalsUnlocked),
+      size: resolved.size,
+      price: resolved.finalPrice,
+      basePrice: resolved.discountedBasePrice,
+      dailyAddonFee: resolved.dailyAddonFee,
+      dailyWithdrawalsUnlocked: resolved.dailyWithdrawalAddon,
+      dailyWithdrawalAddon: resolved.dailyWithdrawalAddon,
+      payoutCycle: resolved.payoutCycle,
+      promoCode: String(resolved.promoCode || "NONE"),
     },
   };
 }

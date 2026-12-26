@@ -309,6 +309,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   const liveDiamondRef = useRef<HTMLDivElement | null>(null);
   const liveCountdownRef = useRef<HTMLDivElement | null>(null);
   const liveCountdownValueRef = useRef<HTMLSpanElement | null>(null);
+  const liveMobilePurchaseTextRef = useRef<HTMLSpanElement | null>(null);
   const livePriceBadgeRef = useRef<HTMLButtonElement | null>(null);
   const liveSyncRafRef = useRef<number | null>(null);
   const liveSyncUntilMsRef = useRef<number>(0);
@@ -370,6 +371,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     timeframe,
     chartType,
     tradeDurationSeconds,
+    clockExpiryLabel: clockExpiryLabel ?? null,
     containerSize: { width: 800, height: 500 },
     pane0Height: 500,
     candlesLength: 0,
@@ -787,6 +789,17 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           : priceText;
       if (livePriceBadgeRef.current.textContent !== formattedText) {
         livePriceBadgeRef.current.textContent = formattedText;
+      }
+    }
+    if (liveMobilePurchaseTextRef.current) {
+      const remSecGuide = Math.max(0, Math.floor(Number(state.tradeDurationSeconds || 60)));
+      const guideText = state.clockExpiryLabel
+        ? `${state.clockExpiryLabel} expiry`
+        : liveCountdownValueRef.current?.textContent
+        ? `${liveCountdownValueRef.current.textContent} till purchase`
+        : `${String(Math.floor(remSecGuide / 60)).padStart(2, '0')}:${String(remSecGuide % 60).padStart(2, '0')} till purchase`;
+      if (liveMobilePurchaseTextRef.current.textContent !== guideText) {
+        liveMobilePurchaseTextRef.current.textContent = guideText;
       }
     }
     if (tradeStartGuideRef.current) {
@@ -2952,6 +2965,7 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     currentPrice,
     timeframe,
     tradeDurationSeconds,
+    clockExpiryLabel: clockExpiryLabel ?? null,
     containerSize,
     pane0Height: effectivePane0H,
     candlesLength: candles?.length || 0,
@@ -3800,16 +3814,16 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         className="pointer-events-none select-none absolute inset-x-0 top-0 z-[3] overflow-hidden"
         style={{ height: `${effectivePane0H}px`, contain: 'layout paint' }}
       >
-        {/* Trade start vertical dotted guide aligned to active live candle */}
+        {/* Trade start vertical dotted guide aligned to active live candle (Desktop) */}
         <div
           ref={tradeStartGuideRef}
-          className="absolute top-0 bottom-0 left-0 border-l border-dashed border-white/[0.17]"
+          className="hidden sm:block absolute top-0 bottom-0 left-0 border-l border-dashed border-white/[0.17]"
           style={{
             opacity: 0,
             willChange: 'transform, opacity',
           }}
         >
-          <div className="absolute top-7 sm:top-2.5 right-1.5 text-right leading-[1.15] font-sans text-[9.5px] font-medium tracking-wide text-white/35 whitespace-nowrap">
+          <div className="absolute top-2.5 right-1.5 text-right leading-[1.15] font-sans text-[9.5px] font-medium tracking-wide text-white/35 whitespace-nowrap">
             <div>Trade</div>
             <div>start</div>
           </div>
@@ -3818,13 +3832,13 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         {/* Trade end vertical hairline aligned to selected trade duration */}
         <div
           ref={tradeEndGuideRef}
-          className="absolute top-0 bottom-0 left-0 w-px bg-white/[0.14]"
+          className="absolute top-0 bottom-0 left-0 w-0 border-l border-dashed border-white/[0.18] sm:border-solid sm:border-white/[0.14]"
           style={{
             opacity: 0,
             willChange: 'transform, opacity',
           }}
         >
-          <div className="absolute top-7 sm:top-2.5 left-1.5 text-left leading-[1.15] font-sans text-[9.5px] font-medium tracking-wide text-white/35 whitespace-nowrap">
+          <div className="hidden sm:block absolute top-2.5 left-1.5 text-left leading-[1.15] font-sans text-[9.5px] font-medium tracking-wide text-white/35 whitespace-nowrap">
             <div>Trade</div>
             <div>end</div>
             {clockExpiryLabel && (
@@ -3833,6 +3847,12 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
               </div>
             )}
           </div>
+          <span
+            ref={liveMobilePurchaseTextRef}
+            className="sm:hidden absolute bottom-10 left-3.5 origin-bottom-left -rotate-90 font-mono text-[9.5px] font-medium text-white/40 whitespace-nowrap tabular-nums"
+          >
+            {clockExpiryLabel ? `${clockExpiryLabel} expiry` : `${candleCountdown} till purchase`}
+          </span>
         </div>
       </div>
 
@@ -4135,7 +4155,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
                     }}
                   >
                     <span className="font-semibold tracking-tight text-white/95">
-                      {visual.formattedAxisTag}
+                      <span className="md:hidden">
+                        {visual.isCall ? 'BUY' : 'SELL'} {visual.formattedStake}
+                      </span>
+                      <span className="hidden md:inline">{visual.formattedAxisTag}</span>
                     </span>
                     <span className="w-px h-2.5 bg-white/25 shrink-0" aria-hidden="true" />
                     <span className="font-bold text-white tabular-nums">
@@ -4203,10 +4226,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         </div>
       )}
 
-      {/* Minimal Bottom-Center Zoom (- / +) & Auto-Scale / Center Reset Pill */}
+      {/* Minimal Bottom-Center Zoom (- / +) & Auto-Scale / Center Reset Pill (Desktop Only; mobile uses pinch/pan + bottom-left tools) */}
       <div
         data-testid="chart-zoom-controls"
-        className="absolute bottom-7 left-1/2 -translate-x-1/2 z-25 flex items-center gap-1.5 select-none"
+        className="hidden md:flex absolute bottom-7 left-1/2 -translate-x-1/2 z-25 items-center gap-1.5 select-none"
       >
         <div className="flex items-center rounded-lg overflow-hidden bg-[#181B21]/95 border border-white/[0.08]">
           <button
