@@ -147,7 +147,16 @@ import {
   insertPurchasedFundedWallet,
   insertPurchasedFundedWalletWithResult,
   syncFundedWalletBreachState,
+  readLocalFundedWallets,
+  purgeBreachedOrRemovedFundedWallets,
 } from './utils/fundedWalletAnalytics';
+import {
+  filterEligibleActiveAccounts,
+  isAccountRecordBreachedOrInactive,
+  isSingleAccountEligible,
+  isWalletRecordBreachedOrInactive,
+  resolveFallbackActiveAccount,
+} from './utils/accountBreachFilter';
 import {
   purchaseFundedAccountInSupabase,
   applyFundedAccountRealtimeEvent,
@@ -504,13 +513,49 @@ export default function App() {
 
   // Initial load & Direct Referral URL Detection -> Auto-Open Registration Modal
   useEffect(() => {
+    const localWallets = readLocalFundedWallets();
     const loadedAccounts = loadAccounts();
     const activeId = loadActiveAccountId();
     const initialUrlAccountId = parseAccountIdFromSearch(window.location.search);
-    const effectiveActiveId = initialUrlAccountId || activeId;
+    let effectiveActiveId = initialUrlAccountId || activeId;
+
+    const matchedLoaded = effectiveActiveId
+      ? findMatchingAccount(loadedAccounts, effectiveActiveId)
+      : undefined;
+    const walletForCandidate = localWallets.find(
+      (w) =>
+        effectiveActiveId &&
+        (w.account_id === effectiveActiveId || w.id === effectiveActiveId)
+    );
+    const candidateWalletBreached = Boolean(
+      walletForCandidate && isWalletRecordBreachedOrInactive(walletForCandidate)
+    );
+    const shouldFallbackOnMount =
+      candidateWalletBreached ||
+      (matchedLoaded && !isSingleAccountEligible(matchedLoaded, localWallets));
+
+    if (shouldFallbackOnMount) {
+      const fallback = resolveFallbackActiveAccount(loadedAccounts, null, localWallets);
+      effectiveActiveId = fallback?.id || '';
+      saveActiveAccountId(effectiveActiveId);
+      if (
+        initialUrlAccountId &&
+        typeof window !== 'undefined' &&
+        window.location.pathname.includes('/terminal')
+      ) {
+        const cleanUrl = buildTerminalUrlWithAccountId(
+          effectiveActiveId || null,
+          window.location.search
+        );
+        if (window.location.pathname + window.location.search !== cleanUrl) {
+          window.history.replaceState(null, '', cleanUrl);
+        }
+      }
+    }
+
     setAccounts(loadedAccounts);
     setActiveAccountId(effectiveActiveId);
-    if (initialUrlAccountId) {
+    if (initialUrlAccountId && !shouldFallbackOnMount) {
       setUrlRequestedAccountId(initialUrlAccountId);
       saveActiveAccountId(initialUrlAccountId);
     }
@@ -756,12 +801,17 @@ export default function App() {
 
         if (Array.isArray(res.accounts)) {
           setAccounts((prev) => {
-            const mappedAccounts = res.accounts.map((a: TradingAccount) => {
-              const incoming = sanitizeAccountForAntiBreach({
+            const localWallets = readLocalFundedWallets();
+            const mappedAccounts: TradingAccount[] = res.accounts.map((a: TradingAccount): TradingAccount => {
+              const incomingRaw: TradingAccount = {
                 ...a,
                 ownerId: res.user.id,
                 ownerEmail: res.user.email,
-              });
+              };
+              const serverIsBreached = isAccountRecordBreachedOrInactive(incomingRaw);
+              const incoming: TradingAccount = serverIsBreached
+                ? incomingRaw
+                : sanitizeAccountForAntiBreach(incomingRaw);
               const localAcc = prev.find(
                 (p) =>
                   p.id === incoming.id ||
@@ -781,6 +831,15 @@ export default function App() {
                 localAcc.status === 'passed' ||
                 localAcc.status === 'passed_phase_1';
 
+              if (serverIsBreached) {
+                return {
+                  ...incoming,
+                  supabaseAccountId: localAcc.supabaseAccountId || incoming.supabaseAccountId,
+                  tradesCount: Math.max(localAcc.tradesCount || 0, incoming.tradesCount || 0),
+                  winRate: localAcc.winRate || incoming.winRate,
+                };
+              }
+
               return sanitizeAccountForAntiBreach({
                 ...incoming,
                 supabaseAccountId: localAcc.supabaseAccountId || incoming.supabaseAccountId,
@@ -797,37 +856,42 @@ export default function App() {
                 winRate: localAcc.winRate || incoming.winRate,
               });
             });
-            for (const prevAcc of prev) {
-              const existsInMapped = mappedAccounts.some(
-                (m: TradingAccount) =>
-                  m.id === prevAcc.id ||
-                  (prevAcc.supabaseAccountId && m.supabaseAccountId === prevAcc.supabaseAccountId) ||
-                  (m.loginId && prevAcc.loginId && m.loginId === prevAcc.loginId)
-              );
-              if (!existsInMapped && !isPersonalLiveAccount(prevAcc) && !isDemoAccount(prevAcc)) {
-                mappedAccounts.push(sanitizeAccountForAntiBreach(prevAcc));
-              }
-            }
+
+            const eligibleAccounts = filterEligibleActiveAccounts(mappedAccounts, localWallets);
+            purgeBreachedOrRemovedFundedWallets(
+              new Set(eligibleAccounts.map((acc: TradingAccount) => String(acc.id || '')))
+            );
             saveAccounts(mappedAccounts);
+
             const explicitUrlAcc = parseAccountIdFromSearch(window.location.search);
+            const urlMatchedEligible = explicitUrlAcc
+              ? findMatchingAccount(eligibleAccounts, explicitUrlAcc)
+              : undefined;
             const storedActiveId = loadActiveAccountId();
             const storedStillValid = Boolean(
-              storedActiveId && findMatchingAccount(mappedAccounts, storedActiveId)
+              storedActiveId && findMatchingAccount(eligibleAccounts, storedActiveId)
             );
-            if (explicitUrlAcc) {
-              setActiveAccountId(explicitUrlAcc);
-              saveActiveAccountId(explicitUrlAcc);
+            const preferredAcc = resolveFallbackActiveAccount(
+              mappedAccounts,
+              null,
+              localWallets
+            );
+
+            if (explicitUrlAcc && urlMatchedEligible) {
+              setActiveAccountId(urlMatchedEligible.id);
+              saveActiveAccountId(urlMatchedEligible.id);
+            } else if (explicitUrlAcc && !urlMatchedEligible) {
+              const nextActiveId = preferredAcc?.id || 'BFT-DEMO-001';
+              setActiveAccountId(nextActiveId);
+              saveActiveAccountId(nextActiveId);
+              setUrlRequestedAccountId(nextActiveId);
+              if (typeof window !== 'undefined' && window.location.pathname.includes('/terminal')) {
+                const nextUrl = buildTerminalUrlWithAccountId(nextActiveId, window.location.search);
+                if (window.location.pathname + window.location.search !== nextUrl) {
+                  window.history.replaceState(null, '', nextUrl);
+                }
+              }
             } else if (!storedActiveId || !storedStillValid) {
-              const preferredAcc =
-                mappedAccounts.find(
-                  (a: TradingAccount) =>
-                    !isDemoAccount(a) &&
-                    !isPersonalLiveAccount(a) &&
-                    a.phase === 'funded' &&
-                    a.currentBalance > 0
-                ) ||
-                mappedAccounts.find((a: TradingAccount) => isPersonalLiveAccount(a) && a.currentBalance > 0) ||
-                mappedAccounts.find((a: TradingAccount) => a.currentBalance > 0);
               const nextActiveId = preferredAcc?.id || 'BFT-DEMO-001';
               setActiveAccountId(nextActiveId);
               saveActiveAccountId(nextActiveId);
@@ -1758,45 +1822,24 @@ export default function App() {
         if (personalAcc && !protectedIds.has(personalAcc.id)) freshSelfBal = Number(personalAcc.currentBalance);
         if (fundedAcc && !protectedIds.has(fundedAcc.id)) freshFundedBal = Number(fundedAcc.currentBalance);
 
-        // If the persisted/active account became breached or disabled in Neon, immediately switch to an eligible account
-        const isEligibleServerAccount = (acc: TradingAccount | undefined | null) => {
-          if (!acc) return false;
-          if (isPersonalLiveAccount(acc) || isDemoAccount(acc)) {
-            const st = String(acc.status || '').trim().toLowerCase();
-            return st !== 'disabled' && st !== 'terminated';
-          }
-          if (isAccountHardBreached(acc) || isAccountSoftBreached(acc)) return false;
-          const st = String(acc.status || '').trim().toLowerCase();
-          if (
-            st.includes('breach') ||
-            st === 'failed' ||
-            st === 'disabled' ||
-            st === 'suspended' ||
-            st === 'closed' ||
-            st === 'terminated'
-          ) {
-            return false;
-          }
-          if ((acc as any).is_active === false || (acc as any).isActive === false) return false;
-          const rawBa = (acc as any).breached_at ?? (acc as any).breachedAt;
-          if (rawBa !== undefined && rawBa !== null && String(rawBa).trim() !== '' && Number(rawBa) !== 0) {
-            return false;
-          }
-          return true;
-        };
+        // If the persisted/active account became breached, disabled, archived, or removed in Neon, immediately switch to an eligible account
+        const localWallets = readLocalFundedWallets();
+        const eligibleServerAccounts = filterEligibleActiveAccounts(payload.accounts, localWallets);
+        purgeBreachedOrRemovedFundedWallets(
+          new Set(eligibleServerAccounts.map((acc: TradingAccount) => String(acc.id || '')))
+        );
 
-        const currentActiveAcc = findMatchingAccount(payload.accounts, activeAccountIdRef.current);
-        if (currentActiveAcc && !isEligibleServerAccount(currentActiveAcc)) {
+        const currentActiveId = activeAccountIdRef.current;
+        const currentActiveAcc = findMatchingAccount(payload.accounts, currentActiveId);
+        const currentIsIneligible = Boolean(
+          (currentActiveAcc && !isSingleAccountEligible(currentActiveAcc, localWallets)) ||
+            (!currentActiveAcc && currentActiveId && isExplicitNonDemoAccountId(currentActiveId))
+        );
+
+        if (currentIsIneligible) {
           const fallbackAcc =
-            payload.accounts.find(
-              (a: TradingAccount) =>
-                !isDemoAccount(a) && !isPersonalLiveAccount(a) && isEligibleServerAccount(a)
-            ) ||
-            (personalAcc && isEligibleServerAccount(personalAcc) ? personalAcc : null) ||
-            (demoAcc && isEligibleServerAccount(demoAcc) ? demoAcc : null) ||
-            payload.accounts.find((a: TradingAccount) => isEligibleServerAccount(a)) ||
-            null;
-          if (fallbackAcc && fallbackAcc.id !== activeAccountIdRef.current) {
+            resolveFallbackActiveAccount(payload.accounts, null, localWallets) || null;
+          if (fallbackAcc && fallbackAcc.id !== currentActiveId) {
             activeAccountIdRef.current = fallbackAcc.id;
             setActiveAccountId(fallbackAcc.id);
             saveActiveAccountId(fallbackAcc.id);
@@ -3263,6 +3306,21 @@ export default function App() {
           ownerId: fetchedAcc.ownerId || userProfile.id,
           ownerEmail: fetchedAcc.ownerEmail || userProfile.email,
         };
+        const localWallets = readLocalFundedWallets();
+        if (!isSingleAccountEligible(owned, localWallets)) {
+          const fallbackAcc = resolveFallbackActiveAccount(userAccounts, null, localWallets);
+          const nextId = fallbackAcc?.id || 'BFT-DEMO-001';
+          setActiveAccountId(nextId);
+          saveActiveAccountId(nextId);
+          setUrlRequestedAccountId(nextId);
+          if (typeof window !== 'undefined' && window.location.pathname.includes('/terminal')) {
+            const nextUrl = buildTerminalUrlWithAccountId(nextId, window.location.search);
+            if (window.location.pathname + window.location.search !== nextUrl) {
+              window.history.replaceState(null, '', nextUrl);
+            }
+          }
+          return;
+        }
         setAccounts((prev) => {
           const idx = prev.findIndex(
             (a) =>
@@ -3752,20 +3810,38 @@ export default function App() {
               ownerId: userId,
               ownerEmail: email,
             }));
+            const localWallets = readLocalFundedWallets();
+            const eligibleServerAccounts = filterEligibleActiveAccounts(
+              mappedServerAccounts,
+              localWallets
+            );
+            purgeBreachedOrRemovedFundedWallets(
+              new Set(eligibleServerAccounts.map((acc) => String(acc.id || '')))
+            );
             setAccounts(mappedServerAccounts);
             saveAccounts(mappedServerAccounts);
-            if (mappedServerAccounts.length > 0) {
-              setActiveAccountId(mappedServerAccounts[0].id);
-              saveActiveAccountId(mappedServerAccounts[0].id);
+            const preferredLoginAcc = resolveFallbackActiveAccount(
+              mappedServerAccounts,
+              null,
+              localWallets
+            );
+            if (preferredLoginAcc) {
+              setActiveAccountId(preferredLoginAcc.id);
+              saveActiveAccountId(preferredLoginAcc.id);
             } else {
               setActiveAccountId('');
               saveActiveAccountId('');
             }
           } else {
             const ownedAccounts = filterAccountsForUser(accounts, loadedOrCreatedProfile);
-            if (ownedAccounts.length > 0) {
-              setActiveAccountId(ownedAccounts[0].id);
-              saveActiveAccountId(ownedAccounts[0].id);
+            const preferredLocalAcc = resolveFallbackActiveAccount(
+              ownedAccounts,
+              null,
+              readLocalFundedWallets()
+            );
+            if (preferredLocalAcc) {
+              setActiveAccountId(preferredLocalAcc.id);
+              saveActiveAccountId(preferredLocalAcc.id);
             } else {
               setActiveAccountId('');
               saveActiveAccountId('');

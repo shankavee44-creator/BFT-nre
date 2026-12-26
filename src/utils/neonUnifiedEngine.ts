@@ -363,38 +363,81 @@ export type FundedRuleErrorCode =
   | "FUNDED_RISK_LIMIT_VIOLATION"
   | "INSUFFICIENT_BALANCE";
 
+const NON_TRADABLE_FUNDED_STATUSES = new Set([
+  "breached",
+  "hard_breached",
+  "hard-breached",
+  "soft_breached",
+  "soft-breached",
+  "failed",
+  "disabled",
+  "suspended",
+  "closed",
+  "liquidated",
+  "archived",
+  "terminated",
+]);
+
+function hasNonEmptyTimestamp(val: unknown): boolean {
+  if (val === undefined || val === null) return false;
+  if (typeof val === "number") return Number.isFinite(val) && val !== 0;
+  if (val instanceof Date) return Number.isFinite(val.getTime()) && val.getTime() !== 0;
+  const s = String(val).trim();
+  if (!s) return false;
+  const lower = s.toLowerCase();
+  return lower !== "0" && lower !== "null" && lower !== "undefined" && lower !== "false";
+}
+
 export function isNonTradableFundedStatus(status?: string | null): boolean {
   const s = String(status || "").trim().toLowerCase();
   if (!s || s === "active") return false;
-  return (
-    s.includes("breach") ||
-    s === "failed" ||
-    s === "disabled" ||
-    s === "suspended" ||
-    s === "closed" ||
-    s === "terminated"
-  );
+  return NON_TRADABLE_FUNDED_STATUSES.has(s) || s.includes("breach");
 }
 
 export function isFundedAccountBreachedOrInactive(row: {
   status?: string | null;
+  state?: string | null;
+  account_status?: string | null;
+  accountStatus?: string | null;
+  phase?: string | null;
+  is_breached?: boolean | null;
+  isBreached?: boolean | null;
   is_active?: boolean | null;
   isActive?: boolean | null;
+  active?: boolean | null;
   breached_at?: string | number | Date | null;
   breachedAt?: string | number | Date | null;
+  disabled_at?: string | number | Date | null;
+  disabledAt?: string | number | Date | null;
+  closed_at?: string | number | Date | null;
+  closedAt?: string | number | Date | null;
 }): boolean {
-  if (row.is_active === false || row.isActive === false) return true;
-  const ba = row.breached_at ?? row.breachedAt;
-  if (ba !== undefined && ba !== null && String(ba).trim() !== "" && Number(ba) !== 0) {
+  if (row.is_breached === true || row.isBreached === true) return true;
+  if (row.is_active === false || row.isActive === false || row.active === false) return true;
+  if (
+    hasNonEmptyTimestamp(row.breached_at ?? row.breachedAt) ||
+    hasNonEmptyTimestamp(row.disabled_at ?? row.disabledAt) ||
+    hasNonEmptyTimestamp(row.closed_at ?? row.closedAt)
+  ) {
     return true;
   }
-  return isNonTradableFundedStatus(row.status);
+  return (
+    isNonTradableFundedStatus(row.status) ||
+    isNonTradableFundedStatus(row.state) ||
+    isNonTradableFundedStatus(row.account_status ?? row.accountStatus) ||
+    isNonTradableFundedStatus(row.phase)
+  );
 }
 
 export function evaluateLiveFundedOrderRules(params: {
   accountStatus: string;
+  accountState?: string | null;
+  accountPhase?: string | null;
+  isBreached?: boolean | null;
   isActive?: boolean | null;
   breachedAt?: string | number | Date | null;
+  disabledAt?: string | number | Date | null;
+  closedAt?: string | number | Date | null;
   initialBalance: number;
   currentBalance: number;
   assetSymbol: string;
@@ -408,14 +451,23 @@ export function evaluateLiveFundedOrderRules(params: {
   if (
     isFundedAccountBreachedOrInactive({
       status,
+      state: params.accountState,
+      phase: params.accountPhase,
+      isBreached: params.isBreached,
       isActive: params.isActive,
       breachedAt: params.breachedAt,
+      disabledAt: params.disabledAt,
+      closedAt: params.closedAt,
     })
   ) {
     const label =
       params.isActive === false
         ? "disabled"
-        : status === "active" && params.breachedAt != null
+        : status === "active" &&
+          (params.breachedAt != null ||
+            params.disabledAt != null ||
+            params.closedAt != null ||
+            params.isBreached === true)
         ? "breached"
         : status || "breached";
     return {

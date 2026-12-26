@@ -137,13 +137,12 @@ async function ensureCanonicalTradingAccount(
   const f = legacyFunded[0];
   const initialBal = roundMoney2(Number(f.initial_balance ?? f.account_size ?? f.balance ?? 0));
   const curBal = roundMoney2(Number(f.balance ?? initialBal));
-  const normStatus = String(f.status || "active").toLowerCase().includes("breach")
-    ? "breached"
-    : String(f.status || "active").toLowerCase() === "suspended"
-    ? "suspended"
-    : String(f.status || "active").toLowerCase() === "closed"
-    ? "closed"
-    : "active";
+  const rawLegacyStatus = String(f.status || f.state || f.account_status || "active").trim().toLowerCase();
+  const normStatus = isFundedAccountBreachedOrInactive(f)
+    ? rawLegacyStatus === "active" || !rawLegacyStatus
+      ? "breached"
+      : rawLegacyStatus
+    : rawLegacyStatus || "active";
 
   const inserted = await q(
     `INSERT INTO trading_accounts (
@@ -1322,23 +1321,47 @@ export async function openTradeAtomic(
 
       const effectiveStatus = String(
         isFundedAccountBreachedOrInactive(tradingAccount)
-          ? tradingAccount.status || "breached"
+          ? tradingAccount.status || tradingAccount.state || tradingAccount.account_status || "breached"
           : legacyFunded && isFundedAccountBreachedOrInactive(legacyFunded)
-          ? legacyFunded.status || "breached"
+          ? legacyFunded.status || legacyFunded.state || legacyFunded.account_status || "breached"
           : tradingAccount.status || legacyFunded?.status || "active"
       ).toLowerCase();
       const effectiveIsActive =
-        tradingAccount.is_active === false || legacyFunded?.is_active === false
+        tradingAccount.is_active === false ||
+        tradingAccount.active === false ||
+        legacyFunded?.is_active === false ||
+        legacyFunded?.active === false
           ? false
           : tradingAccount.is_active ?? legacyFunded?.is_active ?? true;
+      const effectiveIsBreached =
+        tradingAccount.is_breached === true ||
+        tradingAccount.isBreached === true ||
+        legacyFunded?.is_breached === true ||
+        legacyFunded?.isBreached === true;
       const effectiveBreachedAt =
         tradingAccount.breached_at ?? legacyFunded?.breached_at ?? null;
+      const effectiveDisabledAt =
+        tradingAccount.disabled_at ?? legacyFunded?.disabled_at ?? null;
+      const effectiveClosedAt =
+        tradingAccount.closed_at ?? legacyFunded?.closed_at ?? null;
+      const effectiveState =
+        tradingAccount.state ?? legacyFunded?.state ?? null;
+      const effectiveAccountStatus =
+        tradingAccount.account_status ?? legacyFunded?.account_status ?? null;
+      const effectivePhase =
+        tradingAccount.phase ?? legacyFunded?.phase ?? null;
 
       if (
         isFundedAccountBreachedOrInactive({
           status: effectiveStatus,
+          state: effectiveState,
+          account_status: effectiveAccountStatus,
+          phase: effectivePhase,
+          is_breached: effectiveIsBreached,
           is_active: effectiveIsActive,
           breached_at: effectiveBreachedAt,
+          disabled_at: effectiveDisabledAt,
+          closed_at: effectiveClosedAt,
         })
       ) {
         const breachReasonText =
@@ -1383,8 +1406,13 @@ export async function openTradeAtomic(
           : durationSec;
       const check = evaluateLiveFundedOrderRules({
         accountStatus: effectiveStatus,
+        accountState: effectiveState ?? effectiveAccountStatus,
+        accountPhase: effectivePhase,
+        isBreached: effectiveIsBreached,
         isActive: effectiveIsActive,
         breachedAt: effectiveBreachedAt,
+        disabledAt: effectiveDisabledAt,
+        closedAt: effectiveClosedAt,
         initialBalance: initBal,
         currentBalance: curBal,
         assetSymbol: symbol,

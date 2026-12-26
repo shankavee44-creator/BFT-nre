@@ -117,6 +117,25 @@ test('mergeAuthoritativeNeonAccounts preserves hard-breached status from either 
   const merged = mergeAuthoritativeNeonAccounts(local, server);
   assert.equal(merged[0].status, 'breached');
   assert.equal(merged[0].breachReason, 'under_30s_trade');
+
+  // Authoritative server archived / is_active=false funded account preserves breach flags when trustServerStatus=true
+  const serverArchived = [
+    makeAccount({
+      id: 'BFT-ARCHIVED-1',
+      tier: 'instant',
+      phase: 'funded',
+      status: 'archived' as any,
+      is_active: false as any,
+      breached_at: '2026-12-25T09:00:00Z' as any,
+      currentBalance: 9885.5,
+    }),
+  ];
+  const mergedArchived = mergeAuthoritativeNeonAccounts([], serverArchived, {
+    trustServerStatus: true,
+    replaceWithServerList: true,
+  });
+  assert.equal(mergedArchived[0].status, 'archived');
+  assert.equal((mergedArchived[0] as any).is_active, false);
 });
 
 test('applyAuthoritativeAccountPatch applies immediate trade/deposit balance patch cleanly', () => {

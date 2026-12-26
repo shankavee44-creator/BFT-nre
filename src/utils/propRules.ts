@@ -1,4 +1,9 @@
 import type { EvaluationPackage, TradingAccount, BinaryTrade, WithdrawalRequest, RuleViolationLog, BinaryOptionDirection, PromoCodeType, ChallengeTier } from '../types/index.ts';
+import {
+  hasNonNullAccountTimestamp,
+  isAccountRecordBreachedOrInactive,
+  isBreachedOrInactiveStatusString,
+} from './accountBreachFilter.ts';
 
 export const PROMO_CODES: Record<string, { code: string; discountPercent: number; label: string; audience: string }> = {
   SPOOKY40: {
@@ -1093,13 +1098,23 @@ export function sanitizeAccountForAntiBreach(account: TradingAccount): TradingAc
     status === 'breached';
 
   const rawBreachedAt = (account as any).breached_at ?? (account as any).breachedAt;
+  const rawDisabledAt = (account as any).disabled_at ?? (account as any).disabledAt;
+  const rawClosedAt = (account as any).closed_at ?? (account as any).closedAt;
   const hasExplicitServerBreach =
+    (account as any).is_breached === true ||
+    (account as any).isBreached === true ||
     (account as any).is_active === false ||
     (account as any).isActive === false ||
-    (rawBreachedAt !== undefined &&
-      rawBreachedAt !== null &&
-      String(rawBreachedAt).trim() !== '' &&
-      Number(rawBreachedAt) !== 0) ||
+    (account as any).active === false ||
+    hasNonNullAccountTimestamp(rawBreachedAt) ||
+    hasNonNullAccountTimestamp(rawDisabledAt) ||
+    hasNonNullAccountTimestamp(rawClosedAt) ||
+    isBreachedOrInactiveStatusString((account as any).state) ||
+    isBreachedOrInactiveStatusString((account as any).account_status ?? (account as any).accountStatus) ||
+    isBreachedOrInactiveStatusString(account.phase) ||
+    ['disabled', 'closed', 'liquidated', 'suspended', 'archived', 'terminated'].includes(
+      String(status).trim().toLowerCase()
+    ) ||
     (typeof account.breachReason === 'string' && account.breachReason.trim().length > 0);
 
   // Personal Live, Demo, Passed accounts, or newly purchased accounts (including Instant Funded) with 0 trades and full balance must never be marked breached unless explicitly breached by the server
@@ -1158,40 +1173,23 @@ export function sanitizeAccountForAntiBreach(account: TradingAccount): TradingAc
 export function isAccountSoftBreached(account?: TradingAccount | null): boolean {
   if (!account || isPersonalLiveAccount(account) || isDemoAccount(account)) return false;
   return (
-    account.status === 'soft_breached' ||
-    account.status === 'soft-breached' ||
+    String(account.status || '').trim().toLowerCase() === 'soft_breached' ||
+    String(account.status || '').trim().toLowerCase() === 'soft-breached' ||
+    String((account as any).state || '').trim().toLowerCase() === 'soft_breached' ||
+    String((account as any).state || '').trim().toLowerCase() === 'soft-breached' ||
+    String((account as any).account_status || '').trim().toLowerCase() === 'soft_breached' ||
+    String((account as any).account_status || '').trim().toLowerCase() === 'soft-breached' ||
     account.breachType === 'soft'
   );
 }
 
 /**
- * Returns true if the account is permanently locked due to a Hard Breach (Overall Drawdown / Failed).
+ * Returns true if the account is permanently locked due to a Hard Breach (Overall Drawdown / Failed / Disabled / Archived / Liquidated).
  */
 export function isAccountHardBreached(account?: TradingAccount | null): boolean {
   if (!account || isPersonalLiveAccount(account) || isDemoAccount(account)) return false;
   if (isAccountSoftBreached(account)) return false;
-  if ((account as any).is_active === false || (account as any).isActive === false) return true;
-  const rawBreachedAt = (account as any).breached_at ?? (account as any).breachedAt;
-  if (
-    rawBreachedAt !== undefined &&
-    rawBreachedAt !== null &&
-    String(rawBreachedAt).trim() !== '' &&
-    Number(rawBreachedAt) !== 0
-  ) {
-    return true;
-  }
-  const s = String(account.status || '').trim().toLowerCase();
-  return (
-    s === 'hard_breached' ||
-    s === 'hard-breached' ||
-    s === 'failed' ||
-    s === 'breached' ||
-    s === 'disabled' ||
-    s === 'suspended' ||
-    s === 'closed' ||
-    s === 'terminated' ||
-    account.breachType === 'hard'
-  );
+  return isAccountRecordBreachedOrInactive(account);
 }
 
 /**

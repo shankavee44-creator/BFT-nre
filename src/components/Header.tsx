@@ -33,6 +33,11 @@ import {
   isDemoAccount,
 } from '../utils/propRules';
 import { getAuthoritativeAccountBalance } from '../utils/supabaseRealtimeSync';
+import {
+  isSingleAccountEligible,
+  resolveFallbackActiveAccount,
+} from '../utils/accountBreachFilter';
+import { readLocalFundedWallets } from '../utils/fundedWalletAnalytics';
 import { isRouteProtected } from '../utils/authRouting';
 import { BUILTIN_AVATARS } from '../utils/storage';
 import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from '../utils/profileAvatar';
@@ -90,9 +95,15 @@ export const Header: React.FC<HeaderProps> = ({
         ADMIN_EMAILS.includes((userProfile.email || '').toLowerCase().trim()))
   );
 
-  const authoritativeActiveBalance = getAuthoritativeAccountBalance(activeAccount, userProfile);
-  const isPersonalModeActive = isPersonalLiveAccount(activeAccount);
-  const isDemoModeActive = !activeAccount || isDemoAccount(activeAccount);
+  const localWallets = readLocalFundedWallets();
+  const safeActiveAccount =
+    activeAccount && isSingleAccountEligible(activeAccount, localWallets)
+      ? activeAccount
+      : resolveFallbackActiveAccount(accounts, activeAccount?.id, localWallets);
+
+  const authoritativeActiveBalance = getAuthoritativeAccountBalance(safeActiveAccount, userProfile);
+  const isPersonalModeActive = isPersonalLiveAccount(safeActiveAccount);
+  const isDemoModeActive = !safeActiveAccount || isDemoAccount(safeActiveAccount);
 
   useEffect(() => {
     const handleToggle = (e: any) => {
@@ -413,9 +424,9 @@ export const Header: React.FC<HeaderProps> = ({
                         ? 'Live'
                         : isDemoModeActive
                         ? 'Demo'
-                        : isChallengeBadgeAccount(activeAccount)
+                        : isChallengeBadgeAccount(safeActiveAccount)
                         ? 'Funded'
-                        : activeAccount?.id})
+                        : safeActiveAccount?.id})
                     </div>
                   </div>
                 </div>

@@ -43,7 +43,11 @@ import { resolveUserNumericId } from '../utils/p2pTransfer';
 import { HeaderNotificationCenter } from './HeaderNotificationCenter';
 import { ScopedErrorBoundary } from './ScopedErrorBoundary';
 import { readLocalFundedWallets } from '../utils/fundedWalletAnalytics';
-import { isBreachedOrTerminatedAccount } from './BreachStatusBadge';
+import {
+  filterEligibleActiveAccounts,
+  isSingleAccountEligible,
+  resolveFallbackActiveAccount,
+} from '../utils/accountBreachFilter';
 import { BUILTIN_AVATARS } from '../utils/storage';
 import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from '../utils/profileAvatar';
 
@@ -112,23 +116,22 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
   }, [isOpen]);
 
   const localWallets = readLocalFundedWallets();
-  const personalAccount = accounts.find(
-    (a) => isPersonalLiveAccount(a) && !isBreachedOrTerminatedAccount(a, localWallets)
-  );
-  const demoAccount = accounts.find(
-    (a) => isDemoAccount(a) && !isBreachedOrTerminatedAccount(a, localWallets)
-  );
-  const propAccounts = accounts.filter(
-    (a) =>
-      !isPersonalLiveAccount(a) &&
-      !isDemoAccount(a) &&
-      !isBreachedOrTerminatedAccount(a, localWallets)
+  const eligibleAccounts = filterEligibleActiveAccounts(accounts, localWallets);
+  const safeActiveAccount =
+    activeAccount && isSingleAccountEligible(activeAccount, localWallets)
+      ? activeAccount
+      : resolveFallbackActiveAccount(eligibleAccounts, activeAccount?.id, localWallets);
+
+  const personalAccount = eligibleAccounts.find((a) => isPersonalLiveAccount(a));
+  const demoAccount = eligibleAccounts.find((a) => isDemoAccount(a));
+  const propAccounts = eligibleAccounts.filter(
+    (a) => !isPersonalLiveAccount(a) && !isDemoAccount(a)
   );
 
   // Determine current active mode
-  const isDemoActive = !activeAccount || isDemoAccount(activeAccount);
-  const isPersonalActive = Boolean(activeAccount && isPersonalLiveAccount(activeAccount));
-  const isPropActive = Boolean(activeAccount && !isDemoActive && !isPersonalActive);
+  const isDemoActive = !safeActiveAccount || isDemoAccount(safeActiveAccount);
+  const isPersonalActive = Boolean(safeActiveAccount && isPersonalLiveAccount(safeActiveAccount));
+  const isPropActive = Boolean(safeActiveAccount && !isDemoActive && !isPersonalActive);
 
   // Authoritative balances
   const liveBalance =
@@ -143,29 +146,29 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
 
   const activePillBalance = isDemoActive
     ? demoBalance
-    : isPropActive && activeAccount
-    ? Number(activeAccount.currentBalance ?? activeAccount.equity ?? activeAccount.initialBalance ?? 0)
+    : isPropActive && safeActiveAccount
+    ? Number(safeActiveAccount.currentBalance ?? safeActiveAccount.equity ?? safeActiveAccount.initialBalance ?? 0)
     : liveBalance;
 
-  const activeBadge = resolveAccountBadgeMeta(activeAccount);
+  const activeBadge = resolveAccountBadgeMeta(safeActiveAccount);
   const isChallengeActive =
     isPropActive &&
-    Boolean(activeAccount) &&
+    Boolean(safeActiveAccount) &&
     activeBadge.account_tier === 'CHALLENGE' &&
     !activeBadge.isPassedChallenge;
 
   const isRealFundedActive =
     isPropActive &&
-    Boolean(activeAccount) &&
+    Boolean(safeActiveAccount) &&
     activeBadge.account_tier === 'REAL_FUNDED';
   const isPassedActive =
     isPropActive &&
-    Boolean(activeAccount) &&
+    Boolean(safeActiveAccount) &&
     activeBadge.isPassedChallenge;
 
   const activePillLabel = isDemoActive
     ? 'DEMO ACCOUNT'
-    : isPropActive && activeAccount
+    : isPropActive && safeActiveAccount
     ? isRealFundedActive
       ? 'Funded Account'
       : isPassedActive
@@ -180,9 +183,8 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
     soundEngine.playUiClick();
     const targetLive =
       personalAccount ||
-      accounts.find((a) => !isDemoAccount(a) && !isBreachedOrTerminatedAccount(a, localWallets)) ||
-      accounts.find((a) => !isBreachedOrTerminatedAccount(a, localWallets)) ||
-      accounts[0];
+      eligibleAccounts.find((a) => !isDemoAccount(a)) ||
+      eligibleAccounts[0];
     if (targetLive) {
       onSelectAccount(targetLive.id);
     }
@@ -535,7 +537,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
                   {propAccounts.length > 0 && (
                     <div className="space-y-3 max-h-48 overflow-y-auto pr-0.5">
                       {propAccounts.map((acc) => {
-                        const isSelected = activeAccount?.id === acc.id;
+                        const isSelected = safeActiveAccount?.id === acc.id;
                         const badge = resolveAccountBadgeMeta(acc);
                         const isRealFunded = badge.account_tier === 'REAL_FUNDED';
                         const isPassed = badge.isPassedChallenge;

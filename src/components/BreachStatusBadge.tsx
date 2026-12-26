@@ -12,6 +12,10 @@ import {
   resolveFundedWalletBreachState,
   type PurchasedFundedWallet,
 } from '../utils/fundedWalletAnalytics';
+import {
+  isAccountRecordBreachedOrInactive,
+  isWalletRecordBreachedOrInactive,
+} from '../utils/accountBreachFilter';
 
 /**
  * UI-only helper to determine whether an account should be hidden from active
@@ -23,36 +27,7 @@ export function isBreachedOrTerminatedAccount(
 ): boolean {
   if (!account) return false;
 
-  const status = String(account.status || '').trim().toLowerCase();
-  if (isPersonalLiveAccount(account) || isDemoAccount(account)) {
-    return status === 'disabled' || status === 'terminated';
-  }
-
-  if (
-    (account as any).is_active === false ||
-    (account as any).isActive === false
-  ) {
-    return true;
-  }
-
-  const rawBreachedAt = (account as any).breached_at ?? (account as any).breachedAt;
-  if (
-    rawBreachedAt !== undefined &&
-    rawBreachedAt !== null &&
-    String(rawBreachedAt).trim() !== '' &&
-    Number(rawBreachedAt) !== 0
-  ) {
-    return true;
-  }
-
-  if (
-    status.includes('breach') ||
-    status === 'terminated' ||
-    status === 'failed' ||
-    status === 'disabled' ||
-    status === 'suspended' ||
-    status === 'closed'
-  ) {
+  if (isAccountRecordBreachedOrInactive(account)) {
     return true;
   }
 
@@ -60,9 +35,12 @@ export function isBreachedOrTerminatedAccount(
     return true;
   }
 
-  if (wallets && wallets.length > 0) {
+  if (wallets && wallets.length > 0 && !isPersonalLiveAccount(account) && !isDemoAccount(account)) {
     const matchedWallet = findWalletForAccount(wallets, account);
     if (matchedWallet) {
+      if (isWalletRecordBreachedOrInactive(matchedWallet)) {
+        return true;
+      }
       const walletState = resolveFundedWalletBreachState(matchedWallet, account, Date.now());
       if (walletState.isHardBreach || walletState.isSoftBreach) {
         return true;

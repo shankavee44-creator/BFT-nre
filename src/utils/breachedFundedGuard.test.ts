@@ -8,6 +8,12 @@ import { openTradeAtomic } from './neonUnifiedOperations';
 import { isAccountHardBreached, sanitizeAccountForAntiBreach } from './propRules';
 import { isBreachedOrTerminatedAccount } from '../components/BreachStatusBadge';
 import { LedgerBusinessError } from './neonLedgerOperations';
+import {
+  filterEligibleActiveAccounts,
+  isAccountRecordBreachedOrInactive,
+  purgeBreachedAccountsFromCacheList,
+  resolveFallbackActiveAccount,
+} from './accountBreachFilter';
 import type { TradingAccount } from '../types';
 
 function makeFundedAccount(overrides: Partial<TradingAccount> = {}): TradingAccount {
@@ -185,5 +191,103 @@ test('openTradeAtomic rejects breached funded accounts with HTTP 403 ACCOUNT_BRE
   assert.equal(
     executedSql.some((s) => s.includes('UPDATE trading_accounts') || s.includes('INSERT INTO trades')),
     false
+  );
+});
+
+test('filterEligibleActiveAccounts excludes ALL case-insensitive breach/inactive states, flags, and timestamps', () => {
+  const activeFunded = makeFundedAccount({
+    id: 'BFT-FUNDED-OK',
+    currentBalance: 49900,
+    equity: 49900,
+    status: 'active',
+  });
+  const selfCapital = makeFundedAccount({
+    id: 'BFT-LIVE-OK',
+    tier: 'personal',
+    accountType: 'personal',
+    accountCategory: 'personal_live',
+    phase: 'personal_live',
+    currentBalance: 2307.8,
+  });
+  const demoAcc = makeFundedAccount({
+    id: 'BFT-DEMO-OK',
+    tier: 'demo',
+    accountType: 'demo',
+    accountCategory: 'demo',
+    phase: 'demo',
+    currentBalance: 10036.5,
+  });
+
+  const breachedVariants: any[] = [
+    makeFundedAccount({ id: 'B-1', status: 'BREACHED' as any }),
+    makeFundedAccount({ id: 'B-2', status: 'Hard_Breached' as any }),
+    makeFundedAccount({ id: 'B-3', status: 'SOFT_BREACHED' as any }),
+    makeFundedAccount({ id: 'B-4', status: 'Failed' as any }),
+    makeFundedAccount({ id: 'B-5', status: 'DISABLED' as any }),
+    makeFundedAccount({ id: 'B-6', status: 'Closed' as any }),
+    makeFundedAccount({ id: 'B-7', status: 'LIQUIDATED' as any }),
+    makeFundedAccount({ id: 'B-8', status: 'Suspended' as any }),
+    makeFundedAccount({ id: 'B-9', status: 'ARCHIVED' as any }),
+    makeFundedAccount({ id: 'B-10', state: 'liquidated' } as any),
+    makeFundedAccount({ id: 'B-11', account_status: 'ARCHIVED' } as any),
+    makeFundedAccount({ id: 'B-12', phase: 'failed' as any }),
+    makeFundedAccount({ id: 'B-13', is_breached: true } as any),
+    makeFundedAccount({ id: 'B-14', isBreached: true } as any),
+    makeFundedAccount({ id: 'B-15', is_active: false } as any),
+    makeFundedAccount({ id: 'B-16', active: false } as any),
+    makeFundedAccount({ id: 'B-17', breached_at: '2026-12-25T10:00:00Z' } as any),
+    makeFundedAccount({ id: 'B-18', disabled_at: '2026-12-25T10:00:00Z' } as any),
+    makeFundedAccount({ id: 'B-19', closed_at: '2026-12-25T10:00:00Z' } as any),
+    // Healthy-looking account row paired with a breached wallet record
+    makeFundedAccount({ id: 'B-20', currentBalance: 9885.5, status: 'active' }),
+  ];
+
+  const wallets = [
+    { account_id: 'B-20', account_status: 'HARD_BREACH', breached_at: '2026-12-25T08:00:00Z' },
+  ];
+
+  for (let i = 0; i < breachedVariants.length - 1; i++) {
+    assert.equal(
+      isAccountRecordBreachedOrInactive(breachedVariants[i]),
+      true,
+      `Expected variant ${breachedVariants[i].id} to be detected as breached/inactive`
+    );
+  }
+
+  const eligible = filterEligibleActiveAccounts(
+    [...breachedVariants, activeFunded, selfCapital, demoAcc],
+    wallets
+  );
+  assert.deepEqual(
+    eligible.map((a) => a.id),
+    ['BFT-FUNDED-OK', 'BFT-LIVE-OK', 'BFT-DEMO-OK']
+  );
+
+  // Auto-fallback switches away from breached active ID to eligible live_funded -> self_capital -> demo
+  assert.equal(
+    resolveFallbackActiveAccount([...breachedVariants, activeFunded, selfCapital, demoAcc], 'B-20', wallets)?.id,
+    'BFT-FUNDED-OK'
+  );
+  assert.equal(
+    resolveFallbackActiveAccount([...breachedVariants, selfCapital, demoAcc], 'B-20', wallets)?.id,
+    'BFT-LIVE-OK'
+  );
+  assert.equal(
+    resolveFallbackActiveAccount([...breachedVariants, demoAcc], 'B-20', wallets)?.id,
+    'BFT-DEMO-OK'
+  );
+
+  // Stale cache purge removes breached funded accounts and updates nextActiveId
+  const purged = purgeBreachedAccountsFromCacheList(
+    [breachedVariants[0], breachedVariants[19], selfCapital, demoAcc],
+    'B-20',
+    wallets
+  );
+  assert.equal(purged.didPurgeAccounts, true);
+  assert.equal(purged.didSwitchActive, true);
+  assert.equal(purged.nextActiveId, 'BFT-LIVE-OK');
+  assert.deepEqual(
+    purged.eligibleAccounts.map((a) => a.id),
+    ['BFT-LIVE-OK', 'BFT-DEMO-OK']
   );
 });

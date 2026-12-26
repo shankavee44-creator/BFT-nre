@@ -15,6 +15,11 @@ import {
   normalizeDatabaseAccountStatus,
 } from './propRules.ts';
 import {
+  filterEligibleActiveAccounts,
+  isSingleAccountEligible,
+  resolveFallbackActiveAccount,
+} from './accountBreachFilter.ts';
+import {
   extractProfileBonusState,
   interceptWithdrawalForBonusTurnover,
   syncProfileBonusColumnsToSupabase,
@@ -3309,11 +3314,13 @@ export function resolveActiveTradingAccount(
 ): TradingAccount | undefined {
   if (!Array.isArray(accounts) || accounts.length === 0) return undefined;
 
+  const eligibleAccounts = filterEligibleActiveAccounts(accounts);
   const cleanId = (activeAccountId || '').trim();
   let matched: TradingAccount | undefined;
 
   if (cleanId) {
-    matched = accounts.find(
+    const pool = options?.strictMatch ? accounts : eligibleAccounts;
+    matched = pool.find(
       (acc) =>
         acc.id === cleanId ||
         (acc.supabaseAccountId && acc.supabaseAccountId === cleanId) ||
@@ -3322,28 +3329,34 @@ export function resolveActiveTradingAccount(
   }
 
   if (!matched && (cleanId === 'personal_live' || cleanId.startsWith('BFT-PERS'))) {
-    matched = accounts.find((acc) => isPersonalLiveAccount(acc));
+    matched = eligibleAccounts.find((acc) => isPersonalLiveAccount(acc));
   }
 
   if (!matched && (cleanId === 'demo' || cleanId.startsWith('BFT-DEMO'))) {
-    matched = accounts.find((acc) => isDemoAccount(acc));
+    matched = eligibleAccounts.find((acc) => isDemoAccount(acc));
   }
 
   if (!matched && options?.strictMatch && cleanId) {
     return undefined;
   }
 
+  if (matched && !options?.strictMatch && !isSingleAccountEligible(matched)) {
+    matched = undefined;
+  }
+
   if (!matched) {
+    const pool = eligibleAccounts.length > 0 ? eligibleAccounts : accounts;
     matched =
-      accounts.find(
+      pool.find(
         (acc) =>
           !isDemoAccount(acc) &&
           !isPersonalLiveAccount(acc) &&
           acc.phase === 'funded' &&
           getAuthoritativeAccountBalance(acc, userProfile) > 0
       ) ||
-      accounts.find((acc) => isPersonalLiveAccount(acc) && getAuthoritativeAccountBalance(acc, userProfile) > 0) ||
-      accounts[0];
+      resolveFallbackActiveAccount(pool, cleanId) ||
+      pool.find((acc) => isPersonalLiveAccount(acc) && getAuthoritativeAccountBalance(acc, userProfile) > 0) ||
+      pool[0];
   }
 
   if (!matched) return undefined;

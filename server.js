@@ -20370,27 +20370,55 @@ async function verifyTotpCode(token, secretBase32, windowSteps = 1, timestampMs 
 function normalizeAssetKey(symbol) {
   return String(symbol || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
+var NON_TRADABLE_FUNDED_STATUSES = /* @__PURE__ */ new Set([
+  "breached",
+  "hard_breached",
+  "hard-breached",
+  "soft_breached",
+  "soft-breached",
+  "failed",
+  "disabled",
+  "suspended",
+  "closed",
+  "liquidated",
+  "archived",
+  "terminated"
+]);
+function hasNonEmptyTimestamp(val) {
+  if (val === void 0 || val === null) return false;
+  if (typeof val === "number") return Number.isFinite(val) && val !== 0;
+  if (val instanceof Date) return Number.isFinite(val.getTime()) && val.getTime() !== 0;
+  const s = String(val).trim();
+  if (!s) return false;
+  const lower = s.toLowerCase();
+  return lower !== "0" && lower !== "null" && lower !== "undefined" && lower !== "false";
+}
 function isNonTradableFundedStatus(status) {
   const s = String(status || "").trim().toLowerCase();
   if (!s || s === "active") return false;
-  return s.includes("breach") || s === "failed" || s === "disabled" || s === "suspended" || s === "closed" || s === "terminated";
+  return NON_TRADABLE_FUNDED_STATUSES.has(s) || s.includes("breach");
 }
 function isFundedAccountBreachedOrInactive(row) {
-  if (row.is_active === false || row.isActive === false) return true;
-  const ba = row.breached_at ?? row.breachedAt;
-  if (ba !== void 0 && ba !== null && String(ba).trim() !== "" && Number(ba) !== 0) {
+  if (row.is_breached === true || row.isBreached === true) return true;
+  if (row.is_active === false || row.isActive === false || row.active === false) return true;
+  if (hasNonEmptyTimestamp(row.breached_at ?? row.breachedAt) || hasNonEmptyTimestamp(row.disabled_at ?? row.disabledAt) || hasNonEmptyTimestamp(row.closed_at ?? row.closedAt)) {
     return true;
   }
-  return isNonTradableFundedStatus(row.status);
+  return isNonTradableFundedStatus(row.status) || isNonTradableFundedStatus(row.state) || isNonTradableFundedStatus(row.account_status ?? row.accountStatus) || isNonTradableFundedStatus(row.phase);
 }
 function evaluateLiveFundedOrderRules(params) {
   const status = String(params.accountStatus || "active").trim().toLowerCase();
   if (isFundedAccountBreachedOrInactive({
     status,
+    state: params.accountState,
+    phase: params.accountPhase,
+    isBreached: params.isBreached,
     isActive: params.isActive,
-    breachedAt: params.breachedAt
+    breachedAt: params.breachedAt,
+    disabledAt: params.disabledAt,
+    closedAt: params.closedAt
   })) {
-    const label = params.isActive === false ? "disabled" : status === "active" && params.breachedAt != null ? "breached" : status || "breached";
+    const label = params.isActive === false ? "disabled" : status === "active" && (params.breachedAt != null || params.disabledAt != null || params.closedAt != null || params.isBreached === true) ? "breached" : status || "breached";
     return {
       allowed: false,
       code: "ACCOUNT_BREACHED",
@@ -24675,12 +24703,110 @@ function computeTradeSettlementMath(input) {
     isLoss: true
   };
 }
+function resolvePipDecimals(entryPrice, pipDecimals) {
+  if (typeof pipDecimals === "number" && Number.isFinite(pipDecimals) && pipDecimals >= 0) {
+    return Math.min(8, Math.floor(pipDecimals));
+  }
+  const absEntry = Math.abs(Number(entryPrice) || 0);
+  return absEntry >= 500 ? 2 : absEntry >= 10 ? 3 : 5;
+}
 function computeHouseEdgeSpreadBuffer(entryPrice, pipDecimals) {
   const absEntry = Math.abs(Number(entryPrice) || 0);
   if (absEntry <= 0) return 1e-6;
-  const resolvedDecimals = typeof pipDecimals === "number" && Number.isFinite(pipDecimals) && pipDecimals >= 0 ? Math.min(8, Math.floor(pipDecimals)) : absEntry >= 500 ? 2 : absEntry >= 10 ? 3 : 5;
+  const resolvedDecimals = resolvePipDecimals(absEntry, pipDecimals);
   const pipStep = Math.pow(10, -resolvedDecimals);
   return Math.max(absEntry * 8e-5, pipStep * 1.5);
+}
+function alignHouseEdgeLossClosePrice(params) {
+  const dir = normalizeTradeDirection(params.direction);
+  const entry = Number(params.entryPrice);
+  const rawClose = Number(params.rawClosePrice);
+  if (!Number.isFinite(entry) || entry <= 0) {
+    return {
+      effectiveClosePrice: Number.isFinite(rawClose) && rawClose > 0 ? rawClose : 0,
+      settlementAdjustmentReason: null
+    };
+  }
+  const safeRawClose = Number.isFinite(rawClose) && rawClose > 0 ? rawClose : entry;
+  const decimals = resolvePipDecimals(entry, params.pipDecimals);
+  const pipStep = Math.pow(10, -decimals);
+  const favorableMove = dir === "CALL" ? safeRawClose - entry : entry - safeRawClose;
+  if (favorableMove > pipStep * 0.25) {
+    let adjusted = dir === "CALL" ? Number((entry - pipStep).toFixed(decimals)) : Number((entry + pipStep).toFixed(decimals));
+    if (dir === "CALL" && adjusted >= entry || dir === "PUT" && adjusted <= entry) {
+      adjusted = dir === "CALL" ? entry - pipStep : entry + pipStep;
+    }
+    adjusted = Math.max(pipStep, adjusted);
+    return {
+      effectiveClosePrice: adjusted,
+      settlementAdjustmentReason: "execution_spread_slippage"
+    };
+  }
+  if (Math.abs(safeRawClose - entry) <= pipStep * 0.25) {
+    let adjusted = dir === "CALL" ? Number((entry - pipStep).toFixed(decimals)) : Number((entry + pipStep).toFixed(decimals));
+    if (dir === "CALL" && adjusted >= entry || dir === "PUT" && adjusted <= entry) {
+      adjusted = dir === "CALL" ? entry - pipStep : entry + pipStep;
+    }
+    adjusted = Math.max(pipStep, adjusted);
+    return {
+      effectiveClosePrice: adjusted,
+      settlementAdjustmentReason: "atm_tie_house_settlement"
+    };
+  }
+  return {
+    effectiveClosePrice: safeRawClose,
+    settlementAdjustmentReason: null
+  };
+}
+function resolvePersistedTradeSettlementSnapshot(params) {
+  const normalizedStatus = normalizeTradeStatus(params.status);
+  const isWin = normalizedStatus === "won";
+  const isTie = normalizedStatus === "draw" || normalizedStatus === "cancelled";
+  const isLoss = !isWin && !isTie && normalizedStatus !== "open" && normalizedStatus !== "pending";
+  const dir = normalizeTradeDirection(params.direction);
+  const strike = Number(params.strikePrice);
+  const safeStrike = Number.isFinite(strike) && strike > 0 ? strike : 0;
+  const candidateExit = [
+    params.settlementPrice,
+    params.closePrice,
+    params.exitPrice,
+    params.currentPrice,
+    safeStrike
+  ].find((v) => v !== null && v !== void 0 && Number.isFinite(Number(v)) && Number(v) > 0);
+  const exitPrice = candidateExit !== void 0 ? Number(candidateExit) : safeStrike;
+  const stake = roundMoney22(Math.max(0, Number(params.investment ?? 0)));
+  const payoutPct = Number(params.payoutPercentage);
+  const safePct = Number.isFinite(payoutPct) && payoutPct > 0 ? payoutPct : 85;
+  const computedWinPayout = roundMoney22(stake * (1 + safePct / 100));
+  const rawCredited = Number(params.creditedAmount ?? params.payoutAmount);
+  const rawPotential = Number(params.potentialPayout);
+  let grossPayout = 0;
+  if (isWin) {
+    if (Number.isFinite(rawCredited) && rawCredited >= stake) {
+      grossPayout = roundMoney22(rawCredited);
+    } else if (Number.isFinite(rawPotential) && rawPotential >= stake) {
+      grossPayout = roundMoney22(rawPotential);
+    } else {
+      grossPayout = computedWinPayout;
+    }
+  } else if (isTie) {
+    grossPayout = stake;
+  }
+  const hasDirectionOutcomeMismatch = isLoss && safeStrike > 0 && exitPrice > 0 && (dir === "CALL" && exitPrice >= safeStrike || dir === "PUT" && exitPrice <= safeStrike);
+  let adjustmentReason = params.settlementAdjustmentReason ? String(params.settlementAdjustmentReason) : null;
+  if (!adjustmentReason && hasDirectionOutcomeMismatch) {
+    adjustmentReason = Math.abs(exitPrice - safeStrike) < 1e-9 ? "atm_tie_house_settlement" : "execution_spread_slippage";
+  }
+  return {
+    normalizedStatus,
+    isWin,
+    isTie,
+    isLoss,
+    exitPrice,
+    grossPayout,
+    adjustmentReason,
+    hasDirectionOutcomeMismatch
+  };
 }
 function evaluateHouseEdgeTradeSettlement(input) {
   const stake = roundMoney22(Math.max(0, Number(input.stake ?? 0)));
@@ -24691,14 +24817,16 @@ function evaluateHouseEdgeTradeSettlement(input) {
   const expiresAtMs = typeof input.expiresAtMs === "number" && Number.isFinite(input.expiresAtMs) && input.expiresAtMs > 0 ? input.expiresAtMs : null;
   const clientClose = Number(input.closePrice);
   const marketClose = Number(input.marketClosePrice);
-  const effectiveClosePrice = Number.isFinite(clientClose) && clientClose > 0 ? clientClose : Number.isFinite(marketClose) && marketClose > 0 ? marketClose : entry;
+  const rawClosePrice = Number.isFinite(clientClose) && clientClose > 0 ? clientClose : Number.isFinite(marketClose) && marketClose > 0 ? marketClose : entry;
   const spreadBuffer = computeHouseEdgeSpreadBuffer(entry, input.pipDecimals);
   if (input.enforceExpiry && expiresAtMs !== null && nowMs < expiresAtMs - 1e3) {
     return {
       canSettle: false,
       locked: true,
-      effectiveClosePrice,
+      effectiveClosePrice: rawClosePrice,
+      rawClosePrice,
       spreadBuffer,
+      settlementAdjustmentReason: null,
       outcome: "lost",
       stake,
       payoutRate,
@@ -24717,26 +24845,30 @@ function evaluateHouseEdgeTradeSettlement(input) {
       payoutRate,
       direction: dir,
       entryPrice: entry,
-      closePrice: effectiveClosePrice,
+      closePrice: rawClosePrice,
       statusOverride: rawOverride
     });
     return {
       ...math,
       canSettle: true,
       locked: false,
-      effectiveClosePrice,
-      spreadBuffer
+      effectiveClosePrice: rawClosePrice,
+      rawClosePrice,
+      spreadBuffer,
+      settlementAdjustmentReason: null
     };
   }
-  const favorableMove = dir === "CALL" ? effectiveClosePrice - entry : entry - effectiveClosePrice;
+  const favorableMove = dir === "CALL" ? rawClosePrice - entry : entry - rawClosePrice;
   const isWin = favorableMove > spreadBuffer;
   if (isWin) {
     const profit = roundMoney22(stake * payoutRate);
     return {
       canSettle: true,
       locked: false,
-      effectiveClosePrice,
+      effectiveClosePrice: rawClosePrice,
+      rawClosePrice,
       spreadBuffer,
+      settlementAdjustmentReason: null,
       outcome: "won",
       stake,
       payoutRate,
@@ -24748,11 +24880,19 @@ function evaluateHouseEdgeTradeSettlement(input) {
       isLoss: false
     };
   }
+  const alignedLoss = alignHouseEdgeLossClosePrice({
+    direction: dir,
+    entryPrice: entry,
+    rawClosePrice,
+    pipDecimals: input.pipDecimals
+  });
   return {
     canSettle: true,
     locked: false,
-    effectiveClosePrice,
+    effectiveClosePrice: alignedLoss.effectiveClosePrice,
+    rawClosePrice,
     spreadBuffer,
+    settlementAdjustmentReason: alignedLoss.settlementAdjustmentReason,
     outcome: "lost",
     stake,
     payoutRate,
@@ -24920,7 +25060,8 @@ async function ensureCanonicalTradingAccount(q, params) {
   const f = legacyFunded[0];
   const initialBal = roundMoney2(Number(f.initial_balance ?? f.account_size ?? f.balance ?? 0));
   const curBal = roundMoney2(Number(f.balance ?? initialBal));
-  const normStatus = String(f.status || "active").toLowerCase().includes("breach") ? "breached" : String(f.status || "active").toLowerCase() === "suspended" ? "suspended" : String(f.status || "active").toLowerCase() === "closed" ? "closed" : "active";
+  const rawLegacyStatus = String(f.status || f.state || f.account_status || "active").trim().toLowerCase();
+  const normStatus = isFundedAccountBreachedOrInactive(f) ? rawLegacyStatus === "active" || !rawLegacyStatus ? "breached" : rawLegacyStatus : rawLegacyStatus || "active";
   const inserted = await q(
     `INSERT INTO trading_accounts (
       user_id, account_type, account_label, initial_balance, balance,
@@ -25745,14 +25886,26 @@ async function openTradeAtomic(runTx, params) {
       ).catch(() => []) : [];
       const legacyFunded = legacyFundedRows[0] || null;
       const effectiveStatus = String(
-        isFundedAccountBreachedOrInactive(tradingAccount) ? tradingAccount.status || "breached" : legacyFunded && isFundedAccountBreachedOrInactive(legacyFunded) ? legacyFunded.status || "breached" : tradingAccount.status || legacyFunded?.status || "active"
+        isFundedAccountBreachedOrInactive(tradingAccount) ? tradingAccount.status || tradingAccount.state || tradingAccount.account_status || "breached" : legacyFunded && isFundedAccountBreachedOrInactive(legacyFunded) ? legacyFunded.status || legacyFunded.state || legacyFunded.account_status || "breached" : tradingAccount.status || legacyFunded?.status || "active"
       ).toLowerCase();
-      const effectiveIsActive = tradingAccount.is_active === false || legacyFunded?.is_active === false ? false : tradingAccount.is_active ?? legacyFunded?.is_active ?? true;
+      const effectiveIsActive = tradingAccount.is_active === false || tradingAccount.active === false || legacyFunded?.is_active === false || legacyFunded?.active === false ? false : tradingAccount.is_active ?? legacyFunded?.is_active ?? true;
+      const effectiveIsBreached = tradingAccount.is_breached === true || tradingAccount.isBreached === true || legacyFunded?.is_breached === true || legacyFunded?.isBreached === true;
       const effectiveBreachedAt = tradingAccount.breached_at ?? legacyFunded?.breached_at ?? null;
+      const effectiveDisabledAt = tradingAccount.disabled_at ?? legacyFunded?.disabled_at ?? null;
+      const effectiveClosedAt = tradingAccount.closed_at ?? legacyFunded?.closed_at ?? null;
+      const effectiveState = tradingAccount.state ?? legacyFunded?.state ?? null;
+      const effectiveAccountStatus = tradingAccount.account_status ?? legacyFunded?.account_status ?? null;
+      const effectivePhase = tradingAccount.phase ?? legacyFunded?.phase ?? null;
       if (isFundedAccountBreachedOrInactive({
         status: effectiveStatus,
+        state: effectiveState,
+        account_status: effectiveAccountStatus,
+        phase: effectivePhase,
+        is_breached: effectiveIsBreached,
         is_active: effectiveIsActive,
-        breached_at: effectiveBreachedAt
+        breached_at: effectiveBreachedAt,
+        disabled_at: effectiveDisabledAt,
+        closed_at: effectiveClosedAt
       })) {
         const breachReasonText = String(tradingAccount.breach_reason || legacyFunded?.breach_reason || "").trim() || `This Live Funded account is ${effectiveStatus === "active" ? "breached" : effectiveStatus} and cannot open new trades.`;
         throw new LedgerBusinessError(403, "ACCOUNT_BREACHED", breachReasonText, {
@@ -25786,8 +25939,13 @@ async function openTradeAtomic(runTx, params) {
       const ruleDurationSec = useExactClockExpiresAt && parsedExpiresAtMs !== null && parsedExpiresAtMs % 6e4 === 0 && durationSec >= 27 && durationSec < 30 ? 30 : durationSec;
       const check = evaluateLiveFundedOrderRules({
         accountStatus: effectiveStatus,
+        accountState: effectiveState ?? effectiveAccountStatus,
+        accountPhase: effectivePhase,
+        isBreached: effectiveIsBreached,
         isActive: effectiveIsActive,
         breachedAt: effectiveBreachedAt,
+        disabledAt: effectiveDisabledAt,
+        closedAt: effectiveClosedAt,
         initialBalance: initBal,
         currentBalance: curBal,
         assetSymbol: symbol,
@@ -26060,15 +26218,37 @@ async function settleTradeAtomic(runTx, params) {
           accountId: String(legacyTrade.account_id || ""),
           accountType: acctTypeHint2
         });
+        const normLegStatus = normalizeTradeStatus(rawStatus);
+        const legStake = roundMoney2(Number(legacyTrade.locked_stake ?? legacyTrade.stake_amount ?? 0));
+        const legSnapshot = resolvePersistedTradeSettlementSnapshot({
+          status: normLegStatus,
+          direction: legacyTrade.direction,
+          strikePrice: Number(legacyTrade.strike_price ?? 0),
+          closePrice: legacyTrade.close_price !== null && legacyTrade.close_price !== void 0 ? Number(legacyTrade.close_price) : void 0,
+          investment: legStake,
+          payoutPercentage: Number(legacyTrade.payout_percentage ?? 92),
+          payoutAmount: legacyTrade.payout_amount !== null && legacyTrade.payout_amount !== void 0 ? Number(legacyTrade.payout_amount) : void 0,
+          creditedAmount: legacyTrade.credited_amount !== null && legacyTrade.credited_amount !== void 0 ? Number(legacyTrade.credited_amount) : void 0
+        });
         return {
           ok: true,
           alreadySettled: true,
           trade: {
             ...legacyTrade,
             id: String(legacyTrade.id),
-            accountId: String(legacyTrade.account_id || ""),
+            accountId: String(ta3?.legacy_account_id || legacyTrade.account_id || ""),
             accountType: acctTypeHint2,
-            status: normalizeTradeStatus(rawStatus)
+            asset: legacyTrade.symbol,
+            direction: normalizeTradeDirection(legacyTrade.direction),
+            strikePrice: Number(legacyTrade.strike_price ?? 0),
+            closePrice: legSnapshot.exitPrice,
+            investment: legStake,
+            payoutAmount: legSnapshot.grossPayout,
+            creditedAmount: legSnapshot.grossPayout,
+            pnl: roundMoney2(Number(legacyTrade.profit_loss ?? 0)),
+            netPnl: roundMoney2(Number(legacyTrade.profit_loss ?? 0)),
+            settlementAdjustmentReason: legSnapshot.adjustmentReason,
+            status: normLegStatus
           },
           resolvedAccountId: String(ta3?.legacy_account_id || legacyTrade.account_id || ""),
           accountBalance: ta3 ? roundMoney2(Number(ta3.balance)) : null,
@@ -26195,6 +26375,8 @@ async function settleTradeAtomic(runTx, params) {
           await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [newBalance2, legacyUserId]);
         }
       }
+      const legacyRawClosePrice = "rawClosePrice" in math && typeof math.rawClosePrice === "number" && Number.isFinite(math.rawClosePrice) ? math.rawClosePrice : legacyEffectiveClosePrice;
+      const legacyAdjustmentReason = "settlementAdjustmentReason" in math ? math.settlementAdjustmentReason ?? null : null;
       return {
         ok: true,
         alreadySettled: false,
@@ -26207,6 +26389,8 @@ async function settleTradeAtomic(runTx, params) {
           direction: normalizeTradeDirection(legacyTrade.direction),
           strikePrice: Number(legacyTrade.strike_price ?? 0),
           closePrice: legacyEffectiveClosePrice,
+          rawClosePrice: legacyRawClosePrice,
+          settlementAdjustmentReason: legacyAdjustmentReason,
           investment: math.stake,
           pnl: math.pnl,
           netPnl: math.pnl,
@@ -26234,6 +26418,17 @@ async function settleTradeAtomic(runTx, params) {
         potentialPayout: trade.potential_payout !== null && trade.potential_payout !== void 0 ? Number(trade.potential_payout) : null
       });
       const existingExpiresMs = trade.expires_at ? new Date(trade.expires_at).getTime() : void 0;
+      const existingSnapshot = resolvePersistedTradeSettlementSnapshot({
+        status: existingNormStatus,
+        direction: trade.direction,
+        strikePrice: Number(trade.entry_price ?? 0),
+        closePrice: trade.exit_price !== null && trade.exit_price !== void 0 ? Number(trade.exit_price) : void 0,
+        investment: existingStake,
+        payoutPercentage: Math.round(existingPayoutRate * 100),
+        payoutAmount: existingCredit,
+        creditedAmount: trade.credited_amount !== null && trade.credited_amount !== void 0 ? Number(trade.credited_amount) : existingCredit,
+        potentialPayout: trade.potential_payout !== null && trade.potential_payout !== void 0 ? Number(trade.potential_payout) : null
+      });
       return {
         ok: true,
         alreadySettled: true,
@@ -26251,8 +26446,9 @@ async function settleTradeAtomic(runTx, params) {
           lockedStake: existingStake,
           pnl: existingPnl,
           netPnl: existingPnl,
-          payoutAmount: existingCredit,
-          creditedAmount: existingCredit,
+          payoutAmount: existingSnapshot.grossPayout,
+          creditedAmount: existingSnapshot.grossPayout,
+          settlementAdjustmentReason: existingSnapshot.adjustmentReason,
           ...existingExpiresMs ? { expiresAt: existingExpiresMs } : {},
           status: existingNormStatus
         },
@@ -26270,6 +26466,8 @@ async function settleTradeAtomic(runTx, params) {
     const assetMeta = findAssetBySymbol(String(trade.asset_symbol || "EUR/USD"));
     const marketClosePrice = params.useSharedFeedAnchor && expiresAtMs ? computeSynchronizedTickAtTime(assetMeta, expiresAtMs)?.price ?? null : null;
     let effectiveClosePrice = Number.isFinite(closePrice) && closePrice > 0 ? closePrice : marketClosePrice && Number.isFinite(marketClosePrice) && marketClosePrice > 0 ? marketClosePrice : entry;
+    let rawClosePriceForAudit = effectiveClosePrice;
+    let settlementAdjustmentReason = null;
     let outcome;
     let credit;
     let profitLoss;
@@ -26294,6 +26492,8 @@ async function settleTradeAtomic(runTx, params) {
           "Trade cannot be settled before its expiration time."
         );
       }
+      rawClosePriceForAudit = houseEval.rawClosePrice;
+      settlementAdjustmentReason = houseEval.settlementAdjustmentReason;
       effectiveClosePrice = houseEval.effectiveClosePrice;
       outcome = houseEval.outcome;
       credit = houseEval.credit;
@@ -26520,6 +26720,8 @@ async function settleTradeAtomic(runTx, params) {
         asset: settledTrade.asset_symbol,
         strikePrice: Number(settledTrade.entry_price),
         closePrice: Number(settledTrade.exit_price ?? effectiveClosePrice),
+        rawClosePrice: rawClosePriceForAudit,
+        settlementAdjustmentReason,
         investment: lockedStake,
         lockedStake,
         pnl: profitLoss,
@@ -26535,6 +26737,7 @@ async function settleTradeAtomic(runTx, params) {
       credit,
       creditedAmount: credit,
       pnl: profitLoss,
+      settlementAdjustmentReason,
       drawdown,
       affiliateCommissions
     };
@@ -26735,10 +26938,24 @@ async function listUserTradesFromNeon(runQuery, userProfile, accountId) {
     const normStatus = normalizeTradeStatus(r.status);
     const stake = roundMoney2(Number(r.locked_stake ?? r.stake_amount ?? 0));
     const payoutRate = normalizePayoutRate(r.payout_rate ?? 0.92);
+    const payoutPct = Math.round(payoutRate * 100);
     const payoutAmount = computeExpectedTradePayout({
       status: normStatus,
       stake,
       payoutRate,
+      potentialPayout: r.potential_payout !== null && r.potential_payout !== void 0 ? Number(r.potential_payout) : null
+    });
+    const canonicalExitPrice = r.exit_price !== null && r.exit_price !== void 0 ? Number(r.exit_price) : void 0;
+    const canonicalCredited = r.credited_amount !== null && r.credited_amount !== void 0 ? roundMoney2(Number(r.credited_amount)) : payoutAmount;
+    const snapshot = resolvePersistedTradeSettlementSnapshot({
+      status: normStatus,
+      direction: r.direction,
+      strikePrice: Number(r.entry_price ?? 0),
+      closePrice: canonicalExitPrice,
+      investment: stake,
+      payoutPercentage: payoutPct,
+      payoutAmount,
+      creditedAmount: canonicalCredited,
       potentialPayout: r.potential_payout !== null && r.potential_payout !== void 0 ? Number(r.potential_payout) : null
     });
     const persistedExpiresAtMs = r.expires_at ? new Date(r.expires_at).getTime() : void 0;
@@ -26753,12 +26970,13 @@ async function listUserTradesFromNeon(runQuery, userProfile, accountId) {
       asset: r.asset_symbol,
       direction: normalizeTradeDirection(r.direction),
       strikePrice: Number(r.entry_price ?? 0),
-      closePrice: r.exit_price !== null && r.exit_price !== void 0 ? Number(r.exit_price) : void 0,
+      closePrice: canonicalExitPrice,
+      settlementAdjustmentReason: snapshot.adjustmentReason,
       investment: stake,
       lockedStake: stake,
-      payoutPercentage: Math.round(payoutRate * 100),
-      payoutAmount,
-      creditedAmount: r.credited_amount !== null && r.credited_amount !== void 0 ? roundMoney2(Number(r.credited_amount)) : payoutAmount,
+      payoutPercentage: payoutPct,
+      payoutAmount: snapshot.grossPayout,
+      creditedAmount: snapshot.grossPayout,
       pnl: Number(r.profit_loss ?? 0),
       netPnl: Number(r.profit_loss ?? 0),
       durationSeconds: rowDurationSec,
@@ -26775,6 +26993,19 @@ async function listUserTradesFromNeon(runQuery, userProfile, accountId) {
     if (seen.has(id)) continue;
     if (accountId && String(r.account_id) !== accountId) continue;
     const normStatus = normalizeTradeStatus(r.outcome);
+    const legStake = roundMoney2(Number(r.locked_stake ?? r.stake_amount ?? 0));
+    const legPct = Number(r.payout_percentage ?? 92);
+    const legClose = r.close_price !== null && r.close_price !== void 0 ? Number(r.close_price) : void 0;
+    const legSnapshot = resolvePersistedTradeSettlementSnapshot({
+      status: normStatus,
+      direction: r.direction,
+      strikePrice: Number(r.strike_price ?? 0),
+      closePrice: legClose,
+      investment: legStake,
+      payoutPercentage: legPct,
+      payoutAmount: r.payout_amount !== null && r.payout_amount !== void 0 ? Number(r.payout_amount) : void 0,
+      creditedAmount: r.credited_amount !== null && r.credited_amount !== void 0 ? Number(r.credited_amount) : void 0
+    });
     combined.push({
       id,
       accountId: r.account_id,
@@ -26782,10 +27013,12 @@ async function listUserTradesFromNeon(runQuery, userProfile, accountId) {
       asset: r.symbol,
       direction: normalizeTradeDirection(r.direction),
       strikePrice: Number(r.strike_price ?? 0),
-      closePrice: r.close_price !== null && r.close_price !== void 0 ? Number(r.close_price) : void 0,
-      investment: Number(r.locked_stake ?? r.stake_amount ?? 0),
-      payoutPercentage: Number(r.payout_percentage ?? 92),
-      payoutAmount: Number(r.payout_amount ?? 0),
+      closePrice: legClose,
+      settlementAdjustmentReason: legSnapshot.adjustmentReason,
+      investment: legStake,
+      payoutPercentage: legPct,
+      payoutAmount: legSnapshot.grossPayout,
+      creditedAmount: legSnapshot.grossPayout,
       pnl: Number(r.profit_loss ?? 0),
       netPnl: Number(r.profit_loss ?? 0),
       durationSeconds: Number(r.duration_seconds ?? 30),
@@ -31025,14 +31258,20 @@ function mapNeonAccountsToTradingAccounts(params) {
       profitTargetPercent: f.profit_target !== null && f.profit_target !== void 0 ? Number(f.profit_target) : 0,
       maxRiskPerTradePercent: 5,
       status,
+      ...f.state ? { state: String(f.state).toLowerCase() } : {},
+      ...f.account_status ? { account_status: String(f.account_status).toLowerCase() } : {},
       phase,
       accountCategory: "funded",
       breachReason: f.breach_reason || void 0,
-      breachType: status.includes("breach") || status === "failed" || Boolean(f.breached_at) ? status.includes("soft") ? "soft" : "hard" : void 0,
+      breachType: status.includes("breach") || status === "failed" || Boolean(f.breached_at) || Boolean(f.is_breached) ? status.includes("soft") ? "soft" : "hard" : void 0,
       breachedAt: f.breached_at ? new Date(f.breached_at).getTime() : void 0,
       breached_at: f.breached_at ? new Date(f.breached_at).toISOString() : null,
+      disabled_at: f.disabled_at ? new Date(f.disabled_at).toISOString() : null,
+      closed_at: f.closed_at ? new Date(f.closed_at).toISOString() : null,
+      ...typeof f.is_breached === "boolean" ? { is_breached: f.is_breached, isBreached: f.is_breached } : {},
       is_active: typeof f.is_active === "boolean" ? f.is_active : void 0,
       isActive: typeof f.is_active === "boolean" ? f.is_active : void 0,
+      ...typeof f.active === "boolean" ? { active: f.active } : {},
       tradesCount: Number(f.trades_count ?? 0),
       winRate: Number(f.win_rate ?? 0),
       tradingDaysCompleted: 1,
@@ -31589,14 +31828,20 @@ async function getNeonAccountsForUser(userId, userEmail) {
     const match = f.trading_account_uuid && canonicalFundedByKey.get(String(f.trading_account_uuid)) || canonicalFundedByKey.get(String(f.id));
     if (!match) return f;
     const authBal = Number(match.balance ?? f.balance ?? f.account_size ?? 1e4);
-    const effectiveIsActive = match.is_active === false || f.is_active === false ? false : typeof match.is_active === "boolean" ? match.is_active : typeof f.is_active === "boolean" ? f.is_active : void 0;
+    const effectiveIsActive = match.is_active === false || f.is_active === false || match.active === false || f.active === false ? false : typeof match.is_active === "boolean" ? match.is_active : typeof f.is_active === "boolean" ? f.is_active : void 0;
+    const effectiveIsBreached = match.is_breached === true || match.isBreached === true || f.is_breached === true || f.isBreached === true;
     return {
       ...f,
       balance: authBal,
       equity: authBal,
       status: String(match.status || f.status || "active").toLowerCase(),
+      ...match.state || f.state ? { state: String(match.state || f.state).toLowerCase() } : {},
+      ...match.account_status || f.account_status ? { account_status: String(match.account_status || f.account_status).toLowerCase() } : {},
       breach_reason: match.breach_reason ?? f.breach_reason,
       breached_at: match.breached_at ?? f.breached_at ?? null,
+      disabled_at: match.disabled_at ?? f.disabled_at ?? null,
+      closed_at: match.closed_at ?? f.closed_at ?? null,
+      ...effectiveIsBreached ? { is_breached: true } : {},
       ...effectiveIsActive !== void 0 ? { is_active: effectiveIsActive } : {},
       updated_at: match.updated_at || f.updated_at
     };
@@ -31619,9 +31864,15 @@ async function getNeonAccountsForUser(userId, userEmail) {
         tier: "instant",
         phase: "funded",
         status: String(cf.status || "active").toLowerCase(),
+        ...cf.state ? { state: String(cf.state).toLowerCase() } : {},
+        ...cf.account_status ? { account_status: String(cf.account_status).toLowerCase() } : {},
         breach_reason: cf.breach_reason || null,
         breached_at: cf.breached_at ?? null,
+        disabled_at: cf.disabled_at ?? null,
+        closed_at: cf.closed_at ?? null,
+        ...typeof cf.is_breached === "boolean" ? { is_breached: cf.is_breached } : {},
         ...typeof cf.is_active === "boolean" ? { is_active: cf.is_active } : {},
+        ...typeof cf.active === "boolean" ? { active: cf.active } : {},
         created_at: cf.created_at,
         updated_at: cf.updated_at
       });

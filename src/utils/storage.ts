@@ -6,6 +6,10 @@ import {
   createLoggedOutProfile,
 } from './authSessionCleanup.ts';
 import { clearKycVerifiedLocks, normalizeKycStatus } from './kycVerification.ts';
+import {
+  filterEligibleActiveAccounts,
+  purgeBreachedAccountsFromCacheList,
+} from './accountBreachFilter.ts';
 
 export const DEFAULT_ASSETS: AssetInfo[] = OTC_ASSETS_CATALOG;
 
@@ -614,7 +618,15 @@ export function loadAccounts(): TradingAccount[] {
           ? { ...a, dailyLossLimitPercent: 6, maxOverallLossPercent: 12 }
           : a
       );
-      return parsed;
+      const { eligibleAccounts, didPurgeAccounts } = purgeBreachedAccountsFromCacheList(parsed);
+      if (didPurgeAccounts) {
+        try {
+          localStorage.setItem(STORAGE_KEYS.ACCOUNTS, JSON.stringify(eligibleAccounts));
+        } catch {
+          // ignore
+        }
+      }
+      return eligibleAccounts;
     }
   } catch {
     // fallback
@@ -624,7 +636,8 @@ export function loadAccounts(): TradingAccount[] {
 
 export function saveAccounts(accounts: TradingAccount[]): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.ACCOUNTS, JSON.stringify(accounts));
+    const cleanAccounts = filterEligibleActiveAccounts(accounts);
+    localStorage.setItem(STORAGE_KEYS.ACCOUNTS, JSON.stringify(cleanAccounts));
   } catch (e) {
     if (e instanceof DOMException && e.name === 'QuotaExceededError') {
       console.warn('QuotaExceededError in saveAccounts');
@@ -651,6 +664,27 @@ export function saveActiveAccountId(id: string): void {
   } catch (e) {
     console.error('Failed to save active account id', e);
   }
+}
+
+export function purgeStaleAccountCacheFromStorage(wallets?: readonly unknown[]): {
+  eligibleAccounts: TradingAccount[];
+  nextActiveId: string;
+  didPurge: boolean;
+} {
+  const loaded = loadAccounts();
+  const currentActiveId = loadActiveAccountId();
+  const result = purgeBreachedAccountsFromCacheList(loaded, currentActiveId, wallets);
+  if (result.didPurgeAccounts) {
+    saveAccounts(result.eligibleAccounts);
+  }
+  if (result.didSwitchActive && result.nextActiveId) {
+    saveActiveAccountId(result.nextActiveId);
+  }
+  return {
+    eligibleAccounts: result.eligibleAccounts,
+    nextActiveId: result.nextActiveId,
+    didPurge: result.didPurgeAccounts || result.didSwitchActive,
+  };
 }
 
 export function loadWithdrawals(): WithdrawalRequest[] {

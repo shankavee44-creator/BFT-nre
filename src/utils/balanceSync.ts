@@ -1,5 +1,6 @@
 import { BinaryTrade, TradingAccount } from '../types';
 import { normalizeTradeDirection, normalizeTradeStatus } from './tradeSettlementMath';
+import { isAccountRecordBreachedOrInactive, isBreachedOrInactiveStatusString } from './accountBreachFilter';
 
 export const AFFILIATE_COMMISSION_RATES = {
   funded_purchase: 0.1,
@@ -19,8 +20,9 @@ export function computeAffiliateCommission(
 }
 
 function isTerminalBreachStatus(status?: string | null): boolean {
-  const s = String(status || '').toLowerCase();
-  return s === 'breached' || s === 'hard-breached' || s === 'hard_breached';
+  const s = String(status || '').trim().toLowerCase();
+  if (!s || s === 'soft-breached' || s === 'soft_breached') return false;
+  return isBreachedOrInactiveStatusString(s);
 }
 
 function isSoftBreachStatus(status?: string | null): boolean {
@@ -143,65 +145,90 @@ export function mergeAuthoritativeNeonAccounts(
   const normalize = options.normalize || ((a: TradingAccount) => a);
 
   const merged: TradingAccount[] = serverAccounts.map((rawIncoming) => {
+    const serverWasBreached =
+      options.trustServerStatus || options.forceAuthoritative
+        ? isAccountRecordBreachedOrInactive(rawIncoming)
+        : false;
     const incoming = normalize({
       ...rawIncoming,
       ownerId: rawIncoming.ownerId || options.ownerId,
       ownerEmail: rawIncoming.ownerEmail || options.ownerEmail,
     });
+    const preservedIncoming = serverWasBreached && !isAccountRecordBreachedOrInactive(incoming)
+      ? {
+          ...incoming,
+          status:
+            rawIncoming.status && isBreachedOrInactiveStatusString(rawIncoming.status)
+              ? rawIncoming.status
+              : 'breached',
+        }
+      : incoming;
 
-    const localAcc = findMatchingAccountInList(localAccounts, incoming);
+    const localAcc = findMatchingAccountInList(localAccounts, preservedIncoming);
     if (!localAcc) {
-      return incoming;
+      return preservedIncoming;
     }
 
     const isProtected =
-      protectedSet.has(incoming.id) ||
+      protectedSet.has(preservedIncoming.id) ||
       protectedSet.has(localAcc.id) ||
-      (isDemoLike(incoming) && protectedSet.has('__demo__')) ||
-      (isPersonalLike(incoming) && protectedSet.has('__personal__'));
+      (isDemoLike(preservedIncoming) && protectedSet.has('__demo__')) ||
+      (isPersonalLike(preservedIncoming) && protectedSet.has('__personal__'));
 
-    const serverIsHardBreached = isTerminalBreachStatus(incoming.status);
-    const localIsHardBreached = isTerminalBreachStatus(localAcc.status);
+    const serverIsHardBreached =
+      isTerminalBreachStatus(preservedIncoming.status) || isAccountRecordBreachedOrInactive(rawIncoming);
+    const localIsHardBreached =
+      isTerminalBreachStatus(localAcc.status) || isAccountRecordBreachedOrInactive(localAcc);
     const localIsSoftBreached = isSoftBreachStatus(localAcc.status);
     const localIsPassed = isPassedStatus(localAcc.status);
 
     const resolvedStatus =
       options.trustServerStatus || options.forceAuthoritative || serverIsHardBreached
-        ? incoming.status
+        ? preservedIncoming.status
         : localIsHardBreached || localIsSoftBreached || localIsPassed
         ? localAcc.status
-        : incoming.status;
+        : preservedIncoming.status;
 
     const nextBalance = isProtected
       ? Number(localAcc.currentBalance)
-      : Number(incoming.currentBalance);
+      : Number(preservedIncoming.currentBalance);
     const nextEquity = isProtected
       ? Number(localAcc.equity ?? localAcc.currentBalance)
-      : Number(incoming.equity ?? incoming.currentBalance);
+      : Number(preservedIncoming.equity ?? preservedIncoming.currentBalance);
 
-    return normalize({
+    const combined = normalize({
       ...localAcc,
-      ...incoming,
-      supabaseAccountId: localAcc.supabaseAccountId || incoming.supabaseAccountId,
+      ...preservedIncoming,
+      supabaseAccountId: localAcc.supabaseAccountId || preservedIncoming.supabaseAccountId,
       currentBalance: Number.isFinite(nextBalance) ? Number(nextBalance.toFixed(2)) : localAcc.currentBalance,
       equity: Number.isFinite(nextEquity) ? Number(nextEquity.toFixed(2)) : localAcc.equity,
       startingDayEquity:
         localIsSoftBreached || isProtected
           ? localAcc.startingDayEquity
-          : incoming.startingDayEquity ?? localAcc.startingDayEquity,
+          : preservedIncoming.startingDayEquity ?? localAcc.startingDayEquity,
       status: resolvedStatus,
-      breachType: incoming.breachType || localAcc.breachType,
-      breachReason: incoming.breachReason || localAcc.breachReason,
-      softBreachResetTime: localAcc.softBreachResetTime || incoming.softBreachResetTime,
+      breachType: preservedIncoming.breachType || localAcc.breachType,
+      breachReason: preservedIncoming.breachReason || localAcc.breachReason,
+      softBreachResetTime: localAcc.softBreachResetTime || preservedIncoming.softBreachResetTime,
       tradesCount:
         options.trustServerStatus || options.forceAuthoritative
-          ? Number(incoming.tradesCount || 0)
-          : Math.max(Number(localAcc.tradesCount || 0), Number(incoming.tradesCount || 0)),
+          ? Number(preservedIncoming.tradesCount || 0)
+          : Math.max(Number(localAcc.tradesCount || 0), Number(preservedIncoming.tradesCount || 0)),
       winRate:
         options.trustServerStatus || options.forceAuthoritative
-          ? Number(incoming.winRate || 0)
-          : Number(incoming.winRate || 0) || Number(localAcc.winRate || 0),
+          ? Number(preservedIncoming.winRate || 0)
+          : Number(preservedIncoming.winRate || 0) || Number(localAcc.winRate || 0),
     });
+    if (serverIsHardBreached && !isAccountRecordBreachedOrInactive(combined)) {
+      return {
+        ...combined,
+        status:
+          rawIncoming.status && isBreachedOrInactiveStatusString(rawIncoming.status)
+            ? rawIncoming.status
+            : resolvedStatus || 'breached',
+      };
+    }
+    return combined;
   });
 
   // Preserve any local non-default funded accounts only when NOT doing an authoritative full replacement

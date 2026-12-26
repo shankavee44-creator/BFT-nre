@@ -1103,12 +1103,31 @@ async function getAccountsForUser(
       canonicalFundedByKey.get(String(f.id));
     if (!match) return f;
     const authBal = Number(match.balance ?? f.balance ?? f.account_size ?? 10000);
+    const effectiveIsActive =
+      match.is_active === false || f.is_active === false || match.active === false || f.active === false
+        ? false
+        : typeof match.is_active === "boolean"
+        ? match.is_active
+        : typeof f.is_active === "boolean"
+        ? f.is_active
+        : undefined;
+    const effectiveIsBreached =
+      match.is_breached === true || match.isBreached === true || f.is_breached === true || f.isBreached === true;
     return {
       ...f,
       balance: authBal,
       equity: authBal,
       status: String(match.status || f.status || "active").toLowerCase(),
+      ...(match.state || f.state ? { state: String(match.state || f.state).toLowerCase() } : {}),
+      ...(match.account_status || f.account_status
+        ? { account_status: String(match.account_status || f.account_status).toLowerCase() }
+        : {}),
       breach_reason: match.breach_reason ?? f.breach_reason,
+      breached_at: match.breached_at ?? f.breached_at ?? null,
+      disabled_at: match.disabled_at ?? f.disabled_at ?? null,
+      closed_at: match.closed_at ?? f.closed_at ?? null,
+      ...(effectiveIsBreached ? { is_breached: true } : {}),
+      ...(effectiveIsActive !== undefined ? { is_active: effectiveIsActive } : {}),
       updated_at: match.updated_at || f.updated_at,
     };
   });
@@ -1130,7 +1149,15 @@ async function getAccountsForUser(
         tier: "instant",
         phase: "funded",
         status: String(cf.status || "active").toLowerCase(),
+        ...(cf.state ? { state: String(cf.state).toLowerCase() } : {}),
+        ...(cf.account_status ? { account_status: String(cf.account_status).toLowerCase() } : {}),
         breach_reason: cf.breach_reason || null,
+        breached_at: cf.breached_at ?? null,
+        disabled_at: cf.disabled_at ?? null,
+        closed_at: cf.closed_at ?? null,
+        ...(typeof cf.is_breached === "boolean" ? { is_breached: cf.is_breached } : {}),
+        ...(typeof cf.is_active === "boolean" ? { is_active: cf.is_active } : {}),
+        ...(typeof cf.active === "boolean" ? { active: cf.active } : {}),
         created_at: cf.created_at,
         updated_at: cf.updated_at,
       });
@@ -1159,10 +1186,25 @@ async function getAccountsForUser(
       profitTargetPercent: f.profit_target != null ? Number(f.profit_target) : 0,
       maxRiskPerTradePercent: 5,
       status,
+      ...(f.state ? { state: String(f.state).toLowerCase() } : {}),
+      ...(f.account_status ? { account_status: String(f.account_status).toLowerCase() } : {}),
       phase: String(f.phase || "funded"),
       accountCategory: "funded",
       breachReason: f.breach_reason || undefined,
-      breachType: status === "breached" ? "hard" : undefined,
+      breachType:
+        status.includes("breach") || status === "failed" || Boolean(f.breached_at) || Boolean(f.is_breached)
+          ? status.includes("soft")
+            ? "soft"
+            : "hard"
+          : undefined,
+      breachedAt: f.breached_at ? new Date(f.breached_at).getTime() : undefined,
+      breached_at: f.breached_at ? new Date(f.breached_at).toISOString() : null,
+      disabled_at: f.disabled_at ? new Date(f.disabled_at).toISOString() : null,
+      closed_at: f.closed_at ? new Date(f.closed_at).toISOString() : null,
+      ...(typeof f.is_breached === "boolean" ? { is_breached: f.is_breached, isBreached: f.is_breached } : {}),
+      is_active: typeof f.is_active === "boolean" ? f.is_active : undefined,
+      isActive: typeof f.is_active === "boolean" ? f.is_active : undefined,
+      ...(typeof f.active === "boolean" ? { active: f.active } : {}),
       tradesCount: Number(f.trades_count ?? 0),
       winRate: Number(f.win_rate ?? 0),
       tradingDaysCompleted: 1,

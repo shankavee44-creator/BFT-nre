@@ -70,6 +70,7 @@ import {
   registerDynamicAssets,
   getTopVolatileAssets,
   BUILTIN_AVATARS,
+  purgeStaleAccountCacheFromStorage,
 } from '../utils/storage';
 import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from '../utils/profileAvatar';
 import { broadcastSyncEvent, subscribeToSyncEvents } from '../utils/crossTabSync';
@@ -130,11 +131,17 @@ import {
   clearExpiredSoftBreachInFundedWallet,
   DEFAULT_SOFT_BREACH_COOLDOWN_MS,
   findWalletForAccount,
+  purgeBreachedOrRemovedFundedWallets,
   readLocalFundedWallets,
   resolveFundedWalletBreachState,
   syncFundedWalletBreachState,
   syncFundedWalletOnTradeClose,
 } from '../utils/fundedWalletAnalytics';
+import {
+  filterEligibleActiveAccounts,
+  isSingleAccountEligible,
+  resolveFallbackActiveAccount,
+} from '../utils/accountBreachFilter';
 import {
   extractProfileBonusState,
   calculateTradePlacementWithBonusPriority,
@@ -143,6 +150,7 @@ import {
 } from '../utils/depositBonus';
 import {
   parseAccountIdFromSearch,
+  buildTerminalUrlWithAccountId,
   fetchAccountByIdFromDatabase,
   isExplicitNonDemoAccountId,
   findMatchingAccount,
@@ -544,6 +552,16 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const effectiveRequestedAccountId = (requestedAccountId || urlSearchAccountId || '').trim();
   const hasExplicitNonDemoRequest = isExplicitNonDemoAccountId(effectiveRequestedAccountId);
 
+  const localTerminalWallets = readLocalFundedWallets();
+  const safeAccountsProp = React.useMemo(
+    () => (Array.isArray(accounts) ? accounts.filter((a): a is TradingAccount => Boolean(a && typeof a === 'object')) : []),
+    [accounts]
+  );
+  const eligibleAccountsProp = React.useMemo(
+    () => filterEligibleActiveAccounts(safeAccountsProp, localTerminalWallets),
+    [safeAccountsProp, localTerminalWallets]
+  );
+
   useEffect(() => {
     if (!hasExplicitNonDemoRequest) {
       setIsFetchingExternalAccount(false);
@@ -563,27 +581,21 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
     const listMatch = findMatchingAccount(accounts, effectiveRequestedAccountId);
     if (listMatch) {
-      if (isBreachedOrTerminatedAccount(listMatch, readLocalFundedWallets())) {
-        const eligibleFallback =
-          accounts.find(
-            (a) =>
-              a.id !== listMatch.id &&
-              !isPersonalLiveAccount(a) &&
-              !isDemoAccount(a) &&
-              !isBreachedOrTerminatedAccount(a, readLocalFundedWallets())
-          ) ||
-          accounts.find(
-            (a) =>
-              a.id !== listMatch.id &&
-              isPersonalLiveAccount(a) &&
-              !isBreachedOrTerminatedAccount(a, readLocalFundedWallets())
-          ) ||
-          accounts.find(
-            (a) => a.id !== listMatch.id && !isBreachedOrTerminatedAccount(a, readLocalFundedWallets())
-          );
+      if (!isSingleAccountEligible(listMatch, localTerminalWallets)) {
+        const eligibleFallback = resolveFallbackActiveAccount(
+          eligibleAccountsProp,
+          undefined,
+          localTerminalWallets
+        );
         setResolvedExternalAccount(null);
         if (eligibleFallback) {
           onSelectAccount?.(eligibleFallback.id);
+          if (typeof window !== 'undefined' && window.location.pathname.includes('/terminal')) {
+            const nextUrl = buildTerminalUrlWithAccountId(eligibleFallback.id, window.location.search);
+            if (window.location.pathname + window.location.search !== nextUrl) {
+              window.history.replaceState(null, '', nextUrl);
+            }
+          }
           requestAccountStateSync('breached_url_account_redirect');
         }
         setIsFetchingExternalAccount(false);
@@ -618,9 +630,23 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           ownerId: fetched.ownerId || userProfile?.id,
           ownerEmail: fetched.ownerEmail || userProfile?.email,
         };
-        if (isBreachedOrTerminatedAccount(ownedFetched, readLocalFundedWallets())) {
+        if (!isSingleAccountEligible(ownedFetched, localTerminalWallets)) {
           setResolvedExternalAccount(null);
           onUpdateAccount(ownedFetched);
+          const eligibleFallback = resolveFallbackActiveAccount(
+            eligibleAccountsProp,
+            undefined,
+            localTerminalWallets
+          );
+          if (eligibleFallback) {
+            onSelectAccount?.(eligibleFallback.id);
+            if (typeof window !== 'undefined' && window.location.pathname.includes('/terminal')) {
+              const nextUrl = buildTerminalUrlWithAccountId(eligibleFallback.id, window.location.search);
+              if (window.location.pathname + window.location.search !== nextUrl) {
+                window.history.replaceState(null, '', nextUrl);
+              }
+            }
+          }
           requestAccountStateSync('breached_fetched_account_blocked');
           return;
         }
@@ -650,7 +676,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   ]);
 
   const matchedRequestedAccount = React.useMemo(() => {
-    if (!hasExplicitNonDemoRequest) return account || null;
+    if (!hasExplicitNonDemoRequest) {
+      if (account && isSingleAccountEligible(account, localTerminalWallets)) {
+        return account;
+      }
+      return resolveFallbackActiveAccount(eligibleAccountsProp, account?.id, localTerminalWallets) || null;
+    }
     if (
       account &&
       (account.id === effectiveRequestedAccountId ||
@@ -670,7 +701,15 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       return resolvedExternalAccount;
     }
     return null;
-  }, [account, accounts, resolvedExternalAccount, effectiveRequestedAccountId, hasExplicitNonDemoRequest]);
+  }, [
+    account,
+    accounts,
+    eligibleAccountsProp,
+    localTerminalWallets,
+    resolvedExternalAccount,
+    effectiveRequestedAccountId,
+    hasExplicitNonDemoRequest,
+  ]);
 
   const isWaitingForRequestedAccount = Boolean(
     hasExplicitNonDemoRequest &&
@@ -678,9 +717,32 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       (isResolvingAccount || isFetchingExternalAccount)
   );
 
-  const rawEffectiveAccount =
+  const rawMatchedOrPassedAccount =
     matchedRequestedAccount || (!hasExplicitNonDemoRequest ? demoPracticeAccount : account || demoPracticeAccount);
-  const safeBaseAccount = rawEffectiveAccount || demoPracticeAccount;
+  const isRawMatchedBreachedOrInactive = Boolean(
+    rawMatchedOrPassedAccount &&
+      !isSingleAccountEligible(rawMatchedOrPassedAccount, localTerminalWallets)
+  );
+  const breachedSourceAccount = isRawMatchedBreachedOrInactive
+    ? rawMatchedOrPassedAccount
+    : account && !isSingleAccountEligible(account, localTerminalWallets)
+    ? account
+    : null;
+
+  const eligibleFallbackAccount = React.useMemo(
+    () =>
+      resolveFallbackActiveAccount(eligibleAccountsProp, undefined, localTerminalWallets) ||
+      demoPracticeAccount,
+    [eligibleAccountsProp, localTerminalWallets, demoPracticeAccount]
+  );
+
+  const rawEffectiveAccount = isRawMatchedBreachedOrInactive
+    ? eligibleFallbackAccount
+    : rawMatchedOrPassedAccount;
+  const safeBaseAccount =
+    rawEffectiveAccount && isSingleAccountEligible(rawEffectiveAccount, localTerminalWallets)
+      ? rawEffectiveAccount
+      : eligibleFallbackAccount;
   const authoritativeEffectiveBalance = getAuthoritativeAccountBalance(
     safeBaseAccount,
     userProfile
@@ -723,11 +785,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     profileBonusState.total_turnover_required,
     profileBonusState.current_turnover,
   ]);
-  const safeAccountsProp = Array.isArray(accounts)
-    ? accounts.filter((a): a is TradingAccount => Boolean(a && typeof a === 'object'))
-    : [];
-  const personalLiveAccount = safeAccountsProp.find((a) => isPersonalLiveAccount(a));
-  const demoModeAccount = safeAccountsProp.find((a) => isDemoAccount(a));
+  const personalLiveAccount = eligibleAccountsProp.find((a) => isPersonalLiveAccount(a));
+  const demoModeAccount = eligibleAccountsProp.find((a) => isDemoAccount(a));
   const personalLiveBalance =
     userProfile?.selfBalance !== undefined && userProfile?.selfBalance !== null
       ? Number(userProfile.selfBalance)
@@ -1360,25 +1419,27 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
   // Dual-Breach System vs No Active Account State
   const hasNoAccount = !effectiveAccount;
+  const breachInspectAccount = breachedSourceAccount || effectiveAccount;
   const activeFundedWallet =
-    effectiveAccount && !isPersonalLiveAccount(effectiveAccount) && !isDemoAccount(effectiveAccount)
-      ? findWalletForAccount(readLocalFundedWallets(), effectiveAccount)
+    breachInspectAccount &&
+    !isPersonalLiveAccount(breachInspectAccount) &&
+    !isDemoAccount(breachInspectAccount)
+      ? findWalletForAccount(localTerminalWallets, breachInspectAccount)
       : null;
   const fundedWalletBreachState = activeFundedWallet
-    ? resolveFundedWalletBreachState(activeFundedWallet, account || effectiveAccount, Date.now())
+    ? resolveFundedWalletBreachState(activeFundedWallet, breachInspectAccount, Date.now())
     : null;
   const isSoftBreached =
-    isAccountSoftBreached(account) || Boolean(fundedWalletBreachState?.isSoftBreach);
+    Boolean(breachedSourceAccount && isAccountSoftBreached(breachedSourceAccount)) ||
+    isAccountSoftBreached(effectiveAccount) ||
+    Boolean(fundedWalletBreachState?.isSoftBreach);
   const isHardBreached =
-    isAccountHardBreached(account) || Boolean(fundedWalletBreachState?.isHardBreach);
-  const isBreached = isSoftBreached || isHardBreached;
-  const localTerminalWallets = readLocalFundedWallets();
-  const otherActiveAccounts = React.useMemo(
-    () =>
-      safeAccounts.filter(
-        (a) => a.id !== account?.id && !isBreachedOrTerminatedAccount(a, localTerminalWallets)
-      ),
-    [safeAccounts, account?.id]
+    Boolean(breachedSourceAccount && isAccountHardBreached(breachedSourceAccount)) ||
+    isAccountHardBreached(effectiveAccount) ||
+    Boolean(fundedWalletBreachState?.isHardBreach);
+  const isBreached = Boolean(breachedSourceAccount) && (isSoftBreached || isHardBreached);
+  const otherActiveAccounts = eligibleAccountsProp.filter(
+    (a) => a.id !== breachedSourceAccount?.id && a.id !== account?.id
   );
   const [terminalBreachNotice, setTerminalBreachNotice] = useState<{
     accountId: string;
@@ -1390,26 +1451,21 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const onSelectAccountRef = useRef(onSelectAccount);
   onSelectAccountRef.current = onSelectAccount;
 
-  const isAccountCurrentlyBreached =
-    Boolean(account) &&
-    (isBreached || isBreachedOrTerminatedAccount(account, localTerminalWallets));
+  const isAccountCurrentlyBreached = Boolean(breachedSourceAccount);
   const resolvedTerminalBreachReason = isAccountCurrentlyBreached
     ? fundedWalletBreachState?.breachReason ||
-      resolveBreachReasonText(account, isSoftBreached)
+      resolveBreachReasonText(breachedSourceAccount, isSoftBreached)
     : '';
   const resolvedTerminalAccountLabel = isAccountCurrentlyBreached
-    ? resolveBreachAccountLabel(account)
+    ? resolveBreachAccountLabel(breachedSourceAccount)
     : '';
   const preferredBreachFallbackId =
-    otherActiveAccounts.find(
-      (a) => !isPersonalLiveAccount(a) && !isDemoAccount(a)
-    )?.id ||
-    otherActiveAccounts.find((a) => isPersonalLiveAccount(a))?.id ||
+    eligibleFallbackAccount?.id ||
     otherActiveAccounts[0]?.id ||
     '';
 
   useEffect(() => {
-    const activeId = account?.id;
+    const activeId = breachedSourceAccount?.id;
     if (!activeId || !isAccountCurrentlyBreached) {
       autoSwitchedBreachRef.current = null;
       return;
@@ -1432,6 +1488,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       };
     });
 
+    purgeStaleAccountCacheFromStorage(localTerminalWallets);
+    purgeBreachedOrRemovedFundedWallets(
+      new Set(eligibleAccountsProp.map((a) => String(a.id || '')))
+    );
+
     if (
       preferredBreachFallbackId &&
       preferredBreachFallbackId !== activeId &&
@@ -1439,15 +1500,23 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     ) {
       autoSwitchedBreachRef.current = activeId;
       onSelectAccountRef.current?.(preferredBreachFallbackId);
+      if (typeof window !== 'undefined' && window.location.pathname.includes('/terminal')) {
+        const nextUrl = buildTerminalUrlWithAccountId(preferredBreachFallbackId, window.location.search);
+        if (window.location.pathname + window.location.search !== nextUrl) {
+          window.history.replaceState(null, '', nextUrl);
+        }
+      }
       requestAccountStateSync('breached_account_autoswitch');
     }
   }, [
-    account?.id,
+    breachedSourceAccount?.id,
     isAccountCurrentlyBreached,
     isSoftBreached,
     resolvedTerminalBreachReason,
     resolvedTerminalAccountLabel,
     preferredBreachFallbackId,
+    eligibleAccountsProp,
+    localTerminalWallets,
   ]);
 
   // Live countdown timer for soft breach daily reset
@@ -2534,6 +2603,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         : null;
     const walletLockState = resolveFundedWalletBreachState(localWalletForAcc, activeAcc, Date.now());
     if (
+      !isSingleAccountEligible(activeAcc, localWalletForAcc ? [localWalletForAcc] : localTerminalWallets) ||
       isAccountHardBreached(activeAcc) ||
       isAccountSoftBreached(activeAcc) ||
       isBreachedOrTerminatedAccount(activeAcc, localWalletForAcc ? [localWalletForAcc] : undefined) ||
@@ -4702,8 +4772,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   <div className="text-[10px] text-[#8B94A3] font-semibold px-1.5 py-1 uppercase tracking-wider border-t border-white/[0.08]">
                     Trading Accounts
                   </div>
-                  {safeAccounts
-                      .filter((acc) => !isBreachedOrTerminatedAccount(acc, localTerminalWallets))
+                  {filterEligibleActiveAccounts(safeAccounts, localTerminalWallets)
                       .sort((a, b) => {
                         const rank = (item: typeof a) => {
                           const badge = resolveAccountBadgeMeta(item);

@@ -14,6 +14,10 @@ import {
   updateFundedAccountInSupabase,
   mapTradingAccountToFundedStatus,
 } from './fundedAccountsSync.ts';
+import {
+  hasNonNullAccountTimestamp,
+  isWalletRecordBreachedOrInactive,
+} from './accountBreachFilter.ts';
 
 export type FundedWalletStatus = 'ACTIVE' | 'PASSED' | 'SOFT_BREACH' | 'HARD_BREACH';
 
@@ -100,11 +104,24 @@ export function normalizeFundedWalletStatus(
   breachType?: string | null
 ): FundedWalletStatus {
   const clean = String(rawStatus || '').trim().toUpperCase();
-  if (clean === 'HARD_BREACH' || clean === 'HARD_BREACHED' || clean === 'HARD-BREACHED' || clean === 'FAILED' || clean === 'BREACHED') {
-    return 'HARD_BREACH';
-  }
   if (clean === 'SOFT_BREACH' || clean === 'SOFT_BREACHED' || clean === 'SOFT-BREACHED') {
     return 'SOFT_BREACH';
+  }
+  if (
+    clean === 'HARD_BREACH' ||
+    clean === 'HARD_BREACHED' ||
+    clean === 'HARD-BREACHED' ||
+    clean === 'FAILED' ||
+    clean === 'BREACHED' ||
+    clean === 'DISABLED' ||
+    clean === 'CLOSED' ||
+    clean === 'LIQUIDATED' ||
+    clean === 'SUSPENDED' ||
+    clean === 'ARCHIVED' ||
+    clean === 'TERMINATED' ||
+    clean.includes('BREACH')
+  ) {
+    return 'HARD_BREACH';
   }
   if (clean === 'PASSED' || clean === 'PASSED_PHASE_1') {
     return 'PASSED';
@@ -331,7 +348,22 @@ export function normalizeSupabaseFundedWalletRow(
       : row.account_tier
       ? row.account_tier === 'REAL_FUNDED'
       : true;
-  const normalizedStatus = normalizeFundedWalletStatus(row.account_status ?? row.status);
+  const isFlaggedInactiveOrBreached =
+    row.is_breached === true ||
+    row.isBreached === true ||
+    row.is_active === false ||
+    row.isActive === false ||
+    row.active === false ||
+    hasNonNullAccountTimestamp(row.breached_at ?? row.breachedAt) ||
+    hasNonNullAccountTimestamp(row.disabled_at ?? row.disabledAt) ||
+    hasNonNullAccountTimestamp(row.closed_at ?? row.closedAt);
+
+  const normalizedStatus: FundedWalletStatus = isFlaggedInactiveOrBreached
+    ? 'HARD_BREACH'
+    : normalizeFundedWalletStatus(
+        row.account_status ?? row.status ?? row.state ?? row.phase,
+        row.breach_type ?? row.breachType
+      );
   const certificateUnlocked = Boolean(
     row.certificate_unlocked ?? (normalizedStatus === 'PASSED')
   );
@@ -741,6 +773,28 @@ export function saveLocalFundedWallet(wallet: PurchasedFundedWallet): PurchasedF
   }
   writeLocalFundedWallets(next);
   return next;
+}
+
+export function purgeBreachedOrRemovedFundedWallets(
+  validEligibleAccountIds?: ReadonlySet<string>
+): PurchasedFundedWallet[] {
+  const existing = readLocalFundedWallets();
+  if (existing.length === 0) return existing;
+  const filtered = existing.filter((w) => {
+    if (isWalletRecordBreachedOrInactive(w)) return false;
+    if (validEligibleAccountIds && validEligibleAccountIds.size > 0) {
+      const wAccId = String(w.account_id || '').trim();
+      const wId = String(w.id || '').trim();
+      if ((wAccId || wId) && !validEligibleAccountIds.has(wAccId) && !validEligibleAccountIds.has(wId)) {
+        return false;
+      }
+    }
+    return true;
+  });
+  if (filtered.length !== existing.length) {
+    writeLocalFundedWallets(filtered);
+  }
+  return filtered;
 }
 
 export function findWalletForAccount(
