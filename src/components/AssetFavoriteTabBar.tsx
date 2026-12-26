@@ -79,7 +79,7 @@ export const AssetFavoriteTabBar: React.FC<AssetFavoriteTabBarProps> = React.mem
           data-testid="mobile-asset-ticker-bar"
           role="tablist"
           aria-label="Favorite Assets"
-          className="flex md:hidden items-center gap-1 px-2 py-1 bg-[#090b0f] border-b border-white/[0.08] shrink-0 z-25 select-none mobile-trading-controls w-full max-w-full overflow-hidden"
+          className="flex md:hidden items-center gap-1 px-2 py-[3px] bg-[#090b0f] border-b border-white/[0.06] shrink-0 z-25 select-none mobile-trading-controls w-full max-w-full overflow-hidden"
         >
           <div
             ref={mobileScrollRef}
@@ -117,10 +117,10 @@ export const AssetFavoriteTabBar: React.FC<AssetFavoriteTabBarProps> = React.mem
                   data-testid={`mobile-asset-chip-${cleanTestKey}`}
                   data-active={isTabActive ? 'true' : 'false'}
                   onClick={() => onSelectTab(tabAsset)}
-                  className={`relative h-[34px] px-2 rounded-lg border flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
+                  className={`relative h-[30px] px-2 rounded-md border flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors duration-150 ${
                     isTabActive
-                      ? 'bg-[#0b2018] border-[#0ECB81] text-white'
-                      : 'bg-[#11151d] border-white/[0.09] text-[#cbd5e1] hover:border-white/20'
+                      ? 'bg-[#0b2018] border-[#0ECB81]/65 text-white'
+                      : 'bg-white/[0.03] border-transparent text-[#cbd5e1] hover:bg-white/[0.06]'
                   }`}
                 >
                   <span className="relative shrink-0 flex items-center">
@@ -146,7 +146,7 @@ export const AssetFavoriteTabBar: React.FC<AssetFavoriteTabBarProps> = React.mem
                       {mobileChipLabel}
                     </span>
                     <span
-                      className={`text-[10px] font-mono font-bold tabular-nums mt-[2px] leading-none ${
+                      className={`text-[9.5px] font-mono font-bold tabular-nums mt-[1px] leading-none ${
                         activeBadge.hasActiveTrades
                           ? activeBadge.isWinning
                             ? 'text-[#0ECB81]'
@@ -168,7 +168,7 @@ export const AssetFavoriteTabBar: React.FC<AssetFavoriteTabBarProps> = React.mem
             onClick={onOpenAssetModal}
             title="Search & Add Markets"
             aria-label="Search Markets"
-            className="w-[34px] h-[34px] rounded-lg bg-[#11151d] border border-white/[0.1] hover:border-white/25 text-[#cbd5e1] hover:text-white flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-transform"
+            className="w-[30px] h-[30px] rounded-md bg-white/[0.04] hover:bg-white/[0.08] text-[#cbd5e1] hover:text-white flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-transform duration-150"
           >
             <Search className="w-3.5 h-3.5 stroke-[2]" />
           </button>

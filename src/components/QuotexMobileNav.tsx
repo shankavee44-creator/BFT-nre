@@ -39,7 +39,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
       <nav
         data-testid="quotex-mobile-nav"
         aria-label="Mobile Terminal Navigation"
-        className="md:hidden h-[48px] shrink-0 z-40 bg-[#090b0f] border-t border-white/[0.09] px-1 grid grid-cols-5 items-center select-none safe-area-pb max-w-[100vw] overflow-x-hidden w-full mobile-trading-controls"
+        className="md:hidden h-[44px] shrink-0 z-40 bg-[#090b0f] border-t border-white/[0.06] px-1 grid grid-cols-5 items-center select-none safe-area-pb max-w-[100vw] overflow-x-hidden w-full mobile-trading-controls"
       >
         {/* 1. Trade */}
         <button
@@ -49,20 +49,20 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
             soundEngine.playUiClick();
             onChangeTab('chart');
           }}
-          className={`flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
+          className={`flex flex-col items-center justify-center h-full transition-colors duration-150 cursor-pointer ${
             isTradeActive ? 'text-[#0ECB81]' : 'text-[#8B94A3] hover:text-white'
           }`}
         >
           <span
-            className={`w-[20px] h-[16px] rounded-[4px] border flex items-center justify-center mb-0.5 ${
+            className={`w-[19px] h-[15px] rounded-[4px] border flex items-center justify-center mb-0.5 ${
               isTradeActive
-                ? 'bg-[#0ECB81]/20 border-[#0ECB81]/60 text-[#0ECB81]'
-                : 'border-white/20 text-[#8B94A3]'
+                ? 'bg-[#0ECB81]/15 border-[#0ECB81]/55 text-[#0ECB81]'
+                : 'border-white/15 text-[#8B94A3]'
             }`}
           >
-            <TrendingUp className="w-3 h-3 stroke-[2.2]" />
+            <TrendingUp className="w-2.5 h-2.5 stroke-[2.2]" />
           </span>
-          <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
+          <span className="text-[9px] font-medium tracking-tight leading-none whitespace-nowrap">
             Trade
           </span>
         </button>
@@ -75,22 +75,22 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
             soundEngine.playUiClick();
             onSelectTradesTab('trades');
           }}
-          className={`relative flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
+          className={`relative flex flex-col items-center justify-center h-full transition-colors duration-150 cursor-pointer ${
             isPositionsActive ? 'text-[#0ECB81]' : 'text-[#8B94A3] hover:text-white'
           }`}
         >
           <div className="relative flex items-center justify-center mb-0.5">
-            <Briefcase className="w-[16px] h-[16px] stroke-[1.8]" />
+            <Briefcase className="w-[15px] h-[15px] stroke-[1.8]" />
             {activeTradesCount > 0 && (
               <span
                 data-testid="mobile-nav-positions-badge"
-                className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#0ECB81] text-[#04140b] text-[8.5px] font-bold flex items-center justify-center leading-none tabular-nums"
+                className="absolute -top-1 -right-2 min-w-[13px] h-[13px] px-0.5 rounded-full bg-[#0ECB81] text-[#04140b] text-[8px] font-bold flex items-center justify-center leading-none tabular-nums"
               >
                 {activeTradesCount}
               </span>
             )}
           </div>
-          <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
+          <span className="text-[9px] font-medium tracking-tight leading-none whitespace-nowrap">
             Positions
           </span>
         </button>
@@ -103,12 +103,12 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
             soundEngine.playUiClick();
             onSelectTradesTab('history');
           }}
-          className={`flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
+          className={`flex flex-col items-center justify-center h-full transition-colors duration-150 cursor-pointer ${
             isHistoryActive ? 'text-[#0ECB81]' : 'text-[#8B94A3] hover:text-white'
           }`}
         >
-          <History className="w-[16px] h-[16px] mb-0.5 stroke-[1.8]" />
-          <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
+          <History className="w-[15px] h-[15px] mb-0.5 stroke-[1.8]" />
+          <span className="text-[9px] font-medium tracking-tight leading-none whitespace-nowrap">
             History
           </span>
         </button>
@@ -121,10 +121,10 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
             soundEngine.playUiClick();
             onNavigateTab?.('dashboard');
           }}
-          className="flex flex-col items-center justify-center h-full text-[#8B94A3] hover:text-white transition-colors cursor-pointer"
+          className="flex flex-col items-center justify-center h-full text-[#8B94A3] hover:text-white transition-colors duration-150 cursor-pointer"
         >
-          <Gauge className="w-[16px] h-[16px] mb-0.5 stroke-[1.8]" />
-          <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
+          <Gauge className="w-[15px] h-[15px] mb-0.5 stroke-[1.8]" />
+          <span className="text-[9px] font-medium tracking-tight leading-none whitespace-nowrap">
             Dashboard
           </span>
         </button>
@@ -141,10 +141,10 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
               onNavigateTab?.('pricing');
             }
           }}
-          className="flex flex-col items-center justify-center h-full text-[#8B94A3] hover:text-white transition-colors cursor-pointer"
+          className="flex flex-col items-center justify-center h-full text-[#8B94A3] hover:text-white transition-colors duration-150 cursor-pointer"
         >
-          <Layers className="w-[16px] h-[16px] mb-0.5 stroke-[1.8]" />
-          <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
+          <Layers className="w-[15px] h-[15px] mb-0.5 stroke-[1.8]" />
+          <span className="text-[9px] font-medium tracking-tight leading-none whitespace-nowrap">
             Funding Plans
           </span>
         </button>

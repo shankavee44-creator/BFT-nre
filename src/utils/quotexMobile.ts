@@ -153,10 +153,10 @@ export function computeMobileTerminalViewportBudget(viewportHeightPx: number): {
   fitsWithoutOverflow: boolean;
 } {
   const safeViewport = Math.max(560, Math.floor(viewportHeightPx || 844));
-  const topHeaderPx = 62;
-  const tickerBarPx = 42;
-  const bottomDockPx = 190;
-  const bottomNavPx = 48;
+  const topHeaderPx = 58;
+  const tickerBarPx = 36;
+  const bottomDockPx = 176;
+  const bottomNavPx = 44;
   const fixedChrome = topHeaderPx + tickerBarPx + bottomDockPx + bottomNavPx;
   const chartCanvasPx = Math.max(220, safeViewport - fixedChrome);
 

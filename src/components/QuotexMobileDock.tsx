@@ -129,7 +129,7 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
     return (
       <div
         data-testid="quotex-mobile-dock"
-        className="md:hidden relative z-30 bg-[#0b0e14] border-t border-white/[0.08] px-2.5 pt-1.5 pb-1 shrink-0 select-none w-full max-w-[100vw] overflow-x-clip mobile-trading-controls space-y-1.5"
+        className="md:hidden relative z-30 bg-[#0b0e14] border-t border-white/[0.06] px-2.5 pt-1 pb-1 shrink-0 select-none w-full max-w-[100vw] overflow-x-clip mobile-trading-controls space-y-1"
       >
         {/* Mobile Rule / Trade Notification Banner */}
         {(tradeError || tradeSuccess) && (
@@ -266,10 +266,10 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
                           soundEngine.playUiClick();
                           onSelectClockInterval?.(preset.intervalSeconds);
                         }}
-                        className={`h-[20px] rounded-md border font-mono text-[9.5px] tabular-nums cursor-pointer transition-colors flex items-center justify-center ${
+                        className={`h-[19px] rounded font-mono text-[9.5px] tabular-nums cursor-pointer transition-colors duration-150 flex items-center justify-center ${
                           isActive
-                            ? 'bg-[#1c2330] border-white/25 text-white font-semibold'
-                            : 'bg-[#11151e] border-white/[0.08] text-[#8B94A3] hover:text-white'
+                            ? 'bg-white/[0.13] text-white font-semibold'
+                            : 'bg-white/[0.03] text-[#8B94A3] hover:text-white'
                         }`}
                       >
                         {preset.label}
@@ -287,10 +287,10 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
                           soundEngine.playUiClick();
                           onChangeDuration(s);
                         }}
-                        className={`h-[20px] rounded-md border font-mono text-[9.5px] tabular-nums cursor-pointer transition-colors flex items-center justify-center ${
+                        className={`h-[19px] rounded font-mono text-[9.5px] tabular-nums cursor-pointer transition-colors duration-150 flex items-center justify-center ${
                           isActive
-                            ? 'bg-[#1c2330] border-white/25 text-white font-semibold'
-                            : 'bg-[#11151e] border-white/[0.08] text-[#8B94A3] hover:text-white'
+                            ? 'bg-white/[0.13] text-white font-semibold'
+                            : 'bg-white/[0.03] text-[#8B94A3] hover:text-white'
                         }`}
                       >
                         {s >= 60 ? `${s / 60}m` : `${s}s`}
@@ -378,10 +378,10 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
                       if (investmentMode !== 'usd') onToggleInvestmentMode();
                       onChangeInvestment(amt);
                     }}
-                    className={`h-[20px] rounded-md border font-mono text-[9.5px] tabular-nums cursor-pointer transition-colors flex items-center justify-center ${
+                    className={`h-[19px] rounded font-mono text-[9.5px] tabular-nums cursor-pointer transition-colors duration-150 flex items-center justify-center ${
                       isActive
-                        ? 'bg-[#1c2330] border-white/25 text-white font-semibold'
-                        : 'bg-[#11151e] border-white/[0.08] text-[#8B94A3] hover:text-white'
+                        ? 'bg-white/[0.13] text-white font-semibold'
+                        : 'bg-white/[0.03] text-[#8B94A3] hover:text-white'
                     }`}
                   >
                     ${amt}
@@ -395,7 +395,7 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
         {/* 2. Centered Single-Line Payout Summary Bar */}
         <div
           data-testid="mobile-payout-display"
-          className="h-7 rounded-lg bg-[#11151e] border border-white/[0.07] px-2.5 flex items-center justify-center gap-1.5 text-[11px] font-sans tabular-nums"
+          className="h-6 rounded-md bg-white/[0.03] px-2 flex items-center justify-center gap-1.5 text-[10.5px] font-sans tabular-nums"
         >
           <span className="text-[#8B94A3]">Payout:</span>
           <span className="font-semibold text-[#0ECB81]">{safePayoutPct}%</span>
@@ -413,20 +413,20 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
 
         {/* 3. Side-by-Side Primary Action Buttons: Buy & Sell */}
         {isSoftBreached ? (
-          <div className="h-[40px] rounded-lg bg-rose-950/50 border border-rose-500/40 flex items-center justify-center gap-1.5 font-mono text-[11px] text-rose-200">
+          <div className="h-[38px] rounded-lg bg-rose-950/50 border border-rose-500/40 flex items-center justify-center gap-1.5 font-mono text-[11px] text-rose-200">
             <Clock className="w-3.5 h-3.5 text-rose-400" />
             <span className="font-semibold text-white">Daily Pause (Soft Breach)</span>
           </div>
         ) : isHardBreached ? (
           <div
             data-testid="mobile-breached-lock-notice"
-            className="h-[40px] rounded-lg bg-rose-950/60 border border-rose-500/50 flex items-center justify-center gap-1.5 font-mono text-[11px] text-rose-200 px-2 text-center"
+            className="h-[38px] rounded-lg bg-rose-950/60 border border-rose-500/50 flex items-center justify-center gap-1.5 font-mono text-[11px] text-rose-200 px-2 text-center"
           >
             <Lock className="w-3.5 h-3.5 text-rose-400 shrink-0" />
             <span className="font-semibold text-white truncate">Account Breached — Trading Disabled</span>
           </div>
         ) : riskBarricaded ? (
-          <div className="h-[40px] rounded-lg bg-rose-950/50 border border-rose-500/45 flex items-center justify-center text-[10.5px] text-rose-200 font-medium px-2 text-center">
+          <div className="h-[38px] rounded-lg bg-rose-950/50 border border-rose-500/45 flex items-center justify-center text-[10.5px] text-rose-200 font-medium px-2 text-center">
             Risk Barricade Active: Orders locked at 80% loss threshold.
           </div>
         ) : (
@@ -438,13 +438,13 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
                 soundEngine.playTradePlacement('CALL');
                 onTriggerTrade('CALL');
               }}
-              className="h-[40px] rounded-lg bg-[#0ECB81] hover:bg-[#15db8d] text-white flex flex-col items-center justify-center leading-tight cursor-pointer transition-[transform,opacity,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]"
+              className="h-[38px] rounded-lg bg-[#0ECB81] hover:bg-[#15db8d] text-white flex flex-col items-center justify-center leading-tight cursor-pointer transition-[transform,opacity,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]"
             >
-              <span className="flex items-center gap-1.5 text-[13.5px] font-bold tracking-tight">
-                <span className="text-[9.5px] leading-none" aria-hidden="true">▲</span>
+              <span className="flex items-center gap-1.5 text-[13px] font-bold tracking-tight">
+                <span className="text-[9px] leading-none" aria-hidden="true">▲</span>
                 <span>Buy</span>
               </span>
-              <span className="text-[10px] font-medium text-white/90 tabular-nums mt-0.5 leading-none">
+              <span className="text-[9.5px] font-medium text-white/90 tabular-nums mt-[1px] leading-none">
                 +{safePayoutPct}% (${safeFormatFixed(totalPayout, 2, '0.00')})
               </span>
             </button>
@@ -456,13 +456,13 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
                 soundEngine.playTradePlacement('PUT');
                 onTriggerTrade('PUT');
               }}
-              className="h-[40px] rounded-lg bg-[#F6465D] hover:bg-[#ff566d] text-white flex flex-col items-center justify-center leading-tight cursor-pointer transition-[transform,opacity,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]"
+              className="h-[38px] rounded-lg bg-[#F6465D] hover:bg-[#ff566d] text-white flex flex-col items-center justify-center leading-tight cursor-pointer transition-[transform,opacity,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]"
             >
-              <span className="flex items-center gap-1.5 text-[13.5px] font-bold tracking-tight">
-                <span className="text-[9.5px] leading-none" aria-hidden="true">▼</span>
+              <span className="flex items-center gap-1.5 text-[13px] font-bold tracking-tight">
+                <span className="text-[9px] leading-none" aria-hidden="true">▼</span>
                 <span>Sell</span>
               </span>
-              <span className="text-[10px] font-medium text-white/90 tabular-nums mt-0.5 leading-none">
+              <span className="text-[9.5px] font-medium text-white/90 tabular-nums mt-[1px] leading-none">
                 +{safePayoutPct}% (${safeFormatFixed(totalPayout, 2, '0.00')})
               </span>
             </button>
@@ -523,8 +523,8 @@ export const QuotexMobileDock: React.FC<QuotexMobileDockProps> = React.memo(
               className="w-12 h-1 rounded-full bg-white/10 overflow-hidden shrink-0"
             >
               <span
-                className="block h-full rounded-full bg-[#9BA3AF] transition-all duration-300"
-                style={{ width: `${activeTradeSummary.progressPct}%` }}
+                className="block w-full h-full rounded-full bg-[#9BA3AF] origin-left transition-transform duration-150 ease-out"
+                style={{ transform: `scaleX(${activeTradeSummary.progressPct / 100})` }}
               />
             </span>
           ) : (

@@ -109,11 +109,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="insufficient-balance-title"
-        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 overflow-y-auto animate-fadeIn font-sans"
+        className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/85 overflow-y-auto animate-fadeIn font-sans"
       >
-        <div className="relative w-full max-w-md max-h-[92dvh] overflow-y-auto custom-scrollbar my-auto rounded-2xl bg-[#11141A] border border-white/[0.1] shadow-2xl">
+        <div className="relative w-full max-w-md max-h-[92dvh] overflow-y-auto custom-scrollbar my-auto rounded-xl sm:rounded-2xl bg-[#11141A] border border-white/[0.1] shadow-none sm:shadow-2xl">
           {/* Header */}
-          <div className="px-6 pt-5 pb-4 flex items-start justify-between gap-4 border-b border-white/[0.08]">
+          <div className="px-4 pt-3.5 pb-3 sm:px-6 sm:pt-5 sm:pb-4 flex items-start justify-between gap-3 sm:gap-4 border-b border-white/[0.08]">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0">
                 <AlertTriangle className="w-5 h-5" />
@@ -142,7 +142,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           </div>
 
           {/* Body */}
-          <div className="p-6 space-y-5">
+          <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-5">
             <p
               data-testid="insufficient-balance-message"
               className="text-xs sm:text-sm text-slate-300 leading-relaxed"
@@ -154,7 +154,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             </p>
 
             {/* Balance Comparison Card */}
-            <div className="rounded-xl bg-[#07080A] border border-white/[0.08] p-4 space-y-3">
+            <div className="rounded-xl bg-[#07080A] border border-white/[0.08] p-3 sm:p-4 space-y-2 sm:space-y-3">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-[#9BA3AF] font-medium">Selected Funded Plan</span>
                 <span className="text-white font-bold">{effectiveResult.packageName}</span>
@@ -270,11 +270,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="challenge-activated-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 overflow-y-auto animate-fadeIn font-sans"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/85 overflow-y-auto animate-fadeIn font-sans"
     >
-      <div className="relative w-full max-w-lg max-h-[92dvh] overflow-y-auto custom-scrollbar my-auto rounded-2xl bg-[#11141A] border border-white/[0.1] shadow-2xl">
+      <div className="relative w-full max-w-lg max-h-[92dvh] overflow-y-auto custom-scrollbar my-auto rounded-xl sm:rounded-2xl bg-[#11141A] border border-white/[0.1] shadow-none sm:shadow-2xl">
         {/* Header */}
-        <div className="px-6 pt-5 pb-4 flex items-start justify-between gap-4 border-b border-white/[0.08]">
+        <div className="px-4 pt-3.5 pb-3 sm:px-6 sm:pt-5 sm:pb-4 flex items-start justify-between gap-3 sm:gap-4 border-b border-white/[0.08]">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] shrink-0">
               <CheckCircle2 className="w-5 h-5" />
@@ -311,7 +311,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-6 space-y-5">
+        <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-5">
           <p
             data-testid="challenge-activated-message"
             className="text-xs sm:text-sm text-slate-300 leading-relaxed"
@@ -323,7 +323,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <div
               role="alert"
               data-testid="supabase-sync-error-banner"
-              className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3.5 flex items-start gap-2.5 text-xs text-rose-200"
+              className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3 sm:p-3.5 flex items-start gap-2.5 text-xs text-rose-200"
             >
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
               <div className="min-w-0 space-y-0.5">
@@ -336,7 +336,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           )}
 
           {/* Self Capital Deduction & New Challenge Summary */}
-          <div className="rounded-xl bg-[#07080A] border border-white/[0.08] p-4 space-y-3">
+          <div className="rounded-xl bg-[#07080A] border border-white/[0.08] p-3 sm:p-4 space-y-2 sm:space-y-3">
             <div className="flex items-center justify-between text-xs">
               <span className="text-[#9BA3AF] font-medium">Activated Package</span>
               <span className="text-white font-bold">{effectiveResult.packageName}</span>

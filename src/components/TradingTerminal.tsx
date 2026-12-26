@@ -4770,36 +4770,36 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           </div>
         </div>
       )}
-      {/* 0. COMPACT MOBILE TOP NAVIGATION HEADER (2-Row Matte-Dark Bar: Brand Wordmark + Action Controls) */}
+      {/* 0. COMPACT MOBILE TOP NAVIGATION HEADER (Minimalist Matte-Dark Bar: Brand Wordmark + Action Controls) */}
       <div
         data-testid="quotex-mobile-top-header"
-        className="flex md:hidden flex-col bg-[#090b0f] border-b border-white/[0.08] shrink-0 z-40 mobile-trading-controls"
+        className="flex md:hidden flex-col bg-[#090b0f] border-b border-white/[0.06] shrink-0 z-40 mobile-trading-controls"
       >
-        {/* Row 1: Compact Binaryfundedtrader Brand Lockup */}
-        <div className="h-[22px] px-2.5 flex items-center justify-between border-b border-white/[0.05]">
+        {/* Row 1: Seamless Binaryfundedtrader Brand Lockup */}
+        <div className="h-[20px] px-2.5 pt-0.5 flex items-center justify-between">
           <button
             type="button"
             onClick={() => {
               soundEngine.playUiClick();
               onNavigateTab?.('dashboard');
             }}
-            className="flex items-center gap-1.5 bg-transparent hover:opacity-90 shrink-0 cursor-pointer active:scale-[0.98] transition-transform"
+            className="flex items-center gap-1.5 bg-transparent hover:opacity-90 shrink-0 cursor-pointer active:scale-[0.98] transition-transform duration-150"
             title="Return to Dashboard"
             aria-label="Binaryfundedtrader Dashboard"
           >
             <BftLogo
-              imgClassName="h-[15px] w-[15px]"
+              imgClassName="h-[14px] w-[14px]"
               testId="terminal-mobile-bft-logo"
               alt="Binaryfundedtrader Logo"
             />
-            <span className="text-[11px] font-bold tracking-tight text-white leading-none whitespace-nowrap">
+            <span className="text-[10.5px] font-bold tracking-tight text-white/95 leading-none whitespace-nowrap">
               Binaryfundedtrader
             </span>
           </button>
         </div>
 
         {/* Row 2: Account Switcher Pill + Deposit + Notification Bell + Profile */}
-        <div className="h-[40px] px-2 flex items-center justify-between gap-1.5">
+        <div className="h-[38px] px-2 pb-0.5 flex items-center justify-between gap-1.5">
           {/* Compact Mobile Account Switcher Pill */}
           <div className="relative min-w-0">
             <button
@@ -4809,12 +4809,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 setAccountDropdownOpen(!accountDropdownOpen);
               }}
               data-testid="mobile-account-switcher"
-              className={`flex items-center gap-1.5 h-[32px] px-2 rounded-lg text-[10.5px] font-sans max-w-full cursor-pointer active:scale-[0.98] transition-transform border ${
+              className={`flex items-center gap-1.5 h-[30px] px-2 rounded-lg text-[10.5px] font-sans max-w-full cursor-pointer active:scale-[0.98] transition-transform duration-150 border ${
                 resolveAccountBadgeMeta(effectiveAccount).account_tier === 'REAL_FUNDED'
-                  ? 'bg-[#0b1119] border-sky-300/35'
+                  ? 'bg-[#0c1420] border-sky-300/30'
                   : isPersonalLiveAccount(effectiveAccount)
-                  ? 'bg-[#0a1712] border-emerald-400/35'
-                  : 'bg-[#11151d] border-white/[0.1]'
+                  ? 'bg-[#0a1712] border-emerald-400/30'
+                  : 'bg-white/[0.04] border-white/[0.07]'
               }`}
             >
               {(() => {
@@ -4837,11 +4837,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 return (
                   <>
                     {isDemoAcc ? (
-                      <DemoAccountBadgeIcon className="w-[18px] h-[18px] shrink-0" />
+                      <DemoAccountBadgeIcon className="w-[17px] h-[17px] shrink-0" />
                     ) : isSelfCapAcc ? (
-                      <MobileLiveDiamondIcon className="w-[18px] h-[18px] shrink-0" />
+                      <MobileLiveDiamondIcon className="w-[17px] h-[17px] shrink-0" />
                     ) : (
-                      <MobileFundedDiamondIcon className="w-[18px] h-[18px] shrink-0" />
+                      <MobileFundedDiamondIcon className="w-[17px] h-[17px] shrink-0" />
                     )}
                     <div className="flex flex-col items-start min-w-0 leading-none">
                       <div className="flex items-center gap-1">
@@ -4854,13 +4854,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                               ? 'ice-blue'
                               : effBadge.badge_color
                           }
-                          className={`text-[9.5px] font-semibold leading-none whitespace-nowrap ${labelTone}`}
+                          className={`text-[9px] font-semibold leading-none whitespace-nowrap ${labelTone}`}
                         >
                           {labelText}
                         </span>
                         <ChevronDown className="w-2.5 h-2.5 text-[#9BA3AF] shrink-0" />
                       </div>
-                      <span className="text-[11px] font-bold font-mono text-white tabular-nums leading-tight mt-0.5 whitespace-nowrap">
+                      <span className="text-[11px] font-bold font-mono text-white tabular-nums leading-tight mt-[1px] whitespace-nowrap">
                         ${formatMobileAccountBalance(effectiveAccount.currentBalance, 2)}
                       </span>
                     </div>
@@ -4874,12 +4874,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               <>
                 <div
                   onClick={() => setAccountDropdownOpen(false)}
-                  className="fixed inset-0 z-[60] bg-black/50"
+                  className="fixed inset-0 z-[60] bg-black/55"
                   aria-hidden="true"
                 />
                 <div
                   data-testid="mobile-account-switcher-dropdown"
-                  className="fixed inset-x-3 top-[64px] max-h-[calc(100dvh-76px)] overflow-y-auto bg-[#0D1016] border border-white/10 rounded-xl p-2.5 z-[70] font-mono"
+                  className="fixed inset-x-2.5 top-[60px] max-h-[calc(100dvh-72px)] overflow-y-auto bg-[#0D1016] border border-white/[0.09] rounded-xl p-2 z-[70] font-mono"
                 >
                   <div className="grid grid-cols-2 gap-1.5 mb-2">
                     <button
@@ -5035,9 +5035,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 if (onOpenDepositModal) onOpenDepositModal();
                 else onOpenChallengeModal?.();
               }}
-              className="h-8 px-2.5 rounded-lg bg-[#0ECB81] hover:bg-[#15db8d] text-[#05140b] font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer active:scale-[0.97] transition-transform whitespace-nowrap"
+              className="h-[30px] px-2.5 rounded-lg bg-[#0ECB81] hover:bg-[#15db8d] text-[#05140b] font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer active:scale-[0.97] transition-transform duration-150 whitespace-nowrap"
             >
-              <Plus className="w-3.5 h-3.5 stroke-[2.7]" />
+              <Plus className="w-3 h-3 stroke-[2.7]" />
               <span>Deposit</span>
             </button>
 
@@ -5058,7 +5058,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 soundEngine.playUiClick();
                 onNavigateTab?.('profile');
               }}
-              className="w-8 h-8 rounded-lg bg-[#11151d] border border-white/[0.1] hover:border-white/25 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-colors"
+              className="w-[30px] h-[30px] rounded-lg bg-white/[0.04] hover:bg-white/[0.08] flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-colors duration-150"
             >
               {(() => {
                 let mobileTermAvatar: string | null = null;
@@ -6623,18 +6623,18 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       {isTradesDrawerOpen && (
         <div
           data-testid="mobile-trades-sheet-overlay"
-          className="md:hidden fixed inset-0 z-[80] bg-black/75 flex flex-col justify-end"
+          className="md:hidden fixed inset-0 z-[80] bg-black/70 flex flex-col justify-end"
           onClick={() => setIsTradesDrawerOpen(false)}
         >
           <div
             data-testid="mobile-trades-sheet"
-            className="bg-[#090b0f] border-t border-white/15 rounded-t-2xl shadow-[0_-16px_48px_rgba(0,0,0,0.9)] h-[56dvh] max-h-[460px] flex flex-col overflow-hidden"
+            className="bg-[#090b0f] border-t border-white/[0.1] rounded-t-xl h-[54dvh] max-h-[440px] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-3.5 pt-2.5 pb-1.5 border-b border-white/[0.08] shrink-0">
+            <div className="flex items-center justify-between px-3 py-2 border-b border-white/[0.06] shrink-0">
               <div className="flex items-center gap-2">
-                <span className="w-8 h-1 rounded-full bg-white/15" aria-hidden="true" />
-                <span className="text-xs font-semibold text-white">
+                <span className="w-7 h-1 rounded-full bg-white/15" aria-hidden="true" />
+                <span className="text-[11.5px] font-semibold text-white">
                   {mobileTradesTab === 'trades' ? 'Active Trades' : 'Trade History'}
                 </span>
               </div>
@@ -6642,7 +6642,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 type="button"
                 aria-label="Close Trades Sheet"
                 onClick={() => setIsTradesDrawerOpen(false)}
-                className="p-1 rounded-lg text-[#8B94A3] hover:text-white cursor-pointer"
+                className="p-1 rounded-md text-[#8B94A3] hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>

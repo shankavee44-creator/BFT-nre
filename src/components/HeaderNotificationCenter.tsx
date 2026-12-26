@@ -196,20 +196,20 @@ export const HeaderNotificationCenter: React.FC<HeaderNotificationCenterProps> =
         title="Notifications & Site Updates"
         onClick={handleToggleOpen}
         className={`relative border transition-colors cursor-pointer flex items-center justify-center ${
-          compact ? 'w-8 h-8 rounded-lg' : 'p-2 rounded-xl'
+          compact ? 'w-[30px] h-[30px] rounded-lg' : 'p-2 rounded-xl'
         } ${
           isOpen
             ? 'bg-[#0e1520] border-[#7dd3fc]/45 text-white'
             : compact
-            ? 'bg-[#11151d] hover:bg-[#171B23] border-white/10 text-[#CBD5E1] hover:text-white'
+            ? 'bg-white/[0.04] hover:bg-white/[0.08] border-transparent text-[#CBD5E1] hover:text-white'
             : 'bg-[#11141A] hover:bg-[#171B23] border-white/[0.08] text-[#9BA3AF] hover:text-white'
         }`}
       >
-        <Bell className="w-4 h-4" />
+        <Bell className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
         {unreadCount > 0 && (
           <span
             data-testid="header-notifications-unread-badge"
-            className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#10b981] text-[#05150d] font-mono tabular-nums text-[10px] font-bold flex items-center justify-center border border-[#090b0f] leading-none"
+            className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#10b981] text-[#05150d] font-mono tabular-nums text-[9.5px] font-bold flex items-center justify-center border border-[#090b0f] leading-none"
           >
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
@@ -223,14 +223,14 @@ export const HeaderNotificationCenter: React.FC<HeaderNotificationCenterProps> =
             data-testid="notification-center-popover"
             role="dialog"
             aria-label="Notification Center"
-            initial={{ opacity: 0, y: -6, scale: 0.985 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.985 }}
-            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
             style={{ willChange: 'transform, opacity' }}
-            className={`fixed inset-x-3 ${
-              compact ? 'top-[64px]' : 'top-[62px]'
-            } sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-[390px] z-[90] rounded-2xl bg-[#090b0f] border border-white/[0.10] shadow-none sm:shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[min(520px,calc(100vh-88px))]`}
+            className={`fixed inset-x-2.5 ${
+              compact ? 'top-[60px]' : 'top-[62px]'
+            } sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-[390px] z-[90] rounded-xl sm:rounded-2xl bg-[#090b0f] border border-white/[0.10] shadow-none sm:shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[min(520px,calc(100vh-88px))]`}
           >
             {/* Header */}
             <div className="px-4 py-3 bg-[#0d1016] border-b border-white/[0.07] flex items-center justify-between gap-2">
