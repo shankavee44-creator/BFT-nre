@@ -313,7 +313,10 @@ html.perf-mode-low .animate-bounce {
 
   /* Eliminate heavy backdrop blurs & multi-layer shadows on ALL mobile screens */
   .market-modal-backdrop,
-  .deposit-modal-backdrop {
+  .deposit-modal-backdrop,
+  [data-testid="mobile-trades-sheet-overlay"],
+  [data-testid="mobile-account-switcher-dropdown"],
+  [data-testid="mobile-header-drawer"] {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -324,7 +327,43 @@ html.perf-mode-low .animate-bounce {
   [class*="shadow-[0_"],
   .deposit-modal-panel,
   .market-modal-panel {
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48) !important;
+    box-shadow: none !important;
+  }
+
+  /* Lightweight compositor-only entrances for mobile sheets & overlays (opacity + translate3d only) */
+  @keyframes bftMobileSheetIn {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 10px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes bftMobileFadeIn {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  .bft-mobile-sheet-in {
+    animation: bftMobileSheetIn 145ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .bft-mobile-fade-in {
+    animation: bftMobileFadeIn 120ms ease-out both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bft-mobile-sheet-in,
+    .bft-mobile-fade-in {
+      animation: none !important;
+    }
   }
 }
 

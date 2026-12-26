@@ -278,7 +278,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
     resolveCustomAvatarUrl(loadCustomAvatarBackup(userProfile), BUILTIN_AVATARS);
 
   return (
-    <div className="relative inline-flex items-center gap-1.5 sm:gap-2" ref={dropdownRef}>
+    <div className="relative inline-flex items-center gap-1 sm:gap-2" ref={dropdownRef}>
       {/* Header Notification Center (Neon Personal Payment Alerts + Admin Global Announcements) */}
       <ScopedErrorBoundary scope="Notifications" compact resetKeys={[userProfile?.id]}>
         <HeaderNotificationCenter userId={userProfile?.id} />
@@ -292,7 +292,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
           soundEngine.playUiClick();
           setIsOpen(!isOpen);
         }}
-        className={`flex items-center gap-1.5 sm:gap-2.5 px-2 py-1 sm:px-3.5 sm:py-1.5 rounded-lg sm:rounded-xl transition-all cursor-pointer border select-none max-w-[148px] sm:max-w-none ${
+        className={`flex items-center gap-1 sm:gap-2.5 px-1.5 py-1 sm:px-3.5 sm:py-1.5 rounded-lg sm:rounded-xl transition-all cursor-pointer border select-none max-w-[126px] sm:max-w-none ${
           isRealFundedActive
             ? isOpen
               ? 'bg-[#0e1520] border-[#38bdf8]/65 shadow-[0_0_20px_-6px_rgba(56,189,248,0.34)]'
@@ -332,10 +332,10 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
         )}
 
         {/* Account Type and Balance */}
-        <div className="text-left font-mono">
+        <div className="text-left font-mono min-w-0">
           <div
             data-testid="account-switcher-tier-label"
-            className={`text-[9px] font-black tracking-wider ${
+            className={`text-[8px] sm:text-[9px] font-black tracking-wider truncate ${
               isChallengeActive || isRealFundedActive || isPassedActive ? '' : 'uppercase '
             }${
               isDemoActive
@@ -351,14 +351,14 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
           >
             {activePillLabel}
           </div>
-          <div className="text-xs sm:text-sm font-black text-white leading-none">
+          <div className="text-[11px] sm:text-sm font-black text-white leading-none tabular-nums truncate">
             {formatAccountBalance(activePillBalance, currency, hideBalance)}
           </div>
         </div>
 
         {/* Chevron Indicator */}
         <ChevronDown
-          className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
+          className={`w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 transition-transform duration-200 shrink-0 ${
             isOpen ? 'rotate-180 text-white' : ''
           }`}
         />
@@ -375,7 +375,7 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
           setIsOpen(false);
           onNavigateTab('profile');
         }}
-        className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.12] hover:border-[#22C55E]/50 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-all"
+        className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-[#11141A] hover:bg-[#171B23] border border-white/[0.12] hover:border-[#22C55E]/50 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition-all"
       >
         {customAvatarUrl ? (
           <img

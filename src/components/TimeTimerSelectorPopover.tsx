@@ -210,14 +210,14 @@ export const TimeTimerSelectorPopover: React.FC<TimeTimerSelectorPopoverProps> =
           commitTypedInputs(hoursInput, minutesInput, secondsInput);
           onClose();
         }}
-        className="fixed inset-0 z-40 bg-black/30"
+        className="fixed inset-0 z-40 bg-black/55 md:bg-black/30 bft-mobile-fade-in"
         aria-hidden="true"
       />
       <div
         data-testid="time-timer-selector-popup"
         role="dialog"
         aria-label="Time and Timer Selector"
-        className="fixed inset-x-3 bottom-24 md:bottom-auto md:inset-x-auto md:absolute md:top-full md:right-0 md:mt-1.5 md:w-[272px] z-50 rounded-xl bg-[#0d1016] border border-sky-300/15 shadow-[0_20px_50px_rgba(0,0,0,0.85)] p-3 font-mono text-white select-none"
+        className="fixed inset-x-2.5 bottom-24 md:bottom-auto md:inset-x-auto md:absolute md:top-full md:right-0 md:mt-1.5 md:w-[272px] z-50 rounded-xl bg-[#090b0f] md:bg-[#0d1016] border border-white/[0.1] md:border-sky-300/15 shadow-none md:shadow-[0_20px_50px_rgba(0,0,0,0.85)] p-3 font-mono text-white select-none bft-mobile-sheet-in"
       >
         {/* Header & Mode Toggle */}
         <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-white/[0.08]">

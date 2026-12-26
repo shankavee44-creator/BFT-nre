@@ -41,6 +41,7 @@ import { readLocalFundedWallets } from '../utils/fundedWalletAnalytics';
 import { isRouteProtected } from '../utils/authRouting';
 import { BUILTIN_AVATARS } from '../utils/storage';
 import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from '../utils/profileAvatar';
+import { formatMobileAccountShortType } from '../utils/mobileTerminalShell';
 import { BftLogo } from './BftLogo';
 import { QuotexAccountSwitcher } from './QuotexAccountSwitcher';
 
@@ -180,22 +181,22 @@ export const Header: React.FC<HeaderProps> = ({
     <header className="sticky top-0 z-[45] w-full max-w-[100vw] border-b border-white/10 bg-[#090b0f]">
 
       {/* Main Navigation Bar */}
-      <div className="max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 h-[52px] sm:h-[68px] flex items-center justify-between gap-2 sm:gap-4 font-sans">
+      <div className="max-w-[1320px] mx-auto px-2.5 sm:px-6 lg:px-8 h-[52px] sm:h-[68px] flex items-center justify-between gap-1 sm:gap-4 font-sans">
         {/* Brand Logo & Single Clean Brand Name */}
         <button
           type="button"
           onClick={handleBrandClick}
           data-testid="header-brand-lockup"
-          className="flex items-center gap-2 sm:gap-2.5 cursor-pointer group select-none shrink-0 py-1 text-left"
+          className="flex items-center gap-1.5 sm:gap-2.5 cursor-pointer group select-none shrink-0 py-1 text-left"
         >
           <BftLogo
-            imgClassName="h-7 sm:h-9 w-auto"
+            imgClassName="h-6 sm:h-9 w-auto"
             testId="header-bft-logo"
             alt="Binaryfundedtrader Logo"
           />
           {userProfile.isLoggedIn ? (
             <>
-              <span className="sm:hidden text-[12.5px] font-bold tracking-tight text-white leading-none whitespace-nowrap">
+              <span className="sm:hidden text-[11px] font-bold tracking-tight text-white leading-none whitespace-nowrap">
                 Binaryfundedtrader
               </span>
               <span className="hidden sm:inline text-lg font-bold tracking-[-0.015em] text-white leading-none whitespace-nowrap">
@@ -241,7 +242,7 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
 
         {/* Right Action Bar */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           {userProfile.isLoggedIn ? (
             <>
               {/* Audio Toggle */}
@@ -266,10 +267,10 @@ export const Header: React.FC<HeaderProps> = ({
                   if (onOpenDepositModal) onOpenDepositModal();
                   else onOpenChallengeModal();
                 }}
-                className="flex items-center justify-center gap-1 w-8 h-8 sm:w-auto sm:h-auto sm:px-3 sm:py-1.5 rounded-lg sm:rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] text-xs font-bold shadow-none sm:shadow-[0_6px_16px_-8px_rgba(34,197,94,0.55)] will-change-transform transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[0.5px] active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
+                className="flex items-center justify-center gap-1 w-7 h-7 sm:w-auto sm:h-auto sm:px-3 sm:py-1.5 rounded-lg sm:rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] text-xs font-bold shadow-none sm:shadow-[0_6px_16px_-8px_rgba(34,197,94,0.55)] will-change-transform transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[0.5px] active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
                 title="Deposit Funds"
               >
-                <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5 stroke-[2.6]" />
+                <Plus className="w-3.5 h-3.5 stroke-[2.6]" />
                 <span className="hidden sm:inline">Deposit</span>
               </button>
 
@@ -336,48 +337,30 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             data-testid="mobile-menu-toggle-btn"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden w-8 h-8 rounded-lg bg-[#11141A] hover:bg-[#171B23] border border-white/10 text-white cursor-pointer flex items-center justify-center transition-colors"
+            className="lg:hidden w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-white cursor-pointer flex items-center justify-center active:opacity-75 transition-opacity duration-150 shrink-0"
             aria-label="Toggle Navigation Menu"
+            aria-expanded={mobileMenuOpen}
           >
-            {mobileMenuOpen ? <X className="w-4 h-4 text-[#22C55E]" /> : <Menu className="w-4 h-4 text-white" />}
+            {mobileMenuOpen ? <X className="w-4 h-4 text-[#0ECB81]" /> : <Menu className="w-4 h-4 text-white" />}
           </button>
         </div>
       </div>
 
-      {/* Slide-Down Mobile Drawer Menu */}
+      {/* Slide-Down Mobile Drawer Menu (Minimalist Single-Level Matte Surface) */}
       {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-white/10 bg-[#090b0f] px-3.5 py-3 space-y-3">
-          {/* Mobile Drawer Brand Header */}
-          <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-            <div className="flex items-center gap-2.5">
-              <BftLogo
-                imgClassName="h-8 w-auto"
-                testId="mobile-drawer-bft-logo"
-                alt="Binaryfundedtrader Logo"
-              />
-              <span className="text-sm font-bold text-white tracking-tight">
-                Binaryfundedtrader
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(false)}
-              className="p-1.5 rounded-lg bg-white/5 text-slate-400 hover:text-white"
-              aria-label="Close Menu"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
+        <div
+          data-testid="mobile-header-drawer"
+          className="lg:hidden border-t border-white/[0.07] bg-[#090b0f] px-3.5 py-2.5 max-h-[calc(100dvh-52px)] overflow-y-auto bft-mobile-fade-in"
+        >
           {userProfile.isLoggedIn ? (
-            <div className="rounded-xl bg-[#13171d] border border-white/[0.08] overflow-hidden">
+            <div className="border-b border-white/[0.07] pb-2 mb-1.5">
               <button
                 type="button"
                 data-testid="mobile-profile-popover-trigger"
                 onClick={() => setMobileProfileOpen(!mobileProfileOpen)}
-                className="w-full p-3 flex items-center justify-between cursor-pointer hover:bg-white/5 transition-colors text-left min-h-[50px]"
+                className="w-full py-2 px-1 flex items-center justify-between cursor-pointer active:opacity-80 transition-opacity text-left min-h-[48px]"
               >
-                <div className="flex items-center gap-2.5 truncate">
+                <div className="flex items-center gap-2.5 min-w-0">
                   {(() => {
                     const mobileCustomAvatar =
                       resolveCustomAvatarUrl(userProfile.avatarUrl, BUILTIN_AVATARS) ||
@@ -386,59 +369,54 @@ export const Header: React.FC<HeaderProps> = ({
                       <img
                         src={mobileCustomAvatar}
                         alt={userProfile.fullName || 'Trader'}
-                        className="w-9 h-9 rounded-lg object-cover ring-1 ring-white/20 shrink-0"
+                        className="w-9 h-9 rounded-lg object-cover border border-white/15 shrink-0"
                       />
                     ) : (
-                      <span className="w-9 h-9 rounded-lg bg-[#0B0D10] border border-white/15 flex items-center justify-center shrink-0">
+                      <span className="w-9 h-9 rounded-lg bg-white/[0.04] border border-white/[0.08] flex items-center justify-center shrink-0">
                         <User className="w-4 h-4 text-[#9BA3AF]" />
                       </span>
                     );
                   })()}
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
+                    <div className="text-[13px] font-semibold text-white flex items-center gap-1.5 truncate">
                       <span className="truncate">{userProfile.fullName || userProfile.email}</span>
                       <span
-                        className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase shrink-0 ${
+                        className={`text-[9.5px] font-semibold uppercase shrink-0 ${
                           userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
-                            ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                            ? 'text-[#0ECB81]'
                             : userProfile.kycStatus === 'pending'
-                            ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                            : 'bg-white/10 text-slate-300 border border-white/15'
+                            ? 'text-amber-400'
+                            : 'text-[#8B94A3]'
                         }`}
                       >
+                        ·{' '}
                         {userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
-                          ? 'verified'
+                          ? 'Verified'
                           : userProfile.kycStatus === 'pending'
-                          ? 'pending'
+                          ? 'Pending'
                           : userProfile.kycStatus === 'rejected'
-                          ? 'rejected'
-                          : 'unverified'}
+                          ? 'Rejected'
+                          : 'Unverified'}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-                      Balance:{' '}
-                      <span className="text-[#00c864] font-semibold tabular-nums">
+                    <div className="text-[11.5px] text-[#8B94A3] mt-0.5 truncate tabular-nums">
+                      <span className="text-[#0ECB81] font-mono font-semibold">
                         ${safeFormatCurrency(authoritativeActiveBalance)}
-                      </span>{' '}
-                      ({isPersonalModeActive
-                        ? 'Live'
-                        : isDemoModeActive
-                        ? 'Demo'
-                        : isChallengeBadgeAccount(safeActiveAccount)
-                        ? 'Funded'
-                        : safeActiveAccount?.id})
+                      </span>
+                      <span className="text-white/20 mx-1.5">·</span>
+                      <span>{formatMobileAccountShortType(safeActiveAccount)}</span>
                     </div>
                   </div>
                 </div>
                 <ChevronDown
-                  className={`w-4 h-4 text-slate-400 transition-transform duration-200 shrink-0 ${
-                    mobileProfileOpen ? 'rotate-180 text-[#00c864]' : ''
+                  className={`w-4 h-4 text-[#8B94A3] transition-transform duration-150 shrink-0 ${
+                    mobileProfileOpen ? 'rotate-180 text-[#0ECB81]' : ''
                   }`}
                 />
               </button>
 
               {mobileProfileOpen && (
-                <div className="p-2 border-t border-white/[0.08] bg-[#0e1116] space-y-1 text-xs">
+                <div className="mt-1 pt-1 border-t border-white/[0.06] divide-y divide-white/[0.05] text-[13px] bft-mobile-fade-in">
                   <button
                     type="button"
                     data-testid="mobile-profile-details-link"
@@ -447,13 +425,13 @@ export const Header: React.FC<HeaderProps> = ({
                       setMobileProfileOpen(false);
                       handleNavClick('profile');
                     }}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white flex items-center justify-between font-medium cursor-pointer"
+                    className="w-full min-h-[44px] px-1.5 py-2 text-[#cbd5e1] active:text-white flex items-center justify-between font-medium cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <ProfileCircleAvatarIcon className="w-[18px] h-[18px] text-[#9BA3AF] shrink-0" />
+                      <ProfileCircleAvatarIcon className="w-[17px] h-[17px] text-[#8B94A3] shrink-0" />
                       <span>Profile &amp; Personal Details</span>
                     </div>
-                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <ChevronRight className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
                   </button>
 
                   <button
@@ -464,19 +442,19 @@ export const Header: React.FC<HeaderProps> = ({
                       setMobileProfileOpen(false);
                       handleNavClick('kyc');
                     }}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white flex items-center justify-between font-medium cursor-pointer"
+                    className="w-full min-h-[44px] px-1.5 py-2 text-[#cbd5e1] active:text-white flex items-center justify-between font-medium cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <KycShieldCardIcon className="w-[18px] h-[18px] text-[#9BA3AF] shrink-0" />
+                      <KycShieldCardIcon className="w-[17px] h-[17px] text-[#8B94A3] shrink-0" />
                       <span>KYC Verification</span>
                     </div>
                     <span
-                      className={`text-[9px] px-1.5 py-0.5 rounded-md font-semibold uppercase tracking-wide border shrink-0 ${
+                      className={`text-[10px] font-semibold uppercase tracking-wide shrink-0 ${
                         userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
-                          ? 'bg-[#22C55E]/10 text-[#22C55E] border-[#22C55E]/30'
+                          ? 'text-[#0ECB81]'
                           : userProfile.kycStatus === 'pending'
-                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                          : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                          ? 'text-amber-400'
+                          : 'text-rose-400'
                       }`}
                     >
                       {userProfile.kycStatus === 'verified' || userProfile.kycStatus === 'approved'
@@ -497,13 +475,13 @@ export const Header: React.FC<HeaderProps> = ({
                       setMobileProfileOpen(false);
                       handleNavClick('security');
                     }}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white flex items-center justify-between font-medium cursor-pointer"
+                    className="w-full min-h-[44px] px-1.5 py-2 text-[#cbd5e1] active:text-white flex items-center justify-between font-medium cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <Lock className="w-4 h-4 text-slate-300 shrink-0" />
+                      <Lock className="w-4 h-4 text-[#8B94A3] shrink-0" />
                       <span>Security &amp; 2FA Settings</span>
                     </div>
-                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <ChevronRight className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
                   </button>
 
                   <button
@@ -514,13 +492,13 @@ export const Header: React.FC<HeaderProps> = ({
                       setMobileProfileOpen(false);
                       handleNavClick('withdrawals');
                     }}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white flex items-center justify-between font-medium cursor-pointer"
+                    className="w-full min-h-[44px] px-1.5 py-2 text-[#cbd5e1] active:text-white flex items-center justify-between font-medium cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <WithdrawalCardIcon className="w-[18px] h-[18px] text-[#9BA3AF] shrink-0" />
+                      <WithdrawalCardIcon className="w-[17px] h-[17px] text-[#8B94A3] shrink-0" />
                       <span>Withdrawals &amp; Payouts</span>
                     </div>
-                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <ChevronRight className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
                   </button>
 
                   <a
@@ -532,46 +510,42 @@ export const Header: React.FC<HeaderProps> = ({
                       setMobileMenuOpen(false);
                       setMobileProfileOpen(false);
                     }}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white flex items-center justify-between font-medium cursor-pointer"
+                    className="w-full min-h-[44px] px-1.5 py-2 text-[#cbd5e1] active:text-white flex items-center justify-between font-medium cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <SupportHeadsetIcon className="w-[18px] h-[18px] text-[#22C55E] shrink-0" />
+                      <SupportHeadsetIcon className="w-[17px] h-[17px] text-[#0ECB81] shrink-0" />
                       <span>Support Desk</span>
                     </div>
-                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <ChevronRight className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
                   </a>
 
                   {onLogout && (
-                    <div className="pt-2 border-t border-white/[0.08] mt-1">
-                      <button
-                        type="button"
-                        data-testid="mobile-logout-btn"
-                        onClick={() => {
-                          setMobileMenuOpen(false);
-                          setMobileProfileOpen(false);
-                          onLogout();
-                        }}
-                        className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 flex items-center justify-between font-semibold cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <LogoutDoorIcon className="w-[18px] h-[18px] text-rose-400 shrink-0" />
-                          <span>Log Out</span>
-                        </div>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      data-testid="mobile-logout-btn"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setMobileProfileOpen(false);
+                        onLogout();
+                      }}
+                      className="w-full min-h-[44px] px-1.5 py-2 text-rose-400 active:opacity-80 flex items-center gap-2.5 font-semibold cursor-pointer"
+                    >
+                      <LogoutDoorIcon className="w-[17px] h-[17px] text-rose-400 shrink-0" />
+                      <span>Log Out</span>
+                    </button>
                   )}
                 </div>
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 pb-2.5 mb-1.5 border-b border-white/[0.07]">
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
                   onOpenAuthModal('login');
                 }}
-                className="py-2.5 px-3 rounded-lg bg-[#13171d] border border-white/[0.12] text-xs font-semibold text-white flex items-center justify-center gap-1.5 min-h-[44px]"
+                className="py-2.5 px-3 rounded-lg bg-white/[0.04] border border-white/[0.1] text-xs font-semibold text-white flex items-center justify-center gap-1.5 min-h-[42px] cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5 text-slate-300" />
                 <span>Sign In</span>
@@ -582,7 +556,7 @@ export const Header: React.FC<HeaderProps> = ({
                   setMobileMenuOpen(false);
                   onOpenAuthModal('register');
                 }}
-                className="py-2.5 px-3 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#05130A] text-xs font-bold flex items-center justify-center gap-1.5 min-h-[44px]"
+                className="py-2.5 px-3 rounded-lg bg-[#0ECB81] hover:bg-[#15db8d] text-[#05130A] text-xs font-bold flex items-center justify-center gap-1.5 min-h-[42px] cursor-pointer"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 <span>Register</span>
@@ -590,8 +564,8 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
 
-          {/* Navigation Links */}
-          <div className="grid grid-cols-1 gap-1 text-sm">
+          {/* Single-Level Navigation Links */}
+          <nav aria-label="Mobile Navigation" className="divide-y divide-white/[0.05] text-[13.5px]">
             {navItems.map((item) => {
               const isActive = currentTab === item.id;
               return (
@@ -609,38 +583,39 @@ export const Header: React.FC<HeaderProps> = ({
                       handleNavClick(item.id);
                     }
                   }}
-                  className={`flex items-center justify-between p-3 min-h-[44px] rounded-lg text-left transition-colors cursor-pointer ${
+                  className={`w-full flex items-center justify-between px-1.5 py-2.5 min-h-[44px] text-left transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-[#11141A] text-white font-semibold border border-white/[0.08]'
-                      : 'text-[#F5F7FA]/80 hover:text-white hover:bg-white/5'
+                      ? 'text-white font-semibold'
+                      : 'text-[#9BA3AF] active:text-white'
                   }`}
                 >
                   <span>{item.label}</span>
-                  {isActive && <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]" />}
+                  {isActive && <span className="w-1.5 h-1.5 rounded-full bg-[#0ECB81]" />}
                 </button>
               );
             })}
-
-          </div>
+          </nav>
 
           {isUserAdmin && onOpenAdminDashboard && (
-            <button
-              type="button"
-              data-testid="mobile-admin-portal-btn"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onOpenAdminDashboard();
-              }}
-              className="w-full flex items-center justify-between p-3 rounded-xl bg-[#171B23] hover:bg-[#1E2430] border border-white/[0.14] text-white text-xs font-bold cursor-pointer transition-colors"
-            >
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#22C55E]" />
-                <span>Admin Command Center</span>
-              </div>
-              <span className="text-[10px] uppercase font-bold bg-white/10 px-2 py-0.5 rounded">
-                Superadmin
-              </span>
-            </button>
+            <div className="pt-2 mt-1 border-t border-white/[0.07]">
+              <button
+                type="button"
+                data-testid="mobile-admin-portal-btn"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenAdminDashboard();
+                }}
+                className="w-full flex items-center justify-between px-2 py-2.5 min-h-[44px] rounded-lg bg-white/[0.04] text-white text-xs font-semibold cursor-pointer active:opacity-80"
+              >
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#0ECB81]" />
+                  <span>Admin Command Center</span>
+                </div>
+                <span className="text-[10px] uppercase font-semibold text-[#0ECB81]">
+                  Superadmin
+                </span>
+              </button>
+            </div>
           )}
         </div>
       )}
