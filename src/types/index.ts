@@ -198,11 +198,16 @@ export interface BinaryTrade {
   direction: BinaryOptionDirection;
   strikePrice: number;
   closePrice?: number;
+  settlementPrice?: number;
+  exit_price?: number;
+  rawClosePrice?: number;
+  settlementAdjustmentReason?: string | null;
   investment: number;
   stakeFromSelf?: number;
   stakeFromBonus?: number;
   payoutPercentage: number;
   potentialPayout: number;
+  payoutAmount?: number;
   pnl?: number;
   creditedAmount?: number;
   startTime: number;
@@ -249,6 +254,8 @@ export interface TradeResultOverlayData {
   status?: 'won' | 'lost' | 'tie';
   strikePrice: number;
   closePrice: number;
+  rawClosePrice?: number;
+  settlementAdjustmentReason?: string | null;
   timestamp?: number;
   isWin?: boolean;
   isTie?: boolean;

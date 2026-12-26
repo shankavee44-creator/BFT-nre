@@ -49,6 +49,7 @@ import {
   normalizePayoutRate,
   normalizeTradeDirection,
   normalizeTradeStatus,
+  resolvePersistedTradeSettlementSnapshot,
 } from "./tradeSettlementMath";
 import { computeSynchronizedTickAtTime } from "./priceFeedEngine";
 import { findAssetBySymbol } from "./storage";
@@ -1699,15 +1700,37 @@ export async function settleTradeAtomic(
           accountId: String(legacyTrade.account_id || ""),
           accountType: acctTypeHint,
         });
+        const normLegStatus = normalizeTradeStatus(rawStatus);
+        const legStake = roundMoney2(Number(legacyTrade.locked_stake ?? legacyTrade.stake_amount ?? 0));
+        const legSnapshot = resolvePersistedTradeSettlementSnapshot({
+          status: normLegStatus,
+          direction: legacyTrade.direction,
+          strikePrice: Number(legacyTrade.strike_price ?? 0),
+          closePrice: legacyTrade.close_price !== null && legacyTrade.close_price !== undefined ? Number(legacyTrade.close_price) : undefined,
+          investment: legStake,
+          payoutPercentage: Number(legacyTrade.payout_percentage ?? 92),
+          payoutAmount: legacyTrade.payout_amount !== null && legacyTrade.payout_amount !== undefined ? Number(legacyTrade.payout_amount) : undefined,
+          creditedAmount: legacyTrade.credited_amount !== null && legacyTrade.credited_amount !== undefined ? Number(legacyTrade.credited_amount) : undefined,
+        });
         return {
           ok: true,
           alreadySettled: true,
           trade: {
             ...legacyTrade,
             id: String(legacyTrade.id),
-            accountId: String(legacyTrade.account_id || ""),
+            accountId: String(ta?.legacy_account_id || legacyTrade.account_id || ""),
             accountType: acctTypeHint,
-            status: normalizeTradeStatus(rawStatus),
+            asset: legacyTrade.symbol,
+            direction: normalizeTradeDirection(legacyTrade.direction),
+            strikePrice: Number(legacyTrade.strike_price ?? 0),
+            closePrice: legSnapshot.exitPrice,
+            investment: legStake,
+            payoutAmount: legSnapshot.grossPayout,
+            creditedAmount: legSnapshot.grossPayout,
+            pnl: roundMoney2(Number(legacyTrade.profit_loss ?? 0)),
+            netPnl: roundMoney2(Number(legacyTrade.profit_loss ?? 0)),
+            settlementAdjustmentReason: legSnapshot.adjustmentReason,
+            status: normLegStatus,
           },
           resolvedAccountId: String(ta?.legacy_account_id || legacyTrade.account_id || ""),
           accountBalance: ta ? roundMoney2(Number(ta.balance)) : null,
@@ -1863,6 +1886,15 @@ export async function settleTradeAtomic(
         }
       }
 
+      const legacyRawClosePrice =
+        "rawClosePrice" in math &&
+        typeof (math as any).rawClosePrice === "number" &&
+        Number.isFinite((math as any).rawClosePrice)
+          ? (math as any).rawClosePrice
+          : legacyEffectiveClosePrice;
+      const legacyAdjustmentReason =
+        "settlementAdjustmentReason" in math ? (math as any).settlementAdjustmentReason ?? null : null;
+
       return {
         ok: true,
         alreadySettled: false,
@@ -1875,6 +1907,8 @@ export async function settleTradeAtomic(
           direction: normalizeTradeDirection(legacyTrade.direction),
           strikePrice: Number(legacyTrade.strike_price ?? 0),
           closePrice: legacyEffectiveClosePrice,
+          rawClosePrice: legacyRawClosePrice,
+          settlementAdjustmentReason: legacyAdjustmentReason,
           investment: math.stake,
           pnl: math.pnl,
           netPnl: math.pnl,
@@ -1909,6 +1943,17 @@ export async function settleTradeAtomic(
               potentialPayout: trade.potential_payout !== null && trade.potential_payout !== undefined ? Number(trade.potential_payout) : null,
             });
       const existingExpiresMs = trade.expires_at ? new Date(trade.expires_at).getTime() : undefined;
+      const existingSnapshot = resolvePersistedTradeSettlementSnapshot({
+        status: existingNormStatus,
+        direction: trade.direction,
+        strikePrice: Number(trade.entry_price ?? 0),
+        closePrice: trade.exit_price !== null && trade.exit_price !== undefined ? Number(trade.exit_price) : undefined,
+        investment: existingStake,
+        payoutPercentage: Math.round(existingPayoutRate * 100),
+        payoutAmount: existingCredit,
+        creditedAmount: trade.credited_amount !== null && trade.credited_amount !== undefined ? Number(trade.credited_amount) : existingCredit,
+        potentialPayout: trade.potential_payout !== null && trade.potential_payout !== undefined ? Number(trade.potential_payout) : null,
+      });
       return {
         ok: true,
         alreadySettled: true,
@@ -1926,8 +1971,9 @@ export async function settleTradeAtomic(
           lockedStake: existingStake,
           pnl: existingPnl,
           netPnl: existingPnl,
-          payoutAmount: existingCredit,
-          creditedAmount: existingCredit,
+          payoutAmount: existingSnapshot.grossPayout,
+          creditedAmount: existingSnapshot.grossPayout,
+          settlementAdjustmentReason: existingSnapshot.adjustmentReason,
           ...(existingExpiresMs ? { expiresAt: existingExpiresMs } : {}),
           status: existingNormStatus,
         },
@@ -1961,6 +2007,8 @@ export async function settleTradeAtomic(
         ? marketClosePrice
         : entry;
 
+    let rawClosePriceForAudit = effectiveClosePrice;
+    let settlementAdjustmentReason: string | null = null;
     let outcome: string;
     let credit: number;
     let profitLoss: number;
@@ -1986,6 +2034,8 @@ export async function settleTradeAtomic(
           "Trade cannot be settled before its expiration time."
         );
       }
+      rawClosePriceForAudit = houseEval.rawClosePrice;
+      settlementAdjustmentReason = houseEval.settlementAdjustmentReason;
       effectiveClosePrice = houseEval.effectiveClosePrice;
       outcome = houseEval.outcome;
       credit = houseEval.credit;
@@ -2239,6 +2289,8 @@ export async function settleTradeAtomic(
         asset: settledTrade.asset_symbol,
         strikePrice: Number(settledTrade.entry_price),
         closePrice: Number(settledTrade.exit_price ?? effectiveClosePrice),
+        rawClosePrice: rawClosePriceForAudit,
+        settlementAdjustmentReason,
         investment: lockedStake,
         lockedStake,
         pnl: profitLoss,
@@ -2254,6 +2306,7 @@ export async function settleTradeAtomic(
       credit,
       creditedAmount: credit,
       pnl: profitLoss,
+      settlementAdjustmentReason,
       drawdown,
       affiliateCommissions,
     };
@@ -2528,10 +2581,28 @@ export async function listUserTradesFromNeon(
     const normStatus = normalizeTradeStatus(r.status);
     const stake = roundMoney2(Number(r.locked_stake ?? r.stake_amount ?? 0));
     const payoutRate = normalizePayoutRate(r.payout_rate ?? 0.92);
+    const payoutPct = Math.round(payoutRate * 100);
     const payoutAmount = computeExpectedTradePayout({
       status: normStatus,
       stake,
       payoutRate,
+      potentialPayout: r.potential_payout !== null && r.potential_payout !== undefined ? Number(r.potential_payout) : null,
+    });
+    const canonicalExitPrice =
+      r.exit_price !== null && r.exit_price !== undefined ? Number(r.exit_price) : undefined;
+    const canonicalCredited =
+      r.credited_amount !== null && r.credited_amount !== undefined
+        ? roundMoney2(Number(r.credited_amount))
+        : payoutAmount;
+    const snapshot = resolvePersistedTradeSettlementSnapshot({
+      status: normStatus,
+      direction: r.direction,
+      strikePrice: Number(r.entry_price ?? 0),
+      closePrice: canonicalExitPrice,
+      investment: stake,
+      payoutPercentage: payoutPct,
+      payoutAmount,
+      creditedAmount: canonicalCredited,
       potentialPayout: r.potential_payout !== null && r.potential_payout !== undefined ? Number(r.potential_payout) : null,
     });
     const persistedExpiresAtMs = r.expires_at ? new Date(r.expires_at).getTime() : undefined;
@@ -2546,12 +2617,13 @@ export async function listUserTradesFromNeon(
       asset: r.asset_symbol,
       direction: normalizeTradeDirection(r.direction),
       strikePrice: Number(r.entry_price ?? 0),
-      closePrice: r.exit_price !== null && r.exit_price !== undefined ? Number(r.exit_price) : undefined,
+      closePrice: canonicalExitPrice,
+      settlementAdjustmentReason: snapshot.adjustmentReason,
       investment: stake,
       lockedStake: stake,
-      payoutPercentage: Math.round(payoutRate * 100),
-      payoutAmount,
-      creditedAmount: r.credited_amount !== null && r.credited_amount !== undefined ? roundMoney2(Number(r.credited_amount)) : payoutAmount,
+      payoutPercentage: payoutPct,
+      payoutAmount: snapshot.grossPayout,
+      creditedAmount: snapshot.grossPayout,
       pnl: Number(r.profit_loss ?? 0),
       netPnl: Number(r.profit_loss ?? 0),
       durationSeconds: rowDurationSec,
@@ -2573,6 +2645,19 @@ export async function listUserTradesFromNeon(
     if (seen.has(id)) continue;
     if (accountId && String(r.account_id) !== accountId) continue;
     const normStatus = normalizeTradeStatus(r.outcome);
+    const legStake = roundMoney2(Number(r.locked_stake ?? r.stake_amount ?? 0));
+    const legPct = Number(r.payout_percentage ?? 92);
+    const legClose = r.close_price !== null && r.close_price !== undefined ? Number(r.close_price) : undefined;
+    const legSnapshot = resolvePersistedTradeSettlementSnapshot({
+      status: normStatus,
+      direction: r.direction,
+      strikePrice: Number(r.strike_price ?? 0),
+      closePrice: legClose,
+      investment: legStake,
+      payoutPercentage: legPct,
+      payoutAmount: r.payout_amount !== null && r.payout_amount !== undefined ? Number(r.payout_amount) : undefined,
+      creditedAmount: r.credited_amount !== null && r.credited_amount !== undefined ? Number(r.credited_amount) : undefined,
+    });
     combined.push({
       id,
       accountId: r.account_id,
@@ -2580,10 +2665,12 @@ export async function listUserTradesFromNeon(
       asset: r.symbol,
       direction: normalizeTradeDirection(r.direction),
       strikePrice: Number(r.strike_price ?? 0),
-      closePrice: r.close_price !== null && r.close_price !== undefined ? Number(r.close_price) : undefined,
-      investment: Number(r.locked_stake ?? r.stake_amount ?? 0),
-      payoutPercentage: Number(r.payout_percentage ?? 92),
-      payoutAmount: Number(r.payout_amount ?? 0),
+      closePrice: legClose,
+      settlementAdjustmentReason: legSnapshot.adjustmentReason,
+      investment: legStake,
+      payoutPercentage: legPct,
+      payoutAmount: legSnapshot.grossPayout,
+      creditedAmount: legSnapshot.grossPayout,
       pnl: Number(r.profit_loss ?? 0),
       netPnl: Number(r.profit_loss ?? 0),
       durationSeconds: Number(r.duration_seconds ?? 30),

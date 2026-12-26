@@ -390,6 +390,9 @@ export function computeAuthoritativeSettledBalance(params: {
   pnl: number;
   creditedAmount: number;
   finalBalance: number;
+  closePrice: number;
+  rawClosePrice: number;
+  settlementAdjustmentReason: string | null;
 } {
   const stake = Number(params.stake.toFixed(2));
   const evaluated = evaluateHouseEdgeTradeSettlement({
@@ -428,6 +431,9 @@ export function computeAuthoritativeSettledBalance(params: {
     pnl,
     creditedAmount,
     finalBalance,
+    closePrice: evaluated.effectiveClosePrice,
+    rawClosePrice: evaluated.rawClosePrice,
+    settlementAdjustmentReason: evaluated.settlementAdjustmentReason,
   };
 }
 

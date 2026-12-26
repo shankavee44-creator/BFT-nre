@@ -22,6 +22,7 @@ import { getAssetMarketState } from '../utils/priceFeedEngine';
 import { liveMarketFeed } from '../utils/liveMarketFeed';
 import { isTradeActiveOrOpen, resolveOptimisticTradeResult } from '../utils/supabaseTradeSync';
 import { formatTradeCountdown } from '../utils/tradeCountdown';
+import { resolvePersistedTradeSettlementSnapshot } from '../utils/tradeSettlementMath';
 import { AssetFlagIcon } from './CountryFlagIcon';
 
 interface TradingDrawerProps {
@@ -342,16 +343,28 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
 
                         <div className="space-y-1">
                           {items.map((t) => {
-                            const isWin = t.status === 'won';
-                            const isTie = t.status === 'tie';
+                            const payoutRate = t.payoutPercentage || 85;
+                            const snapshot = resolvePersistedTradeSettlementSnapshot({
+                              status: t.status,
+                              direction: t.direction,
+                              strikePrice: t.strikePrice,
+                              closePrice: t.closePrice,
+                              settlementPrice: t.settlementPrice,
+                              exitPrice: t.exit_price,
+                              currentPrice: t.currentPrice,
+                              rawClosePrice: t.rawClosePrice,
+                              settlementAdjustmentReason: t.settlementAdjustmentReason,
+                              investment: t.investment,
+                              payoutPercentage: payoutRate,
+                              payoutAmount: t.payoutAmount,
+                              creditedAmount: t.creditedAmount,
+                              potentialPayout: t.potentialPayout,
+                            });
+                            const isWin = snapshot.isWin;
+                            const isTie = snapshot.isTie;
                             const isCall = t.direction === 'CALL';
                             const assetObj = findAssetBySymbol(t.asset);
-                            const payoutRate = t.payoutPercentage || 85;
-                            const grossPayout = isWin
-                              ? t.potentialPayout || Number((t.investment * (1 + payoutRate / 100)).toFixed(2))
-                              : isTie
-                              ? t.investment
-                              : 0;
+                            const grossPayout = snapshot.grossPayout;
 
                             const formattedPayout = isWin
                               ? `+${grossPayout.toFixed(2)} $`

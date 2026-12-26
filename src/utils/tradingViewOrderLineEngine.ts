@@ -325,6 +325,9 @@ export interface LockedTradeSettlementEvaluation {
   creditedAmount: number;
   netPnl: number;
   updatedBalance: number;
+  effectiveClosePrice?: number;
+  rawClosePrice?: number;
+  settlementAdjustmentReason?: string | null;
 }
 
 /**
@@ -376,6 +379,9 @@ export function evaluateLockedTradeSettlement(
       creditedAmount: evaluated.credit,
       netPnl: evaluated.pnl,
       updatedBalance: Number((currentBalance + evaluated.credit).toFixed(2)),
+      effectiveClosePrice: evaluated.effectiveClosePrice,
+      rawClosePrice: evaluated.rawClosePrice,
+      settlementAdjustmentReason: evaluated.settlementAdjustmentReason,
     };
   }
 
@@ -388,6 +394,9 @@ export function evaluateLockedTradeSettlement(
     creditedAmount: 0,
     netPnl: evaluated.pnl,
     updatedBalance: Number(currentBalance.toFixed(2)),
+    effectiveClosePrice: evaluated.effectiveClosePrice,
+    rawClosePrice: evaluated.rawClosePrice,
+    settlementAdjustmentReason: evaluated.settlementAdjustmentReason,
   };
 }
 

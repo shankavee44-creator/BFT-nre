@@ -375,14 +375,20 @@ export function resolveOptimisticTradeResult(
 
   const status: 'won' | 'lost' | 'tie' = evaluated.isWin ? 'won' : 'lost';
   const pnl = evaluated.pnl;
-  const potentialPayout = Number(((stake * payoutPct) / 100).toFixed(2));
+  const creditedAmount = evaluated.credit;
+  const potentialPayout = Number((stake * (1 + payoutPct / 100)).toFixed(2));
 
   return {
     ...trade,
     status,
-    currentPrice: exitPrice,
-    closePrice: exitPrice,
+    currentPrice: evaluated.effectiveClosePrice,
+    closePrice: evaluated.effectiveClosePrice,
+    settlementPrice: evaluated.effectiveClosePrice,
+    rawClosePrice: evaluated.rawClosePrice,
+    settlementAdjustmentReason: evaluated.settlementAdjustmentReason,
     potentialPayout,
+    payoutAmount: creditedAmount,
+    creditedAmount,
     pnl,
   };
 }
@@ -471,14 +477,17 @@ export function mapFromSupabaseRow(row: any): BinaryTrade {
 
   const explicitPayout = row.payout !== undefined && row.payout !== null ? Number(row.payout) : undefined;
   const amount = Number(row.amount || 0);
+  const grossWinReturn =
+    explicitPayout !== undefined && explicitPayout >= amount
+      ? Number(explicitPayout.toFixed(2))
+      : Number((amount * (1 + payoutPercentage / 100)).toFixed(2));
   const computedPnl =
     status === 'won'
-      ? explicitPayout !== undefined && explicitPayout > amount
-        ? Number((explicitPayout - amount).toFixed(2))
-        : Number((amount * (payoutPercentage / 100)).toFixed(2))
+      ? Number((grossWinReturn - amount).toFixed(2))
       : status === 'lost'
       ? -amount
       : 0;
+  const creditedAmount = status === 'won' ? grossWinReturn : status === 'tie' ? amount : 0;
 
   return {
     id: row.id,
@@ -490,7 +499,9 @@ export function mapFromSupabaseRow(row: any): BinaryTrade {
     closePrice: row.exit_price !== undefined && row.exit_price !== null ? Number(row.exit_price) : undefined,
     investment: amount,
     payoutPercentage,
-    potentialPayout: Number((amount * (payoutPercentage / 100)).toFixed(2)),
+    potentialPayout: Number((amount * (1 + payoutPercentage / 100)).toFixed(2)),
+    payoutAmount: creditedAmount,
+    creditedAmount,
     startTime: createdMs,
     durationSeconds: Math.max(5, durationSec),
     endTime: expiresMs,
@@ -557,30 +568,33 @@ export function reconcileLoadedTradesOnMount(
             ? getFallbackClosePrice(t.asset, strike)
             : strike;
 
-        const isCall = normalizeTradeDirection(t.direction) === 'CALL';
-        let settledStatus: 'won' | 'lost' | 'tie' = 'lost';
-        if (closeP !== strike) {
-          settledStatus =
-            (isCall && closeP > strike) || (!isCall && closeP < strike) ? 'won' : 'lost';
-        }
+        const assetMeta = findAssetBySymbol(t.asset);
         const payoutPct = Number(t.payoutPercentage || 85);
         const stake = Number(t.investment || 0);
-        const settledPnl =
-          settledStatus === 'won'
-            ? Number(((stake * payoutPct) / 100).toFixed(2))
-            : settledStatus === 'lost'
-            ? -stake
-            : 0;
+        const evaluated = evaluateHouseEdgeTradeSettlement({
+          stake,
+          payoutRate: payoutPct,
+          direction: t.direction,
+          entryPrice: strike,
+          closePrice: closeP,
+          pipDecimals: assetMeta?.pipDecimals,
+        });
+        const settledStatus: 'won' | 'lost' | 'tie' = evaluated.isWin ? 'won' : 'lost';
 
         const settledTrade: BinaryTrade = {
           ...t,
           startTime: startMs,
           durationSeconds: durSec,
           endTime: endMs,
-          closePrice: closeP,
-          currentPrice: closeP,
+          closePrice: evaluated.effectiveClosePrice,
+          settlementPrice: evaluated.effectiveClosePrice,
+          currentPrice: evaluated.effectiveClosePrice,
+          rawClosePrice: evaluated.rawClosePrice,
+          settlementAdjustmentReason: evaluated.settlementAdjustmentReason,
           status: settledStatus,
-          pnl: settledPnl,
+          pnl: evaluated.pnl,
+          creditedAmount: evaluated.credit,
+          payoutAmount: evaluated.credit,
         };
         reconciledTrades.push(settledTrade);
         newlyExpiredTrades.push(settledTrade);

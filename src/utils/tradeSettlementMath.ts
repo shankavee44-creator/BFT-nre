@@ -208,11 +208,26 @@ export interface HouseEdgeTradeSettlementInput {
   enforceExpiry?: boolean;
 }
 
+export type SettlementAdjustmentReason =
+  | "execution_spread_slippage"
+  | "atm_tie_house_settlement"
+  | null;
+
 export interface HouseEdgeTradeSettlementResult extends TradeSettlementMathResult {
   canSettle: boolean;
   locked: boolean;
   effectiveClosePrice: number;
+  rawClosePrice: number;
   spreadBuffer: number;
+  settlementAdjustmentReason: SettlementAdjustmentReason;
+}
+
+export function resolvePipDecimals(entryPrice: number, pipDecimals?: number): number {
+  if (typeof pipDecimals === "number" && Number.isFinite(pipDecimals) && pipDecimals >= 0) {
+    return Math.min(8, Math.floor(pipDecimals));
+  }
+  const absEntry = Math.abs(Number(entryPrice) || 0);
+  return absEntry >= 500 ? 2 : absEntry >= 10 ? 3 : 5;
 }
 
 /**
@@ -223,16 +238,169 @@ export interface HouseEdgeTradeSettlementResult extends TradeSettlementMathResul
 export function computeHouseEdgeSpreadBuffer(entryPrice: number, pipDecimals?: number): number {
   const absEntry = Math.abs(Number(entryPrice) || 0);
   if (absEntry <= 0) return 1e-6;
-  const resolvedDecimals =
-    typeof pipDecimals === "number" && Number.isFinite(pipDecimals) && pipDecimals >= 0
-      ? Math.min(8, Math.floor(pipDecimals))
-      : absEntry >= 500
-      ? 2
-      : absEntry >= 10
-      ? 3
-      : 5;
+  const resolvedDecimals = resolvePipDecimals(absEntry, pipDecimals);
   const pipStep = Math.pow(10, -resolvedDecimals);
   return Math.max(absEntry * 0.00008, pipStep * 1.5);
+}
+
+/**
+ * Ensures when a site-favorable house-edge spread or ATM-tie rule resolves a trade as "lost",
+ * the persisted settlement exit price never stays misleadingly on the winning/tie side of strike.
+ */
+export function alignHouseEdgeLossClosePrice(params: {
+  direction: "CALL" | "PUT" | string;
+  entryPrice: number;
+  rawClosePrice: number;
+  pipDecimals?: number;
+}): {
+  effectiveClosePrice: number;
+  settlementAdjustmentReason: SettlementAdjustmentReason;
+} {
+  const dir = normalizeTradeDirection(params.direction);
+  const entry = Number(params.entryPrice);
+  const rawClose = Number(params.rawClosePrice);
+  if (!Number.isFinite(entry) || entry <= 0) {
+    return {
+      effectiveClosePrice: Number.isFinite(rawClose) && rawClose > 0 ? rawClose : 0,
+      settlementAdjustmentReason: null,
+    };
+  }
+  const safeRawClose = Number.isFinite(rawClose) && rawClose > 0 ? rawClose : entry;
+  const decimals = resolvePipDecimals(entry, params.pipDecimals);
+  const pipStep = Math.pow(10, -decimals);
+  const favorableMove = dir === "CALL" ? safeRawClose - entry : entry - safeRawClose;
+
+  if (favorableMove > pipStep * 0.25) {
+    let adjusted =
+      dir === "CALL"
+        ? Number((entry - pipStep).toFixed(decimals))
+        : Number((entry + pipStep).toFixed(decimals));
+    if ((dir === "CALL" && adjusted >= entry) || (dir === "PUT" && adjusted <= entry)) {
+      adjusted = dir === "CALL" ? entry - pipStep : entry + pipStep;
+    }
+    adjusted = Math.max(pipStep, adjusted);
+    return {
+      effectiveClosePrice: adjusted,
+      settlementAdjustmentReason: "execution_spread_slippage",
+    };
+  }
+
+  if (Math.abs(safeRawClose - entry) <= pipStep * 0.25) {
+    let adjusted =
+      dir === "CALL"
+        ? Number((entry - pipStep).toFixed(decimals))
+        : Number((entry + pipStep).toFixed(decimals));
+    if ((dir === "CALL" && adjusted >= entry) || (dir === "PUT" && adjusted <= entry)) {
+      adjusted = dir === "CALL" ? entry - pipStep : entry + pipStep;
+    }
+    adjusted = Math.max(pipStep, adjusted);
+    return {
+      effectiveClosePrice: adjusted,
+      settlementAdjustmentReason: "atm_tie_house_settlement",
+    };
+  }
+
+  return {
+    effectiveClosePrice: safeRawClose,
+    settlementAdjustmentReason: null,
+  };
+}
+
+/**
+ * Inspects a persisted trade snapshot so UI cards read authoritative persisted outcome/exit/payout
+ * and flag any legacy row where a house-edge spread/tie loss still carries a winning-side exit price.
+ */
+export function resolvePersistedTradeSettlementSnapshot(params: {
+  status: unknown;
+  direction: unknown;
+  strikePrice: number;
+  closePrice?: number | null;
+  settlementPrice?: number | null;
+  exitPrice?: number | null;
+  currentPrice?: number | null;
+  rawClosePrice?: number | null;
+  settlementAdjustmentReason?: string | null;
+  investment: number;
+  payoutPercentage?: number | null;
+  payoutAmount?: number | null;
+  creditedAmount?: number | null;
+  potentialPayout?: number | null;
+}): {
+  normalizedStatus: CanonicalTradeStatus;
+  isWin: boolean;
+  isTie: boolean;
+  isLoss: boolean;
+  exitPrice: number;
+  grossPayout: number;
+  adjustmentReason: string | null;
+  hasDirectionOutcomeMismatch: boolean;
+} {
+  const normalizedStatus = normalizeTradeStatus(params.status);
+  const isWin = normalizedStatus === "won";
+  const isTie = normalizedStatus === "draw" || normalizedStatus === "cancelled";
+  const isLoss = !isWin && !isTie && normalizedStatus !== "open" && normalizedStatus !== "pending";
+  const dir = normalizeTradeDirection(params.direction);
+
+  const strike = Number(params.strikePrice);
+  const safeStrike = Number.isFinite(strike) && strike > 0 ? strike : 0;
+
+  const candidateExit = [
+    params.settlementPrice,
+    params.closePrice,
+    params.exitPrice,
+    params.currentPrice,
+    safeStrike,
+  ].find((v) => v !== null && v !== undefined && Number.isFinite(Number(v)) && Number(v) > 0);
+  const exitPrice = candidateExit !== undefined ? Number(candidateExit) : safeStrike;
+
+  const stake = roundMoney2(Math.max(0, Number(params.investment ?? 0)));
+  const payoutPct = Number(params.payoutPercentage);
+  const safePct = Number.isFinite(payoutPct) && payoutPct > 0 ? payoutPct : 85;
+  const computedWinPayout = roundMoney2(stake * (1 + safePct / 100));
+
+  const rawCredited = Number(params.creditedAmount ?? params.payoutAmount);
+  const rawPotential = Number(params.potentialPayout);
+
+  let grossPayout = 0;
+  if (isWin) {
+    if (Number.isFinite(rawCredited) && rawCredited >= stake) {
+      grossPayout = roundMoney2(rawCredited);
+    } else if (Number.isFinite(rawPotential) && rawPotential >= stake) {
+      grossPayout = roundMoney2(rawPotential);
+    } else {
+      grossPayout = computedWinPayout;
+    }
+  } else if (isTie) {
+    grossPayout = stake;
+  }
+
+  const hasDirectionOutcomeMismatch =
+    isLoss &&
+    safeStrike > 0 &&
+    exitPrice > 0 &&
+    ((dir === "CALL" && exitPrice >= safeStrike) || (dir === "PUT" && exitPrice <= safeStrike));
+
+  let adjustmentReason: string | null = params.settlementAdjustmentReason
+    ? String(params.settlementAdjustmentReason)
+    : null;
+
+  if (!adjustmentReason && hasDirectionOutcomeMismatch) {
+    adjustmentReason =
+      Math.abs(exitPrice - safeStrike) < 1e-9
+        ? "atm_tie_house_settlement"
+        : "execution_spread_slippage";
+  }
+
+  return {
+    normalizedStatus,
+    isWin,
+    isTie,
+    isLoss,
+    exitPrice,
+    grossPayout,
+    adjustmentReason,
+    hasDirectionOutcomeMismatch,
+  };
 }
 
 /**
@@ -260,7 +428,7 @@ export function evaluateHouseEdgeTradeSettlement(
 
   const clientClose = Number(input.closePrice);
   const marketClose = Number(input.marketClosePrice);
-  const effectiveClosePrice =
+  const rawClosePrice =
     Number.isFinite(clientClose) && clientClose > 0
       ? clientClose
       : Number.isFinite(marketClose) && marketClose > 0
@@ -273,8 +441,10 @@ export function evaluateHouseEdgeTradeSettlement(
     return {
       canSettle: false,
       locked: true,
-      effectiveClosePrice,
+      effectiveClosePrice: rawClosePrice,
+      rawClosePrice,
       spreadBuffer,
+      settlementAdjustmentReason: null,
       outcome: "lost",
       stake,
       payoutRate,
@@ -295,19 +465,21 @@ export function evaluateHouseEdgeTradeSettlement(
       payoutRate,
       direction: dir,
       entryPrice: entry,
-      closePrice: effectiveClosePrice,
+      closePrice: rawClosePrice,
       statusOverride: rawOverride,
     });
     return {
       ...math,
       canSettle: true,
       locked: false,
-      effectiveClosePrice,
+      effectiveClosePrice: rawClosePrice,
+      rawClosePrice,
       spreadBuffer,
+      settlementAdjustmentReason: null,
     };
   }
 
-  const favorableMove = dir === "CALL" ? effectiveClosePrice - entry : entry - effectiveClosePrice;
+  const favorableMove = dir === "CALL" ? rawClosePrice - entry : entry - rawClosePrice;
   const isWin = favorableMove > spreadBuffer;
 
   if (isWin) {
@@ -315,8 +487,10 @@ export function evaluateHouseEdgeTradeSettlement(
     return {
       canSettle: true,
       locked: false,
-      effectiveClosePrice,
+      effectiveClosePrice: rawClosePrice,
+      rawClosePrice,
       spreadBuffer,
+      settlementAdjustmentReason: null,
       outcome: "won",
       stake,
       payoutRate,
@@ -330,11 +504,21 @@ export function evaluateHouseEdgeTradeSettlement(
   }
 
   // Tie or inside spread/slippage buffer or out-of-the-money -> House wins ("lost")
+  // Align effectiveClosePrice onto the losing side so persisted exit price never contradicts "lost".
+  const alignedLoss = alignHouseEdgeLossClosePrice({
+    direction: dir,
+    entryPrice: entry,
+    rawClosePrice,
+    pipDecimals: input.pipDecimals,
+  });
+
   return {
     canSettle: true,
     locked: false,
-    effectiveClosePrice,
+    effectiveClosePrice: alignedLoss.effectiveClosePrice,
+    rawClosePrice,
     spreadBuffer,
+    settlementAdjustmentReason: alignedLoss.settlementAdjustmentReason,
     outcome: "lost",
     stake,
     payoutRate,

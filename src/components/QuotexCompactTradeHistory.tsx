@@ -17,6 +17,7 @@ import { AssetFlagIcon } from './CountryFlagIcon';
 import { soundEngine } from '../utils/soundEffects';
 import { formatTradeCountdown } from '../utils/tradeCountdown';
 import { formatTimeHHMM } from '../utils/tradeRowFormatter';
+import { resolvePersistedTradeSettlementSnapshot } from '../utils/tradeSettlementMath';
 import { safeFiniteNumber, safeFormatFixed } from '../utils/workspaceRecovery';
 
 export interface QuotexCompactTradeHistoryProps {
@@ -110,8 +111,8 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
           const livePriceFromFeed = liveMarketFeed.getLatestPrice(t.asset);
           const tradeMarket = getAssetMarketState(t.asset);
           const livePrice =
-            (t.asset === selectedAssetSymbol ? currentPrice : undefined) ??
             livePriceFromFeed ??
+            (t.asset === selectedAssetSymbol ? currentPrice : undefined) ??
             tradeMarket?.lastPrice ??
             (t.closePrice && t.closePrice !== t.strikePrice ? t.closePrice : undefined) ??
             t.strikePrice;
@@ -416,23 +417,30 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                   {/* Compact Trade Items */}
                   <div className="divide-y divide-white/[0.06]">
                     {items.map((t) => {
-                      const isWin = t.status === 'won';
-                      const isTie = t.status === 'tie';
+                      const payoutRate = t.payoutPercentage || 85;
+                      const snapshot = resolvePersistedTradeSettlementSnapshot({
+                        status: t.status,
+                        direction: t.direction,
+                        strikePrice: safeFiniteNumber(t.strikePrice, 0),
+                        closePrice: t.closePrice,
+                        settlementPrice: t.settlementPrice,
+                        exitPrice: t.exit_price,
+                        currentPrice: t.currentPrice,
+                        rawClosePrice: t.rawClosePrice,
+                        settlementAdjustmentReason: t.settlementAdjustmentReason,
+                        investment: safeFiniteNumber(t.investment, 0),
+                        payoutPercentage: payoutRate,
+                        payoutAmount: t.payoutAmount,
+                        creditedAmount: t.creditedAmount,
+                        potentialPayout: t.potentialPayout,
+                      });
+                      const isWin = snapshot.isWin;
+                      const isTie = snapshot.isTie;
                       const isCall = t.direction === 'CALL';
                       const isExpanded = expandedTradeIds.has(t.id);
                       const assetObj = findAssetBySymbol(t.asset);
-                      const exitPrice = t.closePrice ?? t.currentPrice ?? t.strikePrice;
-                      const payoutRate = t.payoutPercentage || 85;
-
-                      // Calculate payout display
-                      const safeInv = safeFiniteNumber(t.investment, 0);
-                      const safePayoutRate = safeFiniteNumber(payoutRate, 85);
-                      const grossPayout = isWin
-                        ? safeFiniteNumber(t.potentialPayout, 0) ||
-                          Number((safeInv * (1 + safePayoutRate / 100)).toFixed(2))
-                        : isTie
-                        ? safeInv
-                        : 0;
+                      const exitPrice = snapshot.exitPrice;
+                      const grossPayout = snapshot.grossPayout;
 
                       const formattedPayout = isWin
                         ? `+${safeFormatFixed(grossPayout, 2, '0.00')} $`
@@ -553,6 +561,19 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
                                   {isWin ? 'WIN' : isTie ? 'TIE' : 'LOSS'}
                                 </span>
                               </div>
+                              {snapshot.hasDirectionOutcomeMismatch && snapshot.adjustmentReason && (
+                                <div
+                                  data-testid={`history-settlement-note-${t.id}`}
+                                  className="flex items-center justify-between text-[9.5px] text-amber-300/90"
+                                >
+                                  <span>Settlement Note:</span>
+                                  <span>
+                                    {snapshot.adjustmentReason === 'atm_tie_house_settlement'
+                                      ? 'ATM Tie (House Rule)'
+                                      : 'Spread / Slippage Adj.'}
+                                  </span>
+                                </div>
+                              )}
                               <div className="flex items-center justify-between">
                                 <span>Order Time:</span>
                                 <span className="text-slate-300 font-mono tabular-nums">

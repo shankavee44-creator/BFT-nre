@@ -108,10 +108,13 @@ export function formatTradeRowDisplay(trade: BinaryTrade): FormattedTradeRow {
   const investment = Number.isFinite(trade.investment) ? trade.investment : 0;
   const payoutPct = Number.isFinite(trade.payoutPercentage) && trade.payoutPercentage > 0 ? trade.payoutPercentage : 85;
   const rawCredited = Number(trade.creditedAmount ?? (trade as any).payoutAmount);
+  const rawPotential = Number(trade.potentialPayout);
   const payoutAmount = isWin
-    ? Number.isFinite(rawCredited) && rawCredited > 0
+    ? Number.isFinite(rawCredited) && rawCredited >= investment
       ? rawCredited
-      : trade.potentialPayout || investment * (1 + payoutPct / 100)
+      : Number.isFinite(rawPotential) && rawPotential >= investment
+        ? rawPotential
+        : investment * (1 + payoutPct / 100)
     : isTie
       ? investment
       : 0;

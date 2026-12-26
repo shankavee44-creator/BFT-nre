@@ -180,6 +180,13 @@ import {
   type IndicatorToggleKey,
 } from '../utils/indicatorPersistence';
 import {
+  CHART_DRAWINGS_STORAGE_PREFIX,
+  clearPersistedDrawings,
+  loadPersistedDrawings,
+  savePersistedDrawings,
+  sanitizeDrawingList,
+} from '../utils/chartDrawingsPersistence';
+import {
   getOrCreateMasterHistory,
   stepOrganicLiveTick,
   aggregateCandlesForTimeframe,
@@ -741,19 +748,97 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const [drawingColor, setDrawingColor] = useState<string>('#ff8800');
   const [drawingWidth, setDrawingWidth] = useState<number>(2);
   const [drawingLineStyle, setDrawingLineStyle] = useState<DrawingLineStyle>('solid');
-  const [drawingsByAsset, setDrawingsByAsset] = useState<Record<string, ChartDrawing[]>>({});
+  const drawingUserId = String(userProfile?.id || userProfile?.email || 'guest');
+  const drawingUserIdRef = useRef<string>(drawingUserId);
+  drawingUserIdRef.current = drawingUserId;
+  const selectedDrawingSymbolRef = useRef<string>(selectedAsset.symbol);
+  selectedDrawingSymbolRef.current = selectedAsset.symbol;
+
+  const [drawingsByAsset, setDrawingsByAsset] = useState<Record<string, ChartDrawing[]>>(() => {
+    const initialSym = selectedAsset.symbol;
+    const loaded = loadPersistedDrawings(drawingUserId, initialSym);
+    return loaded.length > 0 ? { [initialSym]: loaded } : {};
+  });
   const drawings = drawingsByAsset[selectedAsset.symbol] || [];
   const setDrawings: React.Dispatch<React.SetStateAction<ChartDrawing[]>> = React.useCallback(
     (updater) => {
       const sym = selectedAsset.symbol;
+      const uid = drawingUserIdRef.current;
       setDrawingsByAsset((prev) => {
         const cur = prev[sym] || [];
-        const next = typeof updater === 'function' ? updater(cur) : updater;
+        const rawNext = typeof updater === 'function' ? updater(cur) : updater;
+        const next = savePersistedDrawings(uid, sym, rawNext);
         return { ...prev, [sym]: next };
       });
     },
     [selectedAsset.symbol]
   );
+
+  // Hydrate persisted chart drawings when user session or active asset pair changes
+  const prevDrawingUserRef = useRef<string>(drawingUserId);
+  useEffect(() => {
+    const sym = selectedAsset.symbol;
+    const loaded = loadPersistedDrawings(drawingUserId, sym);
+    const userChanged = prevDrawingUserRef.current !== drawingUserId;
+    prevDrawingUserRef.current = drawingUserId;
+
+    setDrawingsByAsset((prev) => {
+      const existing = prev[sym] || [];
+      if (existing.length === 0 && loaded.length === 0) return prev;
+      if (!userChanged && existing.length > 0) return prev;
+      if (userChanged && loaded.length > 0) {
+        const byId = new Map<string, ChartDrawing>();
+        for (const d of loaded) byId.set(d.id, d);
+        for (const d of existing) byId.set(d.id, d);
+        const merged = savePersistedDrawings(drawingUserId, sym, Array.from(byId.values()));
+        return { ...prev, [sym]: merged };
+      }
+      if (existing.length === 0 && loaded.length > 0) {
+        return { ...prev, [sym]: loaded };
+      }
+      if (userChanged && existing.length > 0 && loaded.length === 0) {
+        savePersistedDrawings(drawingUserId, sym, existing);
+      }
+      return prev;
+    });
+  }, [drawingUserId, selectedAsset.symbol]);
+
+  // Keep drawings synced across tabs and on visibility restoration without clearing active analysis
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key.startsWith(CHART_DRAWINGS_STORAGE_PREFIX)) {
+        const sym = selectedDrawingSymbolRef.current;
+        const uid = drawingUserIdRef.current;
+        const loaded = loadPersistedDrawings(uid, sym);
+        setDrawingsByAsset((prev) => {
+          const cur = prev[sym] || [];
+          if (JSON.stringify(cur) === JSON.stringify(loaded)) return prev;
+          return { ...prev, [sym]: loaded };
+        });
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        const sym = selectedDrawingSymbolRef.current;
+        const uid = drawingUserIdRef.current;
+        const loaded = loadPersistedDrawings(uid, sym);
+        if (loaded.length > 0) {
+          setDrawingsByAsset((prev) => {
+            const cur = prev[sym] || [];
+            if (cur.length === 0) return { ...prev, [sym]: loaded };
+            return prev;
+          });
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
   const [currentDrawing, setCurrentDrawing] = useState<ChartDrawing | null>(null);
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
   const [hoveredDrawingId, setHoveredDrawingId] = useState<string | null>(null);
@@ -1071,6 +1156,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     direction: BinaryOptionDirection;
     strikePrice: number;
     closePrice: number;
+    rawClosePrice?: number;
+    settlementAdjustmentReason?: string | null;
     payoutPercentage: number;
     startTime: number;
     endTime: number;
@@ -1144,8 +1231,8 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           const livePriceFromFeed = liveMarketFeed.getLatestPrice(t.asset);
           const tradeMarket = getAssetMarketState(t.asset);
           const finalPrice =
-            (t.asset === selectedAsset?.symbol ? currentPriceRef.current : undefined) ??
             livePriceFromFeed ??
+            (t.asset === selectedAsset?.symbol ? currentPriceRef.current : undefined) ??
             tradeMarket?.lastPrice ??
             (t.closePrice && t.closePrice !== t.strikePrice ? t.closePrice : undefined) ??
             t.strikePrice;
@@ -2174,7 +2261,9 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               asset: trade.asset,
               direction: trade.direction,
               strikePrice: trade.strikePrice,
-              closePrice: finalPrice,
+              closePrice: settlement.closePrice,
+              rawClosePrice: settlement.rawClosePrice,
+              settlementAdjustmentReason: settlement.settlementAdjustmentReason,
               payoutPercentage: trade.payoutPercentage,
               startTime: trade.startTime,
               endTime: trade.endTime,
@@ -2187,7 +2276,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           const updatedTrade: BinaryTrade = {
             ...trade,
             status: settlement.status,
-            closePrice: finalPrice,
+            closePrice: settlement.closePrice,
+            settlementPrice: settlement.closePrice,
+            currentPrice: settlement.closePrice,
+            rawClosePrice: settlement.rawClosePrice,
+            settlementAdjustmentReason: settlement.settlementAdjustmentReason,
             pnl: settlement.pnl,
             creditedAmount: settlement.creditedAmount,
             payoutAmount: settlement.creditedAmount,
@@ -3247,18 +3340,34 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       let cCandle = finalized.controlX !== undefined ? startIdx + Math.max(0, (finalized.controlX - 10) / Math.max(0.001, slotW)) : undefined;
       let cPrice = finalized.controlY !== undefined ? maxP - ((finalized.controlY - 10) / Math.max(1, chartH)) * (maxP - minP) : undefined;
 
-      const lockedDrawing = {
+      const tfMs = (TIMEFRAME_SECONDS[timeframe] || 60) * 1000;
+      const firstBarTime = visibleSlice[0]?.time;
+      const baseTimeMs =
+        typeof firstBarTime === 'number' && Number.isFinite(firstBarTime)
+          ? (firstBarTime > 1e11 ? firstBarTime : firstBarTime * 1000)
+          : Date.now();
+      const idxToTimeMs = (cIdx: number) =>
+        Math.round(baseTimeMs + (cIdx - startIdx) * tfMs);
+
+      const lockedDrawing: ChartDrawingObject = {
         ...finalized,
         startCandleIndex: sCandle,
+        startTimeMs: finalized.startTimeMs ?? idxToTimeMs(sCandle),
         startPrice: sPrice,
         endCandleIndex: eCandle,
+        endTimeMs: finalized.endTimeMs ?? idxToTimeMs(eCandle),
         endPrice: ePrice,
         controlCandleIndex: cCandle,
+        controlTimeMs:
+          cCandle !== undefined ? (finalized.controlTimeMs ?? idxToTimeMs(cCandle)) : finalized.controlTimeMs,
         controlPrice: cPrice,
       };
 
-      setDrawings((prev) => [...prev, lockedDrawing]);
-      setSelectedDrawingId(lockedDrawing.id);
+      const sanitizedBatch = sanitizeDrawingList([lockedDrawing]);
+      if (sanitizedBatch.length > 0) {
+        setDrawings((prev) => [...prev, sanitizedBatch[0]]);
+        setSelectedDrawingId(sanitizedBatch[0].id);
+      }
       setCurrentDrawing(null);
       // Disarm after completing the drawing; clicking the tool again in the drawer immediately re-arms it
       setActiveDrawingTool('none');
@@ -4869,6 +4978,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             }}
             onClearAllDrawings={() => {
               soundEngine.playUiClick();
+              clearPersistedDrawings(drawingUserIdRef.current, selectedAsset.symbol);
               setDrawings([]);
               setSelectedDrawingId(null);
               setCurrentDrawing(null);

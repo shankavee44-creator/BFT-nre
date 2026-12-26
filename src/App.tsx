@@ -2377,9 +2377,18 @@ export default function App() {
               );
               if (Number.isFinite(srvCredit) && srvCredit >= 0) authCredit = srvCredit;
 
+              const srvAdjustmentReason =
+                st.settlementAdjustmentReason ?? res.settlementAdjustmentReason ?? null;
+
               const authoritativePatch: Partial<BinaryTrade> = {
                 status: authStatus,
                 closePrice: authClosePrice,
+                settlementPrice: authClosePrice,
+                currentPrice: authClosePrice,
+                ...(typeof st.rawClosePrice === 'number' && Number.isFinite(st.rawClosePrice)
+                  ? { rawClosePrice: st.rawClosePrice }
+                  : {}),
+                ...(srvAdjustmentReason ? { settlementAdjustmentReason: srvAdjustmentReason } : {}),
                 pnl: authPnl,
                 creditedAmount: authCredit,
                 payoutAmount: authCredit,
