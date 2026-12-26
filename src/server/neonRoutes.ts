@@ -39,6 +39,7 @@ import {
   createNowPaymentsInvoiceAtomic,
   createWithdrawalAtomic,
   disableUser2faAtomic,
+  getUserChartDrawingsFromNeon,
   isNeonUserSessionRevoked,
   listUnifiedPaymentHistoryFromNeon,
   listUserTradesFromNeon,
@@ -51,6 +52,7 @@ import {
   settleTradeAtomic,
   setupUser2faAtomic,
   syncPendingNowPaymentsDepositsForUser,
+  upsertUserChartDrawingsAtomic,
   verifyAndEnable2faAtomic,
 } from "../utils/neonUnifiedOperations.ts";
 import { verifyTotpCode } from "../utils/neonUnifiedEngine.ts";
@@ -915,6 +917,104 @@ export function registerNeonRoutes(
   };
   app.patch("/api/profile/timezone", handleProfileTimezoneUpdate);
   app.post("/api/profile/timezone", handleProfileTimezoneUpdate);
+
+  // 7c. Cross-Device Chart Drawings & Annotations Persistence (per user + symbol)
+  app.get("/api/terminal/drawings", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true,
+      });
+      if (!user) {
+        return res.status(401).json({
+          ok: false,
+          error: "Authentication required to load chart drawings.",
+          drawings: [],
+        });
+      }
+      const symbol = typeof req.query?.symbol === "string" ? req.query.symbol : "";
+      const result = await getUserChartDrawingsFromNeon(queryNeon, {
+        userProfile: {
+          id: String(user.id),
+          email: user.email,
+          full_name: user.full_name,
+        },
+        symbol,
+      });
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        symbol: result.symbol,
+        drawings: result.drawings,
+        updatedAtMs: result.updatedAtMs,
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to load chart drawings.",
+        drawings: [],
+      });
+    }
+  });
+
+  const handleSaveTerminalDrawings = async (req: Request, res: Response) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const user = await resolveAuthenticatedNeonUser(req, {
+        allowAutoProvision: false,
+        requireValidToken: true,
+      });
+      if (!user) {
+        return res.status(401).json({
+          ok: false,
+          error: "Authentication required to save chart drawings.",
+        });
+      }
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const symbol = typeof body.symbol === "string" ? body.symbol : "";
+      const drawings = body.drawings;
+      const updatedAtMs =
+        body.updatedAtMs !== undefined ? Number(body.updatedAtMs) : Date.now();
+      const saved = await upsertUserChartDrawingsAtomic(runNeonTransaction, {
+        userProfile: {
+          id: String(user.id),
+          email: user.email,
+          full_name: user.full_name,
+        },
+        symbol,
+        drawings,
+        updatedAtMs,
+      });
+      return res.json({
+        ok: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        symbol: saved.symbol,
+        drawings: saved.drawings,
+        updatedAtMs: saved.updatedAtMs,
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message,
+        });
+      }
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to save chart drawings.",
+      });
+    }
+  };
+  app.put("/api/terminal/drawings", handleSaveTerminalDrawings);
+  app.post("/api/terminal/drawings", handleSaveTerminalDrawings);
 
   // 8. Lock / Confirm Step 1 Personal Details -> `user_profiles.details_confirmed = TRUE`
   app.post("/api/profile/lock", async (req, res) => {

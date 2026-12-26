@@ -60,6 +60,11 @@ import {
   buildWithdrawalSuccessNotificationPayload,
   insertUserNotificationIdempotent,
 } from "./notificationCenter";
+import {
+  normalizeDrawingAssetScope,
+  sanitizeDrawingList,
+} from "./chartDrawingsPersistence";
+import type { ChartDrawingObject } from "./drawingToolsEngine";
 
 export async function ensureNeonUnifiedSchema(runQuery: SqlQueryFn): Promise<void> {
   for (const stmt of NEON_UNIFIED_SCHEMA_STATEMENTS) {
@@ -3907,3 +3912,152 @@ export async function isNeonUserSessionRevoked(
     return false;
   }
 }
+
+/**
+ * Reads persisted chart drawings for the authenticated user & asset symbol from Neon PostgreSQL.
+ */
+export async function getUserChartDrawingsFromNeon(
+  runQuery: SqlQueryFn,
+  params: {
+    userProfile: { id: string; email?: string | null; full_name?: string | null; name?: string | null };
+    symbol?: string | null;
+  }
+): Promise<{
+  symbol: string;
+  drawings: ChartDrawingObject[];
+  updatedAtMs: number;
+}> {
+  const cleanSymbol = normalizeDrawingAssetScope(params.symbol);
+  const canonicalUser = await ensureCanonicalNeonUser(runQuery, {
+    id: params.userProfile.id,
+    email: String(params.userProfile.email || ""),
+    full_name: params.userProfile.full_name || params.userProfile.name || "Trader",
+  });
+  const canonicalUserId = String(canonicalUser?.id || "");
+  if (!isValidUuid(canonicalUserId)) {
+    return { symbol: cleanSymbol, drawings: [], updatedAtMs: 0 };
+  }
+
+  const rows = await runQuery(
+    `SELECT symbol, drawings_json, updated_at_ms
+     FROM user_chart_drawings
+     WHERE user_id = $1::uuid AND symbol = $2
+     LIMIT 1`,
+    [canonicalUserId, cleanSymbol]
+  ).catch(() => []);
+
+  const row = rows[0];
+  if (!row) {
+    return { symbol: cleanSymbol, drawings: [], updatedAtMs: 0 };
+  }
+
+  let rawList: unknown = row.drawings_json;
+  if (typeof rawList === "string") {
+    try {
+      rawList = JSON.parse(rawList);
+    } catch {
+      rawList = [];
+    }
+  }
+  const cleanDrawings = sanitizeDrawingList(rawList);
+  const updatedAtMs = Number(row.updated_at_ms ?? 0);
+  return {
+    symbol: cleanSymbol,
+    drawings: cleanDrawings,
+    updatedAtMs: Number.isFinite(updatedAtMs) && updatedAtMs > 0 ? Math.floor(updatedAtMs) : 0,
+  };
+}
+
+/**
+ * Atomically upserts sanitized chart drawings for an authenticated user + symbol
+ * using a last-write-wins timestamp guard so stale devices never overwrite newer edits or Clear-All.
+ */
+export async function upsertUserChartDrawingsAtomic(
+  runTx: SqlTransactionRunner,
+  params: {
+    userProfile: { id: string; email?: string | null; full_name?: string | null; name?: string | null };
+    symbol?: string | null;
+    drawings: unknown;
+    updatedAtMs?: number | null;
+  }
+): Promise<{
+  symbol: string;
+  drawings: ChartDrawingObject[];
+  updatedAtMs: number;
+}> {
+  if (!Array.isArray(params.drawings)) {
+    throw new LedgerBusinessError(400, "INVALID_DRAWINGS_PAYLOAD", "Drawings payload must be an array.");
+  }
+  const cleanSymbol = normalizeDrawingAssetScope(params.symbol);
+  const sanitizedDrawings = sanitizeDrawingList(params.drawings);
+  const nowMs = Date.now();
+  const rawTs = Number(params.updatedAtMs ?? nowMs);
+  const safeUpdatedAtMs =
+    Number.isFinite(rawTs) && rawTs > 0
+      ? Math.min(nowMs + 60_000, Math.floor(rawTs))
+      : nowMs;
+
+  return runTx(async (q) => {
+    const canonicalUser = await ensureCanonicalNeonUser(q, {
+      id: params.userProfile.id,
+      email: String(params.userProfile.email || ""),
+      full_name: params.userProfile.full_name || params.userProfile.name || "Trader",
+    });
+    const canonicalUserId = String(canonicalUser?.id || "");
+    if (!isValidUuid(canonicalUserId)) {
+      throw new LedgerBusinessError(401, "UNAUTHENTICATED", "Authenticated user account not found.");
+    }
+
+    await q(
+      `CREATE TABLE IF NOT EXISTS user_chart_drawings (
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        symbol TEXT NOT NULL,
+        drawings_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+        updated_at_ms BIGINT NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (user_id, symbol)
+      )`
+    ).catch(() => {});
+
+    const savedRows = await q(
+      `INSERT INTO user_chart_drawings (user_id, symbol, drawings_json, updated_at_ms, updated_at)
+       VALUES ($1::uuid, $2, $3::jsonb, $4::bigint, NOW())
+       ON CONFLICT (user_id, symbol) DO UPDATE
+         SET drawings_json = CASE
+               WHEN user_chart_drawings.updated_at_ms <= EXCLUDED.updated_at_ms
+                 THEN EXCLUDED.drawings_json
+               ELSE user_chart_drawings.drawings_json
+             END,
+             updated_at_ms = GREATEST(user_chart_drawings.updated_at_ms, EXCLUDED.updated_at_ms),
+             updated_at = NOW()
+       RETURNING symbol, drawings_json, updated_at_ms`,
+      [canonicalUserId, cleanSymbol, JSON.stringify(sanitizedDrawings), safeUpdatedAtMs]
+    );
+
+    const row = savedRows[0];
+    if (!row) {
+      return {
+        symbol: cleanSymbol,
+        drawings: sanitizedDrawings,
+        updatedAtMs: safeUpdatedAtMs,
+      };
+    }
+
+    let rawList: unknown = row.drawings_json;
+    if (typeof rawList === "string") {
+      try {
+        rawList = JSON.parse(rawList);
+      } catch {
+        rawList = [];
+      }
+    }
+    const finalDrawings = sanitizeDrawingList(rawList);
+    const finalUpdatedAt = Number(row.updated_at_ms ?? safeUpdatedAtMs);
+    return {
+      symbol: cleanSymbol,
+      drawings: finalDrawings,
+      updatedAtMs: Number.isFinite(finalUpdatedAt) && finalUpdatedAt > 0 ? Math.floor(finalUpdatedAt) : safeUpdatedAtMs,
+    };
+  });
+}
+

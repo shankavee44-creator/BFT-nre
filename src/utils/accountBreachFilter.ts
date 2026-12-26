@@ -4,8 +4,12 @@ export const BREACHED_OR_INACTIVE_ACCOUNT_STATUSES: ReadonlySet<string> = new Se
   'breached',
   'hard_breached',
   'hard-breached',
+  'hard_breach',
+  'hard-breach',
   'soft_breached',
   'soft-breached',
+  'soft_breach',
+  'soft-breach',
   'failed',
   'disabled',
   'closed',
@@ -13,6 +17,7 @@ export const BREACHED_OR_INACTIVE_ACCOUNT_STATUSES: ReadonlySet<string> = new Se
   'suspended',
   'archived',
   'terminated',
+  'inactive',
 ]);
 
 const PERSONAL_OR_DEMO_BLOCKED_STATUSES: ReadonlySet<string> = new Set([
@@ -87,7 +92,16 @@ export function isAccountRecordBreachedOrInactive(account: unknown): boolean {
   if (!account || typeof account !== 'object') return false;
   const a = account as Record<string, any>;
 
-  if (a.is_active === false || a.isActive === false || a.active === false) {
+  if (
+    a.is_active === false ||
+    a.isActive === false ||
+    a.active === false ||
+    a.is_disabled === true ||
+    a.isDisabled === true ||
+    a.archived === true ||
+    a.is_closed === true ||
+    a.isClosed === true
+  ) {
     return true;
   }
 
@@ -110,7 +124,7 @@ export function isAccountRecordBreachedOrInactive(account: unknown): boolean {
     return false;
   }
 
-  if (a.is_breached === true || a.isBreached === true) {
+  if (a.is_breached === true || a.isBreached === true || a.breached === true) {
     return true;
   }
 
@@ -143,8 +157,19 @@ export function isWalletRecordBreachedOrInactive(wallet: unknown, nowMs: number 
   if (!wallet || typeof wallet !== 'object') return false;
   const w = wallet as Record<string, any>;
 
-  if (w.is_breached === true || w.isBreached === true) return true;
-  if (w.is_active === false || w.isActive === false || w.active === false) return true;
+  if (w.is_breached === true || w.isBreached === true || w.breached === true) return true;
+  if (
+    w.is_active === false ||
+    w.isActive === false ||
+    w.active === false ||
+    w.is_disabled === true ||
+    w.isDisabled === true ||
+    w.archived === true ||
+    w.is_closed === true ||
+    w.isClosed === true
+  ) {
+    return true;
+  }
 
   if (
     hasNonNullAccountTimestamp(w.breached_at ?? w.breachedAt) ||
@@ -321,3 +346,92 @@ export function purgeBreachedAccountsFromCacheList<T extends Partial<TradingAcco
     didSwitchActive,
   };
 }
+
+/**
+ * Merges a legacy `funded_accounts` row with its canonical `trading_accounts` row
+ * without ever allowing a stale `'active'` status on one side to mask a breached,
+ * failed, disabled, closed, or inactive state on the other side.
+ */
+export function mergeFundedWithCanonicalRow<
+  TF extends Record<string, any>,
+  TC extends Record<string, any>,
+>(fundedRow: TF, canonicalMatch?: TC | null): Record<string, any> {
+  if (!canonicalMatch) return fundedRow;
+
+  const authBal = Number(
+    canonicalMatch.balance ?? fundedRow.balance ?? fundedRow.account_size ?? 10000
+  );
+  const fundedBreached = isAccountRecordBreachedOrInactive(fundedRow);
+  const matchBreached = isAccountRecordBreachedOrInactive(canonicalMatch);
+
+  const pickStatus = (): string => {
+    const mStatus = String(canonicalMatch.status || '').trim().toLowerCase();
+    const fStatus = String(fundedRow.status || '').trim().toLowerCase();
+    if (matchBreached) {
+      if (isBreachedOrInactiveStatusString(mStatus)) return mStatus;
+      if (isBreachedOrInactiveStatusString(fStatus)) return fStatus;
+      return 'breached';
+    }
+    if (fundedBreached) {
+      if (isBreachedOrInactiveStatusString(fStatus)) return fStatus;
+      if (isBreachedOrInactiveStatusString(mStatus)) return mStatus;
+      return 'breached';
+    }
+    return mStatus || fStatus || 'active';
+  };
+
+  const pickNonActiveOrFirst = (mVal: unknown, fVal: unknown): string | undefined => {
+    const mStr = String(mVal ?? '').trim().toLowerCase();
+    const fStr = String(fVal ?? '').trim().toLowerCase();
+    if (mStr && isBreachedOrInactiveStatusString(mStr)) return mStr;
+    if (fStr && isBreachedOrInactiveStatusString(fStr)) return fStr;
+    return mStr || fStr || undefined;
+  };
+
+  const effectiveIsActive =
+    canonicalMatch.is_active === false ||
+    fundedRow.is_active === false ||
+    canonicalMatch.active === false ||
+    fundedRow.active === false ||
+    canonicalMatch.is_disabled === true ||
+    fundedRow.is_disabled === true
+      ? false
+      : typeof canonicalMatch.is_active === 'boolean'
+      ? canonicalMatch.is_active
+      : typeof fundedRow.is_active === 'boolean'
+      ? fundedRow.is_active
+      : undefined;
+
+  const effectiveIsBreached =
+    canonicalMatch.is_breached === true ||
+    canonicalMatch.isBreached === true ||
+    canonicalMatch.breached === true ||
+    fundedRow.is_breached === true ||
+    fundedRow.isBreached === true ||
+    fundedRow.breached === true ||
+    fundedBreached ||
+    matchBreached;
+
+  const mergedState = pickNonActiveOrFirst(canonicalMatch.state, fundedRow.state);
+  const mergedAccStatus = pickNonActiveOrFirst(
+    canonicalMatch.account_status ?? canonicalMatch.accountStatus,
+    fundedRow.account_status ?? fundedRow.accountStatus
+  );
+
+  return {
+    ...fundedRow,
+    balance: authBal,
+    equity: authBal,
+    status: pickStatus(),
+    ...(mergedState ? { state: mergedState } : {}),
+    ...(mergedAccStatus ? { account_status: mergedAccStatus } : {}),
+    breach_reason: canonicalMatch.breach_reason ?? fundedRow.breach_reason,
+    breached_at: canonicalMatch.breached_at ?? fundedRow.breached_at ?? null,
+    disabled_at: canonicalMatch.disabled_at ?? fundedRow.disabled_at ?? null,
+    closed_at: canonicalMatch.closed_at ?? fundedRow.closed_at ?? null,
+    ...(effectiveIsBreached ? { is_breached: true } : {}),
+    ...(effectiveIsActive !== undefined ? { is_active: effectiveIsActive } : {}),
+    updated_at: canonicalMatch.updated_at || fundedRow.updated_at,
+  };
+}
+

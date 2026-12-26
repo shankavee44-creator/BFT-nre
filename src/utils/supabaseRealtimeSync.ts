@@ -3342,17 +3342,17 @@ export function resolveActiveTradingAccount(
   accounts: TradingAccount[],
   activeAccountId: string,
   userProfile?: UserProfile | null,
-  options?: { strictMatch?: boolean }
+  options?: { strictMatch?: boolean; wallets?: readonly unknown[] }
 ): TradingAccount | undefined {
   if (!Array.isArray(accounts) || accounts.length === 0) return undefined;
 
-  const eligibleAccounts = filterEligibleActiveAccounts(accounts);
+  const eligibleAccounts = filterEligibleActiveAccounts(accounts, options?.wallets);
   const cleanId = (activeAccountId || '').trim();
   let matched: TradingAccount | undefined;
 
   if (cleanId) {
-    const pool = options?.strictMatch ? accounts : eligibleAccounts;
-    matched = pool.find(
+    // Even with strictMatch: true, NEVER resolve a breached/inactive/disabled account as active
+    matched = eligibleAccounts.find(
       (acc) =>
         acc.id === cleanId ||
         (acc.supabaseAccountId && acc.supabaseAccountId === cleanId) ||
@@ -3372,12 +3372,13 @@ export function resolveActiveTradingAccount(
     return undefined;
   }
 
-  if (matched && !options?.strictMatch && !isSingleAccountEligible(matched)) {
+  if (matched && !isSingleAccountEligible(matched, options?.wallets)) {
     matched = undefined;
   }
 
   if (!matched) {
-    const pool = eligibleAccounts.length > 0 ? eligibleAccounts : accounts;
+    const pool = eligibleAccounts;
+    if (pool.length === 0) return undefined;
     matched =
       pool.find(
         (acc) =>
@@ -3386,7 +3387,7 @@ export function resolveActiveTradingAccount(
           acc.phase === 'funded' &&
           getAuthoritativeAccountBalance(acc, userProfile) > 0
       ) ||
-      resolveFallbackActiveAccount(pool, cleanId) ||
+      resolveFallbackActiveAccount(pool, cleanId, options?.wallets) ||
       pool.find((acc) => isPersonalLiveAccount(acc) && getAuthoritativeAccountBalance(acc, userProfile) > 0) ||
       pool[0];
   }

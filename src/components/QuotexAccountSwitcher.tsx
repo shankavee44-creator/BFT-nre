@@ -124,9 +124,13 @@ export const QuotexAccountSwitcher: React.FC<QuotexAccountSwitcherProps> = ({
 
   const personalAccount = eligibleAccounts.find((a) => isPersonalLiveAccount(a));
   const demoAccount = eligibleAccounts.find((a) => isDemoAccount(a));
-  const propAccounts = eligibleAccounts.filter(
-    (a) => !isPersonalLiveAccount(a) && !isDemoAccount(a)
-  );
+  const propAccounts = eligibleAccounts
+    .filter((a) => !isPersonalLiveAccount(a) && !isDemoAccount(a))
+    .sort((a, b) => {
+      if (safeActiveAccount?.id === a.id) return -1;
+      if (safeActiveAccount?.id === b.id) return 1;
+      return 0;
+    });
 
   // Determine current active mode
   const isDemoActive = !safeActiveAccount || isDemoAccount(safeActiveAccount);

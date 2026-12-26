@@ -4230,6 +4230,103 @@ export async function apiAdminRunAiTriage(): Promise<ActivityAlertsResponse> {
   }
 }
 
+export async function apiGetChartDrawings(symbol: string): Promise<{
+  ok: boolean;
+  symbol: string;
+  drawings: import('./drawingToolsEngine').ChartDrawingObject[];
+  updatedAtMs: number;
+  error?: string;
+}> {
+  const cleanSym = String(symbol || '').trim();
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/terminal/drawings?symbol=${encodeURIComponent(cleanSym)}`,
+      {
+        method: 'GET',
+        headers: getAuthHeaders(),
+        credentials: 'include',
+        cache: 'no-store',
+      }
+    );
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        symbol: cleanSym,
+        drawings: [],
+        updatedAtMs: 0,
+        error: data?.error || 'Failed to load chart drawings.',
+      };
+    }
+    return {
+      ok: true,
+      symbol: String(data.symbol || cleanSym),
+      drawings: Array.isArray(data.drawings) ? data.drawings : [],
+      updatedAtMs: Number.isFinite(Number(data.updatedAtMs)) ? Number(data.updatedAtMs) : 0,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      symbol: cleanSym,
+      drawings: [],
+      updatedAtMs: 0,
+      error: err?.message || 'Network error.',
+    };
+  }
+}
+
+export async function apiSaveChartDrawings(
+  symbol: string,
+  drawings: import('./drawingToolsEngine').ChartDrawingObject[],
+  updatedAtMs: number = Date.now()
+): Promise<{
+  ok: boolean;
+  symbol: string;
+  drawings: import('./drawingToolsEngine').ChartDrawingObject[];
+  updatedAtMs: number;
+  error?: string;
+}> {
+  const cleanSym = String(symbol || '').trim();
+  try {
+    const res = await fetch(`${API_BASE}/api/terminal/drawings`, {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({
+        symbol: cleanSym,
+        drawings: Array.isArray(drawings) ? drawings : [],
+        updatedAtMs,
+      }),
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        symbol: cleanSym,
+        drawings: [],
+        updatedAtMs: 0,
+        error: data?.error || 'Failed to save chart drawings.',
+      };
+    }
+    return {
+      ok: true,
+      symbol: String(data.symbol || cleanSym),
+      drawings: Array.isArray(data.drawings) ? data.drawings : [],
+      updatedAtMs: Number.isFinite(Number(data.updatedAtMs)) ? Number(data.updatedAtMs) : updatedAtMs,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      symbol: cleanSym,
+      drawings: [],
+      updatedAtMs: 0,
+      error: err?.message || 'Network error.',
+    };
+  }
+}
+
+
 
 
 

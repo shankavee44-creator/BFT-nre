@@ -862,42 +862,47 @@ export default function App() {
               new Set(eligibleAccounts.map((acc: TradingAccount) => String(acc.id || '')))
             );
             saveAccounts(mappedAccounts);
-
-            const explicitUrlAcc = parseAccountIdFromSearch(window.location.search);
-            const urlMatchedEligible = explicitUrlAcc
-              ? findMatchingAccount(eligibleAccounts, explicitUrlAcc)
-              : undefined;
-            const storedActiveId = loadActiveAccountId();
-            const storedStillValid = Boolean(
-              storedActiveId && findMatchingAccount(eligibleAccounts, storedActiveId)
-            );
-            const preferredAcc = resolveFallbackActiveAccount(
-              mappedAccounts,
-              null,
-              localWallets
-            );
-
-            if (explicitUrlAcc && urlMatchedEligible) {
-              setActiveAccountId(urlMatchedEligible.id);
-              saveActiveAccountId(urlMatchedEligible.id);
-            } else if (explicitUrlAcc && !urlMatchedEligible) {
-              const nextActiveId = preferredAcc?.id || 'BFT-DEMO-001';
-              setActiveAccountId(nextActiveId);
-              saveActiveAccountId(nextActiveId);
-              setUrlRequestedAccountId(nextActiveId);
-              if (typeof window !== 'undefined' && window.location.pathname.includes('/terminal')) {
-                const nextUrl = buildTerminalUrlWithAccountId(nextActiveId, window.location.search);
-                if (window.location.pathname + window.location.search !== nextUrl) {
-                  window.history.replaceState(null, '', nextUrl);
-                }
-              }
-            } else if (!storedActiveId || !storedStillValid) {
-              const nextActiveId = preferredAcc?.id || 'BFT-DEMO-001';
-              setActiveAccountId(nextActiveId);
-              saveActiveAccountId(nextActiveId);
-            }
             return mappedAccounts;
           });
+
+          const localWalletsPost = readLocalFundedWallets();
+          const eligiblePost = filterEligibleActiveAccounts(res.accounts, localWalletsPost);
+          const explicitUrlAcc = parseAccountIdFromSearch(window.location.search);
+          const urlMatchedEligible = explicitUrlAcc
+            ? findMatchingAccount(eligiblePost, explicitUrlAcc)
+            : undefined;
+          const storedActiveId = loadActiveAccountId();
+          const storedStillValid = Boolean(
+            storedActiveId && findMatchingAccount(eligiblePost, storedActiveId)
+          );
+          const preferredAcc = resolveFallbackActiveAccount(
+            res.accounts,
+            null,
+            localWalletsPost
+          );
+
+          if (explicitUrlAcc && urlMatchedEligible) {
+            activeAccountIdRef.current = urlMatchedEligible.id;
+            setActiveAccountId(urlMatchedEligible.id);
+            saveActiveAccountId(urlMatchedEligible.id);
+          } else if (explicitUrlAcc && !urlMatchedEligible) {
+            const nextActiveId = preferredAcc?.id || 'BFT-DEMO-001';
+            activeAccountIdRef.current = nextActiveId;
+            setActiveAccountId(nextActiveId);
+            saveActiveAccountId(nextActiveId);
+            setUrlRequestedAccountId(nextActiveId);
+            if (typeof window !== 'undefined' && window.location.pathname.includes('/terminal')) {
+              const nextUrl = buildTerminalUrlWithAccountId(nextActiveId, window.location.search);
+              if (window.location.pathname + window.location.search !== nextUrl) {
+                window.history.replaceState(null, '', nextUrl);
+              }
+            }
+          } else if (!storedActiveId || !storedStillValid) {
+            const nextActiveId = preferredAcc?.id || 'BFT-DEMO-001';
+            activeAccountIdRef.current = nextActiveId;
+            setActiveAccountId(nextActiveId);
+            saveActiveAccountId(nextActiveId);
+          }
         }
 
         fetchSupabaseProfileRow({
@@ -1401,6 +1406,31 @@ export default function App() {
         });
       }
 
+      if (Array.isArray(payload.accounts) && payload.accounts.length > 0) {
+        const localWallets = readLocalFundedWallets();
+        const eligibleFromMutation = filterEligibleActiveAccounts(payload.accounts, localWallets);
+        purgeBreachedOrRemovedFundedWallets(
+          new Set(eligibleFromMutation.map((acc: TradingAccount) => String(acc.id || '')))
+        );
+        const curActiveId = activeAccountIdRef.current;
+        const curActiveAcc = findMatchingAccount(payload.accounts, curActiveId);
+        if (curActiveAcc && !isSingleAccountEligible(curActiveAcc, localWallets)) {
+          const fallback = resolveFallbackActiveAccount(payload.accounts, null, localWallets);
+          if (fallback && fallback.id !== curActiveId) {
+            activeAccountIdRef.current = fallback.id;
+            setActiveAccountId(fallback.id);
+            saveActiveAccountId(fallback.id);
+            setUrlRequestedAccountId(fallback.id);
+            if (typeof window !== 'undefined' && window.location.pathname.includes('/terminal')) {
+              const nextUrl = buildTerminalUrlWithAccountId(fallback.id, window.location.search);
+              if (window.location.pathname + window.location.search !== nextUrl) {
+                window.history.replaceState(null, '', nextUrl);
+              }
+            }
+          }
+        }
+      }
+
       const u = payload.user;
       if (u || latestDemoBal !== null || latestSelfBal !== null || latestFundedBal !== null) {
         setUserProfile((prev) => {
@@ -1704,8 +1734,26 @@ export default function App() {
   };
 
   const handleSelectAccount = (id: string) => {
+    const localWallets = readLocalFundedWallets();
     const resolved = findMatchingAccount(userAccounts, id);
+    if (resolved && !isSingleAccountEligible(resolved, localWallets)) {
+      const fallback = resolveFallbackActiveAccount(userAccounts, null, localWallets);
+      const safeFallbackId = fallback?.id || 'BFT-DEMO-001';
+      activeAccountIdRef.current = safeFallbackId;
+      setActiveAccountId(safeFallbackId);
+      saveActiveAccountId(safeFallbackId);
+      setUrlRequestedAccountId(safeFallbackId);
+      if (currentTab === 'terminal' && typeof window !== 'undefined') {
+        const nextUrl = buildTerminalUrlWithAccountId(safeFallbackId, window.location.search);
+        if (window.location.pathname + window.location.search !== nextUrl) {
+          window.history.replaceState(null, '', nextUrl);
+        }
+      }
+      broadcastSyncEvent('ACCOUNT_SELECTED', safeFallbackId);
+      return;
+    }
     const nextId = resolved ? resolved.id : id;
+    activeAccountIdRef.current = nextId;
     setActiveAccountId(nextId);
     saveActiveAccountId(nextId);
     setUrlRequestedAccountId(nextId);
@@ -3285,7 +3333,25 @@ export default function App() {
 
     const existing = findMatchingAccount(userAccounts, targetId);
     if (existing) {
+      const localWallets = readLocalFundedWallets();
+      if (!isSingleAccountEligible(existing, localWallets)) {
+        const fallbackAcc = resolveFallbackActiveAccount(userAccounts, null, localWallets);
+        const nextId = fallbackAcc?.id || 'BFT-DEMO-001';
+        activeAccountIdRef.current = nextId;
+        setActiveAccountId(nextId);
+        saveActiveAccountId(nextId);
+        setUrlRequestedAccountId(nextId);
+        if (typeof window !== 'undefined' && window.location.pathname.includes('/terminal')) {
+          const nextUrl = buildTerminalUrlWithAccountId(nextId, window.location.search);
+          if (window.location.pathname + window.location.search !== nextUrl) {
+            window.history.replaceState(null, '', nextUrl);
+          }
+        }
+        setIsResolvingUrlAccount(false);
+        return;
+      }
       if (activeAccountId !== existing.id) {
+        activeAccountIdRef.current = existing.id;
         setActiveAccountId(existing.id);
         saveActiveAccountId(existing.id);
       }
@@ -3310,6 +3376,7 @@ export default function App() {
         if (!isSingleAccountEligible(owned, localWallets)) {
           const fallbackAcc = resolveFallbackActiveAccount(userAccounts, null, localWallets);
           const nextId = fallbackAcc?.id || 'BFT-DEMO-001';
+          activeAccountIdRef.current = nextId;
           setActiveAccountId(nextId);
           saveActiveAccountId(nextId);
           setUrlRequestedAccountId(nextId);
@@ -3331,6 +3398,7 @@ export default function App() {
           saveAccounts(next);
           return next;
         });
+        activeAccountIdRef.current = owned.id;
         setActiveAccountId(owned.id);
         saveActiveAccountId(owned.id);
       })
@@ -3357,10 +3425,34 @@ export default function App() {
             currentTab === 'terminal' &&
             Boolean(explicitTerminalAccountId) &&
             isExplicitNonDemoAccountId(explicitTerminalAccountId),
+          wallets: readLocalFundedWallets(),
         }
       ),
     [userAccounts, explicitTerminalAccountId, activeAccountId, userProfile, currentTab]
   );
+
+  // Reactive guard: if the currently selected activeAccountId ever resolves to a breached/inactive funded account,
+  // auto-fallback to an eligible funded / self-capital / demo account immediately.
+  useEffect(() => {
+    const localWallets = readLocalFundedWallets();
+    const matched = findMatchingAccount(userAccounts, activeAccountId);
+    if (matched && !isSingleAccountEligible(matched, localWallets)) {
+      const fallback = resolveFallbackActiveAccount(userAccounts, null, localWallets);
+      const nextId = fallback?.id || 'BFT-DEMO-001';
+      if (nextId !== activeAccountId) {
+        activeAccountIdRef.current = nextId;
+        setActiveAccountId(nextId);
+        saveActiveAccountId(nextId);
+        setUrlRequestedAccountId(nextId);
+        if (currentTab === 'terminal' && typeof window !== 'undefined') {
+          const nextUrl = buildTerminalUrlWithAccountId(nextId, window.location.search);
+          if (window.location.pathname + window.location.search !== nextUrl) {
+            window.history.replaceState(null, '', nextUrl);
+          }
+        }
+      }
+    }
+  }, [userAccounts, activeAccountId, currentTab]);
 
   const activeTerminalTrades = React.useMemo(
     () => filterTradesForActiveAccount(trades, activeAccount),

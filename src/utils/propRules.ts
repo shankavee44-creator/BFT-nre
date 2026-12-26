@@ -1103,16 +1103,22 @@ export function sanitizeAccountForAntiBreach(account: TradingAccount): TradingAc
   const hasExplicitServerBreach =
     (account as any).is_breached === true ||
     (account as any).isBreached === true ||
+    (account as any).breached === true ||
     (account as any).is_active === false ||
     (account as any).isActive === false ||
     (account as any).active === false ||
+    (account as any).is_disabled === true ||
+    (account as any).isDisabled === true ||
+    (account as any).archived === true ||
+    (account as any).is_closed === true ||
+    (account as any).isClosed === true ||
     hasNonNullAccountTimestamp(rawBreachedAt) ||
     hasNonNullAccountTimestamp(rawDisabledAt) ||
     hasNonNullAccountTimestamp(rawClosedAt) ||
     isBreachedOrInactiveStatusString((account as any).state) ||
     isBreachedOrInactiveStatusString((account as any).account_status ?? (account as any).accountStatus) ||
     isBreachedOrInactiveStatusString(account.phase) ||
-    ['disabled', 'closed', 'liquidated', 'suspended', 'archived', 'terminated'].includes(
+    ['disabled', 'closed', 'liquidated', 'suspended', 'archived', 'terminated', 'inactive'].includes(
       String(status).trim().toLowerCase()
     ) ||
     (typeof account.breachReason === 'string' && account.breachReason.trim().length > 0);

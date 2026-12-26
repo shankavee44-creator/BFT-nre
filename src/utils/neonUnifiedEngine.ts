@@ -1042,6 +1042,16 @@ export const NEON_UNIFIED_SCHEMA_STATEMENTS: string[] = [
   // Unified 2FA verification timestamp columns (idempotent)
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS two_fa_verified_at TIMESTAMPTZ`,
   `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS two_fa_verified_at TIMESTAMPTZ`,
+  // Cross-device chart drawings persistence (per canonical user_id + symbol)
+  `CREATE TABLE IF NOT EXISTS user_chart_drawings (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    symbol TEXT NOT NULL,
+    drawings_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    updated_at_ms BIGINT NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, symbol)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_chart_drawings_user_updated ON user_chart_drawings(user_id, updated_at DESC)`,
 ];
 
 /**

@@ -3,6 +3,7 @@ import type { ChartDrawingObject, DrawingLineStyle, DrawingToolId } from './draw
 export const CHART_DRAWINGS_STORAGE_PREFIX = 'bft_chart_drawings_v1';
 export const CHART_DRAWINGS_PREFS_PREFIX = 'bft_chart_drawings_prefs_v1';
 export const CHART_DRAWINGS_SCHEMA_VERSION = 1;
+export const MAX_CHART_DRAWINGS_PER_SYMBOL = 200;
 
 const ALLOWED_DRAWING_TYPES: ReadonlySet<DrawingToolId> = new Set<DrawingToolId>([
   'trendline',
@@ -212,6 +213,7 @@ export function sanitizeDrawingList(rawList: unknown): ChartDrawingObject[] {
     if (!clean || seen.has(clean.id)) continue;
     seen.add(clean.id);
     result.push(clean);
+    if (result.length >= MAX_CHART_DRAWINGS_PER_SYMBOL) break;
   }
   return result;
 }
@@ -249,32 +251,145 @@ function resolveDefaultStorage(storage?: StorageLike | null): StorageLike | null
   return null;
 }
 
-export function loadPersistedDrawings(
+export function loadPersistedDrawingsEnvelope(
   userId?: string | null,
   symbol?: string | null,
   storage?: StorageLike | null
-): ChartDrawingObject[] {
+): {
+  drawings: ChartDrawingObject[];
+  updatedAt: number;
+  hasStoredRecord: boolean;
+} {
   const store = resolveDefaultStorage(storage);
-  if (!store) return [];
+  if (!store) return { drawings: [], updatedAt: 0, hasStoredRecord: false };
+
+  const parseEnvelope = (rawJson: string): { drawings: ChartDrawingObject[]; updatedAt: number } => {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (Array.isArray(parsed)) {
+        return { drawings: sanitizeDrawingList(parsed), updatedAt: 0 };
+      }
+      if (parsed && typeof parsed === 'object') {
+        const rawTs = Number((parsed as any).updatedAt ?? (parsed as any).updated_at ?? 0);
+        const updatedAt = Number.isFinite(rawTs) && rawTs > 0 ? Math.floor(rawTs) : 0;
+        const drawings = sanitizeDrawingList((parsed as any).drawings);
+        return { drawings, updatedAt };
+      }
+    } catch {
+      // ignore malformed JSON safely
+    }
+    return { drawings: [], updatedAt: 0 };
+  };
+
   try {
     const primaryKey = buildChartDrawingsStorageKey(userId, symbol);
     const primaryRaw = store.getItem(primaryKey);
     if (primaryRaw) {
-      return parsePersistedDrawingsPayload(primaryRaw);
+      const parsed = parseEnvelope(primaryRaw);
+      return { ...parsed, hasStoredRecord: true };
     }
-    // Fallback to guest key only if user-scoped storage is empty and userId wasn't guest
     const userScope = normalizeDrawingUserScope(userId);
     if (userScope !== 'guest') {
       const guestKey = buildChartDrawingsStorageKey('guest', symbol);
       const guestRaw = store.getItem(guestKey);
       if (guestRaw) {
-        return parsePersistedDrawingsPayload(guestRaw);
+        const parsed = parseEnvelope(guestRaw);
+        return { ...parsed, hasStoredRecord: true };
       }
     }
-    return [];
   } catch {
-    return [];
+    // ignore storage errors
   }
+  return { drawings: [], updatedAt: 0, hasStoredRecord: false };
+}
+
+export function savePersistedDrawingsEnvelope(
+  userId: string | null | undefined,
+  symbol: string | null | undefined,
+  drawings: ChartDrawingObject[],
+  updatedAtMs: number = Date.now(),
+  storage?: StorageLike | null
+): {
+  drawings: ChartDrawingObject[];
+  updatedAt: number;
+} {
+  const clean = sanitizeDrawingList(drawings);
+  const safeUpdatedAt =
+    typeof updatedAtMs === 'number' && Number.isFinite(updatedAtMs) && updatedAtMs >= 0
+      ? Math.floor(updatedAtMs)
+      : Date.now();
+  const store = resolveDefaultStorage(storage);
+  if (!store) return { drawings: clean, updatedAt: safeUpdatedAt };
+  try {
+    const key = buildChartDrawingsStorageKey(userId, symbol);
+    const payload: PersistedChartDrawingsEnvelope = {
+      version: CHART_DRAWINGS_SCHEMA_VERSION,
+      userId: normalizeDrawingUserScope(userId),
+      symbol: normalizeDrawingAssetScope(symbol),
+      updatedAt: safeUpdatedAt,
+      drawings: clean,
+    };
+    store.setItem(key, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota or restricted context errors safely
+  }
+  return { drawings: clean, updatedAt: safeUpdatedAt };
+}
+
+export function reconcileChartDrawingEnvelopes(params: {
+  localDrawings: ChartDrawingObject[];
+  localUpdatedAt: number;
+  remoteDrawings: ChartDrawingObject[];
+  remoteUpdatedAt: number;
+}): {
+  drawings: ChartDrawingObject[];
+  updatedAt: number;
+  source: 'local' | 'remote';
+  shouldPushRemote: boolean;
+} {
+  const cleanLocal = sanitizeDrawingList(params.localDrawings);
+  const cleanRemote = sanitizeDrawingList(params.remoteDrawings);
+  const localTs = Number.isFinite(params.localUpdatedAt) && params.localUpdatedAt > 0 ? Math.floor(params.localUpdatedAt) : 0;
+  const remoteTs = Number.isFinite(params.remoteUpdatedAt) && params.remoteUpdatedAt > 0 ? Math.floor(params.remoteUpdatedAt) : 0;
+
+  if (remoteTs > localTs) {
+    return {
+      drawings: cleanRemote,
+      updatedAt: remoteTs,
+      source: 'remote',
+      shouldPushRemote: false,
+    };
+  }
+  if (localTs > remoteTs) {
+    return {
+      drawings: cleanLocal,
+      updatedAt: localTs,
+      source: 'local',
+      shouldPushRemote: true,
+    };
+  }
+  if (cleanRemote.length === 0 && cleanLocal.length > 0) {
+    return {
+      drawings: cleanLocal,
+      updatedAt: localTs || Date.now(),
+      source: 'local',
+      shouldPushRemote: true,
+    };
+  }
+  return {
+    drawings: cleanRemote,
+    updatedAt: remoteTs,
+    source: 'remote',
+    shouldPushRemote: false,
+  };
+}
+
+export function loadPersistedDrawings(
+  userId?: string | null,
+  symbol?: string | null,
+  storage?: StorageLike | null
+): ChartDrawingObject[] {
+  return loadPersistedDrawingsEnvelope(userId, symbol, storage).drawings;
 }
 
 export function savePersistedDrawings(
@@ -283,27 +398,7 @@ export function savePersistedDrawings(
   drawings: ChartDrawingObject[],
   storage?: StorageLike | null
 ): ChartDrawingObject[] {
-  const clean = sanitizeDrawingList(drawings);
-  const store = resolveDefaultStorage(storage);
-  if (!store) return clean;
-  try {
-    const key = buildChartDrawingsStorageKey(userId, symbol);
-    if (clean.length === 0) {
-      store.removeItem(key);
-      return [];
-    }
-    const payload: PersistedChartDrawingsEnvelope = {
-      version: CHART_DRAWINGS_SCHEMA_VERSION,
-      userId: normalizeDrawingUserScope(userId),
-      symbol: normalizeDrawingAssetScope(symbol),
-      updatedAt: Date.now(),
-      drawings: clean,
-    };
-    store.setItem(key, JSON.stringify(payload));
-  } catch {
-    // Ignore storage quota or restricted context errors safely
-  }
-  return clean;
+  return savePersistedDrawingsEnvelope(userId, symbol, drawings, Date.now(), storage).drawings;
 }
 
 export function clearPersistedDrawings(
@@ -311,13 +406,7 @@ export function clearPersistedDrawings(
   symbol?: string | null,
   storage?: StorageLike | null
 ): void {
-  const store = resolveDefaultStorage(storage);
-  if (!store) return;
-  try {
-    store.removeItem(buildChartDrawingsStorageKey(userId, symbol));
-  } catch {
-    // ignore
-  }
+  savePersistedDrawingsEnvelope(userId, symbol, [], Date.now(), storage);
 }
 
 export function loadPersistedShowDrawings(

@@ -189,9 +189,11 @@ import {
 } from '../utils/indicatorPersistence';
 import {
   CHART_DRAWINGS_STORAGE_PREFIX,
-  clearPersistedDrawings,
   loadPersistedDrawings,
+  loadPersistedDrawingsEnvelope,
+  reconcileChartDrawingEnvelopes,
   savePersistedDrawings,
+  savePersistedDrawingsEnvelope,
   sanitizeDrawingList,
 } from '../utils/chartDrawingsPersistence';
 import {
@@ -274,7 +276,9 @@ import {
   hasAlignedTimeframeSpacing,
 } from '../utils/candleResync';
 import {
+  apiGetChartDrawings,
   apiPlaceTrade,
+  apiSaveChartDrawings,
   apiSettleTrade,
   apiUpdateAccountState,
 } from '../utils/apiClient';
@@ -573,8 +577,27 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       (account.id === effectiveRequestedAccountId ||
         account.supabaseAccountId === effectiveRequestedAccountId ||
         account.loginId === effectiveRequestedAccountId);
-    if (propMatches) {
+    if (propMatches && isSingleAccountEligible(account, localTerminalWallets)) {
       setResolvedExternalAccount(null);
+      setIsFetchingExternalAccount(false);
+      return;
+    }
+    if (propMatches && !isSingleAccountEligible(account, localTerminalWallets)) {
+      const eligibleFallback = resolveFallbackActiveAccount(
+        eligibleAccountsProp,
+        undefined,
+        localTerminalWallets
+      );
+      setResolvedExternalAccount(null);
+      if (eligibleFallback) {
+        onSelectAccount?.(eligibleFallback.id);
+        if (typeof window !== 'undefined' && window.location.pathname.includes('/terminal')) {
+          const nextUrl = buildTerminalUrlWithAccountId(eligibleFallback.id, window.location.search);
+          if (window.location.pathname + window.location.search !== nextUrl) {
+            window.history.replaceState(null, '', nextUrl);
+          }
+        }
+      }
       setIsFetchingExternalAccount(false);
       return;
     }
@@ -812,6 +835,126 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   drawingUserIdRef.current = drawingUserId;
   const selectedDrawingSymbolRef = useRef<string>(selectedAsset.symbol);
   selectedDrawingSymbolRef.current = selectedAsset.symbol;
+  const isAuthenticatedDrawingSync = Boolean(
+    userProfile?.isLoggedIn && (userProfile?.id || userProfile?.email)
+  );
+  const isAuthenticatedDrawingSyncRef = useRef<boolean>(isAuthenticatedDrawingSync);
+  isAuthenticatedDrawingSyncRef.current = isAuthenticatedDrawingSync;
+  const pendingDrawingSyncRef = useRef<{
+    timer: number | null;
+    symbol: string;
+    drawings: ChartDrawing[];
+    updatedAtMs: number;
+  } | null>(null);
+  const drawingSyncSeqRef = useRef<number>(0);
+  const lastDrawingSyncAtBySymbolRef = useRef<Record<string, number>>({});
+
+  const flushPendingRemoteDrawingsSave = React.useCallback(() => {
+    const pending = pendingDrawingSyncRef.current;
+    if (!pending) return;
+    if (pending.timer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(pending.timer);
+    }
+    pendingDrawingSyncRef.current = null;
+    if (!isAuthenticatedDrawingSyncRef.current) return;
+    void apiSaveChartDrawings(pending.symbol, pending.drawings, pending.updatedAtMs).catch(() => {
+      // Offline/transient save failures leave localStorage envelope intact for next visibility/mount reconcile
+    });
+  }, []);
+
+  const scheduleRemoteDrawingsSave = React.useCallback(
+    (
+      sym: string,
+      cleanDrawings: ChartDrawing[],
+      updatedAtMs: number,
+      immediate: boolean = false
+    ) => {
+      if (!isAuthenticatedDrawingSyncRef.current) return;
+      const prevPending = pendingDrawingSyncRef.current;
+      if (prevPending && prevPending.symbol !== sym) {
+        flushPendingRemoteDrawingsSave();
+      } else if (prevPending && prevPending.timer !== null && typeof window !== 'undefined') {
+        window.clearTimeout(prevPending.timer);
+        pendingDrawingSyncRef.current = null;
+      }
+
+      if (immediate || typeof window === 'undefined') {
+        pendingDrawingSyncRef.current = null;
+        void apiSaveChartDrawings(sym, cleanDrawings, updatedAtMs).catch(() => {});
+        return;
+      }
+
+      const timer = window.setTimeout(() => {
+        flushPendingRemoteDrawingsSave();
+      }, 350);
+      pendingDrawingSyncRef.current = {
+        timer,
+        symbol: sym,
+        drawings: cleanDrawings,
+        updatedAtMs,
+      };
+    },
+    [flushPendingRemoteDrawingsSave]
+  );
+
+  useEffect(() => {
+    return () => {
+      flushPendingRemoteDrawingsSave();
+    };
+  }, [flushPendingRemoteDrawingsSave]);
+
+  const syncSymbolDrawingsFromServer = React.useCallback(
+    async (sym: string, force: boolean = false) => {
+      if (!isAuthenticatedDrawingSyncRef.current) return;
+      const now = Date.now();
+      const lastSync = lastDrawingSyncAtBySymbolRef.current[sym] || 0;
+      if (!force && now - lastSync < 1500) return;
+      lastDrawingSyncAtBySymbolRef.current[sym] = now;
+
+      const seq = ++drawingSyncSeqRef.current;
+      const uid = drawingUserIdRef.current;
+
+      try {
+        const res = await apiGetChartDrawings(sym);
+        if (!res || !res.ok) return;
+        if (drawingUserIdRef.current !== uid || seq !== drawingSyncSeqRef.current) return;
+
+        // Preserve any unsaved local edit that occurred while the GET request was in flight
+        const pending = pendingDrawingSyncRef.current;
+        if (pending && pending.symbol === sym && pending.updatedAtMs > (res.updatedAtMs || 0)) {
+          return;
+        }
+
+        const localEnv = loadPersistedDrawingsEnvelope(uid, sym);
+        const reconciled = reconcileChartDrawingEnvelopes({
+          localDrawings: localEnv.drawings,
+          localUpdatedAt: localEnv.updatedAt,
+          remoteDrawings: Array.isArray(res.drawings) ? res.drawings : [],
+          remoteUpdatedAt: Number(res.updatedAtMs || 0),
+        });
+
+        savePersistedDrawingsEnvelope(uid, sym, reconciled.drawings, reconciled.updatedAt);
+        setDrawingsByAsset((prev) => {
+          const cur = prev[sym] || [];
+          if (JSON.stringify(cur) === JSON.stringify(reconciled.drawings)) return prev;
+          return { ...prev, [sym]: reconciled.drawings };
+        });
+
+        if (reconciled.shouldPushRemote && reconciled.drawings.length > 0) {
+          void apiSaveChartDrawings(sym, reconciled.drawings, reconciled.updatedAt).catch(() => {});
+        } else if (
+          reconciled.shouldPushRemote &&
+          localEnv.hasStoredRecord &&
+          localEnv.updatedAt > (res.updatedAtMs || 0)
+        ) {
+          void apiSaveChartDrawings(sym, reconciled.drawings, reconciled.updatedAt).catch(() => {});
+        }
+      } catch {
+        // Ignore transient network errors cleanly; localStorage remains active
+      }
+    },
+    []
+  );
 
   const [drawingsByAsset, setDrawingsByAsset] = useState<Record<string, ChartDrawing[]>>(() => {
     const initialSym = selectedAsset.symbol;
@@ -823,14 +966,20 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     (updater) => {
       const sym = selectedAsset.symbol;
       const uid = drawingUserIdRef.current;
+      const nowTs = Date.now();
       setDrawingsByAsset((prev) => {
         const cur = prev[sym] || [];
         const rawNext = typeof updater === 'function' ? updater(cur) : updater;
-        const next = savePersistedDrawings(uid, sym, rawNext);
-        return { ...prev, [sym]: next };
+        const cleanRaw = sanitizeDrawingList(rawNext);
+        if (JSON.stringify(cur) === JSON.stringify(cleanRaw)) {
+          return prev;
+        }
+        const saved = savePersistedDrawingsEnvelope(uid, sym, cleanRaw, nowTs);
+        scheduleRemoteDrawingsSave(sym, saved.drawings, saved.updatedAt, false);
+        return { ...prev, [sym]: saved.drawings };
       });
     },
-    [selectedAsset.symbol]
+    [selectedAsset.symbol, scheduleRemoteDrawingsSave]
   );
 
   // Hydrate persisted chart drawings when user session or active asset pair changes
@@ -860,9 +1009,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       }
       return prev;
     });
-  }, [drawingUserId, selectedAsset.symbol]);
 
-  // Keep drawings synced across tabs and on visibility restoration without clearing active analysis
+    if (isAuthenticatedDrawingSync) {
+      void syncSymbolDrawingsFromServer(sym, true);
+    }
+  }, [drawingUserId, selectedAsset.symbol, isAuthenticatedDrawingSync, syncSymbolDrawingsFromServer]);
+
+  // Keep drawings synced across tabs, devices, and visibility restoration without clearing active analysis
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (!e.key || e.key.startsWith(CHART_DRAWINGS_STORAGE_PREFIX)) {
@@ -888,6 +1041,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             return prev;
           });
         }
+        if (isAuthenticatedDrawingSyncRef.current) {
+          void syncSymbolDrawingsFromServer(sym, false);
+        }
+      } else {
+        flushPendingRemoteDrawingsSave();
       }
     };
     window.addEventListener('storage', onStorage);
@@ -896,7 +1054,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       window.removeEventListener('storage', onStorage);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [flushPendingRemoteDrawingsSave, syncSymbolDrawingsFromServer]);
 
   const [currentDrawing, setCurrentDrawing] = useState<ChartDrawing | null>(null);
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
@@ -4781,7 +4939,11 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                           if (isDemoAccount(item)) return 3;
                           return 2;
                         };
-                        return rank(a) - rank(b);
+                        const rDiff = rank(a) - rank(b);
+                        if (rDiff !== 0) return rDiff;
+                        if (a.id === effectiveAccount?.id) return -1;
+                        if (b.id === effectiveAccount?.id) return 1;
+                        return 0;
                       })
                       .map((acc) => {
                       const accBal = getAuthoritativeAccountBalance(acc, userProfile);
@@ -5044,11 +5206,18 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               soundEngine.playUiClick();
               setDrawings((prev) => prev.filter((d) => d.id !== selectedDrawing.id));
               setSelectedDrawingId(null);
+              window.setTimeout(() => flushPendingRemoteDrawingsSave(), 0);
             }}
             onClearAllDrawings={() => {
               soundEngine.playUiClick();
-              clearPersistedDrawings(drawingUserIdRef.current, selectedAsset.symbol);
-              setDrawings([]);
+              const sym = selectedAsset.symbol;
+              const nowTs = Date.now();
+              savePersistedDrawingsEnvelope(drawingUserIdRef.current, sym, [], nowTs);
+              setDrawingsByAsset((prev) => {
+                if (!prev[sym] || prev[sym].length === 0) return prev;
+                return { ...prev, [sym]: [] };
+              });
+              scheduleRemoteDrawingsSave(sym, [], nowTs, true);
               setSelectedDrawingId(null);
               setCurrentDrawing(null);
             }}
@@ -5088,16 +5257,47 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 ))}
               </div>
 
-              {/* Nudge / Move Controls */}
+              {/* Nudge / Move Controls (updates both screen pixels AND world prices for cross-device parity) */}
               <div className="flex items-center gap-1 pl-1.5 border-l border-white/[0.08]">
                 <button
                   type="button"
                   data-testid="move-drawing-up-btn"
                   onClick={() =>
                     setDrawings((prev) =>
-                      prev.map((d) =>
-                        d.id === selectedDrawing.id ? translateDrawing(d, 0, -12) : d
-                      )
+                      prev.map((d) => {
+                        if (d.id !== selectedDrawing.id) return d;
+                        const moved = translateDrawing(d, 0, -12);
+                        const slice = candlesRef.current.slice(-60);
+                        let span = 0;
+                        if (slice.length > 0) {
+                          let lo = Infinity;
+                          let hi = -Infinity;
+                          for (const c of slice) {
+                            if (c.low < lo) lo = c.low;
+                            if (c.high > hi) hi = c.high;
+                          }
+                          if (Number.isFinite(lo) && Number.isFinite(hi)) span = hi - lo;
+                        }
+                        if (!(span > 0)) span = Math.max(1e-5, Number(currentPrice || 1) * 0.002);
+                        const chartH = Math.max(200, (chartContainerRef.current?.clientHeight || 460) - 40);
+                        const priceDelta = (12 / chartH) * span;
+                        const shiftPrice = (p?: number) =>
+                          typeof p === 'number' && Number.isFinite(p) && p + priceDelta > 0
+                            ? p + priceDelta
+                            : p;
+                        return {
+                          ...moved,
+                          startPrice: shiftPrice(moved.startPrice),
+                          endPrice: shiftPrice(moved.endPrice),
+                          controlPrice: shiftPrice(moved.controlPrice),
+                          pointsWorld: moved.pointsWorld
+                            ? moved.pointsWorld.map((pt) => ({
+                                ...pt,
+                                price: shiftPrice(pt.price) ?? pt.price,
+                              }))
+                            : undefined,
+                        };
+                      })
                     )
                   }
                   className="px-1.5 py-0.5 rounded bg-[#171B23] hover:bg-white/10 text-[10px] font-bold text-[#F5F7FA] cursor-pointer"
@@ -5110,9 +5310,40 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   data-testid="move-drawing-down-btn"
                   onClick={() =>
                     setDrawings((prev) =>
-                      prev.map((d) =>
-                        d.id === selectedDrawing.id ? translateDrawing(d, 0, 12) : d
-                      )
+                      prev.map((d) => {
+                        if (d.id !== selectedDrawing.id) return d;
+                        const moved = translateDrawing(d, 0, 12);
+                        const slice = candlesRef.current.slice(-60);
+                        let span = 0;
+                        if (slice.length > 0) {
+                          let lo = Infinity;
+                          let hi = -Infinity;
+                          for (const c of slice) {
+                            if (c.low < lo) lo = c.low;
+                            if (c.high > hi) hi = c.high;
+                          }
+                          if (Number.isFinite(lo) && Number.isFinite(hi)) span = hi - lo;
+                        }
+                        if (!(span > 0)) span = Math.max(1e-5, Number(currentPrice || 1) * 0.002);
+                        const chartH = Math.max(200, (chartContainerRef.current?.clientHeight || 460) - 40);
+                        const priceDelta = (-12 / chartH) * span;
+                        const shiftPrice = (p?: number) =>
+                          typeof p === 'number' && Number.isFinite(p) && p + priceDelta > 0
+                            ? p + priceDelta
+                            : p;
+                        return {
+                          ...moved,
+                          startPrice: shiftPrice(moved.startPrice),
+                          endPrice: shiftPrice(moved.endPrice),
+                          controlPrice: shiftPrice(moved.controlPrice),
+                          pointsWorld: moved.pointsWorld
+                            ? moved.pointsWorld.map((pt) => ({
+                                ...pt,
+                                price: shiftPrice(pt.price) ?? pt.price,
+                              }))
+                            : undefined,
+                        };
+                      })
                     )
                   }
                   className="px-1.5 py-0.5 rounded bg-[#171B23] hover:bg-white/10 text-[10px] font-bold text-[#F5F7FA] cursor-pointer"
@@ -5142,6 +5373,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   soundEngine.playUiClick();
                   setDrawings((prev) => prev.filter((d) => d.id !== selectedDrawing.id));
                   setSelectedDrawingId(null);
+                  window.setTimeout(() => flushPendingRemoteDrawingsSave(), 0);
                 }}
                 className="p-1 rounded bg-rose-500/20 hover:bg-rose-500/35 text-rose-400 hover:text-rose-200 border border-rose-500/40 cursor-pointer"
                 title="Delete Selected Drawing"

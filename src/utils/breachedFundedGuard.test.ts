@@ -11,9 +11,11 @@ import { LedgerBusinessError } from './neonLedgerOperations';
 import {
   filterEligibleActiveAccounts,
   isAccountRecordBreachedOrInactive,
+  mergeFundedWithCanonicalRow,
   purgeBreachedAccountsFromCacheList,
   resolveFallbackActiveAccount,
 } from './accountBreachFilter';
+import { resolveActiveTradingAccount } from './supabaseRealtimeSync';
 import type { TradingAccount } from '../types';
 
 function makeFundedAccount(overrides: Partial<TradingAccount> = {}): TradingAccount {
@@ -291,3 +293,84 @@ test('filterEligibleActiveAccounts excludes ALL case-insensitive breach/inactive
     ['BFT-LIVE-OK', 'BFT-DEMO-OK']
   );
 });
+
+test('mergeFundedWithCanonicalRow prevents stale active status from masking breached/inactive rows on either side', () => {
+  // Case A: funded_accounts has breached/hard_breached while canonical trading_accounts row still says active
+  const mergedA = mergeFundedWithCanonicalRow(
+    {
+      id: 'BFT-FUND-A',
+      status: 'hard_breached',
+      breach_reason: 'Max drawdown hit',
+      breached_at: '2026-12-25T05:00:00Z',
+      balance: 8900,
+    },
+    {
+      id: 'uuid-a',
+      status: 'active',
+      balance: 8900,
+      is_active: true,
+    }
+  );
+  assert.equal(mergedA.status, 'hard_breached');
+  assert.equal(mergedA.is_breached, true);
+  assert.equal(isAccountRecordBreachedOrInactive(mergedA), true);
+
+  // Case B: canonical trading_accounts is breached/failed/is_active=false while funded_accounts says active
+  const mergedB = mergeFundedWithCanonicalRow(
+    {
+      id: 'BFT-FUND-B',
+      status: 'active',
+      balance: 9885.5,
+      is_active: true,
+    },
+    {
+      id: 'uuid-b',
+      status: 'failed',
+      is_active: false,
+      balance: 9885.5,
+      breach_reason: 'Breached',
+    }
+  );
+  assert.equal(mergedB.status, 'failed');
+  assert.equal(mergedB.is_breached, true);
+  assert.equal(mergedB.is_active, false);
+  assert.equal(isAccountRecordBreachedOrInactive(mergedB), true);
+});
+
+test('resolveActiveTradingAccount rejects breached accounts even under strictMatch: true and falls back safely otherwise', () => {
+  const breached = makeFundedAccount({
+    id: 'BFT-FUNDED-BREACHED-99',
+    status: 'breached',
+    is_breached: true,
+    breached_at: '2026-12-25T01:00:00Z',
+  });
+  const liveOk = makeFundedAccount({
+    id: 'BFT-LIVE-OK',
+    tier: 'personal',
+    accountType: 'personal',
+    accountCategory: 'personal_live',
+    phase: 'personal_live',
+    currentBalance: 2351.4,
+  });
+  const demoOk = makeFundedAccount({
+    id: 'BFT-DEMO-OK',
+    tier: 'demo',
+    accountType: 'demo',
+    accountCategory: 'demo',
+    phase: 'demo',
+    currentBalance: 10036.5,
+  });
+
+  // strictMatch (used when parsing URL ?accountId=...) must reject breached ID rather than opening it
+  assert.equal(
+    resolveActiveTradingAccount([breached, liveOk, demoOk], 'BFT-FUNDED-BREACHED-99', undefined, {
+      strictMatch: true,
+    }),
+    undefined
+  );
+
+  // Without strictMatch, auto-falls back to eligible personal live / active funded / demo
+  const resolved = resolveActiveTradingAccount([breached, liveOk, demoOk], 'BFT-FUNDED-BREACHED-99');
+  assert.equal(resolved?.id, 'BFT-LIVE-OK');
+});
+

@@ -12,6 +12,11 @@ import {
   isFundedAccountBreachedOrInactive,
 } from "../utils/neonUnifiedEngine.ts";
 import { cancelWithdrawalAtomic } from "../utils/neonUnifiedOperations.ts";
+import {
+  isAccountRecordBreachedOrInactive,
+  isBreachedOrInactiveStatusString,
+  mergeFundedWithCanonicalRow,
+} from "../utils/accountBreachFilter.ts";
 
 const ADMIN_EMAILS = new Set([
   "shankavee44@gmail.com",
@@ -410,6 +415,17 @@ export function mapNeonAccountsToTradingAccounts(params: {
     const dailyLimit = Number(f.daily_loss_limit_percent ?? 5);
     const tier = String(f.tier || "instant");
     const phase = String(f.phase || "funded");
+    const rowIsBreached = isAccountRecordBreachedOrInactive(f);
+    const derivedIsBreached =
+      typeof f.is_breached === "boolean"
+        ? f.is_breached
+        : rowIsBreached && !["disabled", "closed", "suspended", "archived", "inactive"].includes(status);
+    const derivedIsActive =
+      typeof f.is_active === "boolean"
+        ? f.is_active
+        : rowIsBreached
+        ? false
+        : undefined;
     result.push({
       id: String(f.id),
       ownerId: userId,
@@ -432,7 +448,7 @@ export function mapNeonAccountsToTradingAccounts(params: {
       accountCategory: "funded",
       breachReason: f.breach_reason || undefined,
       breachType:
-        status.includes("breach") || status === "failed" || Boolean(f.breached_at) || Boolean(f.is_breached)
+        isBreachedOrInactiveStatusString(status) || Boolean(f.breached_at) || rowIsBreached
           ? status.includes("soft")
             ? "soft"
             : "hard"
@@ -441,9 +457,9 @@ export function mapNeonAccountsToTradingAccounts(params: {
       breached_at: f.breached_at ? new Date(f.breached_at).toISOString() : null,
       disabled_at: f.disabled_at ? new Date(f.disabled_at).toISOString() : null,
       closed_at: f.closed_at ? new Date(f.closed_at).toISOString() : null,
-      ...(typeof f.is_breached === "boolean" ? { is_breached: f.is_breached, isBreached: f.is_breached } : {}),
-      is_active: typeof f.is_active === "boolean" ? f.is_active : undefined,
-      isActive: typeof f.is_active === "boolean" ? f.is_active : undefined,
+      ...(derivedIsBreached ? { is_breached: true, isBreached: true } : typeof f.is_breached === "boolean" ? { is_breached: f.is_breached, isBreached: f.is_breached } : {}),
+      is_active: derivedIsActive,
+      isActive: derivedIsActive,
       ...(typeof f.active === "boolean" ? { active: f.active } : {}),
       tradesCount: Number(f.trades_count ?? 0),
       winRate: Number(f.win_rate ?? 0),
@@ -1213,41 +1229,7 @@ export async function getNeonAccountsForUser(userId: string, userEmail: string) 
     const match =
       (f.trading_account_uuid && canonicalFundedByKey.get(String(f.trading_account_uuid))) ||
       canonicalFundedByKey.get(String(f.id));
-    if (!match) return f;
-    const authBal = Number(match.balance ?? f.balance ?? f.account_size ?? 10000);
-    const effectiveIsActive =
-      match.is_active === false ||
-      f.is_active === false ||
-      match.active === false ||
-      f.active === false
-        ? false
-        : typeof match.is_active === "boolean"
-        ? match.is_active
-        : typeof f.is_active === "boolean"
-        ? f.is_active
-        : undefined;
-    const effectiveIsBreached =
-      match.is_breached === true ||
-      match.isBreached === true ||
-      f.is_breached === true ||
-      f.isBreached === true;
-    return {
-      ...f,
-      balance: authBal,
-      equity: authBal,
-      status: String(match.status || f.status || "active").toLowerCase(),
-      ...(match.state || f.state ? { state: String(match.state || f.state).toLowerCase() } : {}),
-      ...(match.account_status || f.account_status
-        ? { account_status: String(match.account_status || f.account_status).toLowerCase() }
-        : {}),
-      breach_reason: match.breach_reason ?? f.breach_reason,
-      breached_at: match.breached_at ?? f.breached_at ?? null,
-      disabled_at: match.disabled_at ?? f.disabled_at ?? null,
-      closed_at: match.closed_at ?? f.closed_at ?? null,
-      ...(effectiveIsBreached ? { is_breached: true } : {}),
-      ...(effectiveIsActive !== undefined ? { is_active: effectiveIsActive } : {}),
-      updated_at: match.updated_at || f.updated_at,
-    };
+    return mergeFundedWithCanonicalRow(f, match);
   });
   const seenFundedIds = new Set(
     effectiveFundedRows.flatMap((f: any) => [String(f.id), f.trading_account_uuid ? String(f.trading_account_uuid) : ""])

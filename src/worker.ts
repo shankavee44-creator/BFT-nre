@@ -37,6 +37,11 @@ import {
 } from "./utils/neonLedgerOperations";
 import { NEON_UNIFIED_SCHEMA_STATEMENTS, verifyTotpCode } from "./utils/neonUnifiedEngine";
 import {
+  isAccountRecordBreachedOrInactive,
+  isBreachedOrInactiveStatusString,
+  mergeFundedWithCanonicalRow,
+} from "./utils/accountBreachFilter";
+import {
   adminApproveWithdrawalAtomic,
   adminDeclineWithdrawalAtomic,
   cancelWithdrawalAtomic,
@@ -44,6 +49,7 @@ import {
   createNowPaymentsInvoiceAtomic,
   createWithdrawalAtomic,
   disableUser2faAtomic,
+  getUserChartDrawingsFromNeon,
   isNeonUserSessionRevoked,
   listUnifiedPaymentHistoryFromNeon,
   listUserTradesFromNeon,
@@ -56,6 +62,7 @@ import {
   settleTradeAtomic,
   setupUser2faAtomic,
   syncPendingNowPaymentsDepositsForUser,
+  upsertUserChartDrawingsAtomic,
   verifyAndEnable2faAtomic,
 } from "./utils/neonUnifiedOperations";
 import { NO_CACHE_HEADERS, isValidAccountLookupId, resolveAuthoritativeTwoFaFields } from "./utils/accountSync";
@@ -1103,35 +1110,7 @@ async function getAccountsForUser(
     const match =
       (f.trading_account_uuid && canonicalFundedByKey.get(String(f.trading_account_uuid))) ||
       canonicalFundedByKey.get(String(f.id));
-    if (!match) return f;
-    const authBal = Number(match.balance ?? f.balance ?? f.account_size ?? 10000);
-    const effectiveIsActive =
-      match.is_active === false || f.is_active === false || match.active === false || f.active === false
-        ? false
-        : typeof match.is_active === "boolean"
-        ? match.is_active
-        : typeof f.is_active === "boolean"
-        ? f.is_active
-        : undefined;
-    const effectiveIsBreached =
-      match.is_breached === true || match.isBreached === true || f.is_breached === true || f.isBreached === true;
-    return {
-      ...f,
-      balance: authBal,
-      equity: authBal,
-      status: String(match.status || f.status || "active").toLowerCase(),
-      ...(match.state || f.state ? { state: String(match.state || f.state).toLowerCase() } : {}),
-      ...(match.account_status || f.account_status
-        ? { account_status: String(match.account_status || f.account_status).toLowerCase() }
-        : {}),
-      breach_reason: match.breach_reason ?? f.breach_reason,
-      breached_at: match.breached_at ?? f.breached_at ?? null,
-      disabled_at: match.disabled_at ?? f.disabled_at ?? null,
-      closed_at: match.closed_at ?? f.closed_at ?? null,
-      ...(effectiveIsBreached ? { is_breached: true } : {}),
-      ...(effectiveIsActive !== undefined ? { is_active: effectiveIsActive } : {}),
-      updated_at: match.updated_at || f.updated_at,
-    };
+    return mergeFundedWithCanonicalRow(f, match);
   });
   const seenFundedIds = new Set(
     effectiveFundedRows.flatMap((f: any) => [String(f.id), f.trading_account_uuid ? String(f.trading_account_uuid) : ""])
@@ -1172,6 +1151,17 @@ async function getAccountsForUser(
     const bal = Number(f.balance ?? size);
     const eq = Number(f.equity ?? bal);
     const status = String(f.status || "active").toLowerCase();
+    const rowIsBreached = isAccountRecordBreachedOrInactive(f);
+    const derivedIsBreached =
+      typeof f.is_breached === "boolean"
+        ? f.is_breached
+        : rowIsBreached && !["disabled", "closed", "suspended", "archived", "inactive"].includes(status);
+    const derivedIsActive =
+      typeof f.is_active === "boolean"
+        ? f.is_active
+        : rowIsBreached
+        ? false
+        : undefined;
     accounts.push({
       id: String(f.id),
       ownerId: userId,
@@ -1194,7 +1184,7 @@ async function getAccountsForUser(
       accountCategory: "funded",
       breachReason: f.breach_reason || undefined,
       breachType:
-        status.includes("breach") || status === "failed" || Boolean(f.breached_at) || Boolean(f.is_breached)
+        isBreachedOrInactiveStatusString(status) || Boolean(f.breached_at) || rowIsBreached
           ? status.includes("soft")
             ? "soft"
             : "hard"
@@ -1203,9 +1193,9 @@ async function getAccountsForUser(
       breached_at: f.breached_at ? new Date(f.breached_at).toISOString() : null,
       disabled_at: f.disabled_at ? new Date(f.disabled_at).toISOString() : null,
       closed_at: f.closed_at ? new Date(f.closed_at).toISOString() : null,
-      ...(typeof f.is_breached === "boolean" ? { is_breached: f.is_breached, isBreached: f.is_breached } : {}),
-      is_active: typeof f.is_active === "boolean" ? f.is_active : undefined,
-      isActive: typeof f.is_active === "boolean" ? f.is_active : undefined,
+      ...(derivedIsBreached ? { is_breached: true, isBreached: true } : typeof f.is_breached === "boolean" ? { is_breached: f.is_breached, isBreached: f.is_breached } : {}),
+      is_active: derivedIsActive,
+      isActive: derivedIsActive,
       ...(typeof f.active === "boolean" ? { active: f.active } : {}),
       tradesCount: Number(f.trades_count ?? 0),
       winRate: Number(f.win_rate ?? 0),
@@ -4479,6 +4469,96 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         200,
         NO_CACHE_HEADERS
       );
+    }
+
+    // Cross-Device Chart Drawings Persistence (GET / PUT / POST /api/terminal/drawings)
+    if (rawPath === "/api/terminal/drawings" && method === "GET") {
+      const user = await resolveAuthUser(request, env, query, undefined, { requireValidToken: true });
+      if (!user) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Authentication required to load chart drawings.", drawings: [] },
+          401,
+          NO_CACHE_HEADERS
+        );
+      }
+      const symbol = url.searchParams.get("symbol") || "";
+      const result = await getUserChartDrawingsFromNeon(query, {
+        userProfile: {
+          id: String(user.id),
+          email: user.email,
+          full_name: user.full_name,
+        },
+        symbol,
+      });
+      return jsonResponse(
+        request,
+        {
+          ok: true,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+          symbol: result.symbol,
+          drawings: result.drawings,
+          updatedAtMs: result.updatedAtMs,
+          serverTime: Date.now(),
+        },
+        200,
+        NO_CACHE_HEADERS
+      );
+    }
+
+    if (rawPath === "/api/terminal/drawings" && (method === "PUT" || method === "POST")) {
+      const body = await readJsonBody(request);
+      const user = await resolveAuthUser(request, env, query, body, { requireValidToken: true });
+      if (!user) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Authentication required to save chart drawings." },
+          401,
+          NO_CACHE_HEADERS
+        );
+      }
+      try {
+        const saved = await upsertUserChartDrawingsAtomic(runTx, {
+          userProfile: {
+            id: String(user.id),
+            email: user.email,
+            full_name: user.full_name,
+          },
+          symbol: typeof body.symbol === "string" ? body.symbol : "",
+          drawings: body.drawings,
+          updatedAtMs: body.updatedAtMs !== undefined ? Number(body.updatedAtMs) : Date.now(),
+        });
+        return jsonResponse(
+          request,
+          {
+            ok: true,
+            source: "neon",
+            syncedAt: new Date().toISOString(),
+            symbol: saved.symbol,
+            drawings: saved.drawings,
+            updatedAtMs: saved.updatedAtMs,
+            serverTime: Date.now(),
+          },
+          200,
+          NO_CACHE_HEADERS
+        );
+      } catch (err: any) {
+        if (err instanceof LedgerBusinessError) {
+          return jsonResponse(
+            request,
+            { ok: false, code: err.code, error: err.message },
+            err.status,
+            NO_CACHE_HEADERS
+          );
+        }
+        return jsonResponse(
+          request,
+          { ok: false, error: err?.message || "Failed to save chart drawings." },
+          500,
+          NO_CACHE_HEADERS
+        );
+      }
     }
 
     if (rawPath === "/api/admin/announcements" && method === "GET") {
