@@ -622,6 +622,7 @@ export async function apiSubmitWithdrawal(params: {
   accountType?: string;
   accountTier?: string;
   twoFactorCode?: string;
+  idempotencyKey?: string;
 }) {
   try {
     const res = await fetch(`${API_BASE}/api/withdrawals`, {

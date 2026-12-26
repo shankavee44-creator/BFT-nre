@@ -89,6 +89,7 @@ import {
 import { isStrictDepositRecord } from '../utils/depositModalHelpers';
 import { filterStrictlyIsolatedPaymentsLedger } from '../utils/paymentsLedgerFormat';
 import { PaymentsHistoryTable } from './PaymentsHistoryTable';
+import { isFundedAccountBreachedOrInactive } from '../utils/neonUnifiedEngine';
 
 
 interface WithdrawalModalProps {
@@ -233,6 +234,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
   const [isVerifyingTotp, setIsVerifyingTotp] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const isSubmittingRef = useRef<boolean>(false);
+  const pendingIdempotencyKeyRef = useRef<string | null>(null);
   const [totpError, setTotpError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -422,6 +424,10 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
       const refundAmount = Number(
         res.refundedAmount || targetReq?.amount || (targetReq as any)?.grossAmount || 0
       );
+      const refundCompanySplit = Number(res.refundedCompanySplit || 0);
+      const totalRefunded = Number(
+        res.totalRefunded ?? (refundAmount + refundCompanySplit)
+      );
       const resolvedAccountType =
         targetReq?.accountType ||
         res.withdrawal?.account_type ||
@@ -429,9 +435,10 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
 
       if (res.account && typeof res.account.currentBalance === 'number') {
         onUpdateAccount(res.account, { skipServerPersist: true });
-      } else if (refundAmount > 0 && userProfile) {
+      } else if (totalRefunded > 0 && userProfile) {
         const refundResult = computeWithdrawalRefund({
           amount: refundAmount,
+          companySplitAmount: refundCompanySplit,
           accountType: resolvedAccountType,
           account,
           userProfile,
@@ -477,7 +484,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
           status: 'cancelled',
         });
         setSuccessBanner(
-          `Withdrawal request #${wdIdStr.slice(0, 8)} cancelled! Successfully refunded $${refundAmount.toFixed(2)} USD back to your active balance.`
+          `Withdrawal request #${wdIdStr.slice(0, 8)} cancelled! Successfully refunded $${totalRefunded.toFixed(2)} USD back to your active balance.`
         );
       } else {
         setSuccessBanner(
@@ -663,7 +670,12 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
       const countdownEndsAtMs = nowMs + 60 * 60 * 1000;
       const countdownEndsAtIso = new Date(countdownEndsAtMs).toISOString();
 
-      // 1. Submit atomically to Neon PostgreSQL `/api/withdrawals` (deducts balance + records 8% funded affiliate commission)
+      // 1. Submit atomically to Neon PostgreSQL `/api/withdrawals` (deducts 90% trader + 10% company profit split on funded)
+      if (!pendingIdempotencyKeyRef.current) {
+        pendingIdempotencyKeyRef.current = `wd-${account.id}-${grossVal}-${nowMs}-${Math.random().toString(36).slice(2, 8)}`;
+      }
+      const idempotencyKey = pendingIdempotencyKeyRef.current;
+
       const neonWdRes = await apiSubmitWithdrawal({
         accountId: account.id,
         amount: grossVal,
@@ -675,6 +687,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
         accountType: accountTypeCol,
         accountTier: account.tier,
         twoFactorCode: withdrawalTotpCode.replace(/\D/g, '').trim() || undefined,
+        idempotencyKey,
       });
 
       if (!neonWdRes.ok) {
@@ -683,6 +696,8 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
         soundEngine.playErrorAlert();
         return;
       }
+
+      pendingIdempotencyKeyRef.current = null;
 
       // Single authoritative record created in Neon PostgreSQL
       const insertedRowId = neonWdRes.withdrawal?.id ? String(neonWdRes.withdrawal.id) : null;
@@ -725,6 +740,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
 
       // 2. Immediately reflect authoritative Neon balance in local UI state
       let bonusForfeitNote = '';
+      let settledCompanySplit = Number(neonWdRes.companySplitAmount || 0);
       if (userProfile) {
         const preBonusCheck = isPersonalAcc
           ? interceptWithdrawalForBonusTurnover({
@@ -744,6 +760,9 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
           amount: grossVal,
           nowMs,
         });
+        if (!settledCompanySplit && deductionRes.companySplitAmount) {
+          settledCompanySplit = deductionRes.companySplitAmount;
+        }
 
         const serverBalance =
           typeof neonWdRes.updatedBalance === 'number'
@@ -763,10 +782,11 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
           });
         }
       } else {
+        const fallbackDebit = Number(neonWdRes.totalAccountDeducted || grossVal);
         const newBal =
           typeof neonWdRes.updatedBalance === 'number'
             ? neonWdRes.updatedBalance
-            : Math.max(0, Number((account.currentBalance - grossVal).toFixed(2)));
+            : Math.max(0, Number((account.currentBalance - fallbackDebit).toFixed(2)));
         onUpdateAccount(
           {
             ...account,
@@ -786,8 +806,12 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
 
       onAddWithdrawal(newRequest);
       soundEngine.playWithdrawalSuccess();
+      const splitSettlementNote =
+        !isPersonalAcc && settledCompanySplit > 0
+          ? `$${grossVal.toFixed(2)} USD trader payout + $${settledCompanySplit.toFixed(2)} USD (10% company profit split) settled from funded balance.`
+          : `$${grossVal.toFixed(2)} USD deducted from your balance.`;
       setSuccessBanner(
-        `Withdrawal Request Submitted! Status: Pending Approval. $${grossVal.toFixed(2)} USD deducted from your balance.${bonusForfeitNote} Your payout of $${netVal.toFixed(2)} USD is recorded with a 1-hour settlement timer.`
+        `Withdrawal Request Submitted! Status: Pending Approval. ${splitSettlementNote}${bonusForfeitNote} Your payout of $${netVal.toFixed(2)} USD is recorded with a 1-hour settlement timer.`
       );
     } catch (err: any) {
       setError(err?.message || 'Failed to submit withdrawal request.');
@@ -865,6 +889,12 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
 
     if (!account) {
       setError('No Active Account available for withdrawal. Please purchase or select an active account.');
+      soundEngine.playErrorAlert();
+      return;
+    }
+
+    if (!isPersonalLiveAccount(account) && !isDemoAccount(account) && isFundedAccountBreachedOrInactive(account)) {
+      setError('Withdrawals are blocked on breached or inactive funded accounts.');
       soundEngine.playErrorAlert();
       return;
     }
@@ -954,6 +984,7 @@ export const WithdrawalModal: React.FC<WithdrawalModalProps> = ({
     }
 
     // All validation passed: Prompt user for 6-digit Google Authenticator code
+    pendingIdempotencyKeyRef.current = `wd-${account.id}-${amount}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     setShowTwoFactorModal(true);
     setWithdrawalTotpCode('');
     setTotpError(null);

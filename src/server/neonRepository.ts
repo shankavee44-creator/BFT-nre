@@ -7,6 +7,11 @@ import {
   roundMoney2,
 } from "../utils/tradeSettlementMath.ts";
 import { normalizeUserTimezone } from "../utils/timezonePreference.ts";
+import {
+  computeFundedWithdrawalSplit,
+  isFundedAccountBreachedOrInactive,
+} from "../utils/neonUnifiedEngine.ts";
+import { cancelWithdrawalAtomic } from "../utils/neonUnifiedOperations.ts";
 
 const ADMIN_EMAILS = new Set([
   "shankavee44@gmail.com",
@@ -2101,6 +2106,7 @@ export async function createNeonWithdrawal(params: {
 
   let updatedBalance: number | null = null;
   let resolvedAccountId = params.accountId;
+  let companyShare = 0;
 
   if (normalizedType === "self_funded") {
     const accRows = await queryNeon(
@@ -2132,16 +2138,36 @@ export async function createNeonWithdrawal(params: {
     if (!accRows[0]) {
       throw new Error("Funded account not found for withdrawal.");
     }
-    const currentBal = Number(accRows[0].balance ?? 0);
-    if (currentBal < amount) {
-      throw new Error(`Insufficient funded balance ($${currentBal.toFixed(2)}) for $${amount.toFixed(2)} withdrawal.`);
+    const fundedRow = accRows[0];
+    if (isFundedAccountBreachedOrInactive(fundedRow)) {
+      throw new Error("Withdrawals are blocked on breached or inactive funded accounts.");
     }
-    resolvedAccountId = String(accRows[0].id);
-    updatedBalance = Number((currentBal - amount).toFixed(2));
+    const baselineBal = Number(fundedRow.initial_balance ?? fundedRow.account_size ?? 0);
+    const currentBal = Number(fundedRow.balance ?? 0);
+    const split = computeFundedWithdrawalSplit({
+      baselineBalance: baselineBal,
+      currentBalance: currentBal,
+      requestedAmount: amount,
+      profitSplitPercent: Number(fundedRow.profit_split_pct ?? 90),
+    });
+    if (!split.valid) {
+      throw new Error(split.error || "Funded withdrawal exceeds eligible profit split.");
+    }
+    companyShare = split.companyShare;
+    const totalDebit = split.totalAccountDebit;
+    if (currentBal < totalDebit) {
+      throw new Error(`Insufficient funded balance ($${currentBal.toFixed(2)}) for $${totalDebit.toFixed(2)} withdrawal settlement.`);
+    }
+    resolvedAccountId = String(fundedRow.id);
+    updatedBalance = Number((currentBal - totalDebit).toFixed(2));
     await queryNeon(
       "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2",
       [updatedBalance, resolvedAccountId]
     );
+    await queryNeon(
+      "UPDATE trading_accounts SET balance = $1, updated_at = NOW() WHERE account_type = 'live_funded' AND legacy_account_id = $2",
+      [updatedBalance, resolvedAccountId]
+    ).catch(() => {});
     await queryNeon(
       "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
       [updatedBalance, params.userId]
@@ -2174,7 +2200,7 @@ export async function createNeonWithdrawal(params: {
 
   // 8% affiliate commission on funded account withdrawals
   let affiliateCommission: Record<string, any> | null = null;
-  if (normalizedType === "funded") {
+  if (normalizedType === "funded" && status === "completed") {
     affiliateCommission = await creditNeonAffiliateCommission({
       sourceUserId: params.userId,
       commissionType: "funded_withdrawal",
@@ -2189,87 +2215,43 @@ export async function createNeonWithdrawal(params: {
     accountId: resolvedAccountId,
     entryType: "withdrawal",
     amount: -Math.abs(amount),
-    balanceAfter: updatedBalance,
+    balanceAfter: companyShare > 0 && updatedBalance !== null ? Number((updatedBalance + companyShare).toFixed(2)) : updatedBalance,
     referenceId: id,
     note: `Withdrawal request to ${params.walletOrMethod}`,
   });
+
+  if (normalizedType === "funded" && companyShare > 0) {
+    await queryNeon(
+      `INSERT INTO transaction_history (
+        id, user_id, account_type, account_id, entry_type,
+        amount, balance_after, reference_id, note, created_at
+      ) VALUES ($1, $2, $3, $4, 'company_profit_split', $5, $6, $7, $8, NOW())
+      ON CONFLICT (id) DO NOTHING`,
+      [
+        `TX-SPLIT-${id}`,
+        params.userId,
+        normalizedType,
+        resolvedAccountId,
+        -Math.abs(companyShare),
+        updatedBalance,
+        id,
+        `10% Company Profit Split swept on funded withdrawal ${id}`,
+      ]
+    ).catch(() => {});
+  }
 
   return {
     withdrawal: rows[0],
     updatedBalance,
     resolvedAccountId,
+    companySplitAmount: companyShare,
     affiliateCommission,
   };
 }
 
 export async function cancelNeonWithdrawal(userId: string, withdrawalId: string) {
   await testAndInitNeonConnection();
-  const rows = await queryNeon(
-    `
-    UPDATE withdrawals
-    SET status = 'cancelled', processed_at = NOW()
-    WHERE id = $1 AND user_id = $2 AND status = 'pending'
-    RETURNING *
-    `,
-    [withdrawalId, userId]
-  );
-  if (!rows[0]) {
-    throw new Error("Pending withdrawal not found or already processed.");
-  }
-
-  const wd = rows[0];
-  const refundedAmount = Number(wd.amount ?? 0);
-  let updatedBalance: number | null = null;
-
-  if (refundedAmount > 0) {
-    const isSelf =
-      wd.account_type === "self_funded" ||
-      wd.account_type === "self" ||
-      String(wd.account_id || "").startsWith("BFT-LIVE");
-
-    if (isSelf) {
-      const r = await queryNeon(
-        "UPDATE self_funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE user_id = $2 RETURNING balance",
-        [refundedAmount, userId]
-      );
-      if (r[0]) {
-        updatedBalance = Number(r[0].balance);
-        await queryNeon(
-          "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
-          [updatedBalance, userId]
-        );
-      }
-    } else {
-      const r = await queryNeon(
-        "UPDATE funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING balance",
-        [refundedAmount, wd.account_id, userId]
-      );
-      if (r[0]) {
-        updatedBalance = Number(r[0].balance);
-        await queryNeon(
-          "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
-          [updatedBalance, userId]
-        );
-      }
-    }
-
-    await recordNeonTransaction({
-      userId,
-      accountType: wd.account_type || "funded",
-      accountId: wd.account_id || null,
-      entryType: "withdrawal_refund",
-      amount: refundedAmount,
-      balanceAfter: updatedBalance,
-      referenceId: withdrawalId,
-      note: `Refund for cancelled withdrawal ${withdrawalId}`,
-    });
-  }
-
-  return {
-    withdrawal: wd,
-    refundedAmount,
-    updatedBalance,
-  };
+  return cancelWithdrawalAtomic(runNeonTransaction, { userId, withdrawalId });
 }
 
 export async function getNeonUserWithdrawals(userId: string) {

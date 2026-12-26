@@ -25,9 +25,11 @@ import {
 } from "./neonLedgerEngine";
 import {
   BFT_BONUS_RULES,
+  FundedWithdrawalSplitResult,
   NEON_UNIFIED_SCHEMA_STATEMENTS,
   calculateThreeTierCommissions,
   computeDrawdownMetrics,
+  computeFundedWithdrawalSplit,
   evaluateLiveFundedOrderRules,
   isFundedAccountBreachedOrInactive,
   formatCryptoNetworkLabel,
@@ -2730,6 +2732,7 @@ export async function createWithdrawalAtomic(
     amount: number;
     walletAddress: string;
     twoFactorCode?: string | null;
+    idempotencyKey?: string | null;
   }
 ) {
   const amount = roundMoney2(Number(params.amount));
@@ -2737,6 +2740,8 @@ export async function createWithdrawalAtomic(
   if (!params.accountId || !Number.isFinite(amount) || amount <= 0 || !walletAddress) {
     throw new LedgerBusinessError(400, "INVALID_WITHDRAWAL", "Missing required withdrawal parameters.");
   }
+
+  const rawIdempKey = String(params.idempotencyKey || "").trim();
 
   return runTx(async (q) => {
     const profileRows = await q("SELECT * FROM user_profiles WHERE id = $1 LIMIT 1 FOR UPDATE", [
@@ -2754,6 +2759,51 @@ export async function createWithdrawalAtomic(
     const canonicalUser = await ensureCanonicalNeonUser(q, userProfile);
     const canonicalUserId = String(canonicalUser.id);
     const legacyUserId = String(userProfile.id);
+
+    const idempRowId = rawIdempKey
+      ? `WD-IDEMP-${(await hashSessionTokenSha256(`${legacyUserId}:${rawIdempKey}`)).slice(0, 32)}`
+      : null;
+
+    if (idempRowId) {
+      const existingIdemp = await q(
+        "SELECT reference_id, balance_after FROM transaction_history WHERE id = $1 LIMIT 1",
+        [idempRowId]
+      ).catch(() => []);
+      const existingWdId = existingIdemp[0]?.reference_id ? String(existingIdemp[0].reference_id) : "";
+      if (existingWdId) {
+        const [wdExisting, wtExisting, splitExisting] = await Promise.all([
+          q("SELECT * FROM withdrawals WHERE id = $1 LIMIT 1", [existingWdId]).catch(() => []),
+          isValidUuid(existingWdId)
+            ? q("SELECT * FROM wallet_transactions WHERE id = $1::uuid LIMIT 1", [existingWdId]).catch(() => [])
+            : Promise.resolve([]),
+          q(
+            "SELECT ABS(amount) AS split_amt FROM transaction_history WHERE id = $1 OR (reference_id = $2 AND entry_type = 'company_profit_split') LIMIT 1",
+            [`TX-SPLIT-${existingWdId}`, existingWdId]
+          ).catch(() => []),
+        ]);
+        const wdRow = wdExisting[0] || { id: existingWdId, status: "pending", amount };
+        const traderAmt = roundMoney2(Number(wdRow.amount ?? amount));
+        const companySplitAmt = roundMoney2(Number(splitExisting[0]?.split_amt ?? 0));
+        const resolvedAcctId = String(wdRow.account_id || params.accountId);
+        const balAfter =
+          existingIdemp[0]?.balance_after !== null && existingIdemp[0]?.balance_after !== undefined
+            ? roundMoney2(Number(existingIdemp[0].balance_after))
+            : null;
+        return {
+          ok: true,
+          idempotentReplay: true,
+          withdrawal: wdRow,
+          walletTransaction: wtExisting[0] || null,
+          resolvedAccountId: resolvedAcctId,
+          updatedBalance: balAfter,
+          traderPayoutAmount: traderAmt,
+          companySplitAmount: companySplitAmt,
+          totalAccountDeducted: roundMoney2(traderAmt + companySplitAmt),
+          profitSplitSummary: null,
+          affiliateCommissions: [],
+        };
+      }
+    }
 
     // Enforce server-side 2FA using unified canonical state (`users` + `user_profiles`)
     const prof2faRows = await q(
@@ -2794,23 +2844,94 @@ export async function createWithdrawalAtomic(
       throw new LedgerBusinessError(404, "ACCOUNT_NOT_FOUND", "Withdrawal account not found.");
     }
 
+    let totalAccountDebit = amount;
+    let companyShare = 0;
+    let fundedSplitSummary: FundedWithdrawalSplitResult | null = null;
+    let fundedRow: Record<string, any> | null = null;
+
+    if (mappedType === "live_funded") {
+      const fundedRows = await q(
+        `SELECT * FROM funded_accounts
+         WHERE user_id = $1
+           AND (id = $2 OR id = $3 OR ($4::uuid IS NOT NULL AND trading_account_uuid = $4::uuid))
+         ORDER BY (id = $2) DESC
+         LIMIT 1 FOR UPDATE`,
+        [
+          legacyUserId,
+          String(tradingAccount.legacy_account_id || params.accountId),
+          params.accountId,
+          isValidUuid(String(tradingAccount.id)) ? String(tradingAccount.id) : null,
+        ]
+      ).catch(() => []);
+      fundedRow = fundedRows[0] || null;
+
+      if (
+        isFundedAccountBreachedOrInactive(tradingAccount) ||
+        (fundedRow && isFundedAccountBreachedOrInactive(fundedRow))
+      ) {
+        throw new LedgerBusinessError(
+          403,
+          "ACCOUNT_BREACHED",
+          "Withdrawals are blocked on breached or inactive funded accounts."
+        );
+      }
+
+      const rawBaseline = [
+        fundedRow?.initial_balance,
+        fundedRow?.account_size,
+        tradingAccount.initial_balance,
+      ].find((v) => v !== undefined && v !== null && Number.isFinite(Number(v)) && Number(v) > 0);
+      const baselineBalance = roundMoney2(Number(rawBaseline ?? 0));
+      const currentBalance = roundMoney2(
+        Number(tradingAccount.balance ?? fundedRow?.balance ?? 0)
+      );
+      const profitSplitPct = Number(fundedRow?.profit_split_pct ?? 90);
+
+      fundedSplitSummary = computeFundedWithdrawalSplit({
+        baselineBalance,
+        currentBalance,
+        requestedAmount: amount,
+        profitSplitPercent: profitSplitPct,
+      });
+
+      if (!fundedSplitSummary.valid) {
+        throw new LedgerBusinessError(
+          400,
+          fundedSplitSummary.code || "INVALID_WITHDRAWAL",
+          fundedSplitSummary.error || "Funded withdrawal exceeds eligible profit split."
+        );
+      }
+
+      companyShare = fundedSplitSummary.companyShare;
+      totalAccountDebit = fundedSplitSummary.totalAccountDebit;
+    }
+
     const deducted = await q(
       `UPDATE trading_accounts
-       SET balance = balance - $1, updated_at = NOW()
+       SET balance = ROUND((balance - $1)::numeric, 2), updated_at = NOW()
        WHERE id = $2::uuid AND balance >= $1 AND status = 'active'
        RETURNING balance`,
-      [amount, tradingAccount.id]
+      [totalAccountDebit, tradingAccount.id]
     );
     if (!deducted[0]) {
+      if (mappedType === "live_funded" && isFundedAccountBreachedOrInactive(tradingAccount)) {
+        throw new LedgerBusinessError(
+          403,
+          "ACCOUNT_BREACHED",
+          "Withdrawals are blocked on breached or inactive funded accounts."
+        );
+      }
       throw new LedgerBusinessError(
         400,
         "INSUFFICIENT_BALANCE",
-        `Insufficient balance ($${roundMoney2(Number(tradingAccount.balance ?? 0)).toFixed(2)}) for $${amount.toFixed(2)} withdrawal.`
+        `Insufficient balance ($${roundMoney2(Number(tradingAccount.balance ?? 0)).toFixed(2)}) for $${totalAccountDebit.toFixed(2)} withdrawal settlement.`
       );
     }
 
     const updatedBalance = roundMoney2(Number(deducted[0].balance));
-    const resolvedLegacyAcctId = String(tradingAccount.legacy_account_id || tradingAccount.id);
+    const resolvedLegacyAcctId = String(
+      fundedRow?.id || tradingAccount.legacy_account_id || tradingAccount.id
+    );
 
     if (mappedType === "self_capital") {
       await q(
@@ -2832,7 +2953,7 @@ export async function createWithdrawalAtomic(
       ]);
     }
 
-    // Authoritative `wallet_transactions` row
+    // Authoritative `wallet_transactions` row (records trader's 90% payout amount)
     const wtRows = await q(
       `INSERT INTO wallet_transactions (
         user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
@@ -2845,7 +2966,9 @@ export async function createWithdrawalAtomic(
         canonicalUserId,
         tradingAccount.id,
         amount,
-        `Withdrawal request to ${walletAddress}`,
+        companyShare > 0
+          ? `Withdrawal request to ${walletAddress} (90% trader share: $${amount.toFixed(2)}; 10% company profit split swept: $${companyShare.toFixed(2)})`
+          : `Withdrawal request to ${walletAddress}`,
         mappedType,
         walletAddress,
         legacyUserId,
@@ -2876,22 +2999,65 @@ export async function createWithdrawalAtomic(
     // ONLY when an admin approves/completes a Funded Account payout.
     const affiliateCommissions: any[] = [];
 
+    const balanceAfterTraderDebit =
+      companyShare > 0 ? roundMoney2(updatedBalance + companyShare) : updatedBalance;
+
     await q(
       `INSERT INTO transaction_history (
         id, user_id, account_type, account_id, entry_type,
         amount, balance_after, reference_id, note, created_at
-      ) VALUES ($1, $2, $3, $4, 'withdrawal', $5, $6, $7, $8, NOW())`,
+      ) VALUES ($1, $2, $3, $4, 'withdrawal', $5, $6, $7, $8, NOW())
+      ON CONFLICT (id) DO NOTHING`,
       [
-        `TX-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+        `TX-WD-${wdId}`,
         legacyUserId,
         mappedType,
         resolvedLegacyAcctId,
         -Math.abs(amount),
-        updatedBalance,
+        balanceAfterTraderDebit,
         wdId,
         `Withdrawal request to ${walletAddress}`,
       ]
     ).catch(() => {});
+
+    if (mappedType === "live_funded" && companyShare > 0) {
+      await q(
+        `INSERT INTO transaction_history (
+          id, user_id, account_type, account_id, entry_type,
+          amount, balance_after, reference_id, note, created_at
+        ) VALUES ($1, $2, $3, $4, 'company_profit_split', $5, $6, $7, $8, NOW())
+        ON CONFLICT (id) DO NOTHING`,
+        [
+          `TX-SPLIT-${wdId}`,
+          legacyUserId,
+          mappedType,
+          resolvedLegacyAcctId,
+          -Math.abs(companyShare),
+          updatedBalance,
+          wdId,
+          `10% Company Profit Split swept on funded withdrawal ${wdId} (trader payout $${amount.toFixed(2)})`,
+        ]
+      ).catch(() => {});
+    }
+
+    if (idempRowId) {
+      await q(
+        `INSERT INTO transaction_history (
+          id, user_id, account_type, account_id, entry_type,
+          amount, balance_after, reference_id, note, created_at
+        ) VALUES ($1, $2, $3, $4, 'withdrawal_idempotency', 0, $5, $6, $7, NOW())
+        ON CONFLICT (id) DO NOTHING`,
+        [
+          idempRowId,
+          legacyUserId,
+          mappedType,
+          resolvedLegacyAcctId,
+          updatedBalance,
+          wdId,
+          `Idempotency record for withdrawal ${wdId}`,
+        ]
+      ).catch(() => {});
+    }
 
     return {
       ok: true,
@@ -2899,9 +3065,208 @@ export async function createWithdrawalAtomic(
       walletTransaction: walletTx,
       resolvedAccountId: resolvedLegacyAcctId,
       updatedBalance,
+      traderPayoutAmount: amount,
+      companySplitAmount: companyShare,
+      totalAccountDeducted: totalAccountDebit,
+      profitSplitSummary: fundedSplitSummary,
       affiliateCommissions,
     };
   });
+}
+
+async function resolveAndRefundPendingWithdrawalTx(
+  q: SqlQueryFn,
+  params: {
+    withdrawalId: string;
+    targetStatus: "cancelled" | "declined";
+    ownerUserId?: string;
+    notePrefix: string;
+  }
+) {
+  const wdId = String(params.withdrawalId || "").trim();
+  const rows = params.ownerUserId
+    ? await q(
+        `UPDATE withdrawals
+         SET status = $1, processed_at = NOW()
+         WHERE id = $2 AND user_id = $3 AND status = 'pending'
+         RETURNING *`,
+        [params.targetStatus, wdId, params.ownerUserId]
+      )
+    : await q(
+        `UPDATE withdrawals
+         SET status = $1, processed_at = NOW()
+         WHERE id = $2 AND status = 'pending'
+         RETURNING *`,
+        [params.targetStatus, wdId]
+      );
+
+  if (!rows[0]) {
+    throw new LedgerBusinessError(
+      400,
+      "WD_NOT_PENDING",
+      "Pending withdrawal not found or already processed."
+    );
+  }
+
+  const wd = rows[0];
+  const traderRefund = roundMoney2(Math.max(0, Number(wd.amount ?? 0)));
+  const splitRows = await q(
+    `SELECT ABS(amount) AS split_amt
+     FROM transaction_history
+     WHERE (id = $1 OR (reference_id = $2 AND entry_type = 'company_profit_split'))
+     LIMIT 1`,
+    [`TX-SPLIT-${wdId}`, wdId]
+  ).catch(() => []);
+  const companyRefund = roundMoney2(Math.max(0, Number(splitRows[0]?.split_amt ?? 0)));
+  const totalRefund = roundMoney2(traderRefund + companyRefund);
+
+  let wtAccountUuid: string | null = null;
+  if (isValidUuid(wdId)) {
+    const wt = await q(
+      "UPDATE wallet_transactions SET status = 'cancelled', updated_at = NOW() WHERE id = $1::uuid AND status = 'pending' RETURNING account_id",
+      [wdId]
+    ).catch(() => []);
+    if (wt[0]?.account_id) wtAccountUuid = String(wt[0].account_id);
+  }
+
+  let updatedBalance: number | null = null;
+  const wdUserId = String(wd.user_id || params.ownerUserId || "");
+  const isSelf =
+    wd.account_type === "self_funded" ||
+    wd.account_type === "self" ||
+    wd.account_type === "self_capital" ||
+    String(wd.account_id || "").startsWith("BFT-LIVE");
+
+  if (totalRefund > 0) {
+    if (wtAccountUuid) {
+      const taRows = await q(
+        "UPDATE trading_accounts SET balance = ROUND((balance + $1)::numeric, 2), updated_at = NOW() WHERE id = $2::uuid RETURNING balance",
+        [totalRefund, wtAccountUuid]
+      ).catch(() => []);
+      if (taRows[0]?.balance !== undefined) {
+        updatedBalance = roundMoney2(Number(taRows[0].balance));
+      }
+    } else if (wd.account_id) {
+      const taRows = await q(
+        "UPDATE trading_accounts SET balance = ROUND((balance + $1)::numeric, 2), updated_at = NOW() WHERE legacy_account_id = $2 RETURNING balance",
+        [totalRefund, String(wd.account_id)]
+      ).catch(() => []);
+      if (taRows[0]?.balance !== undefined) {
+        updatedBalance = roundMoney2(Number(taRows[0].balance));
+      }
+    }
+
+    if (isSelf) {
+      const s = await q(
+        "UPDATE self_funded_accounts SET balance = ROUND((balance + $1)::numeric, 2), equity = ROUND((equity + $1)::numeric, 2), updated_at = NOW() WHERE user_id = $2 RETURNING balance",
+        [totalRefund, wdUserId]
+      );
+      if (s[0]) {
+        updatedBalance = roundMoney2(Number(s[0].balance));
+        await q(
+          "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, wdUserId]
+        );
+      }
+    } else {
+      const f = await q(
+        "UPDATE funded_accounts SET balance = ROUND((balance + $1)::numeric, 2), equity = ROUND((equity + $1)::numeric, 2), updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING balance",
+        [totalRefund, wd.account_id, wdUserId]
+      );
+      if (f[0]) {
+        updatedBalance = roundMoney2(Number(f[0].balance));
+        await q(
+          "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
+          [updatedBalance, wdUserId]
+        );
+      }
+    }
+
+    await q(
+      `INSERT INTO transaction_history (
+        id, user_id, account_type, account_id, entry_type,
+        amount, balance_after, reference_id, note, created_at
+      ) VALUES ($1, $2, $3, $4, 'withdrawal_refund', $5, $6, $7, $8, NOW())
+      ON CONFLICT (id) DO NOTHING`,
+      [
+        `TX-REFUND-${wdId}`,
+        wdUserId,
+        wd.account_type || (isSelf ? "self_funded" : "funded"),
+        wd.account_id || null,
+        traderRefund,
+        companyRefund > 0 && updatedBalance !== null
+          ? roundMoney2(updatedBalance - companyRefund)
+          : updatedBalance,
+        wdId,
+        `${params.notePrefix} withdrawal ${wdId}`,
+      ]
+    ).catch(() => {});
+
+    if (companyRefund > 0) {
+      await q(
+        `INSERT INTO transaction_history (
+          id, user_id, account_type, account_id, entry_type,
+          amount, balance_after, reference_id, note, created_at
+        ) VALUES ($1, $2, $3, $4, 'company_profit_split_refund', $5, $6, $7, $8, NOW())
+        ON CONFLICT (id) DO NOTHING`,
+        [
+          `TX-SPLIT-REFUND-${wdId}`,
+          wdUserId,
+          wd.account_type || "funded",
+          wd.account_id || null,
+          companyRefund,
+          updatedBalance,
+          wdId,
+          `Reversed 10% Company Profit Split for ${params.targetStatus} withdrawal ${wdId}`,
+        ]
+      ).catch(() => {});
+    }
+  }
+
+  return {
+    ok: true,
+    withdrawal: wd,
+    refundedAmount: traderRefund,
+    refundedCompanySplit: companyRefund,
+    totalRefunded: totalRefund,
+    updatedBalance,
+  };
+}
+
+export async function cancelWithdrawalAtomic(
+  runTx: SqlTransactionRunner,
+  params: { userId: string; withdrawalId: string }
+) {
+  const userId = String(params.userId || "").trim();
+  const wdId = String(params.withdrawalId || "").trim();
+  if (!userId || !wdId) {
+    throw new LedgerBusinessError(400, "INVALID_WITHDRAWAL_ID", "User ID and withdrawal ID are required.");
+  }
+  return runTx((q) =>
+    resolveAndRefundPendingWithdrawalTx(q, {
+      withdrawalId: wdId,
+      targetStatus: "cancelled",
+      ownerUserId: userId,
+      notePrefix: "Refund for cancelled",
+    })
+  );
+}
+
+export async function adminDeclineWithdrawalAtomic(
+  runTx: SqlTransactionRunner,
+  params: { withdrawalId: string; adminUserId?: string; reason?: string }
+) {
+  const wdId = String(params.withdrawalId || "").trim();
+  if (!wdId) {
+    throw new LedgerBusinessError(400, "INVALID_WITHDRAWAL_ID", "Withdrawal ID is required.");
+  }
+  return runTx((q) =>
+    resolveAndRefundPendingWithdrawalTx(q, {
+      withdrawalId: wdId,
+      targetStatus: "declined",
+      notePrefix: params.reason ? `Declined (${params.reason}) refund for` : "Refund for declined",
+    })
+  );
 }
 
 /**
@@ -3421,6 +3786,15 @@ export async function listUnifiedPaymentHistoryFromNeon(
     );
   }
   for (const t of legacyTx) {
+    const entryType = String(t.entry_type || "").toLowerCase();
+    if (
+      entryType === "company_profit_split" ||
+      entryType === "company_profit_split_refund" ||
+      entryType === "withdrawal_idempotency" ||
+      entryType === "withdrawal_refund"
+    ) {
+      continue;
+    }
     const ref = String(t.reference_id || t.id);
     if (seen.has(ref)) continue;
     items.push(

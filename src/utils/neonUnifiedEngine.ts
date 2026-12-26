@@ -624,6 +624,159 @@ export function computeDrawdownMetrics(params: {
   };
 }
 
+export interface FundedWithdrawalSplitResult {
+  valid: boolean;
+  code?: "INVALID_AMOUNT" | "NO_PROFIT" | "EXCEEDS_PROFIT_SPLIT";
+  error?: string;
+  baselineBalance: number;
+  currentBalance: number;
+  earnedNetProfit: number;
+  profitSplitPercent: number;
+  companySplitPercent: number;
+  maxTraderWithdrawable: number;
+  maxCompanyShare: number;
+  requestedAmount: number;
+  traderShare: number;
+  companyShare: number;
+  totalAccountDebit: number;
+  remainingBalance: number;
+  remainingProfit: number;
+  isFullProfitWithdrawal: boolean;
+}
+
+/**
+ * Pure funded account profit-split accounting engine:
+ * - Funded principal (`baselineBalance`) is permanently locked.
+ * - Withdrawable profit = `max(0, currentBalance - baselineBalance)`.
+ * - Trader receives up to `profitSplitPercent` (default 90%) of earned profit.
+ * - When trader withdraws `traderShare` (90% of a profit slice), BOTH `traderShare` (90%)
+ *   AND `companyShare` (10% of that profit slice) MUST be atomically deducted from the
+ *   funded account balance so the company share never remains in the account to be
+ *   re-traded or re-withdrawn.
+ */
+export function computeFundedWithdrawalSplit(params: {
+  baselineBalance: number;
+  currentBalance: number;
+  requestedAmount: number;
+  profitSplitPercent?: number;
+}): FundedWithdrawalSplitResult {
+  const baselineBalance = roundMoney2(Math.max(0, Number(params.baselineBalance || 0)));
+  const currentBalance = roundMoney2(Math.max(0, Number(params.currentBalance || 0)));
+  const requestedAmount = roundMoney2(Number(params.requestedAmount || 0));
+  const rawSplit = Number(params.profitSplitPercent);
+  const profitSplitPercent =
+    Number.isFinite(rawSplit) && rawSplit > 0 && rawSplit <= 100 ? rawSplit : 90;
+  const companySplitPercent = roundMoney2(100 - profitSplitPercent);
+
+  const earnedNetProfit = roundMoney2(Math.max(0, currentBalance - baselineBalance));
+  const maxTraderWithdrawable = roundMoney2((earnedNetProfit * profitSplitPercent) / 100);
+  const maxCompanyShare = roundMoney2(Math.max(0, earnedNetProfit - maxTraderWithdrawable));
+
+  if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
+    return {
+      valid: false,
+      code: "INVALID_AMOUNT",
+      error: "Withdrawal amount must be greater than $0.00.",
+      baselineBalance,
+      currentBalance,
+      earnedNetProfit,
+      profitSplitPercent,
+      companySplitPercent,
+      maxTraderWithdrawable,
+      maxCompanyShare,
+      requestedAmount: 0,
+      traderShare: 0,
+      companyShare: 0,
+      totalAccountDebit: 0,
+      remainingBalance: currentBalance,
+      remainingProfit: earnedNetProfit,
+      isFullProfitWithdrawal: false,
+    };
+  }
+
+  if (earnedNetProfit <= 0 || maxTraderWithdrawable <= 0) {
+    return {
+      valid: false,
+      code: "NO_PROFIT",
+      error: `Funded principal ($${baselineBalance.toFixed(2)}) is locked. Account has no withdrawable net profit (balance: $${currentBalance.toFixed(2)}).`,
+      baselineBalance,
+      currentBalance,
+      earnedNetProfit,
+      profitSplitPercent,
+      companySplitPercent,
+      maxTraderWithdrawable,
+      maxCompanyShare,
+      requestedAmount,
+      traderShare: 0,
+      companyShare: 0,
+      totalAccountDebit: 0,
+      remainingBalance: currentBalance,
+      remainingProfit: earnedNetProfit,
+      isFullProfitWithdrawal: false,
+    };
+  }
+
+  if (requestedAmount > maxTraderWithdrawable) {
+    return {
+      valid: false,
+      code: "EXCEEDS_PROFIT_SPLIT",
+      error: `Withdrawal exceeds the ${profitSplitPercent}% profit split limit. Maximum withdrawable is $${maxTraderWithdrawable.toFixed(2)} (${profitSplitPercent}% of $${earnedNetProfit.toFixed(2)} net profit; funded principal $${baselineBalance.toFixed(2)} is locked).`,
+      baselineBalance,
+      currentBalance,
+      earnedNetProfit,
+      profitSplitPercent,
+      companySplitPercent,
+      maxTraderWithdrawable,
+      maxCompanyShare,
+      requestedAmount,
+      traderShare: 0,
+      companyShare: 0,
+      totalAccountDebit: 0,
+      remainingBalance: currentBalance,
+      remainingProfit: earnedNetProfit,
+      isFullProfitWithdrawal: false,
+    };
+  }
+
+  const traderShare = requestedAmount;
+  const isFullProfitWithdrawal = traderShare === maxTraderWithdrawable;
+
+  let companyShare = 0;
+  if (profitSplitPercent < 100) {
+    if (isFullProfitWithdrawal) {
+      companyShare = maxCompanyShare;
+    } else {
+      const splitRatio = profitSplitPercent / 100;
+      const grossProfitSlice = roundMoney2(traderShare / splitRatio);
+      const rawCompanySlice = roundMoney2(Math.max(0, grossProfitSlice - traderShare));
+      const maxRemainingProfitForSplit = roundMoney2(Math.max(0, earnedNetProfit - traderShare));
+      companyShare = roundMoney2(Math.min(rawCompanySlice, maxRemainingProfitForSplit));
+    }
+  }
+
+  const totalAccountDebit = roundMoney2(traderShare + companyShare);
+  const remainingBalance = roundMoney2(Math.max(0, currentBalance - totalAccountDebit));
+  const remainingProfit = roundMoney2(Math.max(0, remainingBalance - baselineBalance));
+
+  return {
+    valid: true,
+    baselineBalance,
+    currentBalance,
+    earnedNetProfit,
+    profitSplitPercent,
+    companySplitPercent,
+    maxTraderWithdrawable,
+    maxCompanyShare,
+    requestedAmount,
+    traderShare,
+    companyShare,
+    totalAccountDebit,
+    remainingBalance,
+    remainingProfit,
+    isFullProfitWithdrawal,
+  };
+}
+
 // ============================================================================
 // Unified Payment History Row Normalizer & Crypto Network Formatter
 // ============================================================================

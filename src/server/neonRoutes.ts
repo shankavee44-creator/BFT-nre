@@ -33,6 +33,8 @@ import {
 import { normalizeAffiliateCommissionSourceType } from "../utils/neonLedgerEngine.ts";
 import {
   adminApproveWithdrawalAtomic,
+  adminDeclineWithdrawalAtomic,
+  cancelWithdrawalAtomic,
   claimBonusAtomic,
   createNowPaymentsInvoiceAtomic,
   createWithdrawalAtomic,
@@ -114,7 +116,6 @@ import {
   createNeonDeposit,
   getNeonUserDeposits,
   createNeonWithdrawal,
-  cancelNeonWithdrawal,
   getNeonUserWithdrawals,
   getNeonUserTransactions,
   resolveNeonAccountType,
@@ -1545,6 +1546,7 @@ export function registerNeonRoutes(
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
 
+      const headerIdemp = req.headers["x-idempotency-key"];
       const wdResult = await createWithdrawalAtomic(runNeonTransaction, {
         userProfile: user,
         accountId: String(req.body?.accountId || "").trim(),
@@ -1552,6 +1554,12 @@ export function registerNeonRoutes(
         amount: Number(req.body?.amount),
         walletAddress: String(req.body?.walletAddress || req.body?.purseAddress || "").trim(),
         twoFactorCode: req.body?.twoFactorCode ? String(req.body.twoFactorCode).trim() : null,
+        idempotencyKey:
+          req.body?.idempotencyKey
+            ? String(req.body.idempotencyKey).trim()
+            : typeof headerIdemp === "string"
+            ? headerIdemp.trim()
+            : null,
       });
 
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
@@ -1564,17 +1572,22 @@ export function registerNeonRoutes(
         summary: `Withdrawal requested ($${Number(req.body?.amount || 0).toFixed(2)})`,
         metadata: {
           amount: Number(req.body?.amount || 0),
+          companySplitAmount: wdResult.companySplitAmount || 0,
           accountId: wdResult.resolvedAccountId || null,
         },
       });
 
       return res.json({
         ok: true,
+        idempotentReplay: Boolean((wdResult as any).idempotentReplay),
         withdrawal: wdResult.withdrawal,
         walletTransaction: wdResult.walletTransaction,
         account: matchedAccount,
         accounts,
         updatedBalance: wdResult.updatedBalance ?? matchedAccount?.currentBalance ?? null,
+        traderPayoutAmount: wdResult.traderPayoutAmount,
+        companySplitAmount: wdResult.companySplitAmount,
+        totalAccountDeducted: wdResult.totalAccountDeducted,
         affiliateCommission: wdResult.affiliateCommissions?.[0] || null,
         affiliateCommissions: wdResult.affiliateCommissions,
         serverTime: Date.now(),
@@ -1606,22 +1619,10 @@ export function registerNeonRoutes(
       if (!withdrawalId) {
         return res.status(400).json({ ok: false, error: "Missing withdrawal ID." });
       }
-      const cancelResult = await cancelNeonWithdrawal(String(user.id), withdrawalId);
-      // Sync canonical wallet_transactions & trading_accounts refund if UUID match
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(withdrawalId)) {
-        await runNeonTransaction(async (q) => {
-          const wt = await q(
-            "UPDATE wallet_transactions SET status = 'cancelled', updated_at = NOW() WHERE id = $1::uuid AND status = 'pending' RETURNING account_id, amount",
-            [withdrawalId]
-          );
-          if (wt[0]?.account_id && Number(wt[0].amount) > 0) {
-            await q(
-              "UPDATE trading_accounts SET balance = balance + $1, updated_at = NOW() WHERE id = $2::uuid",
-              [Number(wt[0].amount), wt[0].account_id]
-            );
-          }
-        }).catch(() => {});
-      }
+      const cancelResult = await cancelWithdrawalAtomic(runNeonTransaction, {
+        userId: String(user.id),
+        withdrawalId,
+      });
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       const matchedAccount =
         accounts.find((a) => a.id === cancelResult.withdrawal?.account_id) || null;
@@ -1629,12 +1630,21 @@ export function registerNeonRoutes(
         ok: true,
         withdrawal: cancelResult.withdrawal,
         refundedAmount: cancelResult.refundedAmount,
+        refundedCompanySplit: cancelResult.refundedCompanySplit,
+        totalRefunded: cancelResult.totalRefunded,
         account: matchedAccount,
         accounts,
         updatedBalance: cancelResult.updatedBalance ?? matchedAccount?.currentBalance ?? null,
         serverTime: Date.now(),
       });
     } catch (err: any) {
+      if (err instanceof LedgerBusinessError) {
+        return res.status(err.status).json({
+          ok: false,
+          code: err.code,
+          error: err.message,
+        });
+      }
       return res.status(400).json({
         ok: false,
         error: err?.message || "Failed to cancel withdrawal.",
@@ -2446,56 +2456,18 @@ export function registerNeonRoutes(
         return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
       }
       const wdId = String(req.params.withdrawalId);
-      const updated = await runNeonTransaction(async (q) => {
-        const rows = await q(
-          "UPDATE withdrawals SET status = 'declined', processed_at = NOW() WHERE id = $1 AND status = 'pending' RETURNING *",
-          [wdId]
-        );
-        if (!rows[0]) {
-          throw new LedgerBusinessError(400, "WD_NOT_PENDING", "Pending withdrawal not found.");
-        }
-        const wd = rows[0];
-        const amt = Number(wd.amount ?? 0);
-        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wdId)) {
-          const wt = await q(
-            "UPDATE wallet_transactions SET status = 'cancelled', updated_at = NOW() WHERE id = $1::uuid RETURNING account_id",
-            [wdId]
-          ).catch(() => []);
-          if (wt[0]?.account_id && amt > 0) {
-            await q(
-              "UPDATE trading_accounts SET balance = balance + $1, updated_at = NOW() WHERE id = $2::uuid",
-              [amt, wt[0].account_id]
-            ).catch(() => {});
-          }
-        }
-        if (amt > 0) {
-          if (wd.account_type === "self_funded" || wd.account_type === "self") {
-            const s = await q(
-              "UPDATE self_funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE user_id = $2 RETURNING balance",
-              [amt, wd.user_id]
-            );
-            if (s[0]) {
-              await q(
-                "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
-                [Number(s[0].balance), wd.user_id]
-              );
-            }
-          } else {
-            const f = await q(
-              "UPDATE funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING balance",
-              [amt, wd.account_id, wd.user_id]
-            );
-            if (f[0]) {
-              await q(
-                "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
-                [Number(f[0].balance), wd.user_id]
-              );
-            }
-          }
-        }
-        return wd;
+      const result = await adminDeclineWithdrawalAtomic(runNeonTransaction, {
+        withdrawalId: wdId,
+        adminUserId: String(adminUser.id),
       });
-      return res.json({ ok: true, withdrawal: updated, message: "Withdrawal declined and refunded." });
+      return res.json({
+        ok: true,
+        withdrawal: result.withdrawal,
+        refundedAmount: result.refundedAmount,
+        refundedCompanySplit: result.refundedCompanySplit,
+        totalRefunded: result.totalRefunded,
+        message: "Withdrawal declined and refunded.",
+      });
     } catch (err: any) {
       if (err instanceof LedgerBusinessError) {
         return res.status(err.status).json({ ok: false, error: err.message });

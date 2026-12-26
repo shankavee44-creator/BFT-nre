@@ -38,6 +38,8 @@ import {
 import { NEON_UNIFIED_SCHEMA_STATEMENTS, verifyTotpCode } from "./utils/neonUnifiedEngine";
 import {
   adminApproveWithdrawalAtomic,
+  adminDeclineWithdrawalAtomic,
+  cancelWithdrawalAtomic,
   claimBonusAtomic,
   createNowPaymentsInvoiceAtomic,
   createWithdrawalAtomic,
@@ -3027,6 +3029,10 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         amount: Number(body.amount ?? 0),
         walletAddress: String(body.walletAddress || body.purseAddress || "").trim(),
         twoFactorCode: body.twoFactorCode ? String(body.twoFactorCode).trim() : null,
+        idempotencyKey:
+          body.idempotencyKey
+            ? String(body.idempotencyKey).trim()
+            : request.headers.get("x-idempotency-key")?.trim() || null,
       });
 
       const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
@@ -3035,11 +3041,15 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         request,
         {
           ok: true,
+          idempotentReplay: Boolean((wdResult as any).idempotentReplay),
           withdrawal: wdResult.withdrawal,
           walletTransaction: wdResult.walletTransaction,
           account: matchedAccount,
           accounts,
           updatedBalance: wdResult.updatedBalance ?? matchedAccount?.currentBalance ?? null,
+          traderPayoutAmount: wdResult.traderPayoutAmount,
+          companySplitAmount: wdResult.companySplitAmount,
+          totalAccountDeducted: wdResult.totalAccountDeducted,
           affiliateCommission: wdResult.affiliateCommissions?.[0] || null,
           affiliateCommissions: wdResult.affiliateCommissions,
           serverTime: Date.now(),
@@ -3054,84 +3064,22 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
       const wdId = String(body.withdrawalId || "").trim();
       if (!wdId) return jsonResponse(request, { ok: false, error: "Withdrawal ID is required." }, 400);
-      const updated = await query(
-        "UPDATE withdrawals SET status = 'cancelled', processed_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'pending' RETURNING *",
-        [wdId, user.id]
-      );
-      if (!updated[0]) {
-        return jsonResponse(
-          request,
-          { ok: false, error: "Pending withdrawal not found or already processed." },
-          400
-        );
-      }
-      const wd = updated[0];
-      const refundedAmount = Number(wd.amount ?? 0);
-      let updatedBalance: number | null = null;
-      if (refundedAmount > 0) {
-        const isSelf =
-          wd.account_type === "self_funded" ||
-          wd.account_type === "self" ||
-          String(wd.account_id || "").startsWith("BFT-LIVE");
-        if (isSelf) {
-          const r = await query(
-            "UPDATE self_funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE user_id = $2 RETURNING balance",
-            [refundedAmount, user.id]
-          );
-          if (r[0]) {
-            updatedBalance = Number(r[0].balance);
-            await query(
-              "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
-              [updatedBalance, user.id]
-            );
-          }
-        } else {
-          const r = await query(
-            "UPDATE funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING balance",
-            [refundedAmount, wd.account_id, user.id]
-          );
-          if (r[0]) {
-            updatedBalance = Number(r[0].balance);
-            await query(
-              "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
-              [updatedBalance, user.id]
-            );
-          }
-        }
-        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wdId)) {
-          await runTx(async (q) => {
-            const wt = await q(
-              "UPDATE wallet_transactions SET status = 'cancelled', updated_at = NOW() WHERE id = $1::uuid AND status = 'pending' RETURNING account_id",
-              [wdId]
-            );
-            if (wt[0]?.account_id) {
-              await q(
-                "UPDATE trading_accounts SET balance = balance + $1, updated_at = NOW() WHERE id = $2::uuid",
-                [refundedAmount, wt[0].account_id]
-              );
-            }
-          }).catch(() => {});
-        }
-        await recordWorkerTransaction(query, {
-          userId: String(user.id),
-          accountType: wd.account_type || "funded",
-          accountId: wd.account_id || null,
-          entryType: "withdrawal_refund",
-          amount: refundedAmount,
-          balanceAfter: updatedBalance,
-          referenceId: wdId,
-          note: `Refund for cancelled withdrawal ${wdId}`,
-        });
-      }
+      const cancelResult = await cancelWithdrawalAtomic(runTx, {
+        userId: String(user.id),
+        withdrawalId: wdId,
+      });
       const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
-      const matchedAccount = accounts.find((a) => a.id === wd.account_id) || null;
+      const matchedAccount =
+        accounts.find((a) => a.id === cancelResult.withdrawal?.account_id) || null;
       return jsonResponse(request, {
         ok: true,
-        withdrawal: wd,
-        refundedAmount,
+        withdrawal: cancelResult.withdrawal,
+        refundedAmount: cancelResult.refundedAmount,
+        refundedCompanySplit: cancelResult.refundedCompanySplit,
+        totalRefunded: cancelResult.totalRefunded,
         account: matchedAccount,
         accounts,
-        updatedBalance: updatedBalance ?? matchedAccount?.currentBalance ?? null,
+        updatedBalance: cancelResult.updatedBalance ?? matchedAccount?.currentBalance ?? null,
         serverTime: Date.now(),
       });
     }
@@ -3643,56 +3591,18 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         return jsonResponse(request, { ok: false, error: "Access Denied: Admin authorization required." }, 403);
       }
       const wdId = decodeURIComponent(declineWdMatch[1]);
-      const updated = await runTx(async (q) => {
-        const rows = await q(
-          "UPDATE withdrawals SET status = 'declined', processed_at = NOW() WHERE id = $1 AND status = 'pending' RETURNING *",
-          [wdId]
-        );
-        if (!rows[0]) {
-          throw new LedgerBusinessError(400, "WD_NOT_PENDING", "Pending withdrawal not found.");
-        }
-        const wd = rows[0];
-        const amt = Number(wd.amount ?? 0);
-        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wdId)) {
-          const wt = await q(
-            "UPDATE wallet_transactions SET status = 'cancelled', updated_at = NOW() WHERE id = $1::uuid RETURNING account_id",
-            [wdId]
-          ).catch(() => []);
-          if (wt[0]?.account_id && amt > 0) {
-            await q(
-              "UPDATE trading_accounts SET balance = balance + $1, updated_at = NOW() WHERE id = $2::uuid",
-              [amt, wt[0].account_id]
-            ).catch(() => {});
-          }
-        }
-        if (amt > 0) {
-          if (wd.account_type === "self_funded" || wd.account_type === "self") {
-            const s = await q(
-              "UPDATE self_funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE user_id = $2 RETURNING balance",
-              [amt, wd.user_id]
-            );
-            if (s[0]) {
-              await q(
-                "UPDATE user_profiles SET self_balance = $1, balance = $1, updated_at = NOW() WHERE id = $2",
-                [Number(s[0].balance), wd.user_id]
-              );
-            }
-          } else {
-            const f = await q(
-              "UPDATE funded_accounts SET balance = balance + $1, equity = equity + $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING balance",
-              [amt, wd.account_id, wd.user_id]
-            );
-            if (f[0]) {
-              await q(
-                "UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2",
-                [Number(f[0].balance), wd.user_id]
-              );
-            }
-          }
-        }
-        return wd;
+      const result = await adminDeclineWithdrawalAtomic(runTx, {
+        withdrawalId: wdId,
+        adminUserId: String(adminUser.id),
       });
-      return jsonResponse(request, { ok: true, withdrawal: updated, message: "Withdrawal declined and refunded." });
+      return jsonResponse(request, {
+        ok: true,
+        withdrawal: result.withdrawal,
+        refundedAmount: result.refundedAmount,
+        refundedCompanySplit: result.refundedCompanySplit,
+        totalRefunded: result.totalRefunded,
+        message: "Withdrawal declined and refunded.",
+      });
     }
 
     if (rawPath === "/api/admin/kyc" && method === "GET") {

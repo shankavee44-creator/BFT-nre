@@ -19,6 +19,7 @@ import {
   isSingleAccountEligible,
   resolveFallbackActiveAccount,
 } from './accountBreachFilter.ts';
+import { computeFundedWithdrawalSplit, roundMoney2 } from './neonUnifiedEngine.ts';
 import {
   extractProfileBonusState,
   interceptWithdrawalForBonusTurnover,
@@ -510,6 +511,8 @@ export interface WithdrawalDeductionResult {
   preWithdrawalBalance: number;
   newBalance: number;
   deductedAmount: number;
+  traderPayoutAmount?: number;
+  companySplitAmount?: number;
   updatedAccount: TradingAccount;
   updatedProfile: UserProfile;
 }
@@ -558,6 +561,8 @@ export function computeWithdrawalDeduction(params: {
       preWithdrawalBalance: interception.preWithdrawalSelfBalance,
       newBalance: interception.newSelfBalance,
       deductedAmount: grossAmount,
+      traderPayoutAmount: grossAmount,
+      companySplitAmount: 0,
       updatedAccount: interception.updatedAccount || {
         ...params.account,
         currentBalance: interception.newSelfBalance,
@@ -570,11 +575,28 @@ export function computeWithdrawalDeduction(params: {
   }
 
   const preWithdrawalBalance =
-    params.userProfile.fundedBalance !== undefined
-      ? params.userProfile.fundedBalance
-      : params.account.currentBalance;
+    params.userProfile.fundedBalance !== undefined &&
+    Math.abs(Number(params.userProfile.fundedBalance) - Number(params.account.currentBalance)) < 0.01
+      ? Number(params.userProfile.fundedBalance)
+      : Number(params.account.currentBalance);
 
-  const newBalance = Math.max(0, Number((preWithdrawalBalance - grossAmount).toFixed(2)));
+  const baselineBalance = Math.max(
+    0,
+    Number(params.account.initialBalance || params.account.size || 0)
+  );
+  const splitPct = Number(params.account.profit_split_percent ?? 90);
+  const split = computeFundedWithdrawalSplit({
+    baselineBalance,
+    currentBalance: preWithdrawalBalance,
+    requestedAmount: grossAmount,
+    profitSplitPercent: splitPct,
+  });
+
+  const companySplitAmount = split.valid ? split.companyShare : 0;
+  const totalDeducted = split.valid ? split.totalAccountDebit : grossAmount;
+  const newBalance = split.valid
+    ? split.remainingBalance
+    : Math.max(0, roundMoney2(preWithdrawalBalance - grossAmount));
 
   recordDirectBalanceCommit(column, newBalance, nowMs);
 
@@ -593,7 +615,9 @@ export function computeWithdrawalDeduction(params: {
     column,
     preWithdrawalBalance,
     newBalance,
-    deductedAmount: grossAmount,
+    deductedAmount: totalDeducted,
+    traderPayoutAmount: grossAmount,
+    companySplitAmount,
     updatedAccount,
     updatedProfile,
   };
@@ -610,11 +634,12 @@ export interface WithdrawalRefundResult {
 
 /**
  * Pure helper: computes atomic refund when a pending withdrawal is cancelled, restores the withdrawn
- * amount to the active account balance (`self_balance` or `funded_balance`), and locks the mutation
- * against stale poll overrides.
+ * amount (plus any swept company profit-split on funded withdrawals) to the active account balance,
+ * and locks the mutation against stale poll overrides.
  */
 export function computeWithdrawalRefund(params: {
   amount: number;
+  companySplitAmount?: number;
   accountType?: 'self' | 'funded' | string;
   account?: TradingAccount | null;
   userProfile: UserProfile;
@@ -623,17 +648,24 @@ export function computeWithdrawalRefund(params: {
   const isPersonal =
     params.accountType === 'self' ||
     params.accountType === 'personal_live' ||
+    params.accountType === 'self_funded' ||
+    params.accountType === 'self_capital' ||
     (params.account && isPersonalLiveAccount(params.account)) ||
     (params.account && String(params.account.id).includes('PERS'));
 
   const column: ProfileBalanceColumn = isPersonal ? 'self_balance' : 'funded_balance';
-  const refundAmount = Math.max(0, Number(params.amount));
+  const traderAmount = Math.max(0, Number(params.amount));
+  const companySplit =
+    !isPersonal && Number.isFinite(Number(params.companySplitAmount))
+      ? Math.max(0, Number(params.companySplitAmount))
+      : 0;
+  const refundAmount = roundMoney2(traderAmount + companySplit);
 
   const preRefundBalance = isPersonal
     ? (params.userProfile.selfBalance !== undefined ? params.userProfile.selfBalance : (params.account?.currentBalance ?? 0))
-    : (params.userProfile.fundedBalance !== undefined ? params.userProfile.fundedBalance : (params.account?.currentBalance ?? 0));
+    : (params.account?.currentBalance ?? params.userProfile.fundedBalance ?? 0);
 
-  const newBalance = Number((preRefundBalance + refundAmount).toFixed(2));
+  const newBalance = roundMoney2(preRefundBalance + refundAmount);
   const nowMs = params.nowMs ?? Date.now();
 
   recordDirectBalanceCommit(column, newBalance, nowMs);
