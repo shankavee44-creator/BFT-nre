@@ -3694,6 +3694,7 @@ export default function App() {
               }
               onOpenChallengeModal={handleNavigateToPricingSection}
               onOpenWithdrawalModal={() => handleNavigateTab('withdrawals')}
+              onOpenRules={() => handleNavigateTab('rules')}
               onNavigateToPricing={handleNavigateToPricingSection}
               onPassChallengePhase={handlePassChallengePhase}
               onOpenPassedCertificate={(acc: TradingAccount) => {

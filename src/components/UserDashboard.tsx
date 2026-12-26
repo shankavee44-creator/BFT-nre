@@ -165,6 +165,12 @@ import {
   resolveBreachAccountLabel,
   resolveBreachReasonText,
 } from './BreachStatusBadge';
+import { BreachedFundedAccountsSection } from './BreachedFundedAccountsSection';
+import {
+  filterEligibleActiveAccounts,
+  resolveFallbackActiveAccount,
+} from '../utils/accountBreachFilter';
+import { extractBreachedFundedAccounts } from '../utils/breachedAccountDisplay';
 import {
   EQUITY_CURVE_RANGES,
   buildEquityCurveSeries,
@@ -198,6 +204,7 @@ interface UserDashboardProps {
   onOpenTerminal: (accountId?: string) => void;
   onOpenChallengeModal: () => void;
   onOpenWithdrawalModal?: () => void;
+  onOpenRules?: () => void;
   onNavigateToPricing?: () => void;
   onPassChallengePhase?: (account: TradingAccount) => void;
   onOpenPassedCertificate?: (account: TradingAccount) => void;
@@ -231,6 +238,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   onOpenTerminal,
   onOpenChallengeModal,
   onOpenWithdrawalModal,
+  onOpenRules,
   onNavigateToPricing,
   onPassChallengePhase,
   onOpenPassedCertificate,
@@ -1523,8 +1531,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     [trades, supabaseUserTrades]
   );
 
-  // Real Trading Summary dynamically computed for the active logged-in user
-  const currentActiveAccount = accounts.find((a) => a.id === activeAccountId) || accounts[0];
+  // Real Trading Summary dynamically computed for the active eligible (non-breached) account
+  const currentActiveAccount = React.useMemo(
+    () => resolveFallbackActiveAccount(accounts, activeAccountId, fundedWallets),
+    [accounts, activeAccountId, fundedWallets]
+  );
   const isSelectedAccountDemo = isDemoAccount(currentActiveAccount);
 
   // Strict check: an account must have balance > 0 AND active trade history (completed trades > 0)
@@ -1632,27 +1643,23 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
   const orderedSwitcherAccounts = React.useMemo(() => {
     const seen = new Set<string>();
-    const unique = accounts.filter((acc) => {
+    const uniqueEligible = filterEligibleActiveAccounts(accounts, fundedWallets).filter((acc) => {
       if (!acc?.id || seen.has(acc.id)) return false;
       seen.add(acc.id);
       return true;
     });
-    const personal = unique.filter((acc) => isPersonalLiveAccount(acc));
-    const activeFunded = unique.filter(
-      (acc) =>
-        !isPersonalLiveAccount(acc) &&
-        !isDemoAccount(acc) &&
-        !isBreachedOrTerminatedAccount(acc, fundedWallets)
+    const personal = uniqueEligible.filter((acc) => isPersonalLiveAccount(acc));
+    const activeFunded = uniqueEligible.filter(
+      (acc) => !isPersonalLiveAccount(acc) && !isDemoAccount(acc)
     );
-    const breachedFunded = unique.filter(
-      (acc) =>
-        !isPersonalLiveAccount(acc) &&
-        !isDemoAccount(acc) &&
-        isBreachedOrTerminatedAccount(acc, fundedWallets)
-    );
-    const demo = unique.filter((acc) => isDemoAccount(acc));
-    return [...personal, ...activeFunded, ...demo, ...breachedFunded];
+    const demo = uniqueEligible.filter((acc) => isDemoAccount(acc));
+    return [...personal, ...activeFunded, ...demo];
   }, [accounts, fundedWallets]);
+
+  const breachedFundedAccounts = React.useMemo(
+    () => extractBreachedFundedAccounts(accounts, fundedWallets),
+    [accounts, fundedWallets]
+  );
 
   const isDashboardActiveBreached = Boolean(
     currentActiveAccount && isBreachedOrTerminatedAccount(currentActiveAccount, fundedWallets)
@@ -2671,6 +2678,12 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               </div>
             </div>
           </section>
+
+          {/* Read-Only Breached Funded Accounts Section (PC & Mobile) */}
+          <BreachedFundedAccountsSection
+            accounts={breachedFundedAccounts}
+            onOpenRules={onOpenRules}
+          />
 
           {/* Bottom Full-Width Discipline Strip */}
           <footer
