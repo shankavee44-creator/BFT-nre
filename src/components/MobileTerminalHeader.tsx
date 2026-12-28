@@ -122,30 +122,30 @@ export const MobileTerminalHeader: React.FC<MobileTerminalHeaderProps> = React.m
         className="flex md:hidden flex-col bg-[#090b0f] border-b border-white/[0.06] shrink-0 z-40 mobile-trading-controls select-none"
       >
         {/* Row 1: Minimalist Brand Strip */}
-        <div className="h-[22px] px-3 pt-0.5 flex items-center justify-between">
+        <div className="h-[19px] px-2.5 pt-0.5 flex items-center justify-between">
           <button
             type="button"
             onClick={() => {
               soundEngine.playUiClick();
               onNavigateTab?.('dashboard');
             }}
-            className="flex items-center gap-1.5 bg-transparent shrink-0 cursor-pointer active:opacity-75 transition-opacity duration-150"
+            className="flex items-center gap-1 bg-transparent shrink-0 cursor-pointer active:opacity-75 transition-opacity duration-150"
             title="Return to Dashboard"
             aria-label="Binaryfundedtrader Dashboard"
           >
             <BftLogo
-              imgClassName="h-[14px] w-[14px]"
+              imgClassName="h-[13px] w-[13px]"
               testId="terminal-mobile-bft-logo"
               alt="Binaryfundedtrader Logo"
             />
-            <span className="text-[10.5px] font-bold tracking-tight text-white/95 leading-none whitespace-nowrap">
+            <span className="text-[10px] font-bold tracking-tight text-white/95 leading-none whitespace-nowrap">
               Binaryfundedtrader
             </span>
           </button>
         </div>
 
         {/* Row 2: Active Account Pill + Primary Controls */}
-        <div className="h-[40px] px-2.5 pb-1 flex items-center justify-between gap-2">
+        <div className="h-[35px] px-2 pb-1 flex items-center justify-between gap-1.5">
           {/* Active-Only Account Switcher Pill */}
           <div className="relative min-w-0">
             <button
@@ -156,21 +156,21 @@ export const MobileTerminalHeader: React.FC<MobileTerminalHeaderProps> = React.m
               }}
               data-testid="mobile-account-switcher"
               aria-expanded={accountDropdownOpen}
-              className={`flex items-center gap-2 h-[34px] px-2.5 rounded-lg text-[10.5px] font-sans max-w-full cursor-pointer active:opacity-85 transition-opacity duration-150 border ${headerAccountMeta.pillBorder}`}
+              className={`flex items-center gap-1.5 h-[30px] px-2 rounded-md text-[10px] font-sans max-w-full cursor-pointer active:opacity-85 transition-opacity duration-150 border ${headerAccountMeta.pillBorder}`}
             >
               {headerAccountMeta.isDemoAcc ? (
-                <DemoAccountBadgeIcon className="w-[17px] h-[17px] shrink-0" />
+                <DemoAccountBadgeIcon className="w-[15px] h-[15px] shrink-0" />
               ) : headerAccountMeta.isSelfCapAcc ? (
-                <MobileLiveDiamondIcon className="w-[17px] h-[17px] shrink-0" />
+                <MobileLiveDiamondIcon className="w-[15px] h-[15px] shrink-0" />
               ) : (
-                <MobileFundedDiamondIcon className="w-[17px] h-[17px] shrink-0" />
+                <MobileFundedDiamondIcon className="w-[15px] h-[15px] shrink-0" />
               )}
               <div className="flex flex-col items-start min-w-0 leading-none">
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-0.5">
                   <span
                     data-testid="terminal-active-account-badge"
                     data-badge-color={headerAccountMeta.badgeColorAttr}
-                    className={`text-[9.5px] font-semibold leading-none whitespace-nowrap ${headerAccountMeta.labelTone}`}
+                    className={`text-[9px] font-semibold leading-none whitespace-nowrap ${headerAccountMeta.labelTone}`}
                   >
                     {headerAccountMeta.labelText}
                   </span>
@@ -180,7 +180,7 @@ export const MobileTerminalHeader: React.FC<MobileTerminalHeaderProps> = React.m
                     }`}
                   />
                 </div>
-                <span className="text-[11.5px] font-bold font-mono text-white tabular-nums leading-tight mt-[1px] whitespace-nowrap">
+                <span className="text-[11px] font-bold font-mono text-white tabular-nums leading-tight mt-[1px] whitespace-nowrap">
                   ${formatMobileAccountBalance(effectiveAccount.currentBalance, 2)}
                 </span>
               </div>
@@ -198,7 +198,7 @@ export const MobileTerminalHeader: React.FC<MobileTerminalHeaderProps> = React.m
                   data-testid="mobile-account-switcher-dropdown"
                   role="dialog"
                   aria-label="Switch Trading Account"
-                  className="fixed inset-x-2.5 top-[66px] max-h-[calc(100dvh-82px)] overflow-y-auto bg-[#090b0f] border border-white/[0.1] rounded-xl z-[70] font-sans bft-mobile-sheet-in"
+                  className="fixed inset-x-2.5 top-[58px] max-h-[calc(100dvh-74px)] overflow-y-auto bg-[#090b0f] border border-white/[0.1] rounded-xl z-[70] font-sans bft-mobile-sheet-in"
                 >
                   {/* Sheet Header */}
                   <div className="flex items-center justify-between px-3 py-2 border-b border-white/[0.06]">
@@ -345,7 +345,7 @@ export const MobileTerminalHeader: React.FC<MobileTerminalHeaderProps> = React.m
           </div>
 
           {/* Right Action Cluster: + Deposit, Notifications, Profile */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               data-testid="mobile-terminal-deposit-btn"
@@ -354,7 +354,7 @@ export const MobileTerminalHeader: React.FC<MobileTerminalHeaderProps> = React.m
                 if (onOpenDepositModal) onOpenDepositModal();
                 else onOpenChallengeModal?.();
               }}
-              className="h-[32px] px-2.5 rounded-lg bg-[#0ECB81] hover:bg-[#15db8d] text-[#05140b] font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer active:scale-[0.98] transition-transform duration-150 whitespace-nowrap"
+              className="h-[28px] px-2 rounded-md bg-[#0ECB81] hover:bg-[#15db8d] text-[#05140b] font-bold text-[10.5px] flex items-center gap-0.5 shrink-0 cursor-pointer active:scale-[0.98] transition-transform duration-150 whitespace-nowrap"
             >
               <Plus className="w-3 h-3 stroke-[2.7]" />
               <span>Deposit</span>
@@ -377,7 +377,7 @@ export const MobileTerminalHeader: React.FC<MobileTerminalHeaderProps> = React.m
                 soundEngine.playUiClick();
                 onNavigateTab?.('profile');
               }}
-              className="w-[32px] h-[32px] rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] flex items-center justify-center overflow-hidden shrink-0 cursor-pointer active:opacity-80 transition-opacity duration-150"
+              className="w-[28px] h-[28px] rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] flex items-center justify-center overflow-hidden shrink-0 cursor-pointer active:opacity-80 transition-opacity duration-150"
             >
               {mobileAvatarUrl ? (
                 <img

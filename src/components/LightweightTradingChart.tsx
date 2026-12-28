@@ -77,6 +77,11 @@ import {
 } from '../utils/candleResync';
 import { WORKSPACE_RESUME_EVENT } from '../utils/workspaceRecovery';
 import { liveMarketFeed } from '../utils/liveMarketFeed';
+import {
+  buildActiveTradesSignature,
+  resolveMobileChartDpr,
+  shouldLightweightChartSkipRender,
+} from '../utils/mobileChartPerformance';
 
 export interface LightweightTradingChartProps {
   asset: AssetInfo;
@@ -362,6 +367,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     endGuideOpacity: '',
   });
   const drawingCanvasHasContentRef = useRef<boolean>(false);
+  const drawingsCountRef = useRef<number>(drawings.length);
+  drawingsCountRef.current = drawings.length;
+  const isTouchInteractingRef = useRef<boolean>(false);
+  const pendingScrolledFromLiveRef = useRef<boolean | null>(null);
+  const pendingPriceOffscreenRef = useRef<boolean | null>(null);
   const lastPriceOffscreenRef = useRef<boolean>(false);
   const [isPriceOffscreen, setIsPriceOffscreen] = useState<boolean>(false);
 
@@ -469,9 +479,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     return () => clearInterval(timer);
   }, [hasAssetActiveTrades]);
 
-  // Lightweight 1s candle expiry countdown (updates only when visible MM:SS string changes, paused when hidden)
+  // Lightweight 1s candle expiry countdown (direct DOM text write on mobile for zero React re-renders)
   useEffect(() => {
     const tfSec = parseTimeframeSeconds(timeframe);
+    let lastFormatted = '';
     const computeCountdown = () => {
       const lastBar = lastFormattedBarRef.current;
       const rawBarTime = lastBar
@@ -486,6 +497,19 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
       const ss = String(remSec % 60).padStart(2, '0');
       const formatted = `${mm}:${ss}`;
+      if (formatted === lastFormatted) return;
+      lastFormatted = formatted;
+
+      const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
+      if (isMobileViewport) {
+        if (liveCountdownValueRef.current) {
+          liveCountdownValueRef.current.textContent = formatted;
+        }
+        if (liveMobilePurchaseTextRef.current && !latestLiveStateRef.current.clockExpiryLabel) {
+          liveMobilePurchaseTextRef.current.textContent = `${formatted} till purchase`;
+        }
+        return;
+      }
       setCandleCountdown((prev) => (prev === formatted ? prev : formatted));
     };
 
@@ -633,7 +657,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
 
     if (lastPriceOffscreenRef.current !== layout.isOffscreenVertical) {
       lastPriceOffscreenRef.current = layout.isOffscreenVertical;
-      setIsPriceOffscreen(layout.isOffscreenVertical);
+      if (isTouchInteractingRef.current) {
+        pendingPriceOffscreenRef.current = layout.isOffscreenVertical;
+      } else {
+        setIsPriceOffscreen(layout.isOffscreenVertical);
+      }
     }
 
     const styleCache = overlayStyleCacheRef.current;
@@ -1281,10 +1309,13 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
   stopLiveCandleAnimationRef.current = stopLiveCandleAnimation;
 
   const pumpLiveSync = useCallback((durationMs: number = 320) => {
-    try {
-      syncLiveOverlayDOMRef.current();
-    } catch {
-      // ignore transient chart sizing errors
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
+    if (!isMobileViewport) {
+      try {
+        syncLiveOverlayDOMRef.current();
+      } catch {
+        // ignore transient chart sizing errors
+      }
     }
     const targetUntil = performance.now() + durationMs;
     if (targetUntil > liveSyncUntilMsRef.current) {
@@ -1294,7 +1325,13 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     const step = () => {
       try {
         syncLiveOverlayDOMRef.current();
-        redrawDrawingsRef.current();
+        if (
+          drawingsCountRef.current > 0 ||
+          draftDrawingRef.current ||
+          drawingCanvasHasContentRef.current
+        ) {
+          redrawDrawingsRef.current();
+        }
         if (performance.now() < liveSyncUntilMsRef.current) {
           liveSyncRafRef.current = requestAnimationFrame(step);
         } else {
@@ -1454,15 +1491,56 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       requestAnimationFrame(() => updateCoordinatesRef.current(true));
     }
 
+    // Coalesced passive drag / wheel / pinch rAF scheduler so vertical/horizontal scroll & zoom
+    // never stack redundant synchronous overlay repaints or React setState calls mid-gesture on mobile.
+    let interactionSyncRaf = 0;
+    const scheduleInteractionSync = () => {
+      if (interactionSyncRaf) return;
+      interactionSyncRaf = requestAnimationFrame(() => {
+        interactionSyncRaf = 0;
+        syncLiveOverlayDOMRef.current();
+        if (
+          drawingsCountRef.current > 0 ||
+          draftDrawingRef.current ||
+          drawingCanvasHasContentRef.current
+        ) {
+          redrawDrawingsRef.current();
+        }
+      });
+    };
+
+    const flushDeferredTouchStates = () => {
+      if (pendingScrolledFromLiveRef.current !== null) {
+        const nextScrolled = pendingScrolledFromLiveRef.current;
+        pendingScrolledFromLiveRef.current = null;
+        setIsScrolledFromLive((prev) => (prev === nextScrolled ? prev : nextScrolled));
+      }
+      if (pendingPriceOffscreenRef.current !== null) {
+        const nextOffscreen = pendingPriceOffscreenRef.current;
+        pendingPriceOffscreenRef.current = null;
+        setIsPriceOffscreen((prev) => (prev === nextOffscreen ? prev : nextOffscreen));
+      }
+    };
+
     const handleLogicalRangeChange = (logicalRange: { from: number; to: number } | null) => {
+      const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
       if (!logicalRange || barsCountRef.current === 0) {
-        setIsScrolledFromLive((prev) => (prev ? false : prev));
-        updateCoordinatesRef.current();
+        if (isTouchInteractingRef.current && isMobileViewport) {
+          pendingScrolledFromLiveRef.current = false;
+          scheduleInteractionSync();
+        } else {
+          setIsScrolledFromLive((prev) => (prev ? false : prev));
+          updateCoordinatesRef.current();
+        }
         return;
       }
       const lastBarIndex = barsCountRef.current - 1;
       const scrolled = logicalRange.to < lastBarIndex - 2;
-      setIsScrolledFromLive((prev) => (prev === scrolled ? prev : scrolled));
+      if (isTouchInteractingRef.current && isMobileViewport) {
+        pendingScrolledFromLiveRef.current = scrolled;
+      } else {
+        setIsScrolledFromLive((prev) => (prev === scrolled ? prev : scrolled));
+      }
 
       // Seamlessly load deeper historical candles when scrolling/zooming near the left boundary
       const perf = getDevicePerformanceProfile();
@@ -1487,15 +1565,23 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       }
 
       overlayMetricsCacheRef.current.dirty = true;
-      syncLiveOverlayDOMRef.current();
-      redrawDrawingsRef.current();
-      pumpLiveSyncRef.current(180);
+      if (isMobileViewport) {
+        scheduleInteractionSync();
+      } else {
+        syncLiveOverlayDOMRef.current();
+        redrawDrawingsRef.current();
+        pumpLiveSyncRef.current(180);
+      }
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleLogicalRangeChange);
     chart.timeScale().subscribeVisibleTimeRangeChange(() => {
       overlayMetricsCacheRef.current.dirty = true;
-      syncLiveOverlayDOMRef.current();
-      redrawDrawingsRef.current();
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        scheduleInteractionSync();
+      } else {
+        syncLiveOverlayDOMRef.current();
+        redrawDrawingsRef.current();
+      }
     });
 
     const handleCenterChartEvent = () => {
@@ -1504,6 +1590,8 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
           chartRef.current.priceScale('right').applyOptions({ autoScale: true });
           chartRef.current.timeScale().resetTimeScale();
           chartRef.current.timeScale().scrollToRealTime();
+          pendingScrolledFromLiveRef.current = null;
+          pendingPriceOffscreenRef.current = null;
           setIsScrolledFromLive(false);
           lastPriceOffscreenRef.current = false;
           setIsPriceOffscreen(false);
@@ -1544,17 +1632,6 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
     window.addEventListener('focus', handleResumeSnap);
     window.addEventListener(WORKSPACE_RESUME_EVENT, handleResumeSnap);
 
-    // Passive drag / wheel / pinch listeners so vertical price-scale scroll & zoom re-project
-    // the live price line, clamped edge badge, and trade markers on the exact same rAF frame.
-    let interactionSyncRaf = 0;
-    const scheduleInteractionSync = () => {
-      if (interactionSyncRaf) return;
-      interactionSyncRaf = requestAnimationFrame(() => {
-        interactionSyncRaf = 0;
-        syncLiveOverlayDOMRef.current();
-        redrawDrawingsRef.current();
-      });
-    };
     let isPointerDownOnChart = false;
     const onPointerDown = () => {
       isPointerDownOnChart = true;
@@ -1573,15 +1650,29 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       scheduleInteractionSync();
       pumpLiveSyncRef.current(160);
     };
-    const onTouchMove = () => {
+    const onTouchStart = () => {
+      isTouchInteractingRef.current = true;
       scheduleInteractionSync();
+    };
+    const onTouchMove = () => {
+      isTouchInteractingRef.current = true;
+      scheduleInteractionSync();
+    };
+    const onTouchEnd = () => {
+      isTouchInteractingRef.current = false;
+      flushDeferredTouchStates();
+      scheduleInteractionSync();
+      pumpLiveSyncRef.current(220);
     };
     container.addEventListener('pointerdown', onPointerDown, { passive: true });
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('pointerup', onPointerUp, { passive: true });
     window.addEventListener('pointercancel', onPointerUp, { passive: true });
     container.addEventListener('wheel', onWheel, { passive: true });
+    container.addEventListener('touchstart', onTouchStart, { passive: true });
     container.addEventListener('touchmove', onTouchMove, { passive: true });
+    container.addEventListener('touchend', onTouchEnd, { passive: true });
+    container.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
     let resizeRaf = 0;
     let lastObservedW = 0;
@@ -1686,7 +1777,10 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
       container.removeEventListener('wheel', onWheel);
+      container.removeEventListener('touchstart', onTouchStart);
       container.removeEventListener('touchmove', onTouchMove);
+      container.removeEventListener('touchend', onTouchEnd);
+      container.removeEventListener('touchcancel', onTouchEnd);
       if (dprMql) {
         try {
           dprMql.removeEventListener('change', handleDprChange);
@@ -3175,7 +3269,11 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
 
     const w = safeCanvasDimension(containerSize.width, 1);
     const h = safeCanvasDimension(containerSize.height, 1);
-    const dpr = safeDevicePixelRatio(typeof window !== 'undefined' ? window.devicePixelRatio : 1, 2);
+    const dpr = resolveMobileChartDpr(
+      typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+      typeof window !== 'undefined' ? window.innerWidth : 1440,
+      getDevicePerformanceProfile().isLowEnd
+    );
     const pixelW = safeCanvasDimension(w * dpr, 1);
     const pixelH = safeCanvasDimension(h * dpr, 1);
     if (canvas.width !== pixelW || canvas.height !== pixelH) {
@@ -3527,18 +3625,13 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
       onMouseUpCapture={handleContainerPointerUpCapture}
       onMouseLeave={handleContainerPointerUpCapture}
       onDoubleClickCapture={() => pumpLiveSyncRef.current(320)}
-      onTouchStartCapture={() => pumpLiveSyncRef.current(320)}
-      onTouchMoveCapture={() => pumpLiveSyncRef.current(260)}
-      onTouchEndCapture={() => pumpLiveSyncRef.current(520)}
       onWheel={() => {
         pumpLiveSyncRef.current(360);
       }}
       className="relative w-full h-full overflow-hidden select-none tradingview-chart-container tv-chart-container chart-container hw-accelerate gpu-accelerated bg-[#090b0f] [&>.tv-lightweight-charts]:relative [&>.tv-lightweight-charts]:z-[2]"
       style={{
-        transform: 'translateZ(0)',
-        willChange: 'transform',
-        touchAction: 'pan-x pan-y pinch-zoom',
-        WebkitOverflowScrolling: 'touch',
+        touchAction: 'pan-x pan-y',
+        contain: 'layout style paint',
       }}
     >
       {/* Interactive World-Locked Chart Drawing Overlay Canvas */}
@@ -4298,5 +4391,60 @@ export const LightweightTradingChart: React.FC<LightweightTradingChartProps> = R
         </button>
       )}
     </div>
+  );
+}, (prev, next) => {
+  const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
+  return shouldLightweightChartSkipRender(
+    {
+      assetSymbol: prev.asset.symbol,
+      assetPayout: prev.asset.payout,
+      candlesRef: prev.candles,
+      candlesLength: prev.candles.length,
+      lastCandleTime: prev.candles.length > 0 ? prev.candles[prev.candles.length - 1].time : null,
+      currentPrice: prev.currentPrice,
+      timeframe: prev.timeframe,
+      chartType: prev.chartType,
+      activeTradesCount: prev.activeTrades.length,
+      activeTradesSignature: buildActiveTradesSignature(prev.activeTrades),
+      tradeResultOverlayId: prev.tradeResultOverlay?.tradeId ?? null,
+      indicatorsRef: prev.indicators,
+      zoomLevel: prev.zoomLevel ?? 1,
+      drawingsRef: prev.drawings ?? [],
+      drawingsLength: prev.drawings?.length ?? 0,
+      activeDrawingTool: prev.activeDrawingTool ?? 'none',
+      drawingColor: prev.drawingColor ?? '#ff8800',
+      drawingWidth: prev.drawingWidth ?? 2,
+      drawingLineStyle: prev.drawingLineStyle ?? 'solid',
+      selectedDrawingId: prev.selectedDrawingId ?? null,
+      tradeDurationSeconds: prev.tradeDurationSeconds ?? 60,
+      clockExpiryLabel: prev.clockExpiryLabel ?? null,
+      resyncVersion: prev.resyncVersion ?? 0,
+    },
+    {
+      assetSymbol: next.asset.symbol,
+      assetPayout: next.asset.payout,
+      candlesRef: next.candles,
+      candlesLength: next.candles.length,
+      lastCandleTime: next.candles.length > 0 ? next.candles[next.candles.length - 1].time : null,
+      currentPrice: next.currentPrice,
+      timeframe: next.timeframe,
+      chartType: next.chartType,
+      activeTradesCount: next.activeTrades.length,
+      activeTradesSignature: buildActiveTradesSignature(next.activeTrades),
+      tradeResultOverlayId: next.tradeResultOverlay?.tradeId ?? null,
+      indicatorsRef: next.indicators,
+      zoomLevel: next.zoomLevel ?? 1,
+      drawingsRef: next.drawings ?? [],
+      drawingsLength: next.drawings?.length ?? 0,
+      activeDrawingTool: next.activeDrawingTool ?? 'none',
+      drawingColor: next.drawingColor ?? '#ff8800',
+      drawingWidth: next.drawingWidth ?? 2,
+      drawingLineStyle: next.drawingLineStyle ?? 'solid',
+      selectedDrawingId: next.selectedDrawingId ?? null,
+      tradeDurationSeconds: next.tradeDurationSeconds ?? 60,
+      clockExpiryLabel: next.clockExpiryLabel ?? null,
+      resyncVersion: next.resyncVersion ?? 0,
+    },
+    isMobileViewport
   );
 });

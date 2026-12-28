@@ -1265,6 +1265,33 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   const handleCloseMobileAccountDropdown = useCallback(() => {
     setAccountDropdownOpen(false);
   }, []);
+  const chartCandles = React.useMemo(
+    () =>
+      candlesAssetSymbol === selectedAsset.symbol && candlesTimeframe === timeframe
+        ? candles
+        : [],
+    [candles, candlesAssetSymbol, selectedAsset.symbol, candlesTimeframe, timeframe]
+  );
+  const handleCompleteDrawingTool = useCallback(() => {
+    setActiveDrawingTool('none');
+  }, []);
+  const handleChartZoomOut = useCallback(() => {
+    soundEngine.playUiClick();
+    setZoomLevel((prev) => Number(Math.max(0.2, prev - 0.18).toFixed(2)));
+  }, []);
+  const handleChartZoomIn = useCallback(() => {
+    soundEngine.playUiClick();
+    setZoomLevel((prev) => Number(Math.min(3.5, prev + 0.22).toFixed(2)));
+  }, []);
+  const handleChartResetView = useCallback(() => {
+    soundEngine.playUiClick();
+    setPanOffset(0);
+    setZoomLevel(1);
+  }, []);
+  const handleOpenAssetModal = useCallback(() => {
+    soundEngine.playUiClick();
+    setIsAssetModalOpen(true);
+  }, []);
   const [isTradesDrawerOpen, setIsTradesDrawerOpen] = useState(false);
   const [mobileTradesTab, setMobileTradesTab] = useState<MobileTradesTab>('trades');
   const [isMobileOhlcExpanded, setIsMobileOhlcExpanded] = useState(false);
@@ -4828,10 +4855,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               smoothPrice={smoothPrice}
               payoutSeed={payoutSeed}
               activeTrades={activeTrades}
-              onOpenAssetModal={() => {
-                soundEngine.playUiClick();
-                setIsAssetModalOpen(true);
-              }}
+              onOpenAssetModal={handleOpenAssetModal}
               onSelectTab={handleSelectTabAsset}
               onCloseTab={handleCloseTab}
             />
@@ -5214,12 +5238,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           <div
             ref={chartContainerRef}
             data-testid="otc-chart-container"
-            className="tradingview-chart-container tv-chart-container flex-1 min-h-0 relative w-full select-none overflow-hidden hw-accelerate gpu-accelerated"
+            className="tradingview-chart-container tv-chart-container flex-1 min-h-0 relative w-full select-none overflow-hidden"
             style={{
-              touchAction: 'pan-x pan-y pinch-zoom',
-              WebkitOverflowScrolling: 'touch',
-              willChange: 'transform',
-              transform: 'translateZ(0)',
+              touchAction: 'pan-x pan-y',
+              contain: 'layout style paint',
             }}
           >
             <ScopedErrorBoundary
@@ -5233,11 +5255,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             >
               <LightweightTradingChart
                 asset={selectedAsset}
-                candles={
-                  candlesAssetSymbol === selectedAsset.symbol && candlesTimeframe === timeframe
-                    ? candles
-                    : []
-                }
+                candles={chartCandles}
                 currentPrice={currentPrice}
                 liveTargetPriceRef={targetPriceRef}
                 resyncVersion={chartResyncVersion}
@@ -5260,28 +5278,18 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 onSelectDrawing={setSelectedDrawingId}
                 onAddDrawing={handleAddNewDrawing}
                 onUpdateDrawing={handleUpdateDrawing}
-                onCompleteDrawingTool={() => setActiveDrawingTool('none')}
+                onCompleteDrawingTool={handleCompleteDrawingTool}
                 onLoadMoreHistory={handleLoadMoreHistory}
-                onZoomOut={() => {
-                  soundEngine.playUiClick();
-                  setZoomLevel((prev) => Number(Math.max(0.2, prev - 0.18).toFixed(2)));
-                }}
-                onZoomIn={() => {
-                  soundEngine.playUiClick();
-                  setZoomLevel((prev) => Number(Math.min(3.5, prev + 0.22).toFixed(2)));
-                }}
-                onResetView={() => {
-                  soundEngine.playUiClick();
-                  setPanOffset(0);
-                  setZoomLevel(1);
-                }}
+                onZoomOut={handleChartZoomOut}
+                onZoomIn={handleChartZoomIn}
+                onResetView={handleChartResetView}
               />
             </ScopedErrorBoundary>
 
             {/* Floating Chart Controls: Horizontal [1m v][fx][pencil] on Mobile, Vertical Stack on Desktop */}
             <div
               data-testid="chart-floating-left-controls"
-              className="absolute bottom-8 left-2.5 md:bottom-8 md:left-3 z-25 flex flex-row md:flex-col items-center md:items-start gap-1.5 select-none"
+              className="absolute bottom-5 left-2 md:bottom-8 md:left-3 z-25 flex flex-row md:flex-col items-center md:items-start gap-1 md:gap-1.5 select-none"
             >
               {/* 1. Timeframe Selector Pill */}
               <div className="relative">
@@ -5292,7 +5300,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     soundEngine.playUiClick();
                     setMobileToolbarPopover((prev) => (prev === 'timeframe' ? 'none' : 'timeframe'));
                   }}
-                  className={`h-8 px-2.5 md:w-9 md:px-0 rounded-lg border font-mono text-[11.5px] md:text-[11px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                  className={`h-7 px-2 md:h-8 md:w-9 md:px-0 rounded-lg border font-mono text-[11px] font-bold flex items-center justify-center gap-0.5 md:gap-1 transition-colors cursor-pointer ${
                     mobileToolbarPopover === 'timeframe'
                       ? 'bg-[#262B34] border-white/25 text-white'
                       : 'bg-[#131720]/95 hover:bg-[#1E222A] border-white/[0.1] text-[#E5E7EB]'
@@ -5300,7 +5308,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   title={`Timeframe: ${timeframe}`}
                 >
                   <span>{timeframe}</span>
-                  <ChevronDown className="w-3 h-3 text-[#9BA3AF] md:hidden" />
+                  <ChevronDown className="w-2.5 h-2.5 text-[#9BA3AF] md:hidden" />
                 </button>
                 {mobileToolbarPopover === 'timeframe' && (
                   <div
@@ -5402,10 +5410,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   setMobileToolbarPopover('none');
                   setIsIndicatorModalOpen(true);
                 }}
-                className="relative w-8 h-8 md:w-9 md:h-8 rounded-lg bg-[#131720]/95 hover:bg-[#1E222A] border border-white/[0.1] flex items-center justify-center text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
+                className="relative w-7 h-7 md:w-9 md:h-8 rounded-lg bg-[#131720]/95 hover:bg-[#1E222A] border border-white/[0.1] flex items-center justify-center text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
                 title="Technical Indicators"
               >
-                <span className="md:hidden font-serif italic text-[14px] font-semibold leading-none tracking-tight">
+                <span className="md:hidden font-serif italic text-[13px] font-semibold leading-none tracking-tight">
                   fx
                 </span>
                 <Radio className="hidden md:block w-4 h-4" />
@@ -5423,14 +5431,14 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   setMobileToolbarPopover('none');
                   setIsDrawingDrawerOpen((prev) => !prev);
                 }}
-                className={`relative w-8 h-8 md:w-9 md:h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                className={`relative w-7 h-7 md:w-9 md:h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
                   isDrawingDrawerOpen || activeDrawingTool !== 'none'
                     ? 'bg-[#0ECB81]/20 border-[#0ECB81]/50 text-[#0ECB81]'
                     : 'bg-[#131720]/95 hover:bg-[#1E222A] border-white/[0.1] text-[#D1D5DB] hover:text-white'
                 }`}
                 title="Drawing Tools"
               >
-                <PenTool className="w-3.5 h-3.5" />
+                <PenTool className="w-3 h-3 md:w-3.5 md:h-3.5" />
                 {drawings.length > 0 && (
                   <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#0ECB81]" />
                 )}
@@ -6334,7 +6342,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       {isTradesDrawerOpen && (
         <div
           data-testid="mobile-trades-sheet-overlay"
-          className="md:hidden fixed inset-x-0 top-0 bottom-[48px] z-[75] bg-black/65 flex flex-col justify-end bft-mobile-fade-in"
+          className="md:hidden fixed inset-x-0 top-0 bottom-[44px] z-[75] bg-black/65 flex flex-col justify-end bft-mobile-fade-in"
           onClick={() => setIsTradesDrawerOpen(false)}
         >
           <div

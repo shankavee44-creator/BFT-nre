@@ -196,7 +196,7 @@ export const HeaderNotificationCenter: React.FC<HeaderNotificationCenterProps> =
         title="Notifications & Site Updates"
         onClick={handleToggleOpen}
         className={`relative border transition-colors cursor-pointer flex items-center justify-center ${
-          compact ? 'w-[30px] h-[30px] rounded-lg' : 'p-2 rounded-xl'
+          compact ? 'w-[28px] h-[28px] rounded-md' : 'p-2 rounded-xl'
         } ${
           isOpen
             ? 'bg-[#0e1520] border-[#7dd3fc]/45 text-white'

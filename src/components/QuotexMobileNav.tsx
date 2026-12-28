@@ -39,7 +39,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
       <nav
         data-testid="quotex-mobile-nav"
         aria-label="Mobile Terminal Navigation"
-        className="md:hidden h-[48px] shrink-0 z-[80] bg-[#090b0f] border-t border-white/[0.06] px-1 grid grid-cols-5 items-center select-none safe-area-pb max-w-[100vw] overflow-x-hidden w-full mobile-trading-controls"
+        className="md:hidden h-[44px] shrink-0 z-[80] bg-[#090b0f] border-t border-white/[0.06] px-1 grid grid-cols-5 items-center select-none safe-area-pb max-w-[100vw] overflow-x-hidden w-full mobile-trading-controls"
       >
         {/* 1. Trade */}
         <button
@@ -59,7 +59,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
               className="absolute top-0 left-1/2 -translate-x-1/2 w-5 h-[2px] rounded-full bg-[#0ECB81]"
             />
           )}
-          <TrendingUp className="w-[16px] h-[16px] mb-0.5 stroke-[1.9]" />
+          <TrendingUp className="w-[15px] h-[15px] mb-[1px] stroke-[1.9]" />
           <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
             Trade
           </span>
@@ -83,12 +83,12 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
               className="absolute top-0 left-1/2 -translate-x-1/2 w-5 h-[2px] rounded-full bg-[#0ECB81]"
             />
           )}
-          <div className="relative flex items-center justify-center mb-0.5">
-            <Briefcase className="w-[16px] h-[16px] stroke-[1.8]" />
+          <div className="relative flex items-center justify-center mb-[1px]">
+            <Briefcase className="w-[15px] h-[15px] stroke-[1.8]" />
             {activeTradesCount > 0 && (
               <span
                 data-testid="mobile-nav-positions-badge"
-                className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#0ECB81] text-[#04140b] text-[8.5px] font-bold flex items-center justify-center leading-none tabular-nums"
+                className="absolute -top-1 -right-2 min-w-[13px] h-[13px] px-0.5 rounded-full bg-[#0ECB81] text-[#04140b] text-[8px] font-bold flex items-center justify-center leading-none tabular-nums"
               >
                 {activeTradesCount}
               </span>
@@ -117,7 +117,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
               className="absolute top-0 left-1/2 -translate-x-1/2 w-5 h-[2px] rounded-full bg-[#0ECB81]"
             />
           )}
-          <History className="w-[16px] h-[16px] mb-0.5 stroke-[1.8]" />
+          <History className="w-[15px] h-[15px] mb-[1px] stroke-[1.8]" />
           <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
             History
           </span>
@@ -133,7 +133,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
           }}
           className="relative flex flex-col items-center justify-center h-full text-[#8B94A3] hover:text-white transition-colors duration-150 active:opacity-75 cursor-pointer"
         >
-          <Gauge className="w-[16px] h-[16px] mb-0.5 stroke-[1.8]" />
+          <Gauge className="w-[15px] h-[15px] mb-[1px] stroke-[1.8]" />
           <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
             Dashboard
           </span>
@@ -153,7 +153,7 @@ export const QuotexMobileNav: React.FC<QuotexMobileNavProps> = React.memo(
           }}
           className="relative flex flex-col items-center justify-center h-full text-[#8B94A3] hover:text-white transition-colors duration-150 active:opacity-75 cursor-pointer"
         >
-          <Layers className="w-[16px] h-[16px] mb-0.5 stroke-[1.8]" />
+          <Layers className="w-[15px] h-[15px] mb-[1px] stroke-[1.8]" />
           <span className="text-[9.5px] font-medium tracking-tight leading-none whitespace-nowrap">
             Funding Plans
           </span>
