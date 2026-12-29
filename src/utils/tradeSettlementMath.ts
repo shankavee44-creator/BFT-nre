@@ -332,6 +332,7 @@ export function resolvePersistedTradeSettlementSnapshot(params: {
   isLoss: boolean;
   exitPrice: number;
   grossPayout: number;
+  netPnl: number;
   adjustmentReason: string | null;
   hasDirectionOutcomeMismatch: boolean;
 } {
@@ -391,6 +392,14 @@ export function resolvePersistedTradeSettlementSnapshot(params: {
         : "execution_spread_slippage";
   }
 
+  const netPnl = isWin
+    ? roundMoney2(Math.max(0, grossPayout - stake))
+    : isTie
+    ? 0
+    : isLoss
+    ? -stake
+    : 0;
+
   return {
     normalizedStatus,
     isWin,
@@ -398,6 +407,7 @@ export function resolvePersistedTradeSettlementSnapshot(params: {
     isLoss,
     exitPrice,
     grossPayout,
+    netPnl,
     adjustmentReason,
     hasDirectionOutcomeMismatch,
   };
@@ -428,11 +438,13 @@ export function evaluateHouseEdgeTradeSettlement(
 
   const clientClose = Number(input.closePrice);
   const marketClose = Number(input.marketClosePrice);
+  // When an authoritative shared-feed tick at `expires_at` is supplied, strictly anchor
+  // settlement to it so delayed tabs, clock drift, or spoofed client prices cannot alter outcome.
   const rawClosePrice =
-    Number.isFinite(clientClose) && clientClose > 0
-      ? clientClose
-      : Number.isFinite(marketClose) && marketClose > 0
+    Number.isFinite(marketClose) && marketClose > 0
       ? marketClose
+      : Number.isFinite(clientClose) && clientClose > 0
+      ? clientClose
       : entry;
 
   const spreadBuffer = computeHouseEdgeSpreadBuffer(entry, input.pipDecimals);

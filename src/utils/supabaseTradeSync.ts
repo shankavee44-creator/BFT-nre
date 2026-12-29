@@ -1,7 +1,7 @@
 import { supabase } from './supabase.ts';
 import type { BinaryTrade, BinaryOptionDirection } from '../types/index.ts';
 import { liveMarketFeed } from './liveMarketFeed.ts';
-import { getAssetMarketState } from './priceFeedEngine.ts';
+import { getAssetMarketState, resolveCanonicalSettlementPriceAtExpiry } from './priceFeedEngine.ts';
 import { findAssetBySymbol } from './storage.ts';
 import {
   evaluateHouseEdgeTradeSettlement,
@@ -335,9 +335,14 @@ export function resolveOptimisticTradeResult(
 
   const strike = Number(trade.strikePrice || 0);
 
-  // Live price feed lookup if latestExitPrice is not passed directly
+  const canonicalExpiryPrice = resolveCanonicalSettlementPriceAtExpiry(
+    trade.asset,
+    trade.expiresAt ?? trade.endTime
+  );
+
+  // Live price feed lookup if neither explicit latestExitPrice nor canonical expiry tick is available
   let liveFeedPrice: number | undefined = undefined;
-  if (typeof window !== 'undefined') {
+  if (canonicalExpiryPrice === null && typeof window !== 'undefined') {
     try {
       const feedPrice = liveMarketFeed.getLatestPrice(trade.asset);
       const marketState = getAssetMarketState(trade.asset);
@@ -352,6 +357,8 @@ export function resolveOptimisticTradeResult(
       ? Number(latestExitPrice)
       : trade.closePrice !== undefined && trade.closePrice !== null && Number(trade.closePrice) > 0
       ? Number(trade.closePrice)
+      : canonicalExpiryPrice !== null
+      ? canonicalExpiryPrice
       : liveFeedPrice !== undefined && Number.isFinite(liveFeedPrice) && liveFeedPrice > 0
       ? Number(liveFeedPrice)
       : trade.currentPrice !== undefined &&
@@ -559,13 +566,16 @@ export function reconcileLoadedTradesOnMount(
       } else {
         // Expired while tab was closed or refreshing -> settle into history
         const strike = Number(t.strikePrice || 0);
+        const canonicalExpiryPrice = resolveCanonicalSettlementPriceAtExpiry(t.asset, endMs);
         const closeP =
           t.closePrice !== undefined && t.closePrice !== null && Number(t.closePrice) !== strike
             ? Number(t.closePrice)
-            : t.currentPrice !== undefined && t.currentPrice !== null && Number(t.currentPrice) !== strike
-            ? Number(t.currentPrice)
             : getFallbackClosePrice
             ? getFallbackClosePrice(t.asset, strike)
+            : canonicalExpiryPrice !== null
+            ? canonicalExpiryPrice
+            : t.currentPrice !== undefined && t.currentPrice !== null && Number(t.currentPrice) !== strike
+            ? Number(t.currentPrice)
             : strike;
 
         const assetMeta = findAssetBySymbol(t.asset);

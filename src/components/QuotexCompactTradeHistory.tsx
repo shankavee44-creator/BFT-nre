@@ -10,7 +10,11 @@ import {
 } from 'lucide-react';
 import { BinaryTrade } from '../types';
 import { findAssetBySymbol } from '../utils/storage';
-import { getAssetMarketState } from '../utils/priceFeedEngine';
+import {
+  getAssetMarketState,
+  getSynchronizedNowMs,
+  resolveCanonicalSettlementPriceAtExpiry,
+} from '../utils/priceFeedEngine';
 import { liveMarketFeed } from '../utils/liveMarketFeed';
 import { isTradeActiveOrOpen, resolveOptimisticTradeResult } from '../utils/supabaseTradeSync';
 import { AssetFlagIcon } from './CountryFlagIcon';
@@ -76,7 +80,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
 }) => {
   const [activeTab, setActiveTab] = useState<'trades' | 'history'>(initialTab);
   const [expandedTradeIds, setExpandedTradeIds] = useState<Set<string>>(new Set());
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => getSynchronizedNowMs());
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -94,7 +98,7 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     const interval = setInterval(() => {
       if (document.visibilityState === 'hidden') return;
-      setNowMs(Date.now());
+      setNowMs(getSynchronizedNowMs());
     }, isMobile ? 1000 : 250);
     return () => clearInterval(interval);
   }, [safeTrades]);
@@ -110,13 +114,19 @@ export const QuotexCompactTradeHistory: React.FC<QuotexCompactTradeHistoryProps>
         if (isTradeActiveOrOpen(t) && nowMs >= safeFiniteNumber(t.endTime, 0)) {
           const livePriceFromFeed = liveMarketFeed.getLatestPrice(t.asset);
           const tradeMarket = getAssetMarketState(t.asset);
-          const livePrice =
+          const fallbackPrice =
             livePriceFromFeed ??
             (t.asset === selectedAssetSymbol ? currentPrice : undefined) ??
             tradeMarket?.lastPrice ??
             (t.closePrice && t.closePrice !== t.strikePrice ? t.closePrice : undefined) ??
             t.strikePrice;
-          return resolveOptimisticTradeResult(t, livePrice);
+          const canonicalPriceAtExpiry =
+            resolveCanonicalSettlementPriceAtExpiry(
+              t.asset,
+              t.expiresAt ?? t.endTime,
+              fallbackPrice
+            ) ?? fallbackPrice;
+          return resolveOptimisticTradeResult(t, canonicalPriceAtExpiry);
         }
         return t;
       })

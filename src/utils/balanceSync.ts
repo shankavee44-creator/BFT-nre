@@ -369,8 +369,11 @@ export function mergeAuthoritativeNeonTrades(
         a.asset !== b.asset ||
         a.direction !== b.direction ||
         Number(a.endTime ?? 0) !== Number(b.endTime ?? 0) ||
+        Math.abs(Number(a.strikePrice ?? 0) - Number(b.strikePrice ?? 0)) > 1e-8 ||
         Math.abs(Number(a.closePrice ?? 0) - Number(b.closePrice ?? 0)) > 1e-8 ||
         Math.abs(Number(a.investment ?? 0) - Number(b.investment ?? 0)) > 0.001 ||
+        Math.abs(Number(a.payoutPercentage ?? 0) - Number(b.payoutPercentage ?? 0)) > 0.001 ||
+        Math.abs(Number(a.creditedAmount ?? 0) - Number(b.creditedAmount ?? 0)) > 0.001 ||
         Math.abs(Number(a.pnl ?? 0) - Number(b.pnl ?? 0)) > 0.001
       ) {
         same = false;

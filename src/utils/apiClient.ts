@@ -2035,14 +2035,23 @@ export async function apiSettleTrade(params: {
   email?: string;
   closePrice: number;
   status?: string;
+  idempotencyKey?: string;
 }) {
   try {
+    const idempotencyKey =
+      String(params.idempotencyKey || '').trim() || `settle:${String(params.tradeId || '').trim()}`;
     const res = await fetch(`${API_BASE}/api/trades/settle`, {
       method: 'POST',
-      headers: getAuthHeaders(),
+      headers: {
+        ...getAuthHeaders(),
+        'Idempotency-Key': idempotencyKey,
+      },
       credentials: 'include',
       cache: 'no-store',
-      body: JSON.stringify(params),
+      body: JSON.stringify({
+        ...params,
+        idempotencyKey,
+      }),
     });
     return await safeJsonResponse(res);
   } catch (e: any) {

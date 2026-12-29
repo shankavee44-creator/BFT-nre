@@ -128,6 +128,7 @@ import {
   resolveActiveTradingAccount,
   resolveAccountBalanceColumn,
   recordDirectBalanceCommit,
+  recordAtomicTradeSettlement,
   commitProfileBalanceToSupabase,
   commitProfileBalanceToSupabaseWithResult,
   hasActiveTradesForColumn,
@@ -1322,6 +1323,8 @@ export default function App() {
   const inFlightAccountMutationsRef = useRef<Map<string, number>>(new Map());
   // Serialize trade open -> trade settle calls per trade ID so Neon always records open before settle
   const tradeOpenPromisesRef = useRef<Map<string, Promise<any>>>(new Map());
+  // Deduplicate concurrent settlement calls per trade ID so retries/focus events never double-fire
+  const tradeSettlePromisesRef = useRef<Map<string, Promise<any>>>(new Map());
 
   const markAccountMutationInFlight = useCallback((accountId?: string | null, ttlMs: number = 8000) => {
     if (!accountId) return;
@@ -2301,6 +2304,30 @@ export default function App() {
               const serverStartTime =
                 Number.isFinite(rawStart) && rawStart > 0 ? rawStart : Number(trade.startTime);
               const serverDurationSec = Number(serverTrade.durationSeconds ?? trade.durationSeconds);
+              const serverStrikeRaw = Number(serverTrade.strikePrice ?? serverTrade.entry_price ?? trade.strikePrice);
+              const serverStrike =
+                Number.isFinite(serverStrikeRaw) && serverStrikeRaw > 0
+                  ? serverStrikeRaw
+                  : Number(trade.strikePrice);
+              const serverPayoutPctRaw = Number(
+                serverTrade.payoutPercentage ?? serverTrade.payout_percentage ?? trade.payoutPercentage
+              );
+              const serverPayoutPct =
+                Number.isFinite(serverPayoutPctRaw) && serverPayoutPctRaw > 0
+                  ? serverPayoutPctRaw
+                  : Number(trade.payoutPercentage || 92);
+              const serverStakeRaw = Number(
+                serverTrade.investment ?? serverTrade.locked_stake ?? serverTrade.stake_amount ?? trade.investment
+              );
+              const serverStake =
+                Number.isFinite(serverStakeRaw) && serverStakeRaw > 0
+                  ? serverStakeRaw
+                  : Number(trade.investment);
+              const serverDirection: 'CALL' | 'PUT' =
+                String(serverTrade.direction || trade.direction).toUpperCase() === 'PUT' ? 'PUT' : 'CALL';
+              const serverPotentialPayout = Number(
+                (serverStake + (serverStake * serverPayoutPct) / 100).toFixed(2)
+              );
 
               setTrades((prev) => {
                 let changed = false;
@@ -2308,11 +2335,21 @@ export default function App() {
                   if (t.id !== trade.id) return t;
                   if (
                     t.status === 'active' &&
-                    (t.endTime !== serverExpiresAt || t.expiresAt !== serverExpiresAt)
+                    (t.endTime !== serverExpiresAt ||
+                      t.expiresAt !== serverExpiresAt ||
+                      Math.abs(Number(t.strikePrice || 0) - serverStrike) > 1e-8 ||
+                      Number(t.payoutPercentage || 0) !== serverPayoutPct ||
+                      Math.abs(Number(t.investment || 0) - serverStake) > 0.001 ||
+                      t.direction !== serverDirection)
                   ) {
                     changed = true;
                     return {
                       ...t,
+                      direction: serverDirection,
+                      strikePrice: serverStrike,
+                      investment: serverStake,
+                      payoutPercentage: serverPayoutPct,
+                      potentialPayout: serverPotentialPayout,
                       startTime: serverStartTime,
                       endTime: serverExpiresAt,
                       expiresAt: serverExpiresAt,
@@ -2327,6 +2364,9 @@ export default function App() {
                 if (!changed) return prev;
                 tradesRef.current = patched;
                 saveTrades(patched);
+                try {
+                  localStorage.setItem('bft_trades', JSON.stringify(patched));
+                } catch {}
                 rehydrateActiveTradesInLedger(patched);
                 return patched;
               });
@@ -2495,26 +2535,53 @@ export default function App() {
       (trade.status as string) === 'draw';
 
     if (isSettledStatus && userProfileRef.current.isLoggedIn) {
-      markAccountMutationInFlight(trade.accountId, 10000);
+      if (tradeSettlePromisesRef.current.has(trade.id)) {
+        return;
+      }
+      markAccountMutationInFlight(trade.accountId, 12000);
       const pendingOpen = tradeOpenPromisesRef.current.get(trade.id);
       const settleStatus = trade.status === 'tie' ? 'draw' : trade.status;
+      const settleIdempotencyKey = `settle:${trade.id}`;
+      const retryDelaysMs = [1200, 2500, 4000];
 
-      Promise.resolve(pendingOpen)
-        .then(() =>
-          apiSettleTrade({
+      const executeSettleWithRetry = async () => {
+        await Promise.resolve(pendingOpen).catch(() => null);
+        let lastRes: any = null;
+        for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+          lastRes = await apiSettleTrade({
             tradeId: trade.id,
             userId: userProfileRef.current.id,
             email: userProfileRef.current.email,
             closePrice: Number(trade.closePrice ?? trade.currentPrice ?? trade.strikePrice),
             status: settleStatus,
-          })
-        )
+            idempotencyKey: settleIdempotencyKey,
+          });
+          if (lastRes?.ok) {
+            return lastRes;
+          }
+          const errCode = String(lastRes?.code || '');
+          const isPermanentClientError =
+            errCode === 'TRADE_NOT_FOUND' ||
+            errCode === 'ACCOUNT_NOT_FOUND' ||
+            errCode === 'SESSION_INVALID' ||
+            errCode === 'UNAUTHORIZED';
+          if (isPermanentClientError || attempt >= retryDelaysMs.length) {
+            return lastRes;
+          }
+          await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+        }
+        return lastRes;
+      };
+
+      const settlePromise = executeSettleWithRetry()
         .then((res) => {
           clearAccountMutationInFlight(trade.accountId);
           let authStatus: 'won' | 'lost' | 'tie' = trade.status === 'tie' ? 'tie' : (settleStatus as 'won' | 'lost' | 'tie');
           let authClosePrice = Number(trade.closePrice ?? trade.currentPrice ?? trade.strikePrice);
           let authPnl = Number(trade.pnl ?? 0);
           let authCredit = Number(trade.creditedAmount ?? (trade as any).payoutAmount ?? 0);
+          let authAdjustmentReason: string | null = (trade as any).settlementAdjustmentReason ?? null;
+          let authRawClosePrice: number | undefined = (trade as any).rawClosePrice;
 
           if (res?.ok) {
             const st = res.trade as Record<string, any> | undefined;
@@ -2535,18 +2602,19 @@ export default function App() {
               );
               if (Number.isFinite(srvCredit) && srvCredit >= 0) authCredit = srvCredit;
 
-              const srvAdjustmentReason =
+              authAdjustmentReason =
                 st.settlementAdjustmentReason ?? res.settlementAdjustmentReason ?? null;
+              if (typeof st.rawClosePrice === 'number' && Number.isFinite(st.rawClosePrice)) {
+                authRawClosePrice = st.rawClosePrice;
+              }
 
               const authoritativePatch: Partial<BinaryTrade> = {
                 status: authStatus,
                 closePrice: authClosePrice,
                 settlementPrice: authClosePrice,
                 currentPrice: authClosePrice,
-                ...(typeof st.rawClosePrice === 'number' && Number.isFinite(st.rawClosePrice)
-                  ? { rawClosePrice: st.rawClosePrice }
-                  : {}),
-                ...(srvAdjustmentReason ? { settlementAdjustmentReason: srvAdjustmentReason } : {}),
+                ...(authRawClosePrice !== undefined ? { rawClosePrice: authRawClosePrice } : {}),
+                ...(authAdjustmentReason ? { settlementAdjustmentReason: authAdjustmentReason } : {}),
                 pnl: authPnl,
                 creditedAmount: authCredit,
                 payoutAmount: authCredit,
@@ -2570,36 +2638,89 @@ export default function App() {
               broadcastSyncEvent('TRADE_UPDATED', { ...trade, ...authoritativePatch });
             }
 
+            const committedBal = Number(
+              res.accountBalance ?? res.updatedBalance ?? res.account?.currentBalance
+            );
+            const matchedAcc =
+              (Array.isArray(res.accounts)
+                ? res.accounts.find((a: any) => String(a?.id) === String(trade.accountId))
+                : null) ||
+              res.account ||
+              accounts.find((a) => a.id === trade.accountId) ||
+              null;
+            if (Number.isFinite(committedBal)) {
+              recordAtomicTradeSettlement({
+                tradeId: trade.id,
+                accountId: trade.accountId,
+                column: matchedAcc ? resolveAccountBalanceColumn(matchedAcc) : null,
+                finalBalance: committedBal,
+                nowMs: Date.now(),
+              });
+            }
+
             applyAuthoritativeNeonBalanceResponse({
               accounts: res.accounts,
               account: res.account,
               accountId: trade.accountId,
               accountBalance: res.accountBalance ?? res.updatedBalance,
             });
-          }
-          if (typeof window !== 'undefined') {
+
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('bft-trade-settled', {
+                  detail: {
+                    tradeId: trade.id,
+                    accountId: trade.accountId,
+                    asset: trade.asset,
+                    direction: trade.direction,
+                    strikePrice: Number(st?.strikePrice ?? trade.strikePrice),
+                    investment: Number(st?.investment ?? trade.investment),
+                    payoutPercentage: Number(st?.payoutPercentage ?? trade.payoutPercentage),
+                    startTime: Number(trade.startTime),
+                    endTime: Number(trade.endTime),
+                    status: authStatus,
+                    closePrice: authClosePrice,
+                    rawClosePrice: authRawClosePrice,
+                    settlementAdjustmentReason: authAdjustmentReason,
+                    pnl: authPnl,
+                    creditedAmount: authCredit,
+                    ok: true,
+                  },
+                })
+              );
+            }
+          } else if (typeof window !== 'undefined') {
             window.dispatchEvent(
-              new CustomEvent('bft-trade-settled', {
+              new CustomEvent('bft-trade-settle-retry', {
                 detail: {
                   tradeId: trade.id,
                   accountId: trade.accountId,
-                  status: authStatus,
-                  closePrice: authClosePrice,
-                  pnl: authPnl,
-                  creditedAmount: authCredit,
-                  ok: Boolean(res?.ok),
+                  code: res?.code,
                 },
               })
             );
           }
+
           dispatchBalanceSyncEvent({ reason: 'trade_settled', accountId: trade.accountId });
           requestAccountStateSync('trade_settled');
         })
         .catch(() => {
           clearAccountMutationInFlight(trade.accountId);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('bft-trade-settle-retry', {
+                detail: { tradeId: trade.id, accountId: trade.accountId },
+              })
+            );
+          }
           dispatchBalanceSyncEvent({ reason: 'trade_settled_retry', accountId: trade.accountId });
           requestAccountStateSync('trade_settled_retry');
+        })
+        .finally(() => {
+          tradeSettlePromisesRef.current.delete(trade.id);
         });
+
+      tradeSettlePromisesRef.current.set(trade.id, settlePromise);
     }
   };
 

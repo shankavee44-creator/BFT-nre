@@ -49,6 +49,7 @@ import {
   recordNeonUserSession,
   repairMissedTradePayoutsAtomic,
   revokeNeonUserSession,
+  settleExpiredTradesForUserAtomic,
   settleTradeAtomic,
   setupUser2faAtomic,
   syncPendingNowPaymentsDepositsForUser,
@@ -1569,6 +1570,13 @@ export function registerNeonRoutes(
         return res.status(400).json({ ok: false, error: "Trade ID is required." });
       }
 
+      const idempotencyKey = String(
+        req.body?.idempotencyKey ||
+          req.body?.idempotency_key ||
+          req.headers["idempotency-key"] ||
+          `settle:${tradeId}`
+      ).trim();
+
       const result = await settleTradeAtomic(runNeonTransaction, {
         userProfile: user,
         tradeId,
@@ -1577,6 +1585,7 @@ export function registerNeonRoutes(
         applyHouseEdge: true,
         enforceExpiry: true,
         useSharedFeedAnchor: true,
+        idempotencyKey,
       });
 
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
@@ -1617,10 +1626,18 @@ export function registerNeonRoutes(
           error: err.message,
         });
       }
-      console.error("[POST /api/trades/settle] Neon error:", err?.message || err);
-      return res.set(NO_CACHE_HEADERS).status(500).json({
+      const safeErr = redactDatabaseSecrets(String(err?.message || err || ""));
+      console.error("[POST /api/trades/settle] Neon error:", safeErr);
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured(), {
+        routePath: req.path,
+      });
+      return res.set(NO_CACHE_HEADERS).status(classified.status).json({
         ok: false,
-        error: err?.message || "Failed to settle trade in Neon PostgreSQL.",
+        code: classified.code,
+        error:
+          classified.status === 503
+            ? classified.error
+            : "Failed to settle trade. Please try again.",
       });
     }
   });
@@ -1637,6 +1654,7 @@ export function registerNeonRoutes(
           trades: [],
         });
       }
+      await settleExpiredTradesForUserAtomic(queryNeon, runNeonTransaction, user).catch(() => null);
       const accountId = req.query.accountId ? String(req.query.accountId).trim() : undefined;
       const trades = await listUserTradesFromNeon(queryNeon, user, accountId);
       return res.set(NO_CACHE_HEADERS).json({
@@ -1647,9 +1665,18 @@ export function registerNeonRoutes(
         serverTime: Date.now(),
       });
     } catch (err: any) {
-      return res.set(NO_CACHE_HEADERS).status(500).json({
+      const safeErr = redactDatabaseSecrets(String(err?.message || err || ""));
+      console.error("[GET /api/trades] Neon error:", safeErr);
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured(), {
+        routePath: req.path,
+      });
+      return res.set(NO_CACHE_HEADERS).status(classified.status).json({
         ok: false,
-        error: err?.message || "Failed to load trade history from Neon PostgreSQL.",
+        code: classified.code,
+        error:
+          classified.status === 503
+            ? classified.error
+            : "Failed to load trade history. Please try again.",
       });
     }
   });
@@ -3279,6 +3306,7 @@ export function registerNeonRoutes(
   // Strictly requires valid session token/cookie; never leaks sensitive fields.
   // ============================================================================
   const buildUserSnapshotForRequest = async (userRow: Record<string, any>) => {
+    await settleExpiredTradesForUserAtomic(queryNeon, runNeonTransaction, userRow).catch(() => null);
     const fallbackTwoFa = resolveAuthoritativeTwoFaFields(userRow, null);
     const [latestKyc, accounts, twoFactor] = await Promise.all([
       getLatestNeonKycVerification(String(userRow.id)).catch(() => null),

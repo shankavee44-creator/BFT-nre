@@ -390,6 +390,30 @@ export function computeSynchronizedTickAtTime(
 }
 
 /**
+ * Resolves the canonical shared market feed tick strictly at a trade's exact
+ * `expires_at` timestamp so client and server always evaluate the identical exit price
+ * regardless of tab-throttling, timer jitter, or post-expiry wall-clock drift.
+ */
+export function resolveCanonicalSettlementPriceAtExpiry(
+  assetSymbol: string,
+  expiresAtMs: number | null | undefined,
+  fallbackPrice?: number | null
+): number | null {
+  const ts = Number(expiresAtMs);
+  if (Number.isFinite(ts) && ts > 0 && assetSymbol) {
+    const asset = findAssetBySymbol(assetSymbol);
+    if (asset) {
+      const snap = computeSynchronizedTickAtTime(asset, ts);
+      if (snap && Number.isFinite(snap.price) && snap.price > 0) {
+        return snap.price;
+      }
+    }
+  }
+  const fb = Number(fallbackPrice);
+  return Number.isFinite(fb) && fb > 0 ? fb : null;
+}
+
+/**
  * Computes a single deterministic candlestick for bucket `candleTime`.
  * Tracks true intrabar `high` and `low` extremes independently from `open` and `close`
  * across deterministic sub-buckets and 250ms sub-ticks up to `nowMs`.

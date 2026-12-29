@@ -18,7 +18,11 @@ import {
   isDemoAccount,
 } from '../utils/propRules';
 import { DEFAULT_ASSETS, findAssetBySymbol } from '../utils/storage';
-import { getAssetMarketState } from '../utils/priceFeedEngine';
+import {
+  getAssetMarketState,
+  getSynchronizedNowMs,
+  resolveCanonicalSettlementPriceAtExpiry,
+} from '../utils/priceFeedEngine';
 import { liveMarketFeed } from '../utils/liveMarketFeed';
 import { isTradeActiveOrOpen, resolveOptimisticTradeResult } from '../utils/supabaseTradeSync';
 import { formatTradeCountdown } from '../utils/tradeCountdown';
@@ -50,7 +54,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [activeTab, setActiveTab] = useState<'open' | 'history' | 'risk'>(initialTab);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => getSynchronizedNowMs());
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -68,13 +72,19 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
         if (isTradeActiveOrOpen(t) && nowMs >= t.endTime) {
           const livePriceFromFeed = liveMarketFeed.getLatestPrice(t.asset);
           const tradeMarket = getAssetMarketState(t.asset);
-          const livePrice =
+          const fallbackPrice =
             livePriceFromFeed ??
             tradeMarket?.lastPrice ??
             (t.closePrice && t.closePrice !== t.strikePrice ? t.closePrice : undefined) ??
             currentPrice ??
             t.strikePrice;
-          return resolveOptimisticTradeResult(t, livePrice);
+          const canonicalPriceAtExpiry =
+            resolveCanonicalSettlementPriceAtExpiry(
+              t.asset,
+              t.expiresAt ?? t.endTime,
+              fallbackPrice
+            ) ?? fallbackPrice;
+          return resolveOptimisticTradeResult(t, canonicalPriceAtExpiry);
         }
         return t;
       })
@@ -87,7 +97,7 @@ export const TradingDrawer: React.FC<TradingDrawerProps> = ({
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     const timer = setInterval(() => {
       if (document.visibilityState === 'hidden') return;
-      setNowMs(Date.now());
+      setNowMs(getSynchronizedNowMs());
     }, isMobile ? 1000 : 250);
     return () => clearInterval(timer);
   }, [trades]);

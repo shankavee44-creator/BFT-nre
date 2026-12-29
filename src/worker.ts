@@ -59,12 +59,14 @@ import {
   recordNeonUserSession,
   repairMissedTradePayoutsAtomic,
   revokeNeonUserSession,
+  settleExpiredTradesForUserAtomic,
   settleTradeAtomic,
   setupUser2faAtomic,
   syncPendingNowPaymentsDepositsForUser,
   upsertUserChartDrawingsAtomic,
   verifyAndEnable2faAtomic,
 } from "./utils/neonUnifiedOperations";
+import { resolveCanonicalSettlementPriceAtExpiry } from "./utils/priceFeedEngine";
 import { NO_CACHE_HEADERS, isValidAccountLookupId, resolveAuthoritativeTwoFaFields } from "./utils/accountSync";
 import {
   SSE_REALTIME_HEADERS,
@@ -2843,6 +2845,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
     if (rawPath === "/api/trades" && method === "GET") {
       const user = await resolveAuthUser(request, env, query);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated.", trades: [] }, 401);
+      await settleExpiredTradesForUserAtomic(query, runTx, user).catch(() => null);
       const urlObj = new URL(request.url);
       const accountId = urlObj.searchParams.get("accountId")?.trim() || undefined;
       const trades = await listUserTradesFromNeon(query, user, accountId);
@@ -2868,6 +2871,12 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         return jsonResponse(request, { ok: false, error: "Missing required trade parameters." }, 400);
       }
 
+      const requestedStrike = Number(body.strikePrice ?? body.entryPrice ?? body.strike_price ?? 0);
+      const executionPrice =
+        Number.isFinite(requestedStrike) && requestedStrike > 0
+          ? requestedStrike
+          : resolveCanonicalSettlementPriceAtExpiry(asset, Date.now(), 1) ?? 1;
+
       const result = await openTradeAtomic(runTx, {
         userProfile: user,
         tradeId: body.id ? String(body.id) : null,
@@ -2875,7 +2884,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         accountTier: body.accountTier || body.accountType || body.account_type || null,
         asset,
         direction,
-        strikePrice: Number(body.strikePrice ?? body.entryPrice ?? body.strike_price ?? 1),
+        strikePrice: executionPrice,
         investment,
         payoutPercentage: Number(body.payoutPercentage ?? body.payout_percentage ?? 92),
         durationSeconds: Number(body.durationSeconds ?? body.duration_seconds ?? 30),
@@ -2915,6 +2924,10 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         return jsonResponse(request, { ok: false, error: "Trade ID is required." }, 400);
       }
 
+      const idempotencyKey = String(
+        body.idempotencyKey || body.idempotency_key || request.headers.get("Idempotency-Key") || `settle:${tradeId}`
+      ).trim();
+
       const result = await settleTradeAtomic(runTx, {
         userProfile: user,
         tradeId,
@@ -2923,6 +2936,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         applyHouseEdge: true,
         enforceExpiry: true,
         useSharedFeedAnchor: true,
+        idempotencyKey,
       });
 
       const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
@@ -4354,6 +4368,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       }
 
       const buildUserSnapshot = async (activeUser: Record<string, any>) => {
+        await settleExpiredTradesForUserAtomic(query, runTx, activeUser).catch(() => null);
         const fallbackTwoFa = resolveAuthoritativeTwoFaFields(activeUser, null);
         const [latestKyc, accounts, twoFactor] = await Promise.all([
           getLatestKyc(query, String(activeUser.id)).catch(() => null),

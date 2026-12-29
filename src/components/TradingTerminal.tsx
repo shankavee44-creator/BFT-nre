@@ -268,7 +268,7 @@ import { soundEngine } from '../utils/soundEffects';
 import { supabaseMarketSync } from '../utils/supabaseMarketSync';
 import { supabase } from '../utils/supabase';
 import { derivClient } from '../utils/derivWebSocketClient';
-import { appendLiveTick } from '../utils/priceFeedEngine';
+import { appendLiveTick, resolveCanonicalSettlementPriceAtExpiry } from '../utils/priceFeedEngine';
 import {
   liveMarketFeed,
   LiveFeedStatus,
@@ -1387,42 +1387,105 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
     const handleTradeSettled = (evt: Event) => {
       const customEvt = evt as CustomEvent<{
         tradeId?: string;
+        asset?: string;
+        direction?: BinaryOptionDirection;
+        strikePrice?: number;
+        investment?: number;
+        payoutPercentage?: number;
+        startTime?: number;
+        endTime?: number;
         status?: 'won' | 'lost' | 'tie';
         pnl?: number;
         closePrice?: number;
+        rawClosePrice?: number;
+        settlementAdjustmentReason?: string | null;
         ok?: boolean;
       }>;
       const d = customEvt?.detail;
       if (!d?.ok || !d.tradeId || !d.status) return;
-      setTradeResultOverlay((prev) => {
-        if (!prev || prev.id !== d.tradeId) return prev;
-        const isWin = d.status === 'won';
-        const isTie = d.status === 'tie';
-        const nextPnl = typeof d.pnl === 'number' && Number.isFinite(d.pnl) ? d.pnl : prev.profitAmount;
-        const nextClose =
-          typeof d.closePrice === 'number' && Number.isFinite(d.closePrice) && d.closePrice > 0
-            ? d.closePrice
-            : prev.closePrice;
-        if (
-          prev.isWin === isWin &&
-          Boolean(prev.isTie) === isTie &&
-          prev.profitAmount === nextPnl &&
-          prev.closePrice === nextClose
-        ) {
-          return prev;
+      settlingTradeIdsRef.current.delete(d.tradeId);
+
+      if (!playedOutcomeSoundIdsRef.current.has(d.tradeId)) {
+        playedOutcomeSoundIdsRef.current.add(d.tradeId);
+        if (d.status === 'won') {
+          soundEngine.playTradeWin();
+        } else if (d.status === 'lost') {
+          soundEngine.playTradeLoss();
+        } else {
+          soundEngine.playUiClick();
         }
-        return {
-          ...prev,
-          isWin,
-          isTie,
-          profitAmount: nextPnl,
-          closePrice: nextClose,
-        };
+      }
+
+      const isWin = d.status === 'won';
+      const isTie = d.status === 'tie';
+      setTradeResultOverlay((prev) => {
+        if (prev && prev.id === d.tradeId) {
+          const nextPnl = typeof d.pnl === 'number' && Number.isFinite(d.pnl) ? d.pnl : prev.profitAmount;
+          const nextClose =
+            typeof d.closePrice === 'number' && Number.isFinite(d.closePrice) && d.closePrice > 0
+              ? d.closePrice
+              : prev.closePrice;
+          if (
+            prev.isWin === isWin &&
+            Boolean(prev.isTie) === isTie &&
+            prev.profitAmount === nextPnl &&
+            prev.closePrice === nextClose
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            isWin,
+            isTie,
+            profitAmount: nextPnl,
+            closePrice: nextClose,
+            ...(d.rawClosePrice !== undefined ? { rawClosePrice: d.rawClosePrice } : {}),
+            ...(d.settlementAdjustmentReason !== undefined
+              ? { settlementAdjustmentReason: d.settlementAdjustmentReason }
+              : {}),
+          };
+        }
+        if (
+          d.asset &&
+          normalizeAssetSymbol(d.asset) === normalizeAssetSymbol(selectedAssetRef.current.symbol) &&
+          typeof d.closePrice === 'number' &&
+          Number.isFinite(d.closePrice) &&
+          d.closePrice > 0
+        ) {
+          setTimeout(() => {
+            setTradeResultOverlay((cur) => (cur?.id === d.tradeId ? null : cur));
+          }, 4200);
+          return {
+            id: d.tradeId!,
+            isWin,
+            isTie,
+            profitAmount: typeof d.pnl === 'number' && Number.isFinite(d.pnl) ? d.pnl : 0,
+            investment: Number(d.investment ?? 0),
+            asset: d.asset,
+            direction: d.direction || 'CALL',
+            strikePrice: Number(d.strikePrice ?? 0),
+            closePrice: d.closePrice,
+            rawClosePrice: d.rawClosePrice,
+            settlementAdjustmentReason: d.settlementAdjustmentReason ?? null,
+            payoutPercentage: Number(d.payoutPercentage ?? 92),
+            startTime: Number(d.startTime ?? Date.now()),
+            endTime: Number(d.endTime ?? Date.now()),
+          };
+        }
+        return prev;
       });
+    };
+    const handleTradeSettleRetry = (evt: Event) => {
+      const customEvt = evt as CustomEvent<{ tradeId?: string }>;
+      const tid = customEvt?.detail?.tradeId;
+      if (tid) {
+        settlingTradeIdsRef.current.delete(tid);
+      }
     };
     window.addEventListener('bft-trade-confirmed', handleTradeConfirmed);
     window.addEventListener('bft-trade-rejected', handleTradeRejected);
     window.addEventListener('bft-trade-settled', handleTradeSettled);
+    window.addEventListener('bft-trade-settle-retry', handleTradeSettleRetry);
     return () => {
       if (timer) clearTimeout(timer);
       if (tradeSuccessTimerRef.current) {
@@ -1432,12 +1495,15 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       window.removeEventListener('bft-trade-confirmed', handleTradeConfirmed);
       window.removeEventListener('bft-trade-rejected', handleTradeRejected);
       window.removeEventListener('bft-trade-settled', handleTradeSettled);
+      window.removeEventListener('bft-trade-settle-retry', handleTradeSettleRetry);
     };
   }, []);
 
   // Real-time Price Alerts state
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
   const [activeAlertToast, setActiveAlertToast] = useState<string | null>(null);
+  const settlingTradeIdsRef = useRef<Set<string>>(new Set());
+  const playedOutcomeSoundIdsRef = useRef<Set<string>>(new Set());
 
   // Precise Inline Trade Outcome Badge State (Anchored at exact trade entry/expiration coordinate)
   const [tradeResultOverlay, setTradeResultOverlay] = useState<{
@@ -1524,13 +1590,19 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         if (isTradeActiveOrOpen(t) && terminalTick >= safeFiniteNumber(t.endTime, 0)) {
           const livePriceFromFeed = liveMarketFeed.getLatestPrice(t.asset);
           const tradeMarket = getAssetMarketState(t.asset);
-          const finalPrice =
+          const fallbackPrice =
             livePriceFromFeed ??
             (t.asset === selectedAsset?.symbol ? currentPriceRef.current : undefined) ??
             tradeMarket?.lastPrice ??
             (t.closePrice && t.closePrice !== t.strikePrice ? t.closePrice : undefined) ??
             t.strikePrice;
-          return resolveOptimisticTradeResult(t, finalPrice);
+          const canonicalExpiryPrice =
+            resolveCanonicalSettlementPriceAtExpiry(
+              t.asset,
+              t.expiresAt ?? t.endTime,
+              fallbackPrice
+            ) ?? fallbackPrice;
+          return resolveOptimisticTradeResult(t, canonicalExpiryPrice);
         }
         return t;
       })
@@ -2484,7 +2556,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       if (!runningAccount) return;
 
       tradesList.forEach((trade) => {
-        if (isTradeAlreadySettled(trade.id)) return;
+        if (isTradeAlreadySettled(trade.id) || settlingTradeIdsRef.current.has(trade.id)) return;
 
         const livePriceFromFeed = liveMarketFeed.getLatestPrice(trade.asset);
         const tradeMarket = getAssetMarketState(trade.asset);
@@ -2493,10 +2565,17 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
           Number.isFinite(targetPriceRef.current) && targetPriceRef.current > 0
             ? targetPriceRef.current
             : currentPriceVal;
-        const finalPrice =
+        const fallbackPrice =
           trade.asset === selectedAsset.symbol
             ? (livePriceFromFeed ?? freshestTargetPrice)
             : (livePriceFromFeed ?? tradeMarket?.lastPrice ?? trade.strikePrice);
+        // Strictly evaluate the canonical shared market feed tick at `trade.endTime` (expires_at)
+        const finalPrice =
+          resolveCanonicalSettlementPriceAtExpiry(
+            trade.asset,
+            trade.expiresAt ?? trade.endTime,
+            fallbackPrice
+          ) ?? fallbackPrice;
 
         const lockedSettlement = evaluateLockedTradeSettlement(
           trade,
@@ -2517,6 +2596,27 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             closePrice: finalPrice,
             pipDecimals: tradeAssetMeta?.pipDecimals,
           });
+
+          const updatedTrade: BinaryTrade = {
+            ...trade,
+            status: settlement.status,
+            closePrice: settlement.closePrice,
+            settlementPrice: settlement.closePrice,
+            currentPrice: settlement.closePrice,
+            rawClosePrice: settlement.rawClosePrice,
+            settlementAdjustmentReason: settlement.settlementAdjustmentReason,
+            pnl: settlement.pnl,
+            creditedAmount: settlement.creditedAmount,
+            payoutAmount: settlement.creditedAmount,
+          };
+
+          // Logged-in accounts settle strictly on the server via POST /api/trades/settle (idempotent FOR UPDATE).
+          // Avoid pre-mutating local balance or locking settledTradeIdsSet before the server commits.
+          if (userProfile?.isLoggedIn) {
+            settlingTradeIdsRef.current.add(trade.id);
+            onUpdateTrade(updatedTrade);
+            return;
+          }
 
           const isPersonalLive = isPersonalLiveAccount(runningAccount);
           const curBonusInfo = extractProfileBonusState(userProfile, runningAccount);
@@ -2545,12 +2645,15 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             nowMs: now,
           });
 
-          if (settlement.status === 'won') {
-            soundEngine.playTradeWin();
-          } else if (settlement.status === 'lost') {
-            soundEngine.playTradeLoss();
-          } else {
-            soundEngine.playUiClick();
+          if (!playedOutcomeSoundIdsRef.current.has(trade.id)) {
+            playedOutcomeSoundIdsRef.current.add(trade.id);
+            if (settlement.status === 'won') {
+              soundEngine.playTradeWin();
+            } else if (settlement.status === 'lost') {
+              soundEngine.playTradeLoss();
+            } else {
+              soundEngine.playUiClick();
+            }
           }
 
           // Trigger inline floating badge anchored directly at trade entry/expiration coordinate on the chart
@@ -2577,18 +2680,6 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             }, 4200);
           }
 
-          const updatedTrade: BinaryTrade = {
-            ...trade,
-            status: settlement.status,
-            closePrice: settlement.closePrice,
-            settlementPrice: settlement.closePrice,
-            currentPrice: settlement.closePrice,
-            rawClosePrice: settlement.rawClosePrice,
-            settlementAdjustmentReason: settlement.settlementAdjustmentReason,
-            pnl: settlement.pnl,
-            creditedAmount: settlement.creditedAmount,
-            payoutAmount: settlement.creditedAmount,
-          };
           onUpdateTrade(updatedTrade);
 
           const allTradesList = [...trades.filter((t) => t.id !== trade.id), updatedTrade];

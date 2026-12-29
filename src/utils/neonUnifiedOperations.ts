@@ -1750,10 +1750,13 @@ export async function settleTradeAtomic(
     applyHouseEdge?: boolean;
     enforceExpiry?: boolean;
     useSharedFeedAnchor?: boolean;
+    idempotencyKey?: string | null;
   }
 ) {
   const cleanId = String(params.tradeId || "").trim();
   const closePrice = Number(params.closePrice);
+  const resolvedIdempotencyKey =
+    String(params.idempotencyKey || "").trim() || (cleanId ? `settle:${cleanId}` : "");
   if (!cleanId) {
     throw new LedgerBusinessError(400, "MISSING_TRADE_ID", "Trade ID is required.");
   }
@@ -1819,9 +1822,16 @@ export async function settleTradeAtomic(
           payoutAmount: legacyTrade.payout_amount !== null && legacyTrade.payout_amount !== undefined ? Number(legacyTrade.payout_amount) : undefined,
           creditedAmount: legacyTrade.credited_amount !== null && legacyTrade.credited_amount !== undefined ? Number(legacyTrade.credited_amount) : undefined,
         });
+        const legPnl =
+          legacyTrade.profit_loss !== null &&
+          legacyTrade.profit_loss !== undefined &&
+          Number(legacyTrade.profit_loss) !== 0
+            ? roundMoney2(Number(legacyTrade.profit_loss))
+            : legSnapshot.netPnl;
         return {
           ok: true,
           alreadySettled: true,
+          idempotencyKey: resolvedIdempotencyKey,
           trade: {
             ...legacyTrade,
             id: String(legacyTrade.id),
@@ -1834,13 +1844,16 @@ export async function settleTradeAtomic(
             investment: legStake,
             payoutAmount: legSnapshot.grossPayout,
             creditedAmount: legSnapshot.grossPayout,
-            pnl: roundMoney2(Number(legacyTrade.profit_loss ?? 0)),
-            netPnl: roundMoney2(Number(legacyTrade.profit_loss ?? 0)),
+            pnl: legPnl,
+            netPnl: legPnl,
             settlementAdjustmentReason: legSnapshot.adjustmentReason,
             status: normLegStatus,
           },
           resolvedAccountId: String(ta?.legacy_account_id || legacyTrade.account_id || ""),
           accountBalance: ta ? roundMoney2(Number(ta.balance)) : null,
+          credit: legSnapshot.grossPayout,
+          creditedAmount: legSnapshot.grossPayout,
+          pnl: legPnl,
           affiliateCommissions: [],
           drawdown: null,
         };
@@ -1874,6 +1887,16 @@ export async function settleTradeAtomic(
           ? computeSynchronizedTickAtTime(legacyAsset, legacyExpiresAtMs)?.price ?? null
           : null;
 
+      const legacyAnchoredClose =
+        params.useSharedFeedAnchor &&
+        legacyMarketClose !== null &&
+        Number.isFinite(legacyMarketClose) &&
+        legacyMarketClose > 0
+          ? legacyMarketClose
+          : Number.isFinite(closePrice) && closePrice > 0
+          ? closePrice
+          : legacyEntry;
+
       let math;
       if (params.applyHouseEdge) {
         const houseEval = evaluateHouseEdgeTradeSettlement({
@@ -1881,7 +1904,7 @@ export async function settleTradeAtomic(
           payoutRate: Number(legacyTrade.payout_percentage ?? 92),
           direction: String(legacyTrade.direction || "CALL"),
           entryPrice: legacyEntry,
-          closePrice: Number.isFinite(closePrice) && closePrice > 0 ? closePrice : legacyEntry,
+          closePrice: legacyAnchoredClose,
           marketClosePrice: legacyMarketClose,
           pipDecimals: legacyAsset?.pipDecimals,
           statusOverride: params.statusOverride,
@@ -1903,7 +1926,7 @@ export async function settleTradeAtomic(
           payoutRate: Number(legacyTrade.payout_percentage ?? 92),
           direction: String(legacyTrade.direction || "CALL"),
           entryPrice: legacyEntry,
-          closePrice: Number.isFinite(closePrice) && closePrice > 0 ? closePrice : legacyEntry,
+          closePrice: legacyAnchoredClose,
           statusOverride: params.statusOverride,
         });
       }
@@ -1914,25 +1937,27 @@ export async function settleTradeAtomic(
         Number.isFinite((math as any).effectiveClosePrice) &&
         (math as any).effectiveClosePrice > 0
           ? (math as any).effectiveClosePrice
-          : Number.isFinite(closePrice) && closePrice > 0
-          ? closePrice
-          : legacyEntry;
+          : legacyAnchoredClose;
 
-      const updatedLegacy = await q(
-        `UPDATE trade_history
-         SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
-             profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
-         WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
-         RETURNING *`,
-        [math.outcome, legacyEffectiveClosePrice, math.credit, math.pnl, cleanId, legacyUserId]
-      ).catch(() =>
-        q(
-          `UPDATE trade_history
-           SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
-           WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
-           RETURNING *`,
-          [math.outcome, legacyEffectiveClosePrice, math.credit, math.pnl, cleanId, legacyUserId]
-        )
+      const updatedLegacy = await runTxQueryWithFallback(
+        q,
+        () =>
+          q(
+            `UPDATE trade_history
+             SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
+                 profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
+             WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
+             RETURNING *`,
+            [math.outcome, legacyEffectiveClosePrice, math.credit, math.pnl, cleanId, legacyUserId]
+          ),
+        () =>
+          q(
+            `UPDATE trade_history
+             SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
+             WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
+             RETURNING *`,
+            [math.outcome, legacyEffectiveClosePrice, math.credit, math.pnl, cleanId, legacyUserId]
+          )
       );
       if (!updatedLegacy[0]) {
         const legStatus = normalizeTradeStatus(legacyTrade.outcome ?? legacyTrade.status);
@@ -2031,49 +2056,72 @@ export async function settleTradeAtomic(
     }
 
     // Canonical `trades` settlement path
-    if (!isOpenTradeStatus(trade.status) || trade.settled_at) {
-      const existingAcctRows = trade.account_id
-        ? await q("SELECT id, balance, legacy_account_id, account_type FROM trading_accounts WHERE id = $1::uuid LIMIT 1", [trade.account_id]).catch(() => [])
+    const buildAlreadySettledCanonicalResponse = async (settledRow: Record<string, any>) => {
+      const existingAcctRows = settledRow.account_id
+        ? await runTxOptionalQuery(
+            q,
+            "SELECT id, balance, legacy_account_id, account_type FROM trading_accounts WHERE id = $1::uuid LIMIT 1",
+            [settledRow.account_id],
+            []
+          )
         : [];
       const existingAcct = existingAcctRows[0] || null;
-      const existingNormStatus = normalizeTradeStatus(trade.status);
-      const existingStake = roundMoney2(Number(trade.locked_stake ?? trade.stake_amount ?? 0));
-      const existingPayoutRate = normalizePayoutRate(trade.payout_rate ?? 0.92);
-      const existingPnl = roundMoney2(Number(trade.profit_loss ?? 0));
+      const existingNormStatus = normalizeTradeStatus(settledRow.status);
+      const existingStake = roundMoney2(Number(settledRow.locked_stake ?? settledRow.stake_amount ?? 0));
+      const existingPayoutRate = normalizePayoutRate(settledRow.payout_rate ?? 0.92);
       const existingCredit =
-        trade.credited_amount !== null && trade.credited_amount !== undefined
-          ? roundMoney2(Number(trade.credited_amount))
+        settledRow.credited_amount !== null && settledRow.credited_amount !== undefined
+          ? roundMoney2(Number(settledRow.credited_amount))
           : computeExpectedTradePayout({
               status: existingNormStatus,
               stake: existingStake,
               payoutRate: existingPayoutRate,
-              potentialPayout: trade.potential_payout !== null && trade.potential_payout !== undefined ? Number(trade.potential_payout) : null,
+              potentialPayout:
+                settledRow.potential_payout !== null && settledRow.potential_payout !== undefined
+                  ? Number(settledRow.potential_payout)
+                  : null,
             });
-      const existingExpiresMs = trade.expires_at ? new Date(trade.expires_at).getTime() : undefined;
+      const existingExpiresMs = settledRow.expires_at ? new Date(settledRow.expires_at).getTime() : undefined;
       const existingSnapshot = resolvePersistedTradeSettlementSnapshot({
         status: existingNormStatus,
-        direction: trade.direction,
-        strikePrice: Number(trade.entry_price ?? 0),
-        closePrice: trade.exit_price !== null && trade.exit_price !== undefined ? Number(trade.exit_price) : undefined,
+        direction: settledRow.direction,
+        strikePrice: Number(settledRow.entry_price ?? 0),
+        closePrice:
+          settledRow.exit_price !== null && settledRow.exit_price !== undefined
+            ? Number(settledRow.exit_price)
+            : undefined,
         investment: existingStake,
         payoutPercentage: Math.round(existingPayoutRate * 100),
         payoutAmount: existingCredit,
-        creditedAmount: trade.credited_amount !== null && trade.credited_amount !== undefined ? Number(trade.credited_amount) : existingCredit,
-        potentialPayout: trade.potential_payout !== null && trade.potential_payout !== undefined ? Number(trade.potential_payout) : null,
+        creditedAmount:
+          settledRow.credited_amount !== null && settledRow.credited_amount !== undefined
+            ? Number(settledRow.credited_amount)
+            : existingCredit,
+        potentialPayout:
+          settledRow.potential_payout !== null && settledRow.potential_payout !== undefined
+            ? Number(settledRow.potential_payout)
+            : null,
       });
+      const existingPnl =
+        settledRow.profit_loss !== null &&
+        settledRow.profit_loss !== undefined &&
+        Number(settledRow.profit_loss) !== 0
+          ? roundMoney2(Number(settledRow.profit_loss))
+          : existingSnapshot.netPnl;
       return {
         ok: true,
         alreadySettled: true,
+        idempotencyKey: resolvedIdempotencyKey,
         trade: {
-          ...trade,
-          id: String(trade.legacy_trade_id || trade.id),
-          canonicalId: String(trade.id),
-          accountId: String(existingAcct?.legacy_account_id || trade.account_id || ""),
+          ...settledRow,
+          id: String(settledRow.legacy_trade_id || settledRow.id),
+          canonicalId: String(settledRow.id),
+          accountId: String(existingAcct?.legacy_account_id || settledRow.account_id || ""),
           accountType: existingAcct ? String(existingAcct.account_type) : undefined,
-          asset: String(trade.asset_symbol || ""),
-          direction: normalizeTradeDirection(trade.direction),
-          strikePrice: Number(trade.entry_price ?? 0),
-          closePrice: trade.exit_price !== null && trade.exit_price !== undefined ? Number(trade.exit_price) : undefined,
+          asset: String(settledRow.asset_symbol || ""),
+          direction: normalizeTradeDirection(settledRow.direction),
+          strikePrice: Number(settledRow.entry_price ?? 0),
+          closePrice: existingSnapshot.exitPrice,
           investment: existingStake,
           lockedStake: existingStake,
           pnl: existingPnl,
@@ -2083,12 +2131,22 @@ export async function settleTradeAtomic(
           settlementAdjustmentReason: existingSnapshot.adjustmentReason,
           ...(existingExpiresMs ? { expiresAt: existingExpiresMs } : {}),
           status: existingNormStatus,
+          settledAt: settledRow.settled_at || settledRow.closed_at || null,
         },
-        resolvedAccountId: String(existingAcct?.legacy_account_id || trade.account_id || ""),
+        resolvedAccountId: String(existingAcct?.legacy_account_id || settledRow.account_id || ""),
+        accountType: existingAcct ? String(existingAcct.account_type) : undefined,
         accountBalance: existingAcct ? roundMoney2(Number(existingAcct.balance)) : null,
+        credit: existingSnapshot.grossPayout,
+        creditedAmount: existingSnapshot.grossPayout,
+        pnl: existingPnl,
+        settlementAdjustmentReason: existingSnapshot.adjustmentReason,
         affiliateCommissions: [],
         drawdown: null,
       };
+    };
+
+    if (!isOpenTradeStatus(trade.status) || trade.settled_at) {
+      return buildAlreadySettledCanonicalResponse(trade);
     }
 
     const lockedStake = roundMoney2(Number(trade.locked_stake ?? trade.stake_amount));
@@ -2107,8 +2165,15 @@ export async function settleTradeAtomic(
         ? computeSynchronizedTickAtTime(assetMeta, expiresAtMs)?.price ?? null
         : null;
 
+    // Strictly anchor settlement exit price to the canonical shared market feed tick
+    // at `expires_at` when `useSharedFeedAnchor` is enabled (never trust stale/spoofed client closePrice).
     let effectiveClosePrice =
-      Number.isFinite(closePrice) && closePrice > 0
+      params.useSharedFeedAnchor &&
+      marketClosePrice !== null &&
+      Number.isFinite(marketClosePrice) &&
+      marketClosePrice > 0
+        ? marketClosePrice
+        : Number.isFinite(closePrice) && closePrice > 0
         ? closePrice
         : marketClosePrice && Number.isFinite(marketClosePrice) && marketClosePrice > 0
         ? marketClosePrice
@@ -2236,6 +2301,16 @@ export async function settleTradeAtomic(
     );
     const settledTrade = updatedTradeRows[0];
     if (!settledTrade) {
+      // Idempotent race recovery: another request settled the row first; return committed snapshot cleanly
+      const reloadedRows = await runTxOptionalQuery(
+        q,
+        "SELECT * FROM trades WHERE id = $1::uuid LIMIT 1",
+        [trade.id],
+        []
+      );
+      if (reloadedRows[0]) {
+        return buildAlreadySettledCanonicalResponse(reloadedRows[0]);
+      }
       throw new LedgerBusinessError(409, "ALREADY_SETTLED", "Trade was already settled.");
     }
 
@@ -2369,17 +2444,22 @@ export async function settleTradeAtomic(
         )
     );
 
-    // Log trade PnL in wallet_transactions when non-demo & non-zero amount
+    // Log trade PnL in wallet_transactions idempotently when non-demo & non-zero amount
     let pnlWalletTx: Record<string, any> | null = null;
     if (acctType !== "demo" && Math.abs(profitLoss) > 0) {
       const wt = await q(
         `INSERT INTO wallet_transactions (
           user_id, account_id, tx_type, network, tx_hash, amount, status, notes,
           account_type, legacy_user_id, created_at, updated_at
-        ) VALUES (
+        )
+        SELECT
           $1::uuid, $2::uuid, 'trade_pnl', 'TRADING', $3, $4, 'completed', $5,
           $6, $7, NOW(), NOW()
-        ) RETURNING id`,
+        WHERE NOT EXISTS (
+          SELECT 1 FROM wallet_transactions
+          WHERE tx_type = 'trade_pnl' AND tx_hash = $3 AND user_id = $1::uuid
+        )
+        RETURNING id`,
         [
           canonicalUserId,
           updatedTa.id,
@@ -2424,6 +2504,7 @@ export async function settleTradeAtomic(
     return {
       ok: true,
       alreadySettled: false,
+      idempotencyKey: resolvedIdempotencyKey,
       trade: {
         ...settledTrade,
         id: String(settledTrade.legacy_trade_id || settledTrade.id),
@@ -2431,6 +2512,7 @@ export async function settleTradeAtomic(
         accountId: resolvedLegacyAccountId,
         accountType: acctType,
         asset: settledTrade.asset_symbol,
+        direction: normalizeTradeDirection(settledTrade.direction ?? trade.direction),
         strikePrice: Number(settledTrade.entry_price),
         closePrice: Number(settledTrade.exit_price ?? effectiveClosePrice),
         rawClosePrice: rawClosePriceForAudit,
@@ -2455,6 +2537,64 @@ export async function settleTradeAtomic(
       affiliateCommissions,
     };
   });
+}
+
+/**
+ * Settles any overdue open trades for a user strictly on the server at each trade's
+ * persisted `expires_at` using the canonical shared market feed tick.
+ * Bounded (max 10 per call) and fully isolated so tab switches, reloads, or transient
+ * client/realtime failures never leave expired trades stuck open or out of balance sync.
+ */
+export async function settleExpiredTradesForUserAtomic(
+  runQuery: SqlQueryFn,
+  runTx: SqlTransactionRunner,
+  userProfile: Record<string, any>,
+  options?: { limit?: number }
+): Promise<{ settledCount: number; settledIds: string[] }> {
+  const email = String(userProfile?.email || "").trim();
+  if (!email) return { settledCount: 0, settledIds: [] };
+  const limit = Math.max(1, Math.min(20, Math.floor(Number(options?.limit ?? 10))));
+
+  const overdueRows = await runQuery(
+    `SELECT t.id, t.legacy_trade_id
+     FROM trades t
+     JOIN users u ON u.id = t.user_id
+     WHERE LOWER(u.email) = LOWER($1)
+       AND LOWER(COALESCE(t.status, '')) IN ('open', 'pending', 'active')
+       AND t.settled_at IS NULL
+       AND COALESCE(t.expires_at, t.opened_at + (COALESCE(t.duration_seconds, 30) * interval '1 second')) <= NOW()
+     ORDER BY t.opened_at ASC
+     LIMIT $2`,
+    [email, limit]
+  ).catch(() => []);
+
+  if (!Array.isArray(overdueRows) || overdueRows.length === 0) {
+    return { settledCount: 0, settledIds: [] };
+  }
+
+  const settledIds: string[] = [];
+  for (const row of overdueRows) {
+    const tid = String(row.legacy_trade_id || row.id || "").trim();
+    if (!tid) continue;
+    try {
+      const res = await settleTradeAtomic(runTx, {
+        userProfile,
+        tradeId: tid,
+        closePrice: 0,
+        applyHouseEdge: true,
+        enforceExpiry: true,
+        useSharedFeedAnchor: true,
+        idempotencyKey: `auto-settle:${String(row.id || tid)}`,
+      });
+      if (res?.ok && !res.alreadySettled) {
+        settledIds.push(tid);
+      }
+    } catch {
+      // Isolated per trade so one unready/edge row never disrupts snapshot or list queries
+    }
+  }
+
+  return { settledCount: settledIds.length, settledIds };
 }
 
 /**
@@ -2768,8 +2908,14 @@ export async function listUserTradesFromNeon(
       payoutPercentage: payoutPct,
       payoutAmount: snapshot.grossPayout,
       creditedAmount: snapshot.grossPayout,
-      pnl: Number(r.profit_loss ?? 0),
-      netPnl: Number(r.profit_loss ?? 0),
+      pnl:
+        r.profit_loss !== null && r.profit_loss !== undefined && Number(r.profit_loss) !== 0
+          ? roundMoney2(Number(r.profit_loss))
+          : snapshot.netPnl,
+      netPnl:
+        r.profit_loss !== null && r.profit_loss !== undefined && Number(r.profit_loss) !== 0
+          ? roundMoney2(Number(r.profit_loss))
+          : snapshot.netPnl,
       durationSeconds: rowDurationSec,
       status: normStatus,
       breachReason: r.breach_reason || undefined,
@@ -2815,8 +2961,14 @@ export async function listUserTradesFromNeon(
       payoutPercentage: legPct,
       payoutAmount: legSnapshot.grossPayout,
       creditedAmount: legSnapshot.grossPayout,
-      pnl: Number(r.profit_loss ?? 0),
-      netPnl: Number(r.profit_loss ?? 0),
+      pnl:
+        r.profit_loss !== null && r.profit_loss !== undefined && Number(r.profit_loss) !== 0
+          ? roundMoney2(Number(r.profit_loss))
+          : legSnapshot.netPnl,
+      netPnl:
+        r.profit_loss !== null && r.profit_loss !== undefined && Number(r.profit_loss) !== 0
+          ? roundMoney2(Number(r.profit_loss))
+          : legSnapshot.netPnl,
       durationSeconds: Number(r.duration_seconds ?? 30),
       status: normStatus,
       breachFlag: Boolean(r.breach_flag),
