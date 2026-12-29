@@ -2337,23 +2337,52 @@ export default function App() {
               accountId: trade.accountId,
               accountBalance: res.accountBalance ?? res.updatedBalance,
             });
-          } else if (res && res.ok === false) {
-            // Roll back rejected optimistic trade (e.g., live_funded rule violation)
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('bft-trade-confirmed', {
+                  detail: {
+                    tradeId: trade.id,
+                    asset: trade.asset,
+                    strikePrice: Number(serverTrade?.strikePrice ?? trade.strikePrice),
+                  },
+                })
+              );
+            }
+          } else {
+            // Roll back rejected optimistic trade & optimistic balance deduction cleanly
             setTrades((prev) => {
               const filtered = prev.filter((t) => t.id !== trade.id);
+              tradesRef.current = filtered;
               saveTrades(filtered);
               try {
                 localStorage.setItem('bft_trades', JSON.stringify(filtered));
               } catch {}
+              rehydrateActiveTradesInLedger(filtered);
               return filtered;
             });
+            const rollbackStake = Number(trade.investment || 0);
+            if (rollbackStake > 0) {
+              setAccounts((prevAccounts) => {
+                const restored = prevAccounts.map((acc) => {
+                  if (acc.id !== trade.accountId) return acc;
+                  const nextBal = Number((Number(acc.currentBalance || 0) + rollbackStake).toFixed(2));
+                  return {
+                    ...acc,
+                    currentBalance: nextBal,
+                    equity: nextBal,
+                  };
+                });
+                saveAccounts(restored);
+                return restored;
+              });
+            }
             if (typeof window !== 'undefined') {
               window.dispatchEvent(
                 new CustomEvent('bft-trade-rejected', {
                   detail: {
                     tradeId: trade.id,
-                    code: res.code,
-                    error: res.error || 'Trade rejected by server rules.',
+                    code: res?.code,
+                    error: res?.error || 'Trade could not be placed. Please try again.',
                   },
                 })
               );
@@ -2362,8 +2391,46 @@ export default function App() {
           }
           return res;
         })
-        .catch(() => {
+        .catch((err: any) => {
           clearAccountMutationInFlight(trade.accountId);
+          setTrades((prev) => {
+            const filtered = prev.filter((t) => t.id !== trade.id);
+            tradesRef.current = filtered;
+            saveTrades(filtered);
+            try {
+              localStorage.setItem('bft_trades', JSON.stringify(filtered));
+            } catch {}
+            rehydrateActiveTradesInLedger(filtered);
+            return filtered;
+          });
+          const rollbackStake = Number(trade.investment || 0);
+          if (rollbackStake > 0) {
+            setAccounts((prevAccounts) => {
+              const restored = prevAccounts.map((acc) => {
+                if (acc.id !== trade.accountId) return acc;
+                const nextBal = Number((Number(acc.currentBalance || 0) + rollbackStake).toFixed(2));
+                return {
+                  ...acc,
+                  currentBalance: nextBal,
+                  equity: nextBal,
+                };
+              });
+              saveAccounts(restored);
+              return restored;
+            });
+          }
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('bft-trade-rejected', {
+                detail: {
+                  tradeId: trade.id,
+                  code: 'NETWORK_ERROR',
+                  error: err?.message || 'Unable to place trade due to a connection error. Please try again.',
+                },
+              })
+            );
+          }
+          requestAccountStateSync('trade_error');
           return null;
         })
         .finally(() => {

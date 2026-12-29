@@ -111,6 +111,7 @@ export function startAuthenticatedRealtimeStream(
   let wsRenewTimer: number | null = null;
   let wsHydrateTimer: number | null = null;
   let wsConnecting = false;
+  let wsLastFailureAtMs = 0;
 
   const clearReconnect = () => {
     if (reconnectTimer !== null) {
@@ -183,6 +184,8 @@ export function startAuthenticatedRealtimeStream(
 
   const connectNeonRealtimeSealed = async () => {
     if (disposed || wsConnecting || document.visibilityState !== "visible") return;
+    // Avoid hammering /api/realtime/capabilities on repeated focus events after a failure
+    if (wsLastFailureAtMs > 0 && Date.now() - wsLastFailureAtMs < 30_000) return;
     wsConnecting = true;
     try {
       const res = await fetch(`${getApiBaseUrl()}/api/realtime/capabilities`, {
@@ -194,13 +197,23 @@ export function startAuthenticatedRealtimeStream(
         credentials: "include",
         cache: "no-store",
       });
-      if (!res.ok || disposed) return;
+      if (res.status === 401 || res.status === 403) {
+        wsLastFailureAtMs = Date.now();
+        teardownNeonRealtimeWs();
+        return;
+      }
+      if (!res.ok || disposed) {
+        wsLastFailureAtMs = Date.now();
+        return;
+      }
       const data = await res.json().catch(() => null);
       if (!data?.enabled || !data?.url || !data?.capabilities || disposed) {
         // Server does not have NEON_REALTIME_SECRET configured yet — stay cleanly on SSE.
+        wsLastFailureAtMs = Date.now();
         return;
       }
 
+      wsLastFailureAtMs = 0;
       const { createRealtimeClient } = await import("@neon/realtime/client");
       if (disposed) return;
 
@@ -239,6 +252,7 @@ export function startAuthenticatedRealtimeStream(
       }
     } catch {
       // Gracefully keep SSE + polling running if WS or capabilities are unavailable
+      wsLastFailureAtMs = Date.now();
       teardownNeonRealtimeWs();
     } finally {
       wsConnecting = false;

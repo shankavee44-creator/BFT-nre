@@ -1,4 +1,4 @@
-import { neon, Pool } from "@neondatabase/serverless";
+import { neon, Pool, type PoolClient } from "@neondatabase/serverless";
 import {
   resolveServerDatabaseUrl,
   resolveServerSecret,
@@ -595,7 +595,10 @@ function createQueryRunner(dbUrl: string) {
   if (!cleanUrl) {
     throw new ServerDatabaseConfigError();
   }
-  const sql = neon(cleanUrl, { fetchOptions: { cache: "no-store" } });
+  // Never pass `fetchOptions: { cache: "no-store" }` here: Cloudflare Workers
+  // throws `The 'cache' field on 'RequestInitializerDict' is not implemented`
+  // on fetch() when `cache` is set, and Neon HTTP SQL uses POST (uncached).
+  const sql = neon(cleanUrl);
   return async <T = Record<string, any>>(text: string, params: any[] = []): Promise<T[]> => {
     return runWithDatabaseRetry(
       async () => {
@@ -619,28 +622,38 @@ function createWorkerTransactionRunner(dbUrl: string): SqlTransactionRunner {
     ) => Promise<T>
   ): Promise<T> => {
     const pool = new Pool({ connectionString: pooledUrl });
-    const client = await runWithDatabaseRetry(() => pool.connect(), {
-      maxAttempts: 3,
-      baseDelayMs: 150,
-      timeoutMs: 10_000,
-    });
+    let client: PoolClient | null = null;
     try {
+      client = await runWithDatabaseRetry<PoolClient>(() => pool.connect(), {
+        maxAttempts: 3,
+        baseDelayMs: 150,
+        timeoutMs: 10_000,
+      });
       await client.query("BEGIN");
+      const activeClient = client;
       const txQuery = async <R = Record<string, any>>(
         text: string,
         params: any[] = []
       ): Promise<R[]> => {
-        const res = await client.query(text, params);
+        const res = await activeClient.query(text, params);
         return res.rows as R[];
       };
       const result = await fn(txQuery);
       await client.query("COMMIT");
       return result;
     } catch (err) {
-      await client.query("ROLLBACK").catch(() => {});
+      if (client) {
+        await client.query("ROLLBACK").catch(() => {});
+      }
       throw err;
     } finally {
-      client.release();
+      if (client) {
+        try {
+          client.release();
+        } catch {
+          // ignore release error on closed socket
+        }
+      }
       await pool.end().catch(() => {});
     }
   };
@@ -708,95 +721,96 @@ async function resolveWorkerAdminUser(
 }
 
 let workerSchemaInitForDbUrl: string | null = null;
-let workerSchemaInitPromise: Promise<void> | null = null;
 
 async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, dbUrlKey?: string) {
-  if (workerSchemaInitDone && (!dbUrlKey || workerSchemaInitForDbUrl === dbUrlKey)) return;
-  if (workerSchemaInitPromise && (!dbUrlKey || workerSchemaInitForDbUrl === dbUrlKey)) {
-    return workerSchemaInitPromise;
-  }
-  workerSchemaInitForDbUrl = dbUrlKey || "configured";
-  workerSchemaInitPromise = (async () => {
-    try {
-      const probeRows = await query<{
-        u: string | null;
-        up: string | null;
-        ta: string | null;
-        wt: string | null;
-        npi: string | null;
-        bh: string | null;
-        kyc: string | null;
-        cma: string | null;
-        ass: string | null;
-        un: string | null;
-        ga: string | null;
-        nr: string | null;
-        has_provider_cols: boolean;
-        has_deposit_cols: boolean;
-        has_profile_ext_cols: boolean;
-      }>(
-        `SELECT
-          to_regclass('public.users')::text AS u,
-          to_regclass('public.user_profiles')::text AS up,
-          to_regclass('public.trading_accounts')::text AS ta,
-          to_regclass('public.wallet_transactions')::text AS wt,
-          to_regclass('public.nowpayments_invoices')::text AS npi,
-          to_regclass('public.bonus_history')::text AS bh,
-          to_regclass('public.kyc_verifications')::text AS kyc,
-          to_regclass('public.country_manager_applications')::text AS cma,
-          to_regclass('public.affiliate_social_submissions')::text AS ass,
-          to_regclass('public.user_notifications')::text AS un,
-          to_regclass('public.global_announcements')::text AS ga,
-          to_regclass('public.notification_reads')::text AS nr,
-          (
-            SELECT COUNT(*)::int >= 3
-            FROM information_schema.columns
-            WHERE table_schema = 'public'
-              AND table_name = 'nowpayments_invoices'
-              AND column_name IN ('provider', 'provider_payment_id', 'status')
-          ) AS has_provider_cols,
-          (
-            SELECT COUNT(*)::int >= 2
-            FROM information_schema.columns
-            WHERE table_schema = 'public'
-              AND table_name = 'deposits'
-              AND column_name IN ('provider_payment_id', 'order_id')
-          ) AS has_deposit_cols,
-          (
-            SELECT COUNT(*)::int >= 4
-            FROM information_schema.columns
-            WHERE table_schema = 'public'
-              AND table_name = 'user_profiles'
-              AND column_name IN ('two_fa_verified_at', 'country_manager_status', 'affiliate_profile_locked', 'timezone')
-          ) AS has_profile_ext_cols`
-      ).catch(() => []);
-      const probe = probeRows[0];
-      if (
-        probe &&
-        probe.u &&
-        probe.up &&
-        probe.ta &&
-        probe.wt &&
-        probe.npi &&
-        probe.bh &&
-        probe.kyc &&
-        probe.cma &&
-        probe.ass &&
-        probe.un &&
-        probe.ga &&
-        probe.nr &&
-        probe.has_provider_cols &&
-        probe.has_deposit_cols &&
-        probe.has_profile_ext_cols
-      ) {
-        workerSchemaInitDone = true;
-        return;
-      }
-    } catch {
-      // Proceed to idempotent DDL below if probe fails
-    }
+  const normalizedKey = dbUrlKey || "configured";
+  if (workerSchemaInitDone && workerSchemaInitForDbUrl === normalizedKey) return;
 
-    const statements = [
+  // IMPORTANT: Never share an in-flight I/O Promise across Cloudflare Worker requests
+  // (awaiting another request's fetch Promise throws "Cannot perform I/O on behalf of a different request").
+  // Run a single lightweight read probe per cold isolate; do NOT fall through into 100+ DDL
+  // subrequests if the probe itself fails due to a transient DB/network error.
+  const probeRows = await query<{
+    u: string | null;
+    up: string | null;
+    ta: string | null;
+    wt: string | null;
+    npi: string | null;
+    bh: string | null;
+    kyc: string | null;
+    cma: string | null;
+    ass: string | null;
+    un: string | null;
+    ga: string | null;
+    nr: string | null;
+    has_provider_cols: boolean;
+    has_deposit_cols: boolean;
+    has_profile_ext_cols: boolean;
+  }>(
+    `SELECT
+      to_regclass('public.users')::text AS u,
+      to_regclass('public.user_profiles')::text AS up,
+      to_regclass('public.trading_accounts')::text AS ta,
+      to_regclass('public.wallet_transactions')::text AS wt,
+      to_regclass('public.nowpayments_invoices')::text AS npi,
+      to_regclass('public.bonus_history')::text AS bh,
+      to_regclass('public.kyc_verifications')::text AS kyc,
+      to_regclass('public.country_manager_applications')::text AS cma,
+      to_regclass('public.affiliate_social_submissions')::text AS ass,
+      to_regclass('public.user_notifications')::text AS un,
+      to_regclass('public.global_announcements')::text AS ga,
+      to_regclass('public.notification_reads')::text AS nr,
+      (
+        SELECT COUNT(*)::int >= 3
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'nowpayments_invoices'
+          AND column_name IN ('provider', 'provider_payment_id', 'status')
+      ) AS has_provider_cols,
+      (
+        SELECT COUNT(*)::int >= 2
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'deposits'
+          AND column_name IN ('provider_payment_id', 'order_id')
+      ) AS has_deposit_cols,
+      (
+        SELECT COUNT(*)::int >= 4
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'user_profiles'
+          AND column_name IN ('two_fa_verified_at', 'country_manager_status', 'affiliate_profile_locked', 'timezone')
+      ) AS has_profile_ext_cols`
+  );
+  const probe = probeRows[0];
+  if (
+    probe &&
+    probe.u &&
+    probe.up &&
+    probe.ta &&
+    probe.wt &&
+    probe.npi &&
+    probe.bh &&
+    probe.kyc &&
+    probe.cma &&
+    probe.ass &&
+    probe.un &&
+    probe.ga &&
+    probe.nr &&
+    probe.has_provider_cols &&
+    probe.has_deposit_cols &&
+    probe.has_profile_ext_cols
+  ) {
+    workerSchemaInitForDbUrl = normalizedKey;
+    workerSchemaInitDone = true;
+    return;
+  }
+
+  // Only run targeted missing DDL groups so a single Worker request stays well within
+  // Cloudflare's subrequest budget.
+  const statements: string[] = [];
+  if (!probe?.has_profile_ext_cols) {
+    statements.push(
       "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS address TEXT",
       "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS date_of_birth TEXT",
       "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS telegram_handle TEXT",
@@ -809,7 +823,11 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
       "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS country_manager_status TEXT",
       "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS affiliate_profile_locked BOOLEAN DEFAULT FALSE",
       "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS social_platform_type TEXT",
-      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS social_platform_links JSONB DEFAULT '[]'::jsonb",
+      "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS social_platform_links JSONB DEFAULT '[]'::jsonb"
+    );
+  }
+  if (!probe?.kyc) {
+    statements.push(
       `CREATE TABLE IF NOT EXISTS kyc_verifications (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -826,25 +844,29 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
         status TEXT NOT NULL DEFAULT 'pending',
         submitted_at TIMESTAMPTZ DEFAULT NOW(),
         reviewed_at TIMESTAMPTZ
-      )`,
-      "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS front_file_name TEXT",
-      "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS back_file_name TEXT",
-      "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS selfie_file_name TEXT",
-      "ALTER TABLE kyc_verifications ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ",
-      ...NEON_LEDGER_SCHEMA_STATEMENTS,
-      ...NEON_UNIFIED_SCHEMA_STATEMENTS,
-      ...ADMIN_AUDIT_SCHEMA_STATEMENTS,
-      ...NEON_NOTIFICATION_AND_TIMEZONE_SCHEMA_STATEMENTS,
-    ];
-    for (const stmt of statements) {
-      await query(stmt).catch(() => {});
-    }
-    workerSchemaInitDone = true;
-  })().finally(() => {
-    workerSchemaInitPromise = null;
-  });
+      )`
+    );
+  }
+  if (!probe?.u || !probe?.ta || !probe?.wt) {
+    statements.push(...NEON_LEDGER_SCHEMA_STATEMENTS);
+  }
+  if (!probe?.npi || !probe?.bh || !probe?.has_provider_cols || !probe?.has_deposit_cols) {
+    statements.push(...NEON_UNIFIED_SCHEMA_STATEMENTS);
+  }
+  if (!probe?.cma || !probe?.ass) {
+    statements.push(...ADMIN_AUDIT_SCHEMA_STATEMENTS);
+  }
+  if (!probe?.un || !probe?.ga || !probe?.nr || !probe?.has_profile_ext_cols) {
+    statements.push(...NEON_NOTIFICATION_AND_TIMEZONE_SCHEMA_STATEMENTS);
+  }
 
-  return workerSchemaInitPromise;
+  // Cap per-request DDL subrequests to leave ample headroom for the actual API query
+  const maxDdlSubrequests = 30;
+  for (const stmt of statements.slice(0, maxDdlSubrequests)) {
+    await query(stmt).catch(() => {});
+  }
+  workerSchemaInitForDbUrl = normalizedKey;
+  workerSchemaInitDone = true;
 }
 
 function formatUserProfile(
@@ -1433,6 +1455,17 @@ function buildClearSessionCookieHeader(request: Request): string {
   return `bft_session=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; ${sameSite}`;
 }
 
+function extractWorkerSessionTokens(request: Request): {
+  bearerToken: string | null;
+  cookieToken: string | null;
+} {
+  const authHeader = request.headers.get("Authorization") || "";
+  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() || null : null;
+  const cookies = parseCookies(request.headers.get("Cookie"));
+  const cookieToken = cookies["bft_session"] ? String(cookies["bft_session"]).trim() || null : null;
+  return { bearerToken, cookieToken };
+}
+
 async function resolveAuthUser(
   request: Request,
   env: WorkerEnv,
@@ -1440,15 +1473,12 @@ async function resolveAuthUser(
   body?: Record<string, any>,
   options?: { requireValidToken?: boolean }
 ) {
-  const authHeader = request.headers.get("Authorization") || "";
-  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() || null : null;
-  const cookies = parseCookies(request.headers.get("Cookie"));
-  const cookieToken = cookies["bft_session"] ? String(cookies["bft_session"]).trim() || null : null;
+  const { bearerToken, cookieToken } = extractWorkerSessionTokens(request);
   for (const token of [bearerToken, cookieToken]) {
     if (!token) continue;
-    const decoded = await verifySessionToken(env, token);
+    const decoded = await verifySessionToken(env, token).catch(() => null);
     if (decoded) {
-      const revoked = await isNeonUserSessionRevoked(query, token);
+      const revoked = await isNeonUserSessionRevoked(query, token).catch(() => false);
       if (revoked) continue;
       const found = await findUser(query, { userId: decoded.sub, email: decoded.email });
       if (found) return found;
@@ -1943,31 +1973,48 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
 
     // 5. Current authenticated user & unified session snapshot (always direct from Neon)
     if ((rawPath === "/api/auth/me" || rawPath === "/api/session") && method === "GET") {
+      const { bearerToken, cookieToken } = extractWorkerSessionTokens(request);
+      const hasPresentedCredentials = Boolean(bearerToken || cookieToken);
       const userRow = await resolveAuthUser(request, env, query, undefined, {
         requireValidToken: true,
       });
       if (!userRow) {
-        return jsonResponse(request, {
-          ok: false,
-          authenticated: false,
-          user: null,
-          accounts: [],
-          twoFactor: {
-            two_fa_enabled: false,
-            twoFactorEnabled: false,
-            is2faEnabled: false,
-            two_fa_configured: false,
-            hasSecret: false,
-            two_fa_verified_at: null,
-            twoFaVerifiedAt: null,
+        const extraHeaders = cookieToken
+          ? { "Set-Cookie": buildClearSessionCookieHeader(request) }
+          : undefined;
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            authenticated: false,
+            ...(hasPresentedCredentials
+              ? {
+                  code: "SESSION_INVALID",
+                  error: "Session is invalid or expired. Please sign in again.",
+                }
+              : {}),
+            user: null,
+            accounts: [],
+            twoFactor: {
+              two_fa_enabled: false,
+              twoFactorEnabled: false,
+              is2faEnabled: false,
+              two_fa_configured: false,
+              hasSecret: false,
+              two_fa_verified_at: null,
+              twoFaVerifiedAt: null,
+            },
+            serverTime: Date.now(),
           },
-          serverTime: Date.now(),
-        });
+          hasPresentedCredentials ? 401 : 200,
+          extraHeaders
+        );
       }
+      const fallbackTwoFa = resolveAuthoritativeTwoFaFields(userRow, null);
       const [latestKyc, accounts, twoFactor] = await Promise.all([
-        getLatestKyc(query, String(userRow.id)),
+        getLatestKyc(query, String(userRow.id)).catch(() => null),
         getAccountsForUser(query, String(userRow.id), String(userRow.email)),
-        readAuthoritativeTwoFaStatus(query, userRow),
+        readAuthoritativeTwoFaStatus(query, userRow).catch(() => fallbackTwoFa),
       ]);
       const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
       const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
@@ -4271,24 +4318,47 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       }
 
       if (rawPath === "/api/realtime/capabilities") {
-        const canonicalRows = await query(
-          "SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
-          [userRow.email]
-        ).catch(() => []);
-        const result = await mintUserRealtimeCapabilities({
-          env,
-          databaseUrl: dbUrl,
-          userRow,
-          canonicalUserId: canonicalRows[0]?.id ? String(canonicalRows[0].id) : null,
-        });
-        return jsonResponse(request, result, 200);
+        try {
+          const canonicalRows = await query(
+            "SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+            [userRow.email]
+          ).catch(() => []);
+          const result = await mintUserRealtimeCapabilities({
+            env,
+            databaseUrl: dbUrl,
+            userRow,
+            canonicalUserId: canonicalRows[0]?.id ? String(canonicalRows[0].id) : null,
+          });
+          return jsonResponse(request, result, 200);
+        } catch (capErr: any) {
+          console.error(
+            `[Worker ${method} ${rawPath}] Capability fallback:`,
+            redactDatabaseSecrets(String(capErr?.message || capErr || ""))
+          );
+          return jsonResponse(
+            request,
+            {
+              ok: true,
+              enabled: false,
+              transport: "sse_neon_projection",
+              fallbackTransport: "sse_neon_projection",
+              endpointConfigured: false,
+              secretConfigured: false,
+              dbName: "neondb",
+              reason: "Unable to issue Neon Realtime capabilities; using authenticated SSE sync.",
+              capabilities: null,
+            },
+            200
+          );
+        }
       }
 
       const buildUserSnapshot = async (activeUser: Record<string, any>) => {
+        const fallbackTwoFa = resolveAuthoritativeTwoFaFields(activeUser, null);
         const [latestKyc, accounts, twoFactor] = await Promise.all([
-          getLatestKyc(query, String(activeUser.id)),
-          getAccountsForUser(query, String(activeUser.id), String(activeUser.email)),
-          readAuthoritativeTwoFaStatus(query, activeUser),
+          getLatestKyc(query, String(activeUser.id)).catch(() => null),
+          getAccountsForUser(query, String(activeUser.id), String(activeUser.email)).catch(() => []),
+          readAuthoritativeTwoFaStatus(query, activeUser).catch(() => fallbackTwoFa),
         ]);
         const selfAcc = accounts.find(
           (a) => a.tier === "personal" || a.phase === "personal_live"
@@ -4309,12 +4379,59 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       };
 
       if (rawPath === "/api/realtime/snapshot" || rawPath === "/api/dashboard") {
-        const snapshot = await buildUserSnapshot(userRow);
-        return jsonResponse(request, snapshot, 200);
+        try {
+          const snapshot = await buildUserSnapshot(userRow);
+          return jsonResponse(request, snapshot, 200);
+        } catch (snapErr: any) {
+          console.error(
+            `[Worker ${method} ${rawPath}] Snapshot error:`,
+            redactDatabaseSecrets(String(snapErr?.message || snapErr || ""))
+          );
+          const classified = classifyServerDatabaseError(snapErr, databaseConfigured, {
+            routePath: rawPath,
+          });
+          return jsonResponse(
+            request,
+            {
+              ok: false,
+              code: classified.code,
+              error:
+                classified.status === 503
+                  ? classified.error
+                  : "Failed to load dashboard snapshot. Please retry.",
+              timestamp: Date.now(),
+            },
+            classified.status
+          );
+        }
       }
 
       // Bounded SSE stream for Cloudflare Workers wall-clock safety (24s max, 3s poll)
-      const initialSnapshot = await buildUserSnapshot(userRow);
+      let initialSnapshot: AuthoritativeRealtimeSnapshot;
+      try {
+        initialSnapshot = await buildUserSnapshot(userRow);
+      } catch (streamErr: any) {
+        console.error(
+          `[Worker ${method} ${rawPath}] Stream init error:`,
+          redactDatabaseSecrets(String(streamErr?.message || streamErr || ""))
+        );
+        const classified = classifyServerDatabaseError(streamErr, databaseConfigured, {
+          routePath: rawPath,
+        });
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: classified.code,
+            error:
+              classified.status === 503
+                ? classified.error
+                : "Failed to initialize live stream. Please retry.",
+            timestamp: Date.now(),
+          },
+          classified.status
+        );
+      }
       const sseEncoder = new TextEncoder();
       let closed = false;
       let pollInFlight = false;
@@ -4431,22 +4548,42 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           NO_CACHE_HEADERS
         );
       }
-      const { notifications, unreadCount } = await listMergedUserNotificationsFromNeon(
-        query,
-        String(user.id)
-      );
-      return jsonResponse(
-        request,
-        {
-          ok: true,
-          source: "neon",
-          syncedAt: new Date().toISOString(),
-          unreadCount,
-          notifications,
-        },
-        200,
-        NO_CACHE_HEADERS
-      );
+      try {
+        const { notifications, unreadCount } = await listMergedUserNotificationsFromNeon(
+          query,
+          String(user.id)
+        );
+        return jsonResponse(
+          request,
+          {
+            ok: true,
+            source: "neon",
+            syncedAt: new Date().toISOString(),
+            unreadCount,
+            notifications,
+          },
+          200,
+          NO_CACHE_HEADERS
+        );
+      } catch (notifErr: any) {
+        console.error(
+          `[Worker ${method} ${rawPath}] Isolated notifications fallback:`,
+          redactDatabaseSecrets(String(notifErr?.message || notifErr || ""))
+        );
+        return jsonResponse(
+          request,
+          {
+            ok: true,
+            degraded: true,
+            source: "neon",
+            syncedAt: new Date().toISOString(),
+            unreadCount: 0,
+            notifications: [],
+          },
+          200,
+          NO_CACHE_HEADERS
+        );
+      }
     }
 
     if (rawPath === "/api/notifications/read" && method === "POST") {
@@ -4740,7 +4877,9 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
     }
     const safeErrMsg = redactDatabaseSecrets(String(err?.message || err || ""));
     console.error(`[Worker ${method} ${rawPath}] Error:`, safeErrMsg);
-    const classified = classifyServerDatabaseError(err, databaseConfigured);
+    const classified = classifyServerDatabaseError(err, databaseConfigured, {
+      routePath: rawPath,
+    });
     return jsonResponse(
       request,
       {

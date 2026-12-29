@@ -207,9 +207,14 @@ async function resolveAuthenticatedNeonUser(
   let tokenEmail = "";
 
   for (const token of candidateTokens) {
-    const decoded = verifyNeonSessionToken(token);
+    let decoded: ReturnType<typeof verifyNeonSessionToken> = null;
+    try {
+      decoded = verifyNeonSessionToken(token);
+    } catch {
+      decoded = null;
+    }
     if (decoded) {
-      const revoked = await isNeonUserSessionRevoked(queryNeon, token);
+      const revoked = await isNeonUserSessionRevoked(queryNeon, token).catch(() => false);
       if (revoked) continue;
       tokenSub = decoded.sub || "";
       tokenEmail = decoded.email || "";
@@ -737,18 +742,25 @@ export function registerNeonRoutes(
   // 5. Current Authenticated User & Accounts (Reads directly from Neon PostgreSQL)
   app.get(["/api/auth/me", "/api/session"], async (req, res) => {
     try {
+      const { bearerToken, cookieToken } = extractRequestSessionTokens(req);
+      const hasPresentedCredentials = Boolean(bearerToken || cookieToken);
       const userRow = await resolveAuthenticatedNeonUser(req, {
         allowAutoProvision: false,
         requireValidToken: true,
       });
       if (!userRow) {
-        const { cookieToken } = extractRequestSessionTokens(req);
         if (cookieToken) {
           clearSessionCookie(req, res);
         }
-        return res.status(200).json({
+        return res.status(hasPresentedCredentials ? 401 : 200).json({
           ok: false,
           authenticated: false,
+          ...(hasPresentedCredentials
+            ? {
+                code: "SESSION_INVALID",
+                error: "Session is invalid or expired. Please sign in again.",
+              }
+            : {}),
           user: null,
           accounts: [],
           twoFactor: {
@@ -764,10 +776,11 @@ export function registerNeonRoutes(
         });
       }
 
+      const fallbackTwoFa = resolveAuthoritativeTwoFaFields(userRow, null);
       const [latestKyc, accounts, twoFactor] = await Promise.all([
-        getLatestNeonKycVerification(String(userRow.id)),
+        getLatestNeonKycVerification(String(userRow.id)).catch(() => null),
         getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
-        readAuthoritativeTwoFaStatus(queryNeon, userRow),
+        readAuthoritativeTwoFaStatus(queryNeon, userRow).catch(() => fallbackTwoFa),
       ]);
       const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
       const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
@@ -791,10 +804,15 @@ export function registerNeonRoutes(
         serverTime: Date.now(),
       });
     } catch (err: any) {
-      console.error("[GET /api/auth/me] Neon error:", err?.message || err);
-      return res.status(500).json({
+      const safeErr = redactDatabaseSecrets(String(err?.message || err || ""));
+      console.error("[GET /api/auth/me] Neon error:", safeErr);
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured(), {
+        routePath: req.path,
+      });
+      return res.status(classified.status).json({
         ok: false,
-        error: err?.message || "Failed to load authenticated profile from Neon PostgreSQL.",
+        code: classified.code,
+        error: classified.error,
       });
     }
   });
@@ -1522,10 +1540,18 @@ export function registerNeonRoutes(
           ...(err.details || {}),
         });
       }
-      console.error("[POST /api/trades] Neon error:", err?.message || err);
-      return res.set(NO_CACHE_HEADERS).status(500).json({
+      const safeErr = redactDatabaseSecrets(String(err?.message || err || ""));
+      console.error("[POST /api/trades] Neon error:", safeErr);
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured(), {
+        routePath: req.path,
+      });
+      return res.set(NO_CACHE_HEADERS).status(classified.status).json({
         ok: false,
-        error: err?.message || "Failed to save trade to Neon PostgreSQL.",
+        code: classified.code,
+        error:
+          classified.status === 503
+            ? classified.error
+            : "Failed to save trade. Please try again.",
       });
     }
   });
@@ -3253,10 +3279,11 @@ export function registerNeonRoutes(
   // Strictly requires valid session token/cookie; never leaks sensitive fields.
   // ============================================================================
   const buildUserSnapshotForRequest = async (userRow: Record<string, any>) => {
+    const fallbackTwoFa = resolveAuthoritativeTwoFaFields(userRow, null);
     const [latestKyc, accounts, twoFactor] = await Promise.all([
-      getLatestNeonKycVerification(String(userRow.id)),
-      getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
-      readAuthoritativeTwoFaStatus(queryNeon, userRow),
+      getLatestNeonKycVerification(String(userRow.id)).catch(() => null),
+      getNeonAccountsForUser(String(userRow.id), String(userRow.email)).catch(() => []),
+      readAuthoritativeTwoFaStatus(queryNeon, userRow).catch(() => fallbackTwoFa),
     ]);
     const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
     const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
@@ -3285,7 +3312,17 @@ export function registerNeonRoutes(
     } catch (err: any) {
       const safeErr = redactDatabaseSecrets(String(err?.message || err || ""));
       console.error(`[GET ${req.path}] error:`, safeErr);
-      return res.status(500).json({ ok: false, error: "Failed to build live snapshot." });
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured(), {
+        routePath: req.path,
+      });
+      return res.status(classified.status).json({
+        ok: false,
+        code: classified.code,
+        error:
+          classified.status === 503
+            ? classified.error
+            : "Failed to build live snapshot.",
+      });
     }
   });
 
@@ -3443,7 +3480,7 @@ export function registerNeonRoutes(
       if (!user) {
         return res.status(401).json({ ok: false, error: "Authentication required." });
       }
-      await testAndInitNeonConnection();
+      await testAndInitNeonConnection().catch(() => {});
       const { notifications, unreadCount } = await listMergedUserNotificationsFromNeon(
         queryNeon,
         String(user.id)
@@ -3457,9 +3494,17 @@ export function registerNeonRoutes(
       });
     } catch (err: any) {
       res.set(NO_CACHE_HEADERS);
-      return res.status(500).json({
-        ok: false,
-        error: err?.message || "Failed to load notifications.",
+      console.error(
+        "[GET /api/notifications] Isolated fallback:",
+        redactDatabaseSecrets(String(err?.message || err || ""))
+      );
+      return res.status(200).json({
+        ok: true,
+        degraded: true,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        unreadCount: 0,
+        notifications: [],
       });
     }
   });

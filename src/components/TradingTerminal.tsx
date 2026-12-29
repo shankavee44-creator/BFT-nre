@@ -1253,6 +1253,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
   // Notifications & Modals
   const [tradeError, setTradeError] = useState<string | null>(null);
   const [tradeSuccess, setTradeSuccess] = useState<string | null>(null);
+  const tradeSuccessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isAssetModalOpen, setIsAssetModalOpen] = useState(false);
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [isBreachModalOpen, setIsBreachModalOpen] = useState(false);
@@ -1338,10 +1339,43 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const clearSuccessBanner = () => {
+      if (tradeSuccessTimerRef.current) {
+        clearTimeout(tradeSuccessTimerRef.current);
+        tradeSuccessTimerRef.current = null;
+      }
+      setTradeSuccess(null);
+    };
+    const handleTradeConfirmed = (evt: Event) => {
+      const customEvt = evt as CustomEvent<{
+        tradeId?: string;
+        asset?: string;
+        strikePrice?: number;
+        pipDecimals?: number;
+      }>;
+      const d = customEvt?.detail;
+      if (!d?.asset) return;
+      const matchedAsset = findAssetBySymbol(d.asset);
+      const decimals =
+        typeof d.pipDecimals === 'number' && Number.isFinite(d.pipDecimals)
+          ? d.pipDecimals
+          : matchedAsset?.pipDecimals ?? 5;
+      const priceNum = Number(d.strikePrice ?? 0);
+      setTradeError(null);
+      clearSuccessBanner();
+      setTradeSuccess(
+        `Trade opened with price: ${priceNum.toFixed(decimals)} · ${d.asset}`
+      );
+      tradeSuccessTimerRef.current = setTimeout(() => {
+        tradeSuccessTimerRef.current = null;
+        setTradeSuccess(null);
+      }, 4000);
+    };
     const handleTradeRejected = (evt: Event) => {
       const customEvt = evt as CustomEvent<{ error?: string; code?: string }>;
       const code = String(customEvt?.detail?.code || '');
       const msg = customEvt?.detail?.error || 'Order rejected by funded account rules.';
+      clearSuccessBanner();
       setTradeError(msg);
       setActiveAlertToast(msg);
       if (code === 'ACCOUNT_BREACHED' || code === 'ACCOUNT_NOT_ACTIVE') {
@@ -1386,10 +1420,16 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
         };
       });
     };
+    window.addEventListener('bft-trade-confirmed', handleTradeConfirmed);
     window.addEventListener('bft-trade-rejected', handleTradeRejected);
     window.addEventListener('bft-trade-settled', handleTradeSettled);
     return () => {
       if (timer) clearTimeout(timer);
+      if (tradeSuccessTimerRef.current) {
+        clearTimeout(tradeSuccessTimerRef.current);
+        tradeSuccessTimerRef.current = null;
+      }
+      window.removeEventListener('bft-trade-confirmed', handleTradeConfirmed);
       window.removeEventListener('bft-trade-rejected', handleTradeRejected);
       window.removeEventListener('bft-trade-settled', handleTradeSettled);
     };
@@ -3155,6 +3195,12 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       accountTier: activeAcc.tier,
     };
 
+    setTradeError(null);
+    if (tradeSuccessTimerRef.current) {
+      clearTimeout(tradeSuccessTimerRef.current);
+      tradeSuccessTimerRef.current = null;
+    }
+
     onAddTrade(newTrade);
 
     if (deferredHardBreach) {
@@ -3167,8 +3213,17 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       return;
     }
 
-    setTradeSuccess(`Trade opened with price: ${assetLivePrice.toFixed(assetToTrade.pipDecimals)} · ${assetToTrade.symbol}`);
-    setTimeout(() => setTradeSuccess(null), 4000);
+    // For logged-in accounts, wait for atomic POST /api/trades confirmation (`bft-trade-confirmed`)
+    // so a rejected or errored server request NEVER shows a contradictory green "Trade opened" banner.
+    if (!userProfile?.isLoggedIn) {
+      setTradeSuccess(
+        `Trade opened with price: ${assetLivePrice.toFixed(assetToTrade.pipDecimals)} · ${assetToTrade.symbol}`
+      );
+      tradeSuccessTimerRef.current = setTimeout(() => {
+        tradeSuccessTimerRef.current = null;
+        setTradeSuccess(null);
+      }, 4000);
+    }
   };
 
   // Quotex "Double up (x2)" Feature: Replicate an open trade

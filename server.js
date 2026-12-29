@@ -20456,7 +20456,7 @@ var ServerDatabaseConfigError = class extends Error {
     this.name = "ServerDatabaseConfigError";
   }
 };
-function classifyServerDatabaseError(err, databaseConfigured) {
+function classifyServerDatabaseError(err, databaseConfigured, options) {
   if (!databaseConfigured || err instanceof ServerDatabaseConfigError) {
     return {
       status: 503,
@@ -20467,7 +20467,7 @@ function classifyServerDatabaseError(err, databaseConfigured) {
   }
   const rawMsg = err instanceof Error ? err.message : typeof err === "string" ? err : String(err?.message || "");
   const safeMsg = redactDatabaseSecrets(rawMsg).trim();
-  const isConnectionOrDriverIssue = isTransientDatabaseError(err) || /neon|postgres|pg|connect|econnrefused|enotfound|etimedout|timeout|socket|ssl|tls|password authentication failed|role .* does not exist|database .* does not exist|invalid url|connection string|fetch failed|network|57p01|53300|too many connections|control plane/i.test(
+  const isConnectionOrDriverIssue = isTransientDatabaseError(err) || /neon|postgres|pg|connect|econnrefused|enotfound|etimedout|timeout|socket|ssl|tls|password authentication failed|role .* does not exist|database .* does not exist|invalid url|connection string|fetch failed|network|57p01|53300|too many connections|control plane|different request|subrequest|requestinitializerdict/i.test(
     safeMsg
   );
   if (isConnectionOrDriverIssue) {
@@ -20494,11 +20494,13 @@ function classifyServerDatabaseError(err, databaseConfigured) {
       error: "Database connection error: unable to reach Neon PostgreSQL right now. Please try again shortly."
     };
   }
+  const routePath = String(options?.routePath || "").trim().toLowerCase();
+  const isAuthRoute = !routePath || routePath.startsWith("/api/auth") || routePath === "/api/session";
   return {
     status: 500,
     code: "INTERNAL_ERROR",
     databaseConfigured: true,
-    error: "Authentication service encountered an unexpected server error. Please try again."
+    error: isAuthRoute ? "Authentication service encountered an unexpected server error. Please try again." : "Server encountered an unexpected error while processing your request. Please try again."
   };
 }
 function preferNeonPoolerUrl(rawUrl) {
@@ -25733,6 +25735,41 @@ function sanitizeDrawingList(rawList) {
 }
 
 // src/utils/neonUnifiedOperations.ts
+var txSavepointCounter = 0;
+function nextSavepointName(prefix) {
+  txSavepointCounter = (txSavepointCounter + 1) % 1e6;
+  return `${prefix}_${txSavepointCounter}`;
+}
+async function runTxOptionalQuery(q, text, params = [], fallbackValue = []) {
+  const sp = nextSavepointName("bft_sp_opt");
+  try {
+    await q(`SAVEPOINT ${sp}`);
+    const rows = await q(text, params);
+    await q(`RELEASE SAVEPOINT ${sp}`);
+    return rows;
+  } catch {
+    await q(`ROLLBACK TO SAVEPOINT ${sp}`).catch(() => {
+    });
+    await q(`RELEASE SAVEPOINT ${sp}`).catch(() => {
+    });
+    return [...fallbackValue];
+  }
+}
+async function runTxQueryWithFallback(q, primary, fallback) {
+  const sp = nextSavepointName("bft_sp_fb");
+  try {
+    await q(`SAVEPOINT ${sp}`);
+    const rows = await primary();
+    await q(`RELEASE SAVEPOINT ${sp}`);
+    return rows;
+  } catch {
+    await q(`ROLLBACK TO SAVEPOINT ${sp}`).catch(() => {
+    });
+    await q(`RELEASE SAVEPOINT ${sp}`).catch(() => {
+    });
+    return fallback();
+  }
+}
 async function ensureCanonicalTradingAccount(q, params) {
   if (isValidUuid(params.accountId)) {
     const byUuid = await q(
@@ -26610,10 +26647,12 @@ async function openTradeAtomic(runTx, params) {
     const acctType = String(tradingAccount.account_type);
     if (acctType === "live_funded") {
       const legacyLookupId = String(tradingAccount.legacy_account_id || params.accountId || "").trim();
-      const legacyFundedRows = legacyLookupId ? await q(
+      const legacyFundedRows = legacyLookupId ? await runTxOptionalQuery(
+        q,
         `SELECT * FROM funded_accounts WHERE (id = $1 OR id = $2) AND user_id = $3 LIMIT 1 FOR UPDATE`,
-        [legacyLookupId, String(tradingAccount.id), legacyUserId]
-      ).catch(() => []) : [];
+        [legacyLookupId, String(tradingAccount.id), legacyUserId],
+        []
+      ) : [];
       const legacyFunded = legacyFundedRows[0] || null;
       const effectiveStatus = String(
         isFundedAccountBreachedOrInactive(tradingAccount) ? tradingAccount.status || tradingAccount.state || tradingAccount.account_status || "breached" : legacyFunded && isFundedAccountBreachedOrInactive(legacyFunded) ? legacyFunded.status || legacyFunded.state || legacyFunded.account_status || "breached" : tradingAccount.status || legacyFunded?.status || "active"
@@ -26649,20 +26688,22 @@ async function openTradeAtomic(runTx, params) {
          WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')`,
         [tradingAccount.id]
       );
-      const lastSettledRows = await q(
-        `SELECT status, COALESCE(locked_stake, stake_amount) AS stake_amount
-         FROM trades
-         WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
-         ORDER BY COALESCE(settled_at, closed_at) DESC NULLS LAST, opened_at DESC
-         LIMIT 1`,
-        [tradingAccount.id]
-      ).catch(
+      const lastSettledRows = await runTxQueryWithFallback(
+        q,
+        () => q(
+          `SELECT status, COALESCE(locked_stake, stake_amount) AS stake_amount
+             FROM trades
+             WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
+             ORDER BY COALESCE(settled_at, closed_at) DESC NULLS LAST, opened_at DESC
+             LIMIT 1`,
+          [tradingAccount.id]
+        ),
         () => q(
           `SELECT status, stake_amount
-           FROM trades
-           WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
-           ORDER BY closed_at DESC NULLS LAST, opened_at DESC
-           LIMIT 1`,
+             FROM trades
+             WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
+             ORDER BY closed_at DESC NULLS LAST, opened_at DESC
+             LIMIT 1`,
           [tradingAccount.id]
         )
       );
@@ -26715,10 +26756,12 @@ async function openTradeAtomic(runTx, params) {
       [stake, tradingAccount.id]
     );
     if (!deducted[0]) {
-      const latestTa = await q(
+      const latestTa = await runTxOptionalQuery(
+        q,
         `SELECT status, breach_reason FROM trading_accounts WHERE id = $1::uuid LIMIT 1`,
-        [tradingAccount.id]
-      ).catch(() => []);
+        [tradingAccount.id],
+        []
+      );
       const latestStatus = String(latestTa[0]?.status || tradingAccount.status || "active").toLowerCase();
       if (latestStatus !== "active") {
         throw new LedgerBusinessError(
@@ -26758,16 +26801,18 @@ async function openTradeAtomic(runTx, params) {
         [newBalance, legacyUserId]
       );
     } else {
-      await q(
-        `UPDATE funded_accounts
-         SET balance = $1, equity = $1, trades_count = COALESCE(trades_count, 0) + 1, updated_at = NOW()
-         WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
-        [newBalance, resolvedLegacyAccountId, legacyUserId, tradingAccount.id]
-      ).catch(
+      await runTxQueryWithFallback(
+        q,
         () => q(
           `UPDATE funded_accounts
-           SET balance = $1, equity = $1, trades_count = COALESCE(trades_count, 0) + 1, updated_at = NOW()
-           WHERE id = $2 AND user_id = $3`,
+             SET balance = $1, equity = $1, trades_count = COALESCE(trades_count, 0) + 1, updated_at = NOW()
+             WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
+          [newBalance, resolvedLegacyAccountId, legacyUserId, tradingAccount.id]
+        ),
+        () => q(
+          `UPDATE funded_accounts
+             SET balance = $1, equity = $1, trades_count = COALESCE(trades_count, 0) + 1, updated_at = NOW()
+             WHERE id = $2 AND user_id = $3`,
           [newBalance, resolvedLegacyAccountId, legacyUserId]
         )
       );
@@ -26779,52 +26824,54 @@ async function openTradeAtomic(runTx, params) {
     const payoutRateDecimal = normalizePayoutRate(payoutPct);
     const potentialPayout = roundMoney2(stake + stake * payoutRateDecimal);
     const targetExpiresAtMs = useExactClockExpiresAt && parsedExpiresAtMs !== null ? parsedExpiresAtMs : serverNowMs + durationSec * 1e3;
-    const tradeRows = await q(
-      `INSERT INTO trades (
-        account_id, user_id, asset_symbol, direction, stake_amount, locked_stake, payout_rate,
-        potential_payout, entry_price, duration_seconds, is_pending, status,
-        profit_loss, credited_amount, opened_at, expires_at, legacy_trade_id
-      ) VALUES (
-        $1::uuid, $2::uuid, $3, $4, $5, $5, $6,
-        $7, $8, $9::int, $10, $11,
-        0, 0, NOW(),
-        CASE WHEN $13::double precision IS NOT NULL
-          THEN to_timestamp($13::double precision / 1000.0)
-          ELSE NOW() + ($9::int * interval '1 second')
-        END,
-        $12
-      ) RETURNING *`,
-      [
-        tradingAccount.id,
-        canonicalUserId,
-        symbol,
-        direction,
-        stake,
-        payoutRateDecimal,
-        potentialPayout,
-        strike,
-        durationSec,
-        Boolean(params.isPending),
-        params.isPending ? "pending" : "open",
-        legacyTradeId,
-        useExactClockExpiresAt && parsedExpiresAtMs !== null ? parsedExpiresAtMs : null
-      ]
-    ).catch(
+    const tradeRows = await runTxQueryWithFallback(
+      q,
       () => q(
         `INSERT INTO trades (
-          account_id, user_id, asset_symbol, direction, stake_amount, payout_rate,
-          potential_payout, entry_price, duration_seconds, is_pending, status,
-          profit_loss, opened_at, expires_at, legacy_trade_id
-        ) VALUES (
-          $1::uuid, $2::uuid, $3, $4, $5, $6,
-          $7, $8, $9::int, $10, $11,
-          0, NOW(),
-          CASE WHEN $13::double precision IS NOT NULL
-            THEN to_timestamp($13::double precision / 1000.0)
-            ELSE NOW() + ($9::int * interval '1 second')
-          END,
-          $12
-        ) RETURNING *`,
+            account_id, user_id, asset_symbol, direction, stake_amount, locked_stake, payout_rate,
+            potential_payout, entry_price, duration_seconds, is_pending, status,
+            profit_loss, credited_amount, opened_at, expires_at, legacy_trade_id
+          ) VALUES (
+            $1::uuid, $2::uuid, $3, $4, $5, $5, $6,
+            $7, $8, $9::int, $10, $11,
+            0, 0, NOW(),
+            CASE WHEN $13::double precision IS NOT NULL
+              THEN to_timestamp($13::double precision / 1000.0)
+              ELSE NOW() + ($9::int * interval '1 second')
+            END,
+            $12
+          ) RETURNING *`,
+        [
+          tradingAccount.id,
+          canonicalUserId,
+          symbol,
+          direction,
+          stake,
+          payoutRateDecimal,
+          potentialPayout,
+          strike,
+          durationSec,
+          Boolean(params.isPending),
+          params.isPending ? "pending" : "open",
+          legacyTradeId,
+          useExactClockExpiresAt && parsedExpiresAtMs !== null ? parsedExpiresAtMs : null
+        ]
+      ),
+      () => q(
+        `INSERT INTO trades (
+            account_id, user_id, asset_symbol, direction, stake_amount, payout_rate,
+            potential_payout, entry_price, duration_seconds, is_pending, status,
+            profit_loss, opened_at, expires_at, legacy_trade_id
+          ) VALUES (
+            $1::uuid, $2::uuid, $3, $4, $5, $6,
+            $7, $8, $9::int, $10, $11,
+            0, NOW(),
+            CASE WHEN $13::double precision IS NOT NULL
+              THEN to_timestamp($13::double precision / 1000.0)
+              ELSE NOW() + ($9::int * interval '1 second')
+            END,
+            $12
+          ) RETURNING *`,
         [
           tradingAccount.id,
           canonicalUserId,
@@ -26846,7 +26893,8 @@ async function openTradeAtomic(runTx, params) {
     const persistedOpenedMs = tradeRow?.opened_at ? new Date(tradeRow.opened_at).getTime() : serverNowMs;
     const persistedExpiresAtMs = tradeRow?.expires_at ? new Date(tradeRow.expires_at).getTime() : targetExpiresAtMs;
     const legacyAcctType = acctType === "self_capital" ? "self_funded" : acctType === "live_funded" ? "funded" : "demo";
-    await q(
+    await runTxOptionalQuery(
+      q,
       `INSERT INTO trade_history (
         id, user_id, account_type, account_id, symbol, direction,
         stake_amount, payout_amount, profit_loss, duration_seconds,
@@ -26865,8 +26913,7 @@ async function openTradeAtomic(runTx, params) {
         strike,
         payoutPct
       ]
-    ).catch(() => {
-    });
+    );
     const ddLossRows = await q(
       `SELECT COALESCE(SUM(ABS(profit_loss)), 0) AS loss_today
        FROM trades
@@ -26928,10 +26975,12 @@ async function settleTradeAtomic(runTx, params) {
     let isLegacyOnlyTrade = false;
     let legacyTrade = null;
     if (!trade) {
-      const legacyRows = await q(
+      const legacyRows = await runTxOptionalQuery(
+        q,
         "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE",
-        [cleanId, legacyUserId]
-      ).catch(() => []);
+        [cleanId, legacyUserId],
+        []
+      );
       legacyTrade = legacyRows[0] || null;
       if (!legacyTrade) {
         throw new LedgerBusinessError(404, "TRADE_NOT_FOUND", `Trade ${cleanId} not found.`);
@@ -27241,13 +27290,20 @@ async function settleTradeAtomic(runTx, params) {
       credit = math.credit;
       profitLoss = math.pnl;
     }
-    let taRows = trade.account_id ? await q("SELECT * FROM trading_accounts WHERE id = $1::uuid FOR UPDATE", [trade.account_id]).catch(() => []) : [];
+    let taRows = trade.account_id ? await runTxOptionalQuery(
+      q,
+      "SELECT * FROM trading_accounts WHERE id = $1::uuid FOR UPDATE",
+      [trade.account_id],
+      []
+    ) : [];
     let ta = taRows[0] || null;
     if (!ta) {
-      const thRows = await q(
+      const thRows = await runTxOptionalQuery(
+        q,
         "SELECT account_id, account_type FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1",
-        [String(trade.legacy_trade_id || cleanId), legacyUserId]
-      ).catch(() => []);
+        [String(trade.legacy_trade_id || cleanId), legacyUserId],
+        []
+      );
       const thAcctType = String(thRows[0]?.account_type || "").toLowerCase() === "demo" ? "demo" : String(thRows[0]?.account_type || "").toLowerCase().includes("self") ? "self_capital" : "live_funded";
       ta = await ensureCanonicalTradingAccount(q, {
         canonicalUserId,
@@ -27263,31 +27319,33 @@ async function settleTradeAtomic(runTx, params) {
         `Trading account not found for trade ${cleanId}.`
       );
     }
-    const updatedTradeRows = await q(
-      `UPDATE trades
-       SET status = $1,
-           exit_price = $2,
-           profit_loss = $3,
-           credited_amount = $4,
-           account_id = $5::uuid,
-           closed_at = NOW(),
-           settled_at = NOW(),
-           payout_credited_at = NOW()
-       WHERE id = $6::uuid
-         AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')
-         AND settled_at IS NULL
-       RETURNING *`,
-      [outcome, effectiveClosePrice, profitLoss, credit, ta.id, trade.id]
-    ).catch(
+    const updatedTradeRows = await runTxQueryWithFallback(
+      q,
       () => q(
         `UPDATE trades
-         SET status = $1,
-             exit_price = $2,
-             profit_loss = $3,
-             closed_at = NOW()
-         WHERE id = $4::uuid
-           AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')
-         RETURNING *`,
+           SET status = $1,
+               exit_price = $2,
+               profit_loss = $3,
+               credited_amount = $4,
+               account_id = $5::uuid,
+               closed_at = NOW(),
+               settled_at = NOW(),
+               payout_credited_at = NOW()
+           WHERE id = $6::uuid
+             AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')
+             AND settled_at IS NULL
+           RETURNING *`,
+        [outcome, effectiveClosePrice, profitLoss, credit, ta.id, trade.id]
+      ),
+      () => q(
+        `UPDATE trades
+           SET status = $1,
+               exit_price = $2,
+               profit_loss = $3,
+               closed_at = NOW()
+           WHERE id = $4::uuid
+             AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')
+           RETURNING *`,
         [outcome, effectiveClosePrice, profitLoss, trade.id]
       )
     );
@@ -27307,20 +27365,22 @@ async function settleTradeAtomic(runTx, params) {
     const acctType = String(updatedTa.account_type || "self_capital");
     const resolvedLegacyAccountId = String(updatedTa.legacy_account_id || updatedTa.id);
     let drawdown = null;
-    const ddLossRows = await q(
-      `SELECT COALESCE(SUM(ABS(profit_loss)), 0) AS loss_today
-       FROM trades
-       WHERE account_id = $1::uuid
-         AND LOWER(COALESCE(status, '')) IN ('lost', 'loss', 'breached')
-         AND COALESCE(settled_at, closed_at) >= DATE_TRUNC('day', NOW())`,
-      [updatedTa.id]
-    ).catch(
+    const ddLossRows = await runTxQueryWithFallback(
+      q,
       () => q(
         `SELECT COALESCE(SUM(ABS(profit_loss)), 0) AS loss_today
-         FROM trades
-         WHERE account_id = $1::uuid
-           AND LOWER(COALESCE(status, '')) IN ('lost', 'loss', 'breached')
-           AND closed_at >= DATE_TRUNC('day', NOW())`,
+           FROM trades
+           WHERE account_id = $1::uuid
+             AND LOWER(COALESCE(status, '')) IN ('lost', 'loss', 'breached')
+             AND COALESCE(settled_at, closed_at) >= DATE_TRUNC('day', NOW())`,
+        [updatedTa.id]
+      ),
+      () => q(
+        `SELECT COALESCE(SUM(ABS(profit_loss)), 0) AS loss_today
+           FROM trades
+           WHERE account_id = $1::uuid
+             AND LOWER(COALESCE(status, '')) IN ('lost', 'loss', 'breached')
+             AND closed_at >= DATE_TRUNC('day', NOW())`,
         [updatedTa.id]
       )
     );
@@ -27336,16 +27396,18 @@ async function settleTradeAtomic(runTx, params) {
          WHERE id = $2::uuid`,
         [drawdown.breachReason, updatedTa.id]
       );
-      await q(
-        `UPDATE funded_accounts
-         SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
-         WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
-        [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
-      ).catch(
+      await runTxQueryWithFallback(
+        q,
         () => q(
           `UPDATE funded_accounts
-           SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
-           WHERE id = $2 AND user_id = $3`,
+             SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
+             WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
+          [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
+        ),
+        () => q(
+          `UPDATE funded_accounts
+             SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
+             WHERE id = $2 AND user_id = $3`,
           [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId]
         )
       );
@@ -27369,12 +27431,14 @@ async function settleTradeAtomic(runTx, params) {
         [newBalance, lockedStake, legacyUserId]
       );
     } else {
-      await q(
-        `UPDATE funded_accounts
-         SET balance = $1, equity = $1, updated_at = NOW()
-         WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
-        [newBalance, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
-      ).catch(
+      await runTxQueryWithFallback(
+        q,
+        () => q(
+          `UPDATE funded_accounts
+             SET balance = $1, equity = $1, updated_at = NOW()
+             WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
+          [newBalance, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
+        ),
         () => q(
           "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
           [newBalance, resolvedLegacyAccountId, legacyUserId]
@@ -27385,21 +27449,23 @@ async function settleTradeAtomic(runTx, params) {
         legacyUserId
       ]);
     }
-    await q(
-      `UPDATE trade_history
-       SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
-           profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
-       WHERE id = $5 AND user_id = $6`,
-      [outcome, effectiveClosePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
-    ).catch(
+    await runTxQueryWithFallback(
+      q,
       () => q(
         `UPDATE trade_history
-         SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
-         WHERE id = $5 AND user_id = $6`,
+           SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
+               profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
+           WHERE id = $5 AND user_id = $6`,
+        [outcome, effectiveClosePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
+      ),
+      () => runTxOptionalQuery(
+        q,
+        `UPDATE trade_history
+           SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
+           WHERE id = $5 AND user_id = $6`,
         [outcome, effectiveClosePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
       )
-    ).catch(() => {
-    });
+    );
     let pnlWalletTx = null;
     if (acctType !== "demo" && Math.abs(profitLoss) > 0) {
       const wt = await q(
@@ -27424,19 +27490,30 @@ async function settleTradeAtomic(runTx, params) {
     }
     let affiliateCommissions = [];
     if (acctType === "self_capital" && lockedStake > 0) {
-      const commRes = await creditAffiliateCommissionRuleTx(q, {
-        sourceType: "self_capital_turnover",
-        sourceId: String(trade.legacy_trade_id || trade.id || cleanId),
-        sourceUserId: canonicalUserId,
-        sourceLegacyUserId: legacyUserId,
-        sourceEmail: String(params.userProfile.email || ""),
-        sourceTxId: pnlWalletTx?.id || null,
-        baseAmount: lockedStake,
-        accountType: "self_capital",
-        status: "completed",
-        noteSuffix: `${trade.asset_symbol || "Trade"} turnover`
-      }).catch(() => ({ credited: false, duplicate: false, commission: null }));
-      affiliateCommissions = commRes.commission ? [commRes.commission] : [];
+      const spComm = nextSavepointName("bft_sp_aff");
+      try {
+        await q(`SAVEPOINT ${spComm}`);
+        const commRes = await creditAffiliateCommissionRuleTx(q, {
+          sourceType: "self_capital_turnover",
+          sourceId: String(trade.legacy_trade_id || trade.id || cleanId),
+          sourceUserId: canonicalUserId,
+          sourceLegacyUserId: legacyUserId,
+          sourceEmail: String(params.userProfile.email || ""),
+          sourceTxId: pnlWalletTx?.id || null,
+          baseAmount: lockedStake,
+          accountType: "self_capital",
+          status: "completed",
+          noteSuffix: `${trade.asset_symbol || "Trade"} turnover`
+        });
+        await q(`RELEASE SAVEPOINT ${spComm}`);
+        affiliateCommissions = commRes.commission ? [commRes.commission] : [];
+      } catch {
+        await q(`ROLLBACK TO SAVEPOINT ${spComm}`).catch(() => {
+        });
+        await q(`RELEASE SAVEPOINT ${spComm}`).catch(() => {
+        });
+        affiliateCommissions = [];
+      }
     }
     return {
       ok: true,
@@ -33268,9 +33345,14 @@ async function resolveAuthenticatedNeonUser(req, options) {
   let tokenSub = "";
   let tokenEmail = "";
   for (const token of candidateTokens) {
-    const decoded = verifyNeonSessionToken(token);
+    let decoded = null;
+    try {
+      decoded = verifyNeonSessionToken(token);
+    } catch {
+      decoded = null;
+    }
     if (decoded) {
-      const revoked = await isNeonUserSessionRevoked(queryNeon, token);
+      const revoked = await isNeonUserSessionRevoked(queryNeon, token).catch(() => false);
       if (revoked) continue;
       tokenSub = decoded.sub || "";
       tokenEmail = decoded.email || "";
@@ -33723,18 +33805,23 @@ function registerNeonRoutes(app, deps) {
   });
   app.get(["/api/auth/me", "/api/session"], async (req, res) => {
     try {
+      const { bearerToken, cookieToken } = extractRequestSessionTokens(req);
+      const hasPresentedCredentials = Boolean(bearerToken || cookieToken);
       const userRow = await resolveAuthenticatedNeonUser(req, {
         allowAutoProvision: false,
         requireValidToken: true
       });
       if (!userRow) {
-        const { cookieToken } = extractRequestSessionTokens(req);
         if (cookieToken) {
           clearSessionCookie(req, res);
         }
-        return res.status(200).json({
+        return res.status(hasPresentedCredentials ? 401 : 200).json({
           ok: false,
           authenticated: false,
+          ...hasPresentedCredentials ? {
+            code: "SESSION_INVALID",
+            error: "Session is invalid or expired. Please sign in again."
+          } : {},
           user: null,
           accounts: [],
           twoFactor: {
@@ -33749,10 +33836,11 @@ function registerNeonRoutes(app, deps) {
           serverTime: Date.now()
         });
       }
+      const fallbackTwoFa = resolveAuthoritativeTwoFaFields(userRow, null);
       const [latestKyc, accounts, twoFactor] = await Promise.all([
-        getLatestNeonKycVerification(String(userRow.id)),
+        getLatestNeonKycVerification(String(userRow.id)).catch(() => null),
         getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
-        readAuthoritativeTwoFaStatus(queryNeon, userRow)
+        readAuthoritativeTwoFaStatus(queryNeon, userRow).catch(() => fallbackTwoFa)
       ]);
       const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
       const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
@@ -33775,10 +33863,15 @@ function registerNeonRoutes(app, deps) {
         serverTime: Date.now()
       });
     } catch (err) {
-      console.error("[GET /api/auth/me] Neon error:", err?.message || err);
-      return res.status(500).json({
+      const safeErr = redactDatabaseSecrets(String(err?.message || err || ""));
+      console.error("[GET /api/auth/me] Neon error:", safeErr);
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured(), {
+        routePath: req.path
+      });
+      return res.status(classified.status).json({
         ok: false,
-        error: err?.message || "Failed to load authenticated profile from Neon PostgreSQL."
+        code: classified.code,
+        error: classified.error
       });
     }
   });
@@ -34422,10 +34515,15 @@ function registerNeonRoutes(app, deps) {
           ...err.details || {}
         });
       }
-      console.error("[POST /api/trades] Neon error:", err?.message || err);
-      return res.set(NO_CACHE_HEADERS).status(500).json({
+      const safeErr = redactDatabaseSecrets(String(err?.message || err || ""));
+      console.error("[POST /api/trades] Neon error:", safeErr);
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured(), {
+        routePath: req.path
+      });
+      return res.set(NO_CACHE_HEADERS).status(classified.status).json({
         ok: false,
-        error: err?.message || "Failed to save trade to Neon PostgreSQL."
+        code: classified.code,
+        error: classified.status === 503 ? classified.error : "Failed to save trade. Please try again."
       });
     }
   });
@@ -36031,10 +36129,11 @@ function registerNeonRoutes(app, deps) {
   app.delete("/api/account", handleDeleteAccount);
   app.post("/api/account/delete", handleDeleteAccount);
   const buildUserSnapshotForRequest = async (userRow) => {
+    const fallbackTwoFa = resolveAuthoritativeTwoFaFields(userRow, null);
     const [latestKyc, accounts, twoFactor] = await Promise.all([
-      getLatestNeonKycVerification(String(userRow.id)),
-      getNeonAccountsForUser(String(userRow.id), String(userRow.email)),
-      readAuthoritativeTwoFaStatus(queryNeon, userRow)
+      getLatestNeonKycVerification(String(userRow.id)).catch(() => null),
+      getNeonAccountsForUser(String(userRow.id), String(userRow.email)).catch(() => []),
+      readAuthoritativeTwoFaStatus(queryNeon, userRow).catch(() => fallbackTwoFa)
     ]);
     const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
     const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
@@ -36062,7 +36161,14 @@ function registerNeonRoutes(app, deps) {
     } catch (err) {
       const safeErr = redactDatabaseSecrets(String(err?.message || err || ""));
       console.error(`[GET ${req.path}] error:`, safeErr);
-      return res.status(500).json({ ok: false, error: "Failed to build live snapshot." });
+      const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured(), {
+        routePath: req.path
+      });
+      return res.status(classified.status).json({
+        ok: false,
+        code: classified.code,
+        error: classified.status === 503 ? classified.error : "Failed to build live snapshot."
+      });
     }
   });
   app.get("/api/realtime/stream", async (req, res) => {
@@ -36203,7 +36309,8 @@ function registerNeonRoutes(app, deps) {
       if (!user) {
         return res.status(401).json({ ok: false, error: "Authentication required." });
       }
-      await testAndInitNeonConnection();
+      await testAndInitNeonConnection().catch(() => {
+      });
       const { notifications, unreadCount } = await listMergedUserNotificationsFromNeon(
         queryNeon,
         String(user.id)
@@ -36217,9 +36324,17 @@ function registerNeonRoutes(app, deps) {
       });
     } catch (err) {
       res.set(NO_CACHE_HEADERS);
-      return res.status(500).json({
-        ok: false,
-        error: err?.message || "Failed to load notifications."
+      console.error(
+        "[GET /api/notifications] Isolated fallback:",
+        redactDatabaseSecrets(String(err?.message || err || ""))
+      );
+      return res.status(200).json({
+        ok: true,
+        degraded: true,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        unreadCount: 0,
+        notifications: []
       });
     }
   });

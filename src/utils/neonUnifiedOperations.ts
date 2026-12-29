@@ -72,6 +72,59 @@ export async function ensureNeonUnifiedSchema(runQuery: SqlQueryFn): Promise<voi
   }
 }
 
+let txSavepointCounter = 0;
+
+function nextSavepointName(prefix: string): string {
+  txSavepointCounter = (txSavepointCounter + 1) % 1_000_000;
+  return `${prefix}_${txSavepointCounter}`;
+}
+
+/**
+ * Executes an optional SQL query inside a PostgreSQL transaction protected by a
+ * SAVEPOINT so any SQL/schema mismatch error rolls back only the savepoint and
+ * NEVER leaves the outer transaction aborted (PostgreSQL error 25P02).
+ */
+export async function runTxOptionalQuery<T = Record<string, any>>(
+  q: SqlQueryFn,
+  text: string,
+  params: any[] = [],
+  fallbackValue: readonly any[] = []
+): Promise<T[]> {
+  const sp = nextSavepointName("bft_sp_opt");
+  try {
+    await q(`SAVEPOINT ${sp}`);
+    const rows = await q<T>(text, params);
+    await q(`RELEASE SAVEPOINT ${sp}`);
+    return rows;
+  } catch {
+    await q(`ROLLBACK TO SAVEPOINT ${sp}`).catch(() => {});
+    await q(`RELEASE SAVEPOINT ${sp}`).catch(() => {});
+    return [...fallbackValue] as T[];
+  }
+}
+
+/**
+ * Executes a primary SQL query inside a SAVEPOINT and falls back cleanly to a
+ * secondary query if the primary fails, preventing PostgreSQL 25P02 aborts.
+ */
+export async function runTxQueryWithFallback<T = Record<string, any>>(
+  q: SqlQueryFn,
+  primary: () => Promise<T[]>,
+  fallback: () => Promise<T[]>
+): Promise<T[]> {
+  const sp = nextSavepointName("bft_sp_fb");
+  try {
+    await q(`SAVEPOINT ${sp}`);
+    const rows = await primary();
+    await q(`RELEASE SAVEPOINT ${sp}`);
+    return rows;
+  } catch {
+    await q(`ROLLBACK TO SAVEPOINT ${sp}`).catch(() => {});
+    await q(`RELEASE SAVEPOINT ${sp}`).catch(() => {});
+    return fallback();
+  }
+}
+
 async function ensureCanonicalTradingAccount(
   q: SqlQueryFn,
   params: {
@@ -1319,10 +1372,12 @@ export async function openTradeAtomic(
     if (acctType === "live_funded") {
       const legacyLookupId = String(tradingAccount.legacy_account_id || params.accountId || "").trim();
       const legacyFundedRows = legacyLookupId
-        ? await q(
+        ? await runTxOptionalQuery(
+            q,
             `SELECT * FROM funded_accounts WHERE (id = $1 OR id = $2) AND user_id = $3 LIMIT 1 FOR UPDATE`,
-            [legacyLookupId, String(tradingAccount.id), legacyUserId]
-          ).catch(() => [])
+            [legacyLookupId, String(tradingAccount.id), legacyUserId],
+            []
+          )
         : [];
       const legacyFunded = legacyFundedRows[0] || null;
 
@@ -1386,22 +1441,26 @@ export async function openTradeAtomic(
          WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')`,
         [tradingAccount.id]
       );
-      const lastSettledRows = await q(
-        `SELECT status, COALESCE(locked_stake, stake_amount) AS stake_amount
-         FROM trades
-         WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
-         ORDER BY COALESCE(settled_at, closed_at) DESC NULLS LAST, opened_at DESC
-         LIMIT 1`,
-        [tradingAccount.id]
-      ).catch(() =>
-        q(
-          `SELECT status, stake_amount
-           FROM trades
-           WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
-           ORDER BY closed_at DESC NULLS LAST, opened_at DESC
-           LIMIT 1`,
-          [tradingAccount.id]
-        )
+      const lastSettledRows = await runTxQueryWithFallback(
+        q,
+        () =>
+          q(
+            `SELECT status, COALESCE(locked_stake, stake_amount) AS stake_amount
+             FROM trades
+             WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
+             ORDER BY COALESCE(settled_at, closed_at) DESC NULLS LAST, opened_at DESC
+             LIMIT 1`,
+            [tradingAccount.id]
+          ),
+        () =>
+          q(
+            `SELECT status, stake_amount
+             FROM trades
+             WHERE account_id = $1::uuid AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
+             ORDER BY closed_at DESC NULLS LAST, opened_at DESC
+             LIMIT 1`,
+            [tradingAccount.id]
+          )
       );
       const ruleDurationSec =
         useExactClockExpiresAt &&
@@ -1464,10 +1523,12 @@ export async function openTradeAtomic(
       [stake, tradingAccount.id]
     );
     if (!deducted[0]) {
-      const latestTa = await q(
+      const latestTa = await runTxOptionalQuery(
+        q,
         `SELECT status, breach_reason FROM trading_accounts WHERE id = $1::uuid LIMIT 1`,
-        [tradingAccount.id]
-      ).catch(() => []);
+        [tradingAccount.id],
+        []
+      );
       const latestStatus = String(latestTa[0]?.status || tradingAccount.status || "active").toLowerCase();
       if (latestStatus !== "active") {
         throw new LedgerBusinessError(
@@ -1510,18 +1571,22 @@ export async function openTradeAtomic(
         [newBalance, legacyUserId]
       );
     } else {
-      await q(
-        `UPDATE funded_accounts
-         SET balance = $1, equity = $1, trades_count = COALESCE(trades_count, 0) + 1, updated_at = NOW()
-         WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
-        [newBalance, resolvedLegacyAccountId, legacyUserId, tradingAccount.id]
-      ).catch(() =>
-        q(
-          `UPDATE funded_accounts
-           SET balance = $1, equity = $1, trades_count = COALESCE(trades_count, 0) + 1, updated_at = NOW()
-           WHERE id = $2 AND user_id = $3`,
-          [newBalance, resolvedLegacyAccountId, legacyUserId]
-        )
+      await runTxQueryWithFallback(
+        q,
+        () =>
+          q(
+            `UPDATE funded_accounts
+             SET balance = $1, equity = $1, trades_count = COALESCE(trades_count, 0) + 1, updated_at = NOW()
+             WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
+            [newBalance, resolvedLegacyAccountId, legacyUserId, tradingAccount.id]
+          ),
+        () =>
+          q(
+            `UPDATE funded_accounts
+             SET balance = $1, equity = $1, trades_count = COALESCE(trades_count, 0) + 1, updated_at = NOW()
+             WHERE id = $2 AND user_id = $3`,
+            [newBalance, resolvedLegacyAccountId, legacyUserId]
+          )
       );
       await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [
         newBalance,
@@ -1535,68 +1600,72 @@ export async function openTradeAtomic(
       useExactClockExpiresAt && parsedExpiresAtMs !== null
         ? parsedExpiresAtMs
         : serverNowMs + durationSec * 1000;
-    const tradeRows = await q(
-      `INSERT INTO trades (
-        account_id, user_id, asset_symbol, direction, stake_amount, locked_stake, payout_rate,
-        potential_payout, entry_price, duration_seconds, is_pending, status,
-        profit_loss, credited_amount, opened_at, expires_at, legacy_trade_id
-      ) VALUES (
-        $1::uuid, $2::uuid, $3, $4, $5, $5, $6,
-        $7, $8, $9::int, $10, $11,
-        0, 0, NOW(),
-        CASE WHEN $13::double precision IS NOT NULL
-          THEN to_timestamp($13::double precision / 1000.0)
-          ELSE NOW() + ($9::int * interval '1 second')
-        END,
-        $12
-      ) RETURNING *`,
-      [
-        tradingAccount.id,
-        canonicalUserId,
-        symbol,
-        direction,
-        stake,
-        payoutRateDecimal,
-        potentialPayout,
-        strike,
-        durationSec,
-        Boolean(params.isPending),
-        params.isPending ? "pending" : "open",
-        legacyTradeId,
-        useExactClockExpiresAt && parsedExpiresAtMs !== null ? parsedExpiresAtMs : null,
-      ]
-    ).catch(() =>
-      q(
-        `INSERT INTO trades (
-          account_id, user_id, asset_symbol, direction, stake_amount, payout_rate,
-          potential_payout, entry_price, duration_seconds, is_pending, status,
-          profit_loss, opened_at, expires_at, legacy_trade_id
-        ) VALUES (
-          $1::uuid, $2::uuid, $3, $4, $5, $6,
-          $7, $8, $9::int, $10, $11,
-          0, NOW(),
-          CASE WHEN $13::double precision IS NOT NULL
-            THEN to_timestamp($13::double precision / 1000.0)
-            ELSE NOW() + ($9::int * interval '1 second')
-          END,
-          $12
-        ) RETURNING *`,
-        [
-          tradingAccount.id,
-          canonicalUserId,
-          symbol,
-          direction,
-          stake,
-          payoutRateDecimal,
-          potentialPayout,
-          strike,
-          durationSec,
-          Boolean(params.isPending),
-          params.isPending ? "pending" : "open",
-          legacyTradeId,
-          useExactClockExpiresAt && parsedExpiresAtMs !== null ? parsedExpiresAtMs : null,
-        ]
-      )
+    const tradeRows = await runTxQueryWithFallback(
+      q,
+      () =>
+        q(
+          `INSERT INTO trades (
+            account_id, user_id, asset_symbol, direction, stake_amount, locked_stake, payout_rate,
+            potential_payout, entry_price, duration_seconds, is_pending, status,
+            profit_loss, credited_amount, opened_at, expires_at, legacy_trade_id
+          ) VALUES (
+            $1::uuid, $2::uuid, $3, $4, $5, $5, $6,
+            $7, $8, $9::int, $10, $11,
+            0, 0, NOW(),
+            CASE WHEN $13::double precision IS NOT NULL
+              THEN to_timestamp($13::double precision / 1000.0)
+              ELSE NOW() + ($9::int * interval '1 second')
+            END,
+            $12
+          ) RETURNING *`,
+          [
+            tradingAccount.id,
+            canonicalUserId,
+            symbol,
+            direction,
+            stake,
+            payoutRateDecimal,
+            potentialPayout,
+            strike,
+            durationSec,
+            Boolean(params.isPending),
+            params.isPending ? "pending" : "open",
+            legacyTradeId,
+            useExactClockExpiresAt && parsedExpiresAtMs !== null ? parsedExpiresAtMs : null,
+          ]
+        ),
+      () =>
+        q(
+          `INSERT INTO trades (
+            account_id, user_id, asset_symbol, direction, stake_amount, payout_rate,
+            potential_payout, entry_price, duration_seconds, is_pending, status,
+            profit_loss, opened_at, expires_at, legacy_trade_id
+          ) VALUES (
+            $1::uuid, $2::uuid, $3, $4, $5, $6,
+            $7, $8, $9::int, $10, $11,
+            0, NOW(),
+            CASE WHEN $13::double precision IS NOT NULL
+              THEN to_timestamp($13::double precision / 1000.0)
+              ELSE NOW() + ($9::int * interval '1 second')
+            END,
+            $12
+          ) RETURNING *`,
+          [
+            tradingAccount.id,
+            canonicalUserId,
+            symbol,
+            direction,
+            stake,
+            payoutRateDecimal,
+            potentialPayout,
+            strike,
+            durationSec,
+            Boolean(params.isPending),
+            params.isPending ? "pending" : "open",
+            legacyTradeId,
+            useExactClockExpiresAt && parsedExpiresAtMs !== null ? parsedExpiresAtMs : null,
+          ]
+        )
     );
     const tradeRow = tradeRows[0];
     const persistedOpenedMs = tradeRow?.opened_at ? new Date(tradeRow.opened_at).getTime() : serverNowMs;
@@ -1604,9 +1673,10 @@ export async function openTradeAtomic(
       ? new Date(tradeRow.expires_at).getTime()
       : targetExpiresAtMs;
 
-    // Mirror into legacy trade_history for backward compatibility
+    // Mirror into legacy trade_history for backward compatibility (SAVEPOINT-protected)
     const legacyAcctType = acctType === "self_capital" ? "self_funded" : acctType === "live_funded" ? "funded" : "demo";
-    await q(
+    await runTxOptionalQuery(
+      q,
       `INSERT INTO trade_history (
         id, user_id, account_type, account_id, symbol, direction,
         stake_amount, payout_amount, profit_loss, duration_seconds,
@@ -1625,7 +1695,7 @@ export async function openTradeAtomic(
         strike,
         payoutPct,
       ]
-    ).catch(() => {});
+    );
 
     // Compute clean drawdown snapshot
     const ddLossRows = await q(
@@ -1708,10 +1778,12 @@ export async function settleTradeAtomic(
     let legacyTrade: Record<string, any> | null = null;
 
     if (!trade) {
-      const legacyRows = await q(
+      const legacyRows = await runTxOptionalQuery(
+        q,
         "SELECT * FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE",
-        [cleanId, legacyUserId]
-      ).catch(() => []);
+        [cleanId, legacyUserId],
+        []
+      );
       legacyTrade = legacyRows[0] || null;
       if (!legacyTrade) {
         throw new LedgerBusinessError(404, "TRADE_NOT_FOUND", `Trade ${cleanId} not found.`);
@@ -2091,16 +2163,23 @@ export async function settleTradeAtomic(
 
     // Lock the authoritative trading_accounts row BEFORE updating trade/balance
     let taRows = trade.account_id
-      ? await q("SELECT * FROM trading_accounts WHERE id = $1::uuid FOR UPDATE", [trade.account_id]).catch(() => [])
+      ? await runTxOptionalQuery(
+          q,
+          "SELECT * FROM trading_accounts WHERE id = $1::uuid FOR UPDATE",
+          [trade.account_id],
+          []
+        )
       : [];
     let ta: Record<string, any> | null = taRows[0] || null;
 
     if (!ta) {
       // Fallback: match account via trade_history mirror if account_id UUID was detached
-      const thRows = await q(
+      const thRows = await runTxOptionalQuery(
+        q,
         "SELECT account_id, account_type FROM trade_history WHERE id = $1 AND user_id = $2 LIMIT 1",
-        [String(trade.legacy_trade_id || cleanId), legacyUserId]
-      ).catch(() => []);
+        [String(trade.legacy_trade_id || cleanId), legacyUserId],
+        []
+      );
       const thAcctType: "demo" | "self_capital" | "live_funded" =
         String(thRows[0]?.account_type || "").toLowerCase() === "demo"
           ? "demo"
@@ -2123,33 +2202,37 @@ export async function settleTradeAtomic(
     }
 
     // Strict atomic idempotency guard: only transition from open/pending/active & unsettled
-    const updatedTradeRows = await q(
-      `UPDATE trades
-       SET status = $1,
-           exit_price = $2,
-           profit_loss = $3,
-           credited_amount = $4,
-           account_id = $5::uuid,
-           closed_at = NOW(),
-           settled_at = NOW(),
-           payout_credited_at = NOW()
-       WHERE id = $6::uuid
-         AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')
-         AND settled_at IS NULL
-       RETURNING *`,
-      [outcome, effectiveClosePrice, profitLoss, credit, ta.id, trade.id]
-    ).catch(() =>
-      q(
-        `UPDATE trades
-         SET status = $1,
-             exit_price = $2,
-             profit_loss = $3,
-             closed_at = NOW()
-         WHERE id = $4::uuid
-           AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')
-         RETURNING *`,
-        [outcome, effectiveClosePrice, profitLoss, trade.id]
-      )
+    const updatedTradeRows = await runTxQueryWithFallback(
+      q,
+      () =>
+        q(
+          `UPDATE trades
+           SET status = $1,
+               exit_price = $2,
+               profit_loss = $3,
+               credited_amount = $4,
+               account_id = $5::uuid,
+               closed_at = NOW(),
+               settled_at = NOW(),
+               payout_credited_at = NOW()
+           WHERE id = $6::uuid
+             AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')
+             AND settled_at IS NULL
+           RETURNING *`,
+          [outcome, effectiveClosePrice, profitLoss, credit, ta.id, trade.id]
+        ),
+      () =>
+        q(
+          `UPDATE trades
+           SET status = $1,
+               exit_price = $2,
+               profit_loss = $3,
+               closed_at = NOW()
+           WHERE id = $4::uuid
+             AND LOWER(COALESCE(status, '')) IN ('open', 'pending', 'active')
+           RETURNING *`,
+          [outcome, effectiveClosePrice, profitLoss, trade.id]
+        )
     );
     const settledTrade = updatedTradeRows[0];
     if (!settledTrade) {
@@ -2171,22 +2254,26 @@ export async function settleTradeAtomic(
 
     // Evaluate real-time drawdown breach for live_funded accounts
     let drawdown: ReturnType<typeof computeDrawdownMetrics> | null = null;
-    const ddLossRows = await q(
-      `SELECT COALESCE(SUM(ABS(profit_loss)), 0) AS loss_today
-       FROM trades
-       WHERE account_id = $1::uuid
-         AND LOWER(COALESCE(status, '')) IN ('lost', 'loss', 'breached')
-         AND COALESCE(settled_at, closed_at) >= DATE_TRUNC('day', NOW())`,
-      [updatedTa.id]
-    ).catch(() =>
-      q(
-        `SELECT COALESCE(SUM(ABS(profit_loss)), 0) AS loss_today
-         FROM trades
-         WHERE account_id = $1::uuid
-           AND LOWER(COALESCE(status, '')) IN ('lost', 'loss', 'breached')
-           AND closed_at >= DATE_TRUNC('day', NOW())`,
-        [updatedTa.id]
-      )
+    const ddLossRows = await runTxQueryWithFallback(
+      q,
+      () =>
+        q(
+          `SELECT COALESCE(SUM(ABS(profit_loss)), 0) AS loss_today
+           FROM trades
+           WHERE account_id = $1::uuid
+             AND LOWER(COALESCE(status, '')) IN ('lost', 'loss', 'breached')
+             AND COALESCE(settled_at, closed_at) >= DATE_TRUNC('day', NOW())`,
+          [updatedTa.id]
+        ),
+      () =>
+        q(
+          `SELECT COALESCE(SUM(ABS(profit_loss)), 0) AS loss_today
+           FROM trades
+           WHERE account_id = $1::uuid
+             AND LOWER(COALESCE(status, '')) IN ('lost', 'loss', 'breached')
+             AND closed_at >= DATE_TRUNC('day', NOW())`,
+          [updatedTa.id]
+        )
     );
     drawdown = computeDrawdownMetrics({
       initialBalance: Number(updatedTa.initial_balance ?? 0),
@@ -2201,18 +2288,22 @@ export async function settleTradeAtomic(
          WHERE id = $2::uuid`,
         [drawdown.breachReason, updatedTa.id]
       );
-      await q(
-        `UPDATE funded_accounts
-         SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
-         WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
-        [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
-      ).catch(() =>
-        q(
-          `UPDATE funded_accounts
-           SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
-           WHERE id = $2 AND user_id = $3`,
-          [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId]
-        )
+      await runTxQueryWithFallback(
+        q,
+        () =>
+          q(
+            `UPDATE funded_accounts
+             SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
+             WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
+            [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
+          ),
+        () =>
+          q(
+            `UPDATE funded_accounts
+             SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
+             WHERE id = $2 AND user_id = $3`,
+            [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId]
+          )
       );
     }
 
@@ -2236,16 +2327,20 @@ export async function settleTradeAtomic(
         [newBalance, lockedStake, legacyUserId]
       );
     } else {
-      await q(
-        `UPDATE funded_accounts
-         SET balance = $1, equity = $1, updated_at = NOW()
-         WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
-        [newBalance, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
-      ).catch(() =>
-        q(
-          "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
-          [newBalance, resolvedLegacyAccountId, legacyUserId]
-        )
+      await runTxQueryWithFallback(
+        q,
+        () =>
+          q(
+            `UPDATE funded_accounts
+             SET balance = $1, equity = $1, updated_at = NOW()
+             WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
+            [newBalance, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
+          ),
+        () =>
+          q(
+            "UPDATE funded_accounts SET balance = $1, equity = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3",
+            [newBalance, resolvedLegacyAccountId, legacyUserId]
+          )
       );
       await q("UPDATE user_profiles SET funded_balance = $1, updated_at = NOW() WHERE id = $2", [
         newBalance,
@@ -2253,21 +2348,26 @@ export async function settleTradeAtomic(
       ]);
     }
 
-    // Mirror to trade_history
-    await q(
-      `UPDATE trade_history
-       SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
-           profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
-       WHERE id = $5 AND user_id = $6`,
-      [outcome, effectiveClosePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
-    ).catch(() =>
-      q(
-        `UPDATE trade_history
-         SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
-         WHERE id = $5 AND user_id = $6`,
-        [outcome, effectiveClosePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
-      )
-    ).catch(() => {});
+    // Mirror to trade_history (SAVEPOINT-protected)
+    await runTxQueryWithFallback(
+      q,
+      () =>
+        q(
+          `UPDATE trade_history
+           SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
+               profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
+           WHERE id = $5 AND user_id = $6`,
+          [outcome, effectiveClosePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
+        ),
+      () =>
+        runTxOptionalQuery(
+          q,
+          `UPDATE trade_history
+           SET outcome = $1, close_price = $2, payout_amount = $3, profit_loss = $4, closed_at = NOW()
+           WHERE id = $5 AND user_id = $6`,
+          [outcome, effectiveClosePrice, credit, profitLoss, String(trade.legacy_trade_id || cleanId), legacyUserId]
+        )
+    );
 
     // Log trade PnL in wallet_transactions when non-demo & non-zero amount
     let pnlWalletTx: Record<string, any> | null = null;
@@ -2297,19 +2397,28 @@ export async function settleTradeAtomic(
     // (explicitly NEVER on live_funded or demo trades)
     let affiliateCommissions: any[] = [];
     if (acctType === "self_capital" && lockedStake > 0) {
-      const commRes = await creditAffiliateCommissionRuleTx(q, {
-        sourceType: "self_capital_turnover",
-        sourceId: String(trade.legacy_trade_id || trade.id || cleanId),
-        sourceUserId: canonicalUserId,
-        sourceLegacyUserId: legacyUserId,
-        sourceEmail: String(params.userProfile.email || ""),
-        sourceTxId: pnlWalletTx?.id || null,
-        baseAmount: lockedStake,
-        accountType: "self_capital",
-        status: "completed",
-        noteSuffix: `${trade.asset_symbol || "Trade"} turnover`,
-      }).catch(() => ({ credited: false, duplicate: false, commission: null }));
-      affiliateCommissions = commRes.commission ? [commRes.commission] : [];
+      const spComm = nextSavepointName("bft_sp_aff");
+      try {
+        await q(`SAVEPOINT ${spComm}`);
+        const commRes = await creditAffiliateCommissionRuleTx(q, {
+          sourceType: "self_capital_turnover",
+          sourceId: String(trade.legacy_trade_id || trade.id || cleanId),
+          sourceUserId: canonicalUserId,
+          sourceLegacyUserId: legacyUserId,
+          sourceEmail: String(params.userProfile.email || ""),
+          sourceTxId: pnlWalletTx?.id || null,
+          baseAmount: lockedStake,
+          accountType: "self_capital",
+          status: "completed",
+          noteSuffix: `${trade.asset_symbol || "Trade"} turnover`,
+        });
+        await q(`RELEASE SAVEPOINT ${spComm}`);
+        affiliateCommissions = commRes.commission ? [commRes.commission] : [];
+      } catch {
+        await q(`ROLLBACK TO SAVEPOINT ${spComm}`).catch(() => {});
+        await q(`RELEASE SAVEPOINT ${spComm}`).catch(() => {});
+        affiliateCommissions = [];
+      }
     }
 
     return {

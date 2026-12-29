@@ -370,7 +370,8 @@ export interface ClassifiedDatabaseError {
  */
 export function classifyServerDatabaseError(
   err: unknown,
-  databaseConfigured: boolean
+  databaseConfigured: boolean,
+  options?: { routePath?: string }
 ): ClassifiedDatabaseError {
   if (!databaseConfigured || err instanceof ServerDatabaseConfigError) {
     return {
@@ -389,10 +390,10 @@ export function classifyServerDatabaseError(
       : String((err as { message?: unknown })?.message || "");
   const safeMsg = redactDatabaseSecrets(rawMsg).trim();
 
-  // Check for Neon / PostgreSQL connection, URL format, TLS, pooler, or transient errors
+  // Check for Neon / PostgreSQL connection, URL format, TLS, pooler, edge runtime, or transient errors
   const isConnectionOrDriverIssue =
     isTransientDatabaseError(err) ||
-    /neon|postgres|pg|connect|econnrefused|enotfound|etimedout|timeout|socket|ssl|tls|password authentication failed|role .* does not exist|database .* does not exist|invalid url|connection string|fetch failed|network|57p01|53300|too many connections|control plane/i.test(
+    /neon|postgres|pg|connect|econnrefused|enotfound|etimedout|timeout|socket|ssl|tls|password authentication failed|role .* does not exist|database .* does not exist|invalid url|connection string|fetch failed|network|57p01|53300|too many connections|control plane|different request|subrequest|requestinitializerdict/i.test(
       safeMsg
     );
 
@@ -424,11 +425,19 @@ export function classifyServerDatabaseError(
     };
   }
 
+  const routePath = String(options?.routePath || "").trim().toLowerCase();
+  const isAuthRoute =
+    !routePath ||
+    routePath.startsWith("/api/auth") ||
+    routePath === "/api/session";
+
   return {
     status: 500,
     code: "INTERNAL_ERROR",
     databaseConfigured: true,
-    error: "Authentication service encountered an unexpected server error. Please try again.",
+    error: isAuthRoute
+      ? "Authentication service encountered an unexpected server error. Please try again."
+      : "Server encountered an unexpected error while processing your request. Please try again.",
   };
 }
 
