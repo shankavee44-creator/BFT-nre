@@ -159,6 +159,7 @@ export interface WorkerEnv extends RuntimeDatabaseEnv {
   GEMINI_API_KEY?: string;
   WATCHER_MODE?: string;
   WATCHER_KILL_SWITCH?: string;
+  FUNDED_MARTINGALE_MULTIPLIER?: string;
 }
 
 const ADMIN_EMAILS = new Set([
@@ -769,6 +770,7 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
     has_provider_cols: boolean;
     has_deposit_cols: boolean;
     has_profile_ext_cols: boolean;
+    has_breach_cols: boolean;
     wcfg: string | null;
     wenf: string | null;
     waud: string | null;
@@ -813,7 +815,14 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
         WHERE table_schema = 'public'
           AND table_name = 'user_profiles'
           AND column_name IN ('two_fa_verified_at', 'country_manager_status', 'affiliate_profile_locked', 'timezone')
-      ) AS has_profile_ext_cols`
+      ) AS has_profile_ext_cols,
+      (
+        SELECT COUNT(*)::int >= 4
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name IN ('trading_accounts', 'funded_accounts')
+          AND column_name IN ('breach_code', 'breached_at')
+      ) AS has_breach_cols`
   );
   const probe = probeRows[0];
   if (
@@ -837,7 +846,8 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
     probe.aevt &&
     probe.has_provider_cols &&
     probe.has_deposit_cols &&
-    probe.has_profile_ext_cols
+    probe.has_profile_ext_cols &&
+    probe.has_breach_cols
   ) {
     workerSchemaInitForDbUrl = normalizedKey;
     workerSchemaInitDone = true;
@@ -899,6 +909,14 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
   }
   if (!probe?.wcfg || !probe?.wenf || !probe?.waud || !probe?.rflg || !probe?.aevt) {
     statements.push(...ACTIVITY_WATCHER_SCHEMA_STATEMENTS);
+  }
+  if (!probe?.has_breach_cols) {
+    statements.push(
+      "ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS breach_code TEXT",
+      "ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS breached_at TIMESTAMPTZ",
+      "ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS breach_code TEXT",
+      "ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS breached_at TIMESTAMPTZ"
+    );
   }
 
   // Cap per-request DDL subrequests to leave ample headroom for the actual API query
@@ -1196,6 +1214,7 @@ async function getAccountsForUser(
         ...(cf.state ? { state: String(cf.state).toLowerCase() } : {}),
         ...(cf.account_status ? { account_status: String(cf.account_status).toLowerCase() } : {}),
         breach_reason: cf.breach_reason || null,
+        breach_code: cf.breach_code || null,
         breached_at: cf.breached_at ?? null,
         disabled_at: cf.disabled_at ?? null,
         closed_at: cf.closed_at ?? null,
@@ -1246,6 +1265,8 @@ async function getAccountsForUser(
       phase: String(f.phase || "funded"),
       accountCategory: "funded",
       breachReason: f.breach_reason || undefined,
+      breachCode: f.breach_code || undefined,
+      breach_code: f.breach_code || null,
       breachType:
         isBreachedOrInactiveStatusString(status) || Boolean(f.breached_at) || rowIsBreached
           ? status.includes("soft")
@@ -3005,6 +3026,12 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           ? requestedStrike
           : resolveCanonicalSettlementPriceAtExpiry(asset, Date.now(), 1) ?? 1;
 
+      const parsedMartingaleMult = Number(env.FUNDED_MARTINGALE_MULTIPLIER);
+      const martingaleMultiplierThreshold =
+        Number.isFinite(parsedMartingaleMult) && parsedMartingaleMult > 1
+          ? parsedMartingaleMult
+          : undefined;
+
       let result: Awaited<ReturnType<typeof openTradeAtomic>>;
       try {
         result = await openTradeAtomic(runTx, {
@@ -3021,9 +3048,13 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           expiryMode: body.expiryMode ?? body.expiry_mode ?? null,
           expiresAt: body.expiresAt ?? body.expires_at ?? body.endTime ?? null,
           isPending: Boolean(body.isPending),
+          martingaleMultiplierThreshold,
         });
       } catch (openErr: any) {
-        if (openErr instanceof LedgerBusinessError && /BREACH|MARTINGALE|HEDG|SUB_30/i.test(openErr.code)) {
+        if (
+          openErr instanceof LedgerBusinessError &&
+          /BREACH|MARTINGALE|HEDG|SUB_30|DURATION|SAME_ASSET|RISK_LIMIT|MAX_LOSS/i.test(openErr.code)
+        ) {
           await monitorTradeExecutionSafe(query, {
             userId: String(user.id),
             userEmail: String(user.email),
@@ -3114,6 +3145,31 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       const settledTradeObj = result.trade as Record<string, any> | undefined;
       const resolvedId = result.resolvedAccountId || settledTradeObj?.accountId || settledTradeObj?.account_id;
       const matchedAccount = accounts.find((a) => a.id === resolvedId) || null;
+      if (result.breached) {
+        const settleClientIp = extractNormalizedClientIp({
+          cfConnectingIp: request.headers.get("CF-Connecting-IP"),
+          xForwardedFor: request.headers.get("X-Forwarded-For"),
+          xRealIp: request.headers.get("X-Real-IP"),
+        });
+        await monitorTradeExecutionSafe(query, {
+          userId: String(user.id),
+          userEmail: String(user.email),
+          accountId: String(resolvedId || ""),
+          accountType: String(matchedAccount?.accountCategory || matchedAccount?.tier || "live_funded"),
+          tradeId,
+          asset: String(settledTradeObj?.asset || settledTradeObj?.symbol || "UNKNOWN"),
+          direction: String(settledTradeObj?.direction || "CALL"),
+          stake: Number(settledTradeObj?.investment ?? settledTradeObj?.stake ?? 0),
+          durationSeconds: Number(settledTradeObj?.durationSeconds ?? settledTradeObj?.duration_seconds ?? 30),
+          clientIp: settleClientIp,
+          fingerprint: String(request.headers.get("User-Agent") || "").slice(0, 120) || null,
+          breachCodeFromLedger: String(result.breachCode || "MAX_LOSS_LIMIT_12"),
+          env: {
+            WATCHER_MODE: env.WATCHER_MODE,
+            WATCHER_KILL_SWITCH: env.WATCHER_KILL_SWITCH,
+          },
+        });
+      }
       return jsonResponse(request, {
         ...result,
         ok: true,

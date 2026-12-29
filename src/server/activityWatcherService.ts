@@ -19,6 +19,7 @@ import {
   type RiskFlagRecord,
   type RiskFlagSeverity,
   type RiskFlagStatus,
+  type RiskRuleCode,
   type TriageAction,
   type WatcherAuditRecord,
   type WatcherCircuitBreakerState,
@@ -637,6 +638,8 @@ async function evaluateUserActivityRulesInDb(
     withdrawals_30m: string;
     withdrawals_24h: string;
     deposits_30m: string;
+    deposits_60m: string;
+    trades_15m: string;
     client_errors_15m: string;
   }>(
     `SELECT
@@ -646,6 +649,8 @@ async function evaluateUserActivityRulesInDb(
        COUNT(*) FILTER (WHERE event_type = 'withdrawal_requested' AND created_at >= NOW() - INTERVAL '30 minutes') AS withdrawals_30m,
        COUNT(*) FILTER (WHERE event_type = 'withdrawal_requested' AND created_at >= NOW() - INTERVAL '24 hours') AS withdrawals_24h,
        COUNT(*) FILTER (WHERE event_type = 'deposit_submitted' AND created_at >= NOW() - INTERVAL '30 minutes') AS deposits_30m,
+       COUNT(*) FILTER (WHERE event_type = 'deposit_submitted' AND created_at >= NOW() - INTERVAL '60 minutes') AS deposits_60m,
+       COUNT(*) FILTER (WHERE event_type = 'trade_opened' AND created_at >= NOW() - INTERVAL '15 minutes') AS trades_15m,
        COUNT(*) FILTER (WHERE event_type = 'client_error' AND created_at >= NOW() - INTERVAL '15 minutes') AS client_errors_15m
      FROM activity_events
      WHERE (
@@ -659,6 +664,24 @@ async function evaluateUserActivityRulesInDb(
   const counts = rows[0];
   if (!counts) return 0;
 
+  let splitPayoutCount24h = 0;
+  let splitPayoutTotal24h = 0;
+  if (Number(counts.withdrawals_24h || 0) >= 2 && userId) {
+    const splitRows = await queryFn<{ cnt: string; total_amt: string }>(
+      `SELECT COUNT(*)::text AS cnt, COALESCE(SUM(amount), 0)::text AS total_amt
+         FROM withdrawals
+        WHERE user_id = $1
+          AND created_at >= NOW() - INTERVAL '24 hours'
+          AND amount > 0
+          AND amount < 3000`,
+      [userId]
+    ).catch(() => []);
+    if (splitRows[0]) {
+      splitPayoutCount24h = Number(splitRows[0].cnt || 0);
+      splitPayoutTotal24h = Number(splitRows[0].total_amt || 0);
+    }
+  }
+
   const candidates = evaluateActivityRiskRules({
     userId,
     userEmail,
@@ -668,6 +691,10 @@ async function evaluateUserActivityRulesInDb(
     withdrawalCount30m: Number(counts.withdrawals_30m || 0),
     withdrawalCount24h: Number(counts.withdrawals_24h || 0),
     depositCount30m: Number(counts.deposits_30m || 0),
+    depositCount60m: Number(counts.deposits_60m || 0),
+    tradeCount15m: Number(counts.trades_15m || 0),
+    splitPayoutCount24h,
+    splitPayoutTotal24h,
     clientErrorCount15m: Number(counts.client_errors_15m || 0),
     latestErrorMessage: latestErrorMessage || null,
   });
@@ -868,6 +895,59 @@ export async function monitorTradeExecutionSafe(
 
     for (const cand of candidates) {
       await applyConfirmedViolationSafe(queryFn, cand, input.env);
+    }
+
+    if (input.breachCodeFromLedger) {
+      const upperCode = String(input.breachCodeFromLedger).trim().toUpperCase();
+      const mappedRuleCode: RiskRuleCode =
+        upperCode.includes("MIN_DURATION") || upperCode.includes("SUB_30")
+          ? "sub_30s_trade_violation"
+          : upperCode.includes("HEDG")
+          ? "hedging_pattern"
+          : upperCode.includes("MARTINGALE")
+          ? "martingale_pattern"
+          : upperCode.includes("RISK_LIMIT")
+          ? "funded_risk_limit_violation"
+          : upperCode.includes("SAME_ASSET")
+          ? "funded_same_asset_limit"
+          : upperCode.includes("MAX_LOSS")
+          ? "max_loss_limit_12"
+          : upperCode.includes("DRAWDOWN")
+          ? "daily_drawdown_limit"
+          : "funded_rule_violation";
+      const alreadyCovered = candidates.some((c) => c.ruleCode === mappedRuleCode);
+      if (!alreadyCovered) {
+        const isDrawdownBreach =
+          upperCode.includes("MAX_LOSS") || upperCode.includes("DRAWDOWN");
+        await applyConfirmedViolationSafe(
+          queryFn,
+          {
+            userId,
+            userEmail,
+            accountId,
+            ruleCode: mappedRuleCode,
+            severity: isDrawdownBreach ? "critical" : "high",
+            title: `Funded Breach: ${upperCode}`,
+            description: `Server ledger confirmed funded account rule breach (${upperCode}) on ${asset} (stake $${input.stake}, duration ${input.durationSeconds}s).`,
+            evidence: {
+              breachCode: upperCode,
+              tradeId,
+              accountId,
+              accountType,
+              asset,
+              direction: input.direction,
+              stake: input.stake,
+              durationSeconds: input.durationSeconds,
+              clientIp: input.clientIp || null,
+            },
+            suggestedAction: "hold",
+            recommendedScope: "terminal",
+            autoBlockEligible: false,
+            idempotencyKey: `ledger_breach:${accountId}:${upperCode}:${tradeId}`,
+          },
+          input.env
+        );
+      }
     }
 
     // Also evaluate IP velocity if clientIp is present

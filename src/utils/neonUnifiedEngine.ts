@@ -334,6 +334,8 @@ export interface RecentSettledTradeSnapshot {
 
 export interface FundedRuleCheckResult {
   allowed: boolean;
+  triggersBreach?: boolean;
+  breachCode?: string | null;
   code?:
     | "ACCOUNT_BREACHED"
     | "ACCOUNT_NOT_ACTIVE"
@@ -344,6 +346,106 @@ export interface FundedRuleCheckResult {
     | "FUNDED_RISK_LIMIT_VIOLATION"
     | "INSUFFICIENT_BALANCE";
   error?: string;
+}
+
+export const FUNDED_BREACH_RULE_CODES = Object.freeze({
+  MIN_DURATION: "FUNDED_MIN_DURATION_VIOLATION",
+  RISK_LIMIT: "FUNDED_RISK_LIMIT_VIOLATION",
+  SAME_ASSET_LIMIT: "FUNDED_SAME_ASSET_LIMIT",
+  HEDGING: "FUNDED_HEDGING_VIOLATION",
+  MARTINGALE: "FUNDED_MARTINGALE_VIOLATION",
+  MAX_LOSS_12: "MAX_LOSS_LIMIT_12",
+  DAILY_DRAWDOWN: "DAILY_DRAWDOWN_LIMIT",
+});
+
+export function isBreachTriggeringFundedRuleCode(code?: string | null): boolean {
+  const clean = String(code || "").trim().toUpperCase();
+  return (
+    clean === FUNDED_BREACH_RULE_CODES.MIN_DURATION ||
+    clean === FUNDED_BREACH_RULE_CODES.RISK_LIMIT ||
+    clean === FUNDED_BREACH_RULE_CODES.SAME_ASSET_LIMIT ||
+    clean === FUNDED_BREACH_RULE_CODES.HEDGING ||
+    clean === FUNDED_BREACH_RULE_CODES.MARTINGALE ||
+    clean === FUNDED_BREACH_RULE_CODES.MAX_LOSS_12 ||
+    clean === FUNDED_BREACH_RULE_CODES.DAILY_DRAWDOWN
+  );
+}
+
+/**
+ * Generates clear, user-facing English + Sinhala breach explanations persisted
+ * to `breach_reason` and surfaced read-only on the Dashboard.
+ */
+export function buildFundedBreachExplanation(
+  code: string,
+  ctx?: {
+    assetSymbol?: string;
+    durationSeconds?: number;
+    stakeAmount?: number;
+    maxAllowedStake?: number;
+    currentCapital?: number;
+    existingExposure?: number;
+    previousLossStake?: number;
+    multiplier?: number;
+    drawdownPct?: number;
+    limitPct?: number;
+  }
+): { breachCode: string; breachReason: string; enReason: string; siReason: string } {
+  const cleanCode = String(code || "").trim().toUpperCase();
+  const asset = String(ctx?.assetSymbol || "this asset").trim();
+  const dur = ctx?.durationSeconds !== undefined ? Math.floor(Number(ctx.durationSeconds)) : 0;
+  const stake = ctx?.stakeAmount !== undefined ? roundMoney2(Number(ctx.stakeAmount)) : 0;
+  const maxStake = ctx?.maxAllowedStake !== undefined ? roundMoney2(Number(ctx.maxAllowedStake)) : 0;
+  const cap = ctx?.currentCapital !== undefined ? roundMoney2(Number(ctx.currentCapital)) : 0;
+  const exposure = ctx?.existingExposure !== undefined ? roundMoney2(Number(ctx.existingExposure)) : 0;
+  const prevStake = ctx?.previousLossStake !== undefined ? roundMoney2(Number(ctx.previousLossStake)) : 0;
+  const mult = ctx?.multiplier !== undefined ? Number(ctx.multiplier) : LIVE_FUNDED_RISK_LIMITS.martingaleRatioThreshold;
+  const ddPct = ctx?.drawdownPct !== undefined ? Number(ctx.drawdownPct) : 12;
+  const limitPct = ctx?.limitPct !== undefined ? Number(ctx.limitPct) : 12;
+
+  switch (cleanCode) {
+    case FUNDED_BREACH_RULE_CODES.MIN_DURATION: {
+      const en = `Minimum trade duration < 30s violated (${dur}s expiry on ${asset}). Funded accounts require at least 30 seconds per trade.`;
+      const si = `අවම වෙළඳ කාල සීමාව තත්පර 30 ට අඩු වීමේ නීති කඩවීම (${asset} සඳහා ${dur}s). Funded ගිණුම්වල අවම කාලය තත්පර 30 කි.`;
+      return { breachCode: cleanCode, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+    case FUNDED_BREACH_RULE_CODES.HEDGING: {
+      const en = `Hedging Prohibited: opposing CALL and PUT positions detected on ${asset}. Simultaneous opposite-direction trades are strictly prohibited on funded accounts.`;
+      const si = `Hedging තහනම් නීතිය කඩවීම: ${asset} මත එකවර විරුද්ධ දිශා (BUY/CALL සහ SELL/PUT) ගනුදෙනු විවෘත කිරීම Funded ගිණුම්වල සම්පූර්ණයෙන් තහනම්ය.`;
+      return { breachCode: cleanCode, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+    case FUNDED_BREACH_RULE_CODES.SAME_ASSET_LIMIT: {
+      const en = `Max 1 open trade per asset violated on ${asset}. Opening a second concurrent position on the same asset permanently breaches the funded account.`;
+      const si = `එක් asset එකක් සඳහා උපරිම විවෘත trade 1 ක නීතිය කඩවීම (${asset}). එකම asset එකේ එකවර trade 2 ක් විවෘත කිරීමෙන් Funded ගිණුම ස්ථිරවම අවලංගු වේ.`;
+      return { breachCode: cleanCode, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+    case FUNDED_BREACH_RULE_CODES.MARTINGALE: {
+      const en = `Martingale Prohibited: stake $${stake.toFixed(2)} escalated >= ${mult}× previous losing stake $${prevStake.toFixed(2)} in a recovery pattern.`;
+      const si = `Martingale නීතිය කඩවීම: පාඩු වූ trade එකකින් ($${prevStake.toFixed(2)}) පසු ${mult}× හෝ ඊට වැඩි මුදලක් ($${stake.toFixed(2)}) යෙදීම Funded ගිණුම්වල තහනම්ය.`;
+      return { breachCode: cleanCode, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+    case FUNDED_BREACH_RULE_CODES.RISK_LIMIT: {
+      const isCombined = exposure > 0;
+      const totalRisk = roundMoney2(exposure + stake);
+      const en = isCombined
+        ? `Max Open Position Violated: total open exposure ($${totalRisk.toFixed(2)}) exceeds the 2% Live Funded limit ($${maxStake.toFixed(2)} of $${cap.toFixed(2)} capital).`
+        : `Max Risk Per Trade Violated: single trade stake ($${stake.toFixed(2)}) exceeds the 2% Live Funded limit ($${maxStake.toFixed(2)} of $${cap.toFixed(2)} capital).`;
+      const si = isCombined
+        ? `උපරිම විවෘත අවදානම් සීමාව (2%) ඉක්මවා යාම: මුළු විවෘත අවදානම $${totalRisk.toFixed(2)} (උපරිමය $${maxStake.toFixed(2)}).`
+        : `එක් trade එකක උපරිම 2% සීමාව ඉක්මවා යාම: ඔබ යෙදූ මුදල $${stake.toFixed(2)} (උපරිමය $${maxStake.toFixed(2)}).`;
+      return { breachCode: cleanCode, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+    case FUNDED_BREACH_RULE_CODES.DAILY_DRAWDOWN: {
+      const en = `Daily drawdown limit breached (${ddPct.toFixed(2)}% >= ${limitPct}%).`;
+      const si = `දෛනික අලාභ සීමාව ඉක්මවා යාම (${ddPct.toFixed(2)}% >= ${limitPct}%).`;
+      return { breachCode: cleanCode, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+    case FUNDED_BREACH_RULE_CODES.MAX_LOSS_12:
+    default: {
+      const en = `Overall drawdown limit breached (${ddPct.toFixed(2)}% >= ${limitPct}%). Maximum 12% loss limit reached.`;
+      const si = `මුළු උපරිම අලාභ සීමාව (12%) ඉක්මවා යාම (${ddPct.toFixed(2)}% >= ${limitPct}%). Funded ගිණුම ස්ථිරවම Breach වී ඇත.`;
+      return { breachCode: FUNDED_BREACH_RULE_CODES.MAX_LOSS_12, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+  }
 }
 
 export function normalizeAssetKey(symbol: string): string {
@@ -446,6 +548,8 @@ export function evaluateLiveFundedOrderRules(params: {
   durationSeconds: number;
   openTrades: OpenTradeSnapshot[];
   lastSettledTrade?: RecentSettledTradeSnapshot | null;
+  lastSettledSameAssetTrade?: RecentSettledTradeSnapshot | null;
+  martingaleMultiplierThreshold?: number;
 }): FundedRuleCheckResult {
   const status = String(params.accountStatus || "active").trim().toLowerCase();
   if (
@@ -472,6 +576,7 @@ export function evaluateLiveFundedOrderRules(params: {
         : status || "breached";
     return {
       allowed: false,
+      triggersBreach: false,
       code: "ACCOUNT_BREACHED",
       error: `This Live Funded account is ${label} and cannot open new trades.`,
     };
@@ -479,6 +584,7 @@ export function evaluateLiveFundedOrderRules(params: {
   if (status !== "active") {
     return {
       allowed: false,
+      triggersBreach: false,
       code: "ACCOUNT_NOT_ACTIVE",
       error: `This Live Funded account is currently ${status} and cannot open new trades.`,
     };
@@ -488,6 +594,7 @@ export function evaluateLiveFundedOrderRules(params: {
   if (!Number.isFinite(stake) || stake <= 0) {
     return {
       allowed: false,
+      triggersBreach: false,
       code: "FUNDED_RISK_LIMIT_VIOLATION",
       error: "Investment stake must be greater than $0.00.",
     };
@@ -496,6 +603,7 @@ export function evaluateLiveFundedOrderRules(params: {
   if (stake > roundMoney2(params.currentBalance)) {
     return {
       allowed: false,
+      triggersBreach: false,
       code: "INSUFFICIENT_BALANCE",
       error: `Insufficient balance ($${roundMoney2(params.currentBalance).toFixed(2)}) for $${stake.toFixed(2)} trade.`,
     };
@@ -503,10 +611,16 @@ export function evaluateLiveFundedOrderRules(params: {
 
   const duration = Math.floor(Number(params.durationSeconds || 0));
   if (duration < LIVE_FUNDED_RISK_LIMITS.minDurationSeconds) {
+    const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.MIN_DURATION, {
+      assetSymbol: params.assetSymbol,
+      durationSeconds: duration,
+    });
     return {
       allowed: false,
+      triggersBreach: true,
+      breachCode: explained.breachCode,
       code: "FUNDED_MIN_DURATION_VIOLATION",
-      error: "Live Funded accounts require a minimum trade duration of 30 seconds.",
+      error: explained.breachReason,
     };
   }
 
@@ -520,57 +634,109 @@ export function evaluateLiveFundedOrderRules(params: {
     (t) => String(t.direction || "").toUpperCase() !== params.direction
   );
   if (opposing) {
+    const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.HEDGING, {
+      assetSymbol: params.assetSymbol,
+    });
     return {
       allowed: false,
+      triggersBreach: true,
+      breachCode: explained.breachCode,
       code: "FUNDED_HEDGING_VIOLATION",
-      error: "Hedging is strictly prohibited on Live Funded accounts (opposing position already open on this asset).",
+      error: explained.breachReason,
     };
   }
 
   // Max 1 open trade per asset check
   if (sameAssetTrades.length >= LIVE_FUNDED_RISK_LIMITS.maxOpenTradesPerAsset) {
+    const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.SAME_ASSET_LIMIT, {
+      assetSymbol: params.assetSymbol,
+    });
     return {
       allowed: false,
+      triggersBreach: true,
+      breachCode: explained.breachCode,
       code: "FUNDED_SAME_ASSET_LIMIT",
-      error: "Live Funded accounts allow a maximum of 1 open trade per asset at a time.",
+      error: explained.breachReason,
     };
   }
 
-  // Martingale check: doubling or scaling stake sharply (>=1.5x) immediately after a loss
-  const last = params.lastSettledTrade;
-  if (
-    last &&
-    String(last.status || "").toLowerCase() === "lost" &&
-    Number(last.stakeAmount) > 0 &&
-    stake >= roundMoney2(Number(last.stakeAmount) * LIVE_FUNDED_RISK_LIMITS.martingaleRatioThreshold)
-  ) {
-    return {
-      allowed: false,
-      code: "FUNDED_MARTINGALE_VIOLATION",
-      error: `Martingale is strictly prohibited on Live Funded accounts (stake $${stake.toFixed(2)} exceeds 1.5× previous losing stake $${roundMoney2(last.stakeAmount).toFixed(2)}).`,
-    };
+  // Martingale check: configurable stake escalation multiplier after loss on account OR same asset
+  const rawMult = Number(params.martingaleMultiplierThreshold);
+  const martingaleThreshold =
+    Number.isFinite(rawMult) && rawMult >= 1.1 && rawMult <= 10
+      ? rawMult
+      : LIVE_FUNDED_RISK_LIMITS.martingaleRatioThreshold;
+  const candidateLosses = [params.lastSettledTrade, params.lastSettledSameAssetTrade].filter(
+    (t): t is RecentSettledTradeSnapshot => {
+      if (!t) return false;
+      const st = String(t.status || "").toLowerCase();
+      return (st === "lost" || st === "loss") && Number(t.stakeAmount) > 0;
+    }
+  );
+  for (const prevLoss of candidateLosses) {
+    const prevStake = Number(prevLoss.stakeAmount);
+    if (stake >= roundMoney2(prevStake * martingaleThreshold)) {
+      const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.MARTINGALE, {
+        assetSymbol: params.assetSymbol,
+        stakeAmount: stake,
+        previousLossStake: prevStake,
+        multiplier: martingaleThreshold,
+      });
+      return {
+        allowed: false,
+        triggersBreach: true,
+        breachCode: explained.breachCode,
+        code: "FUNDED_MARTINGALE_VIOLATION",
+        error: explained.breachReason,
+      };
+    }
   }
 
-  // Max 2% single-trade risk & total open exposure (against initial balance when positive)
-  const cap = Number(params.initialBalance) > 0 ? Number(params.initialBalance) : Number(params.currentBalance);
+  // Max 2% single-trade risk & total open exposure against current capital (balance + open stake exposure)
+  const existingExposure = roundMoney2(
+    (params.openTrades || []).reduce((sum, t) => sum + Math.max(0, Number(t.stakeAmount || 0)), 0)
+  );
+  const effectiveCurrentCapital = roundMoney2(
+    Math.max(0, Number(params.currentBalance || 0) + existingExposure)
+  );
+  const cap =
+    effectiveCurrentCapital > 0
+      ? effectiveCurrentCapital
+      : Number(params.initialBalance) > 0
+      ? Number(params.initialBalance)
+      : 0;
   if (cap > 0) {
     const maxAllowedRisk = roundMoney2(cap * (LIVE_FUNDED_RISK_LIMITS.maxRiskPerTradePct / 100));
     if (stake > maxAllowedRisk + 0.01) {
+      const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.RISK_LIMIT, {
+        assetSymbol: params.assetSymbol,
+        stakeAmount: stake,
+        maxAllowedStake: maxAllowedRisk,
+        currentCapital: cap,
+        existingExposure: 0,
+      });
       return {
         allowed: false,
+        triggersBreach: true,
+        breachCode: explained.breachCode,
         code: "FUNDED_RISK_LIMIT_VIOLATION",
-        error: `Single trade risk ($${stake.toFixed(2)}) exceeds the 2% Live Funded limit ($${maxAllowedRisk.toFixed(2)}).`,
+        error: explained.breachReason,
       };
     }
-    const existingExposure = (params.openTrades || []).reduce(
-      (sum, t) => sum + Number(t.stakeAmount || 0),
-      0
-    );
     if (roundMoney2(existingExposure + stake) > maxAllowedRisk + 0.01) {
+      const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.RISK_LIMIT, {
+        assetSymbol: params.assetSymbol,
+        stakeAmount: stake,
+        maxAllowedStake: maxAllowedRisk,
+        currentCapital: cap,
+        existingExposure,
+      });
       return {
         allowed: false,
+        triggersBreach: true,
+        breachCode: explained.breachCode,
         code: "FUNDED_RISK_LIMIT_VIOLATION",
-        error: `Total open exposure ($${roundMoney2(existingExposure + stake).toFixed(2)}) exceeds the 2% Live Funded limit ($${maxAllowedRisk.toFixed(2)}).`,
+        error: explained.breachReason,
       };
     }
   }
@@ -587,6 +753,7 @@ export function computeDrawdownMetrics(params: {
   overallDrawdownPct: number;
   dailyBreached: boolean;
   overallBreached: boolean;
+  breachCode: string | null;
   breachReason: string | null;
 } {
   const initial = Number(params.initialBalance);
@@ -597,6 +764,7 @@ export function computeDrawdownMetrics(params: {
       overallDrawdownPct: 0,
       dailyBreached: false,
       overallBreached: false,
+      breachCode: null,
       breachReason: null,
     };
   }
@@ -608,11 +776,22 @@ export function computeDrawdownMetrics(params: {
 
   const overallBreached = overallDrawdownPct >= LIVE_FUNDED_RISK_LIMITS.overallDrawdownLimitPct;
   const dailyBreached = dailyDrawdownPct >= LIVE_FUNDED_RISK_LIMITS.dailyDrawdownLimitPct;
+  let breachCode: string | null = null;
   let breachReason: string | null = null;
   if (overallBreached) {
-    breachReason = `Overall drawdown limit breached (${overallDrawdownPct.toFixed(2)}% >= ${LIVE_FUNDED_RISK_LIMITS.overallDrawdownLimitPct}%).`;
+    const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.MAX_LOSS_12, {
+      drawdownPct: overallDrawdownPct,
+      limitPct: LIVE_FUNDED_RISK_LIMITS.overallDrawdownLimitPct,
+    });
+    breachCode = explained.breachCode;
+    breachReason = explained.breachReason;
   } else if (dailyBreached) {
-    breachReason = `Daily drawdown limit breached (${dailyDrawdownPct.toFixed(2)}% >= ${LIVE_FUNDED_RISK_LIMITS.dailyDrawdownLimitPct}%).`;
+    const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.DAILY_DRAWDOWN, {
+      drawdownPct: dailyDrawdownPct,
+      limitPct: LIVE_FUNDED_RISK_LIMITS.dailyDrawdownLimitPct,
+    });
+    breachCode = explained.breachCode;
+    breachReason = explained.breachReason;
   }
 
   return {
@@ -620,6 +799,7 @@ export function computeDrawdownMetrics(params: {
     overallDrawdownPct,
     dailyBreached,
     overallBreached,
+    breachCode,
     breachReason,
   };
 }

@@ -210,6 +210,24 @@ function resolveStatusBadge(
   return isExplicitHard ? 'HARD BREACH' : 'BREACHED';
 }
 
+function extractRawBreachCode(
+  account: Record<string, any>,
+  wallet?: Record<string, any> | null
+): string {
+  const candidates = [
+    account.breachCode,
+    account.breach_code,
+    wallet?.breach_code,
+    wallet?.breachCode,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim().toUpperCase();
+    }
+  }
+  return '';
+}
+
 function extractRawBreachReason(
   account: Record<string, any>,
   wallet?: Record<string, any> | null
@@ -255,12 +273,18 @@ export function formatBreachReasonDetails(
   const isSoft = isSoftBreachRecord(account, wallet);
   const statusBadge = resolveStatusBadge(account, wallet, isSoft);
   const raw = extractRawBreachReason(account, wallet);
-  const normalized = raw.toLowerCase();
-  const normalizedCode = normalized.replace(/\s+/g, ' ').trim();
+  const code = extractRawBreachCode(account, wallet);
+  const normalized = `${code} ${raw}`.toLowerCase();
+  const normalizedCode = raw.toLowerCase().replace(/\s+/g, ' ').trim();
   const isGeneric = !normalizedCode || GENERIC_BREACH_CODES.has(normalizedCode);
 
   const maxOverallPct = Math.max(1, Number(account.maxOverallLossPercent || 12));
   const dailyPct = Math.max(1, Number(account.dailyLossLimitPercent || 5));
+
+  // If the stored server breach_reason already contains a detailed bilingual explanation, keep it verbatim as the explanation
+  const hasBilingualDetail = !isGeneric && /[\u0D80-\u0DFF]/.test(raw);
+  const pickExplanation = (fallback: string) =>
+    hasBilingualDetail ? raw : fallback;
 
   // 1. Max Open Position / Open Exposure violation
   if (
@@ -273,8 +297,9 @@ export function formatBreachReasonDetails(
   ) {
     return {
       violationTitle: 'Max Open Position Limit Exceeded',
-      violationExplanation:
-        'Combined open trade exposure exceeded the funded account open position limit (2% max open risk). Exceeding open exposure rules permanently breaches the funded account.',
+      violationExplanation: pickExplanation(
+        'Combined open trade exposure exceeded the funded account open position limit (2% max open risk). Exceeding open exposure rules permanently breaches the funded account.'
+      ),
       rawReason: isGeneric ? null : raw,
       statusBadge: isSoft ? 'SOFT BREACH' : 'HARD BREACH',
       isSoftBreach: isSoft,
@@ -283,17 +308,22 @@ export function formatBreachReasonDetails(
 
   // 2. Max Risk Per Trade (2%)
   if (
+    code === 'FUNDED_RISK_LIMIT_VIOLATION' ||
+    code === 'SINGLE_TRADE_RISK_EXCEEDED' ||
+    code === 'COMBINED_OPEN_RISK_EXCEEDED' ||
     normalized.includes('max risk per trade') ||
     normalized.includes('max_risk') ||
     normalized.includes('risk per trade') ||
     normalized.includes('2% risk') ||
+    normalized.includes('2% live funded') ||
     normalized.includes('single trade risk') ||
     normalized.includes('per-trade risk')
   ) {
     return {
       violationTitle: 'Max Risk Per Trade Violated',
-      violationExplanation:
-        'A trade stake exceeded the maximum 2% single-trade risk limit allowed on funded accounts.',
+      violationExplanation: pickExplanation(
+        'A trade stake exceeded the maximum 2% single-trade risk limit allowed on funded accounts.'
+      ),
       rawReason: isGeneric ? null : raw,
       statusBadge: isSoft ? 'SOFT BREACH' : 'HARD BREACH',
       isSoftBreach: isSoft,
@@ -302,6 +332,7 @@ export function formatBreachReasonDetails(
 
   // 3. Minimum Trade Duration (< 30s)
   if (
+    code === 'FUNDED_MIN_DURATION_VIOLATION' ||
     normalized.includes('< 30s') ||
     normalized.includes('<30s') ||
     normalized.includes('sub-30') ||
@@ -314,8 +345,9 @@ export function formatBreachReasonDetails(
   ) {
     return {
       violationTitle: 'Minimum Trade Duration (< 30s) Violated',
-      violationExplanation:
-        'A trade was executed with an expiry under the mandatory 30-second minimum duration required on funded accounts.',
+      violationExplanation: pickExplanation(
+        'A trade was executed with an expiry under the mandatory 30-second minimum duration required on funded accounts.'
+      ),
       rawReason: isGeneric ? null : raw,
       statusBadge: isSoft ? 'SOFT BREACH' : 'HARD BREACH',
       isSoftBreach: isSoft,
@@ -324,14 +356,17 @@ export function formatBreachReasonDetails(
 
   // 4. Martingale rule violation
   if (
+    code === 'FUNDED_MARTINGALE_VIOLATION' ||
+    code === 'MARTINGALE_PROHIBITED' ||
     normalized.includes('martingale') ||
     normalized.includes('doubling after') ||
     normalized.includes('stake doubling')
   ) {
     return {
       violationTitle: 'Martingale Strategy Prohibited',
-      violationExplanation:
-        'Increasing or doubling trade stakes immediately after a losing trade (Martingale sizing) violated funded risk rules.',
+      violationExplanation: pickExplanation(
+        'Increasing or doubling trade stakes immediately after a losing trade (Martingale sizing) violated funded risk rules.'
+      ),
       rawReason: isGeneric ? null : raw,
       statusBadge: isSoft ? 'SOFT BREACH' : 'HARD BREACH',
       isSoftBreach: isSoft,
@@ -340,6 +375,8 @@ export function formatBreachReasonDetails(
 
   // 5. Hedging rule violation
   if (
+    code === 'FUNDED_HEDGING_VIOLATION' ||
+    code === 'HEDGING_PROHIBITED' ||
     normalized.includes('hedging') ||
     normalized.includes('opposing position') ||
     normalized.includes('opposing call') ||
@@ -347,8 +384,9 @@ export function formatBreachReasonDetails(
   ) {
     return {
       violationTitle: 'Hedging Rule Violated',
-      violationExplanation:
-        'Opening simultaneous opposing CALL and PUT positions on the same asset (hedging) is strictly prohibited on funded accounts.',
+      violationExplanation: pickExplanation(
+        'Opening simultaneous opposing CALL and PUT positions on the same asset (hedging) is strictly prohibited on funded accounts.'
+      ),
       rawReason: isGeneric ? null : raw,
       statusBadge: isSoft ? 'SOFT BREACH' : 'HARD BREACH',
       isSoftBreach: isSoft,
@@ -357,6 +395,8 @@ export function formatBreachReasonDetails(
 
   // 6. Max 1 open trade per asset / concurrent asset trade
   if (
+    code === 'FUNDED_SAME_ASSET_LIMIT' ||
+    code === 'DUPLICATE_PAIR_TRADE' ||
     normalized.includes('1 open trade per asset') ||
     normalized.includes('one open trade per asset') ||
     normalized.includes('same-asset') ||
@@ -366,8 +406,9 @@ export function formatBreachReasonDetails(
   ) {
     return {
       violationTitle: 'Max 1 Open Trade Per Asset Violated',
-      violationExplanation:
-        'Holding more than one concurrent open trade on the same asset violated the funded single-position-per-asset rule.',
+      violationExplanation: pickExplanation(
+        'Holding more than one concurrent open trade on the same asset violated the funded single-position-per-asset rule.'
+      ),
       rawReason: isGeneric ? null : raw,
       statusBadge: isSoft ? 'SOFT BREACH' : 'HARD BREACH',
       isSoftBreach: isSoft,
@@ -376,6 +417,7 @@ export function formatBreachReasonDetails(
 
   // 7. Daily Drawdown / Daily Loss limit
   if (
+    code === 'DAILY_DRAWDOWN_LIMIT' ||
     normalized.includes('daily drawdown') ||
     normalized.includes('daily loss') ||
     normalized.includes('daily_loss') ||
@@ -384,7 +426,9 @@ export function formatBreachReasonDetails(
   ) {
     return {
       violationTitle: 'Daily Drawdown Limit Exceeded',
-      violationExplanation: `Daily account losses exceeded the ${dailyPct}% maximum daily drawdown threshold for the trading day.`,
+      violationExplanation: pickExplanation(
+        `Daily account losses exceeded the ${dailyPct}% maximum daily drawdown threshold for the trading day.`
+      ),
       rawReason: isGeneric ? null : raw,
       statusBadge: isSoft ? 'SOFT BREACH' : statusBadge,
       isSoftBreach: isSoft,
@@ -393,6 +437,7 @@ export function formatBreachReasonDetails(
 
   // 8. Max Overall Drawdown / Max Loss (12%)
   if (
+    code === 'MAX_LOSS_LIMIT_12' ||
     normalized.includes('overall drawdown') ||
     normalized.includes('max drawdown') ||
     normalized.includes('overall loss') ||
@@ -402,7 +447,9 @@ export function formatBreachReasonDetails(
   ) {
     return {
       violationTitle: 'Max Overall Drawdown Exceeded',
-      violationExplanation: `Account equity dropped past the ${maxOverallPct}% maximum overall loss limit from starting capital, triggering a permanent hard breach.`,
+      violationExplanation: pickExplanation(
+        `Account equity dropped past the ${maxOverallPct}% maximum overall loss limit from starting capital, triggering a permanent hard breach.`
+      ),
       rawReason: isGeneric ? null : raw,
       statusBadge: 'HARD BREACH',
       isSoftBreach: false,

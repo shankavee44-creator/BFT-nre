@@ -447,6 +447,8 @@ export function mapNeonAccountsToTradingAccounts(params: {
       phase,
       accountCategory: "funded",
       breachReason: f.breach_reason || undefined,
+      breachCode: f.breach_code || undefined,
+      breach_code: f.breach_code || null,
       breachType:
         isBreachedOrInactiveStatusString(status) || Boolean(f.breached_at) || rowIsBreached
           ? status.includes("soft")
@@ -1254,6 +1256,7 @@ export async function getNeonAccountsForUser(userId: string, userEmail: string) 
         ...(cf.state ? { state: String(cf.state).toLowerCase() } : {}),
         ...(cf.account_status ? { account_status: String(cf.account_status).toLowerCase() } : {}),
         breach_reason: cf.breach_reason || null,
+        breach_code: cf.breach_code || null,
         breached_at: cf.breached_at ?? null,
         disabled_at: cf.disabled_at ?? null,
         closed_at: cf.closed_at ?? null,

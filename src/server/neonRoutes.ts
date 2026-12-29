@@ -1541,6 +1541,12 @@ export function registerNeonRoutes(
       const serverPrice = deps.marketEngine.getPrice(String(asset));
       const executionPrice = Number(strikePrice) || serverPrice || 1;
 
+      const parsedMartingaleMult = Number(process.env.FUNDED_MARTINGALE_MULTIPLIER);
+      const martingaleMultiplierThreshold =
+        Number.isFinite(parsedMartingaleMult) && parsedMartingaleMult > 1
+          ? parsedMartingaleMult
+          : undefined;
+
       let result: Awaited<ReturnType<typeof openTradeAtomic>>;
       try {
         result = await openTradeAtomic(runNeonTransaction, {
@@ -1557,9 +1563,13 @@ export function registerNeonRoutes(
           expiryMode: expiryMode ?? expiry_mode ?? null,
           expiresAt: expiresAt ?? expires_at ?? endTime ?? null,
           isPending: Boolean(isPending),
+          martingaleMultiplierThreshold,
         });
       } catch (openErr: any) {
-        if (openErr instanceof LedgerBusinessError && /BREACH|MARTINGALE|HEDG|SUB_30/i.test(openErr.code)) {
+        if (
+          openErr instanceof LedgerBusinessError &&
+          /BREACH|MARTINGALE|HEDG|SUB_30|DURATION|SAME_ASSET|RISK_LIMIT|MAX_LOSS/i.test(openErr.code)
+        ) {
           void monitorTradeExecutionSafe(queryNeon, {
             userId: String(user.id),
             userEmail: String(user.email),
@@ -1672,6 +1682,29 @@ export function registerNeonRoutes(
       const settledTradeObj = result.trade as Record<string, any> | undefined;
       const resolvedId = result.resolvedAccountId || settledTradeObj?.accountId || settledTradeObj?.account_id;
       const matchedAccount = accounts.find((a) => a.id === resolvedId) || null;
+
+      if (result.breached) {
+        const settleClientIp = extractNormalizedClientIp({
+          cfConnectingIp: String(req.headers["cf-connecting-ip"] || ""),
+          xForwardedFor: String(req.headers["x-forwarded-for"] || ""),
+          xRealIp: String(req.headers["x-real-ip"] || ""),
+          remoteAddress: req.ip || req.socket?.remoteAddress || null,
+        });
+        void monitorTradeExecutionSafe(queryNeon, {
+          userId: String(user.id),
+          userEmail: String(user.email),
+          accountId: String(resolvedId || ""),
+          accountType: String(matchedAccount?.accountCategory || matchedAccount?.tier || "live_funded"),
+          tradeId,
+          asset: String(settledTradeObj?.asset || settledTradeObj?.symbol || "UNKNOWN"),
+          direction: String(settledTradeObj?.direction || "CALL"),
+          stake: Number(settledTradeObj?.investment ?? settledTradeObj?.stake ?? 0),
+          durationSeconds: Number(settledTradeObj?.durationSeconds ?? settledTradeObj?.duration_seconds ?? 30),
+          clientIp: settleClientIp,
+          fingerprint: String(req.headers["user-agent"] || "").trim().slice(0, 120) || null,
+          breachCodeFromLedger: String(result.breachCode || "MAX_LOSS_LIMIT_12"),
+        });
+      }
 
       // Strictly non-blocking post-settlement log (never inside settlement transaction or math)
       void recordActivityEventSafe(queryNeon, {

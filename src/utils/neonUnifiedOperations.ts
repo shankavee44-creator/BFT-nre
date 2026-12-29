@@ -1241,6 +1241,7 @@ export async function openTradeAtomic(
     expiryMode?: "clock" | "time" | "timer" | string | null;
     expiresAt?: number | string | null;
     isPending?: boolean;
+    martingaleMultiplierThreshold?: number;
   }
 ) {
   const stake = roundMoney2(Number(params.investment));
@@ -1302,7 +1303,7 @@ export async function openTradeAtomic(
     ? String(params.tradeId).trim()
     : `TRD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
-  return runTx(async (q) => {
+  const txResult = await runTx(async (q) => {
     const canonicalUser = await ensureCanonicalNeonUser(q, params.userProfile);
     const canonicalUserId = String(canonicalUser.id);
     const legacyUserId = String(params.userProfile.id);
@@ -1462,6 +1463,18 @@ export async function openTradeAtomic(
             [tradingAccount.id]
           )
       );
+      const lastSettledSameAssetRows = await runTxOptionalQuery(
+        q,
+        `SELECT status, COALESCE(locked_stake, stake_amount) AS stake_amount
+         FROM trades
+         WHERE account_id = $1::uuid
+           AND UPPER(asset_symbol) = UPPER($2)
+           AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
+         ORDER BY COALESCE(settled_at, closed_at) DESC NULLS LAST, opened_at DESC
+         LIMIT 1`,
+        [tradingAccount.id, symbol],
+        []
+      );
       const ruleDurationSec =
         useExactClockExpiresAt &&
         parsedExpiresAtMs !== null &&
@@ -1496,8 +1509,84 @@ export async function openTradeAtomic(
               stakeAmount: Number(lastSettledRows[0].stake_amount),
             }
           : null,
+        lastSettledSameAssetTrade: lastSettledSameAssetRows[0]
+          ? {
+              status: String(lastSettledSameAssetRows[0].status),
+              stakeAmount: Number(lastSettledSameAssetRows[0].stake_amount),
+            }
+          : null,
+        martingaleMultiplierThreshold: params.martingaleMultiplierThreshold,
       });
       if (!check.allowed) {
+        if (check.triggersBreach) {
+          const breachCode = String(check.breachCode || check.code || "FUNDED_RULE_VIOLATION");
+          const breachReason = String(check.error || "Funded account rule violated.");
+          const breachedAtIso = new Date().toISOString();
+          const resolvedBreachLegacyId = String(tradingAccount.legacy_account_id || tradingAccount.id);
+
+          // Atomically mark trading_accounts BREACHED inside the locked FOR UPDATE transaction
+          await runTxQueryWithFallback(
+            q,
+            () =>
+              q(
+                `UPDATE trading_accounts
+                 SET status = 'breached',
+                     breach_reason = $1,
+                     breach_code = $2,
+                     breached_at = COALESCE(breached_at, NOW()),
+                     updated_at = NOW()
+                 WHERE id = $3::uuid`,
+                [breachReason, breachCode, tradingAccount.id]
+              ),
+            () =>
+              q(
+                `UPDATE trading_accounts
+                 SET status = 'breached',
+                     breach_reason = $1,
+                     updated_at = NOW()
+                 WHERE id = $2::uuid`,
+                [breachReason, tradingAccount.id]
+              )
+          );
+
+          // Mirror atomically to funded_accounts
+          await runTxQueryWithFallback(
+            q,
+            () =>
+              q(
+                `UPDATE funded_accounts
+                 SET status = 'breached',
+                     breach_reason = $1,
+                     breach_code = $2,
+                     breached_at = COALESCE(breached_at, NOW()),
+                     updated_at = NOW()
+                 WHERE (id = $3 OR trading_account_uuid = $5::uuid) AND user_id = $4`,
+                [breachReason, breachCode, resolvedBreachLegacyId, legacyUserId, tradingAccount.id]
+              ),
+            () =>
+              q(
+                `UPDATE funded_accounts
+                 SET status = 'breached',
+                     breach_reason = $1,
+                     breached_at = COALESCE(breached_at, NOW()),
+                     updated_at = NOW()
+                 WHERE id = $2 AND user_id = $3`,
+                [breachReason, resolvedBreachLegacyId, legacyUserId]
+              )
+          );
+
+          // Return sentinel so PostgreSQL COMMITS the atomic breach instead of rolling back on throw!
+          return {
+            ok: false as const,
+            __txBreached: true as const,
+            status: 403,
+            code: breachCode,
+            message: breachReason,
+            accountId: resolvedBreachLegacyId,
+            breachedAt: breachedAtIso,
+          };
+        }
+
         const httpStatus =
           check.code === "ACCOUNT_BREACHED" || check.code === "ACCOUNT_NOT_ACTIVE" ? 403 : 400;
         throw new LedgerBusinessError(
@@ -1738,6 +1827,19 @@ export async function openTradeAtomic(
       drawdown,
     };
   });
+
+  if (txResult && "__txBreached" in txResult && txResult.__txBreached) {
+    throw new LedgerBusinessError(403, txResult.code, txResult.message, {
+      breached: true,
+      accountStatus: "breached",
+      breachCode: txResult.code,
+      breachReason: txResult.message,
+      breachedAt: txResult.breachedAt,
+      accountId: txResult.accountId,
+    });
+  }
+
+  return txResult;
 }
 
 export async function settleTradeAtomic(
@@ -1856,6 +1958,9 @@ export async function settleTradeAtomic(
           pnl: legPnl,
           affiliateCommissions: [],
           drawdown: null,
+          breached: false,
+          breachCode: null as string | null,
+          breachReason: null as string | null,
         };
       }
 
@@ -1987,6 +2092,9 @@ export async function settleTradeAtomic(
           accountBalance: ta ? roundMoney2(Number(ta.balance)) : null,
           affiliateCommissions: [],
           drawdown: null,
+          breached: false,
+          breachCode: null as string | null,
+          breachReason: null as string | null,
         };
       }
 
@@ -2052,6 +2160,9 @@ export async function settleTradeAtomic(
         accountBalance: newBalance,
         drawdown: null,
         affiliateCommissions: [],
+        breached: false,
+        breachCode: null as string | null,
+        breachReason: null as string | null,
       };
     }
 
@@ -2142,6 +2253,9 @@ export async function settleTradeAtomic(
         settlementAdjustmentReason: existingSnapshot.adjustmentReason,
         affiliateCommissions: [],
         drawdown: null,
+        breached: false,
+        breachCode: null as string | null,
+        breachReason: null as string | null,
       };
     };
 
@@ -2356,21 +2470,46 @@ export async function settleTradeAtomic(
       dailyRealizedLoss: Number(ddLossRows[0]?.loss_today ?? 0),
     });
 
+    let didBreachOnSettle = false;
+    let settleBreachCode: string | null = null;
     if (acctType === "live_funded" && (drawdown.dailyBreached || drawdown.overallBreached)) {
-      await q(
-        `UPDATE trading_accounts
-         SET status = 'breached', breach_reason = $1, updated_at = NOW()
-         WHERE id = $2::uuid`,
-        [drawdown.breachReason, updatedTa.id]
+      didBreachOnSettle = true;
+      settleBreachCode =
+        drawdown.breachCode ||
+        (drawdown.overallBreached ? "MAX_LOSS_LIMIT_12" : "DAILY_DRAWDOWN_LIMIT");
+      await runTxQueryWithFallback(
+        q,
+        () =>
+          q(
+            `UPDATE trading_accounts
+             SET status = 'breached',
+                 breach_reason = $1,
+                 breach_code = $2,
+                 breached_at = COALESCE(breached_at, NOW()),
+                 updated_at = NOW()
+             WHERE id = $3::uuid`,
+            [drawdown.breachReason, settleBreachCode, updatedTa.id]
+          ),
+        () =>
+          q(
+            `UPDATE trading_accounts
+             SET status = 'breached', breach_reason = $1, updated_at = NOW()
+             WHERE id = $2::uuid`,
+            [drawdown.breachReason, updatedTa.id]
+          )
       );
       await runTxQueryWithFallback(
         q,
         () =>
           q(
             `UPDATE funded_accounts
-             SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
-             WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
-            [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
+             SET status = 'breached',
+                 breach_reason = $1,
+                 breach_code = $2,
+                 breached_at = COALESCE(breached_at, NOW()),
+                 updated_at = NOW()
+             WHERE (id = $3 OR trading_account_uuid = $5::uuid) AND user_id = $4`,
+            [drawdown.breachReason, settleBreachCode, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
           ),
         () =>
           q(
@@ -2534,6 +2673,9 @@ export async function settleTradeAtomic(
       pnl: profitLoss,
       settlementAdjustmentReason,
       drawdown,
+      breached: didBreachOnSettle,
+      breachCode: settleBreachCode,
+      breachReason: didBreachOnSettle ? drawdown.breachReason : null,
       affiliateCommissions,
     };
   });

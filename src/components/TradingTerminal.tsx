@@ -1372,13 +1372,18 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       }, 4000);
     };
     const handleTradeRejected = (evt: Event) => {
-      const customEvt = evt as CustomEvent<{ error?: string; code?: string }>;
+      const customEvt = evt as CustomEvent<{ error?: string; code?: string; breached?: boolean }>;
       const code = String(customEvt?.detail?.code || '');
       const msg = customEvt?.detail?.error || 'Order rejected by funded account rules.';
       clearSuccessBanner();
       setTradeError(msg);
       setActiveAlertToast(msg);
-      if (code === 'ACCOUNT_BREACHED' || code === 'ACCOUNT_NOT_ACTIVE') {
+      if (
+        code === 'ACCOUNT_BREACHED' ||
+        code === 'ACCOUNT_NOT_ACTIVE' ||
+        Boolean(customEvt?.detail?.breached) ||
+        /^FUNDED_.*(VIOLATION|SAME_ASSET_LIMIT)$|^MAX_LOSS_LIMIT_12$/i.test(code)
+      ) {
         requestAccountStateSync('account_breached_403');
       }
       if (timer) clearTimeout(timer);

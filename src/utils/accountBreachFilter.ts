@@ -431,6 +431,7 @@ export function mergeFundedWithCanonicalRow<
     status: pickStatus(),
     ...(mergedState ? { state: mergedState } : {}),
     ...(mergedAccStatus ? { account_status: mergedAccStatus } : {}),
+    breach_code: canonicalMatch.breach_code ?? fundedRow.breach_code ?? null,
     breach_reason: canonicalMatch.breach_reason ?? fundedRow.breach_reason,
     breached_at: canonicalMatch.breached_at ?? fundedRow.breached_at ?? null,
     disabled_at: canonicalMatch.disabled_at ?? fundedRow.disabled_at ?? null,

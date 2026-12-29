@@ -25,9 +25,17 @@ export type RiskRuleCode =
   | 'device_change_burst'
   | 'session_ip_anomaly'
   | 'rapid_payout_requests'
+  | 'aml_deposit_withdrawal_layering'
+  | 'aml_split_payout_structuring'
+  | 'aml_velocity_anomaly'
   | 'sub_30s_trade_violation'
   | 'martingale_pattern'
   | 'hedging_pattern'
+  | 'funded_risk_limit_violation'
+  | 'funded_same_asset_limit'
+  | 'max_loss_limit_12'
+  | 'daily_drawdown_limit'
+  | 'funded_rule_violation'
   | 'stuck_trade'
   | 'repeated_client_errors'
   | 'high_frequency_deposits';
@@ -400,6 +408,9 @@ export function computeViolationRiskScore(
     sub_30s_trade_violation: 82,
     martingale_pattern: 85,
     hedging_pattern: 88,
+    aml_deposit_withdrawal_layering: 84,
+    aml_split_payout_structuring: 86,
+    aml_velocity_anomaly: 76,
     rapid_payout_requests: 78,
     session_ip_anomaly: 80,
     repeated_failed_auth: 72,
@@ -432,6 +443,9 @@ const AUTO_BLOCK_ELIGIBLE_RULES = new Set<string>([
   'sub_30s_trade_violation',
   'martingale_pattern',
   'hedging_pattern',
+  'aml_deposit_withdrawal_layering',
+  'aml_split_payout_structuring',
+  'aml_velocity_anomaly',
   'rapid_payout_requests',
   'session_ip_anomaly',
   'repeated_failed_auth',
@@ -444,6 +458,9 @@ export function resolveEnforcementScopeForRule(ruleCode: RiskRuleCode | string):
     case 'hedging_pattern':
       return 'terminal';
     case 'rapid_payout_requests':
+    case 'aml_deposit_withdrawal_layering':
+    case 'aml_split_payout_structuring':
+    case 'aml_velocity_anomaly':
       return 'payout';
     case 'session_ip_anomaly':
     case 'repeated_failed_auth':
@@ -704,6 +721,10 @@ export interface ActivityRuleSnapshot {
   withdrawalCount30m?: number;
   withdrawalCount24h?: number;
   depositCount30m?: number;
+  depositCount60m?: number;
+  tradeCount15m?: number;
+  splitPayoutCount24h?: number;
+  splitPayoutTotal24h?: number;
   clientErrorCount15m?: number;
   stuckTradesCount?: number;
   stuckTradeIds?: string[];
@@ -855,6 +876,66 @@ export function evaluateActivityRiskRules(snapshot: ActivityRuleSnapshot): RiskF
       riskScore: computeViolationRiskScore('high_frequency_deposits', 'low'),
       recommendedScope: 'account',
       autoBlockEligible: false,
+    });
+  }
+
+  // AML: Deposit / withdrawal layering (deposits and withdrawals cycling rapidly with minimal trading)
+  const hasExplicitLayeringMetrics =
+    typeof snapshot.depositCount60m === 'number' && typeof snapshot.tradeCount15m === 'number';
+  const dep60m = Number(snapshot.depositCount60m || 0);
+  const trades15m = Number(snapshot.tradeCount15m || 0);
+  if (hasExplicitLayeringMetrics && dep60m >= 2 && wd30m >= 1 && trades15m <= 1) {
+    const severity: RiskFlagSeverity = dep60m >= 3 || wd30m >= 2 ? 'critical' : 'high';
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: 'aml_deposit_withdrawal_layering',
+      severity,
+      title: 'Potential deposit/withdrawal layering detected',
+      description: `${dep60m} deposit(s) in 60m paired with ${wd30m} withdrawal request(s) in 30m and minimal trading activity (${trades15m} trade(s)).`,
+      evidence: { depositCount60m: dep60m, withdrawalCount30m: wd30m, tradeCount15m: trades15m },
+      suggestedAction: 'hold',
+      riskScore: computeViolationRiskScore('aml_deposit_withdrawal_layering', severity),
+      recommendedScope: 'payout',
+      autoBlockEligible: true,
+    });
+  }
+
+  // AML: Split-payout structuring (multiple payouts just under $3,000 auto-payout cap summing >= $3,000)
+  const splitCount = Number(snapshot.splitPayoutCount24h || 0);
+  const splitTotal = Number(snapshot.splitPayoutTotal24h || 0);
+  if (splitCount >= 2 && splitTotal >= 3000) {
+    const severity: RiskFlagSeverity = splitCount >= 3 || splitTotal >= 6000 ? 'critical' : 'high';
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: 'aml_split_payout_structuring',
+      severity,
+      title: 'Split-payout structuring alert (< $3,000 threshold)',
+      description: `${splitCount} withdrawal requests below $3,000 submitted within 24h totaling $${splitTotal.toFixed(2)}.`,
+      evidence: { splitPayoutCount24h: splitCount, splitPayoutTotal24h: Number(splitTotal.toFixed(2)) },
+      suggestedAction: 'hold',
+      riskScore: computeViolationRiskScore('aml_split_payout_structuring', severity),
+      recommendedScope: 'payout',
+      autoBlockEligible: true,
+    });
+  }
+
+  // Anti-gambling / AML: Anomalous rapid trade velocity
+  if (trades15m >= 40) {
+    const severity: RiskFlagSeverity = trades15m >= 80 ? 'critical' : 'high';
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: 'aml_velocity_anomaly',
+      severity,
+      title: 'Anomalous trade execution velocity',
+      description: `${trades15m} trades executed within 15 minutes — flagged for anti-gambling / abuse review.`,
+      evidence: { tradeCount15m: trades15m },
+      suggestedAction: 'hold',
+      riskScore: computeViolationRiskScore('aml_velocity_anomaly', severity),
+      recommendedScope: 'payout',
+      autoBlockEligible: severity === 'critical',
     });
   }
 
