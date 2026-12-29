@@ -22519,6 +22519,7 @@ async function deleteAdminAnnouncementInNeon(query, id) {
 }
 
 // src/utils/activityWatcher.ts
+var NEUTRAL_USER_RESTRICTION_MESSAGE = "This action is temporarily restricted while your account is under review. Please contact support.";
 var ACTIVITY_WATCHER_SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS activity_events (
     id BIGSERIAL PRIMARY KEY,
@@ -22555,7 +22556,56 @@ var ACTIVITY_WATCHER_SCHEMA_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_risk_flags_status_updated ON risk_flags (status, updated_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_risk_flags_user_rule ON risk_flags (user_id, rule_code, status)`,
-  `CREATE INDEX IF NOT EXISTS idx_risk_flags_email_rule ON risk_flags (user_email, rule_code, status)`
+  `CREATE INDEX IF NOT EXISTS idx_risk_flags_email_rule ON risk_flags (user_email, rule_code, status)`,
+  `CREATE TABLE IF NOT EXISTS watcher_config (
+    id TEXT PRIMARY KEY DEFAULT 'default',
+    mode TEXT NOT NULL DEFAULT 'FLAG_ONLY',
+    kill_switch BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_by TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `INSERT INTO watcher_config (id, mode, kill_switch)
+   VALUES ('default', 'FLAG_ONLY', FALSE)
+   ON CONFLICT (id) DO NOTHING`,
+  `CREATE TABLE IF NOT EXISTS watcher_enforcements (
+    id BIGSERIAL PRIMARY KEY,
+    idempotency_key TEXT UNIQUE NOT NULL,
+    user_id TEXT,
+    user_email TEXT,
+    account_id TEXT,
+    scope TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    rule_code TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'high',
+    risk_score INT NOT NULL DEFAULT 0,
+    reason_internal TEXT NOT NULL DEFAULT '',
+    source_mode TEXT NOT NULL DEFAULT 'AUTO_BLOCK',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    released_at TIMESTAMPTZ,
+    released_by TEXT,
+    release_note TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_watcher_enforcements_user_active ON watcher_enforcements (user_id, status, scope)`,
+  `CREATE INDEX IF NOT EXISTS idx_watcher_enforcements_email_active ON watcher_enforcements (LOWER(user_email), status, scope)`,
+  `CREATE INDEX IF NOT EXISTS idx_watcher_enforcements_account_active ON watcher_enforcements (account_id, status, scope)`,
+  `CREATE TABLE IF NOT EXISTS watcher_audit_log (
+    id BIGSERIAL PRIMARY KEY,
+    idempotency_key TEXT UNIQUE NOT NULL,
+    user_id TEXT,
+    user_email TEXT,
+    account_id TEXT,
+    rule_code TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'medium',
+    risk_score INT NOT NULL DEFAULT 0,
+    mode TEXT NOT NULL DEFAULT 'FLAG_ONLY',
+    enforcement_action TEXT NOT NULL DEFAULT 'flagged',
+    enforcement_scope TEXT,
+    summary TEXT NOT NULL DEFAULT '',
+    evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_watcher_audit_log_created ON watcher_audit_log (created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_watcher_audit_log_user ON watcher_audit_log (user_id, created_at DESC)`
 ];
 var SENSITIVE_META_KEY_RE = /(password|passhash|hash|secret|token|authorization|cookie|api[_-]?key|totp|otp|private|cvv|card|seed|mnemonic)/i;
 var SEVERITY_RANK = {
@@ -22569,7 +22619,44 @@ var ACTION_RANK = {
   inspect: 2,
   approve: 1
 };
-var ROUTINE_EVENT_TYPES = /* @__PURE__ */ new Set(["login", "trade_settled"]);
+var ROUTINE_EVENT_TYPES = /* @__PURE__ */ new Set(["login", "trade_opened", "trade_settled"]);
+var CIRCUIT_BREAKER_WINDOW_MS = 6e4;
+var CIRCUIT_BREAKER_THRESHOLD = 5;
+var transientErrorTimestamps = [];
+function pruneTransientErrors(nowMs) {
+  const cutoff = nowMs - CIRCUIT_BREAKER_WINDOW_MS;
+  while (transientErrorTimestamps.length > 0 && transientErrorTimestamps[0] < cutoff) {
+    transientErrorTimestamps.shift();
+  }
+}
+function recordWatcherTransientServerError(nowMs = Date.now()) {
+  pruneTransientErrors(nowMs);
+  transientErrorTimestamps.push(nowMs);
+  if (transientErrorTimestamps.length > 100) {
+    transientErrorTimestamps.splice(0, transientErrorTimestamps.length - 100);
+  }
+  return getWatcherCircuitBreakerState(nowMs);
+}
+function getWatcherCircuitBreakerState(nowMs = Date.now()) {
+  pruneTransientErrors(nowMs);
+  const count = transientErrorTimestamps.length;
+  const lastTs = count > 0 ? transientErrorTimestamps[count - 1] : null;
+  return {
+    tripped: count >= CIRCUIT_BREAKER_THRESHOLD,
+    recentTransientErrors: count,
+    threshold: CIRCUIT_BREAKER_THRESHOLD,
+    windowMs: CIRCUIT_BREAKER_WINDOW_MS,
+    lastErrorAt: lastTs ? new Date(lastTs).toISOString() : null
+  };
+}
+function normalizeWatcherMode(raw) {
+  const s = String(raw || "").trim().toUpperCase();
+  return s === "AUTO_BLOCK" ? "AUTO_BLOCK" : "FLAG_ONLY";
+}
+function parseEnvBooleanFlag(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return s === "1" || s === "true" || s === "yes" || s === "on";
+}
 function isRoutineActivityEvent(eventType) {
   return ROUTINE_EVENT_TYPES.has(String(eventType || "").trim().toLowerCase());
 }
@@ -22608,20 +22695,237 @@ function normalizeUserKey(userId, userEmail) {
 }
 function deriveEventSeverity(eventType) {
   switch (eventType) {
+    case "rule_violation":
+    case "ip_anomaly":
+      return "high";
     case "two_fa_failed":
     case "login_failed":
-      return "medium";
     case "device_change":
     case "client_error":
     case "withdrawal_requested":
       return "medium";
     case "deposit_submitted":
     case "funded_purchased":
+    case "trade_opened":
     case "trade_settled":
     case "login":
     default:
       return "low";
   }
+}
+function computeViolationRiskScore(ruleCode, severity) {
+  const baseByRule = {
+    sub_30s_trade_violation: 82,
+    martingale_pattern: 85,
+    hedging_pattern: 88,
+    rapid_payout_requests: 78,
+    session_ip_anomaly: 80,
+    repeated_failed_auth: 72,
+    device_change_burst: 52,
+    stuck_trade: 45,
+    repeated_client_errors: 35,
+    high_frequency_deposits: 25
+  };
+  const sevAdjust = {
+    critical: 12,
+    high: 5,
+    medium: 0,
+    low: -10
+  };
+  const base = baseByRule[String(ruleCode)] ?? 50;
+  return Math.max(5, Math.min(100, base + (sevAdjust[severity] ?? 0)));
+}
+var AUTO_BLOCK_ELIGIBLE_RULES = /* @__PURE__ */ new Set([
+  "sub_30s_trade_violation",
+  "martingale_pattern",
+  "hedging_pattern",
+  "rapid_payout_requests",
+  "session_ip_anomaly",
+  "repeated_failed_auth"
+]);
+function resolveEnforcementScopeForRule(ruleCode) {
+  switch (String(ruleCode)) {
+    case "sub_30s_trade_violation":
+    case "martingale_pattern":
+    case "hedging_pattern":
+      return "terminal";
+    case "rapid_payout_requests":
+      return "payout";
+    case "session_ip_anomaly":
+    case "repeated_failed_auth":
+    default:
+      return "account";
+  }
+}
+function resolveEnforcementPolicy(input) {
+  const scope = input.recommendedScope || resolveEnforcementScopeForRule(input.ruleCode);
+  const riskScore = computeViolationRiskScore(input.ruleCode, input.severity);
+  const ruleEligible = typeof input.autoBlockEligible === "boolean" ? input.autoBlockEligible : AUTO_BLOCK_ELIGIBLE_RULES.has(String(input.ruleCode)) && (input.severity === "critical" || input.severity === "high" && String(input.ruleCode) !== "repeated_failed_auth");
+  if (input.killSwitch || input.envKillSwitch) {
+    return {
+      shouldAudit: true,
+      shouldFlag: true,
+      shouldAutoBlock: false,
+      effectiveMode: "FLAG_ONLY",
+      scope,
+      riskScore,
+      suppressionReason: "kill_switch_enabled"
+    };
+  }
+  if (input.circuitBreakerTripped) {
+    return {
+      shouldAudit: true,
+      shouldFlag: true,
+      shouldAutoBlock: false,
+      effectiveMode: "FLAG_ONLY",
+      scope,
+      riskScore,
+      suppressionReason: "transient_error_circuit_breaker"
+    };
+  }
+  if (input.mode !== "AUTO_BLOCK") {
+    return {
+      shouldAudit: true,
+      shouldFlag: true,
+      shouldAutoBlock: false,
+      effectiveMode: "FLAG_ONLY",
+      scope,
+      riskScore,
+      suppressionReason: "flag_only_mode"
+    };
+  }
+  if (!ruleEligible) {
+    return {
+      shouldAudit: true,
+      shouldFlag: true,
+      shouldAutoBlock: false,
+      effectiveMode: "AUTO_BLOCK",
+      scope,
+      riskScore,
+      suppressionReason: "rule_below_auto_block_threshold"
+    };
+  }
+  return {
+    shouldAudit: true,
+    shouldFlag: true,
+    shouldAutoBlock: true,
+    effectiveMode: "AUTO_BLOCK",
+    scope,
+    riskScore,
+    suppressionReason: null
+  };
+}
+function evaluateTradePatternViolations(input) {
+  const flags = [];
+  const userId = input.userId ? String(input.userId).trim() : null;
+  const userEmail = input.userEmail ? String(input.userEmail).trim().toLowerCase() : null;
+  const accountType = String(input.accountType || "").trim().toLowerCase();
+  const isFunded = accountType === "live_funded" || accountType === "funded";
+  const dir = String(input.direction || "").trim().toUpperCase() === "PUT" ? "PUT" : "CALL";
+  const stake = Number(input.stake || 0);
+  const durationSeconds = Number(input.durationSeconds || 0);
+  if (accountType === "demo") {
+    return flags;
+  }
+  if (isFunded && durationSeconds > 0 && durationSeconds < 30) {
+    flags.push({
+      userId,
+      userEmail,
+      accountId: input.accountId,
+      ruleCode: "sub_30s_trade_violation",
+      severity: "critical",
+      title: "Funded sub-30s trade duration violation",
+      description: `Funded account ${input.accountId} executed a ${durationSeconds}s trade on ${input.asset} (< 30s minimum).`,
+      evidence: {
+        tradeId: input.tradeId,
+        accountId: input.accountId,
+        accountType,
+        asset: input.asset,
+        durationSeconds,
+        stake
+      },
+      suggestedAction: "hold",
+      riskScore: computeViolationRiskScore("sub_30s_trade_violation", "critical"),
+      recommendedScope: "terminal",
+      autoBlockEligible: true,
+      idempotencyKey: `sub30:${input.accountId}:${input.tradeId}`
+    });
+  }
+  const opposingOpen = (input.activeSameAssetTrades || []).filter((t) => {
+    if (t.id && String(t.id) === String(input.tradeId)) return false;
+    const otherDir = String(t.direction || "").trim().toUpperCase() === "PUT" ? "PUT" : "CALL";
+    return otherDir !== dir;
+  });
+  if (opposingOpen.length > 0) {
+    flags.push({
+      userId,
+      userEmail,
+      accountId: input.accountId,
+      ruleCode: "hedging_pattern",
+      severity: isFunded ? "critical" : "high",
+      title: "Simultaneous hedging pattern detected",
+      description: `Opposing ${dir} trade opened on ${input.asset} while ${opposingOpen.length} opposite position(s) remain active on ${input.accountId}.`,
+      evidence: {
+        tradeId: input.tradeId,
+        accountId: input.accountId,
+        accountType,
+        asset: input.asset,
+        direction: dir,
+        opposingTradeIds: opposingOpen.map((o) => String(o.id || "")).filter(Boolean).slice(0, 5)
+      },
+      suggestedAction: "hold",
+      riskScore: computeViolationRiskScore("hedging_pattern", isFunded ? "critical" : "high"),
+      recommendedScope: "terminal",
+      autoBlockEligible: isFunded,
+      idempotencyKey: `hedge:${input.accountId}:${input.tradeId}`
+    });
+  }
+  const closed = Array.isArray(input.recentClosedTrades) ? input.recentClosedTrades : [];
+  if (stake > 0 && closed.length > 0) {
+    const mostRecent = closed[0];
+    const recentStatus = String(mostRecent.status || "").trim().toLowerCase();
+    const isMostRecentLoss = recentStatus === "lost" || recentStatus === "loss";
+    const prevStake = Number(mostRecent.stake || 0);
+    if (isMostRecentLoss && prevStake > 0) {
+      const ratio = stake / prevStake;
+      let consecutiveEscalations = ratio >= 1.85 ? 1 : 0;
+      if (consecutiveEscalations === 1 && closed.length >= 2) {
+        const secondPrev = closed[1];
+        const secondStatus = String(secondPrev.status || "").trim().toLowerCase();
+        const secondStake = Number(secondPrev.stake || 0);
+        if ((secondStatus === "lost" || secondStatus === "loss") && secondStake > 0 && prevStake / secondStake >= 1.85) {
+          consecutiveEscalations = 2;
+        }
+      }
+      if (ratio >= 1.85 && (isFunded || consecutiveEscalations >= 2)) {
+        const severity = isFunded || consecutiveEscalations >= 2 ? "critical" : "high";
+        flags.push({
+          userId,
+          userEmail,
+          accountId: input.accountId,
+          ruleCode: "martingale_pattern",
+          severity,
+          title: "Martingale stake escalation detected",
+          description: `Stake escalated ${ratio.toFixed(2)}x ($${prevStake.toFixed(2)} -> $${stake.toFixed(2)}) immediately after a losing trade on ${input.accountId}.`,
+          evidence: {
+            tradeId: input.tradeId,
+            accountId: input.accountId,
+            accountType,
+            previousStake: prevStake,
+            currentStake: stake,
+            ratio: Number(ratio.toFixed(2)),
+            consecutiveEscalations
+          },
+          suggestedAction: "hold",
+          riskScore: computeViolationRiskScore("martingale_pattern", severity),
+          recommendedScope: "terminal",
+          autoBlockEligible: isFunded || consecutiveEscalations >= 2,
+          idempotencyKey: `martingale:${input.accountId}:${input.tradeId}`
+        });
+      }
+    }
+  }
+  return flags;
 }
 function evaluateActivityRiskRules(snapshot) {
   const flags = [];
@@ -22629,74 +22933,111 @@ function evaluateActivityRiskRules(snapshot) {
   const userEmail = snapshot.userEmail ? String(snapshot.userEmail).trim().toLowerCase() : null;
   const failedAuth = Number(snapshot.failedAuthCount15m || 0);
   if (failedAuth >= 3) {
+    const severity = failedAuth >= 6 ? "critical" : "high";
     flags.push({
       userId,
       userEmail,
       ruleCode: "repeated_failed_auth",
-      severity: failedAuth >= 6 ? "critical" : "high",
+      severity,
       title: "Repeated failed login / 2FA attempts",
       description: `${failedAuth} failed authentication or 2FA checks recorded in the last 15 minutes.`,
       evidence: { failedAuthCount15m: failedAuth },
-      suggestedAction: "hold"
+      suggestedAction: "hold",
+      riskScore: computeViolationRiskScore("repeated_failed_auth", severity),
+      recommendedScope: "account",
+      autoBlockEligible: severity === "critical"
     });
   }
   const deviceChanges = Number(snapshot.deviceChangeCount60m || 0);
   if (deviceChanges >= 2) {
+    const severity = deviceChanges >= 4 ? "high" : "medium";
     flags.push({
       userId,
       userEmail,
       ruleCode: "device_change_burst",
-      severity: deviceChanges >= 4 ? "high" : "medium",
+      severity,
       title: "Multiple device changes detected",
       description: `${deviceChanges} device fingerprint changes occurred within 60 minutes.`,
       evidence: { deviceChangeCount60m: deviceChanges },
-      suggestedAction: "inspect"
+      suggestedAction: "inspect",
+      riskScore: computeViolationRiskScore("device_change_burst", severity),
+      recommendedScope: "account",
+      autoBlockEligible: false
+    });
+  }
+  const distinctIps = Number(snapshot.distinctIpCount30m || 0);
+  if (distinctIps >= 3) {
+    const severity = distinctIps >= 5 ? "critical" : "high";
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: "session_ip_anomaly",
+      severity,
+      title: "Session / IP hopping anomaly detected",
+      description: `${distinctIps} distinct client IP addresses observed for this account within 30 minutes.`,
+      evidence: { distinctIpCount30m: distinctIps },
+      suggestedAction: "hold",
+      riskScore: computeViolationRiskScore("session_ip_anomaly", severity),
+      recommendedScope: "payout",
+      autoBlockEligible: true
     });
   }
   const wd30m = Number(snapshot.withdrawalCount30m || 0);
   const wd24h = Number(snapshot.withdrawalCount24h || 0);
   if (wd30m >= 2 || wd24h >= 3) {
+    const severity = wd30m >= 3 || wd24h >= 5 ? "critical" : "high";
     flags.push({
       userId,
       userEmail,
       ruleCode: "rapid_payout_requests",
-      severity: wd30m >= 3 || wd24h >= 5 ? "critical" : "high",
+      severity,
       title: "Rapid withdrawal request velocity",
       description: wd30m >= 2 ? `${wd30m} withdrawal requests submitted within 30 minutes.` : `${wd24h} withdrawal requests submitted within 24 hours.`,
       evidence: { withdrawalCount30m: wd30m, withdrawalCount24h: wd24h },
-      suggestedAction: "hold"
+      suggestedAction: "hold",
+      riskScore: computeViolationRiskScore("rapid_payout_requests", severity),
+      recommendedScope: "payout",
+      autoBlockEligible: true
     });
   }
   const stuckCount = Number(snapshot.stuckTradesCount || 0);
   if (stuckCount >= 1) {
+    const severity = stuckCount >= 3 ? "high" : "medium";
     flags.push({
       userId,
       userEmail,
       ruleCode: "stuck_trade",
-      severity: stuckCount >= 3 ? "high" : "medium",
+      severity,
       title: "Overdue unsettled trade detected",
       description: `${stuckCount} trade(s) remain open more than 2 minutes past expiry.`,
       evidence: {
         stuckTradesCount: stuckCount,
         tradeIds: (snapshot.stuckTradeIds || []).slice(0, 5)
       },
-      suggestedAction: "inspect"
+      suggestedAction: "inspect",
+      riskScore: computeViolationRiskScore("stuck_trade", severity),
+      recommendedScope: "terminal",
+      autoBlockEligible: false
     });
   }
   const clientErrors = Number(snapshot.clientErrorCount15m || 0);
   if (clientErrors >= 3) {
+    const severity = clientErrors >= 8 ? "high" : "medium";
     flags.push({
       userId,
       userEmail,
       ruleCode: "repeated_client_errors",
-      severity: clientErrors >= 8 ? "high" : "medium",
+      severity,
       title: "Repeated client render errors",
       description: `${clientErrors} client error reports received within 15 minutes${snapshot.latestErrorMessage ? ` (latest: ${String(snapshot.latestErrorMessage).slice(0, 120)})` : ""}.`,
       evidence: {
         clientErrorCount15m: clientErrors,
         latestErrorMessage: snapshot.latestErrorMessage ? String(snapshot.latestErrorMessage).slice(0, 180) : null
       },
-      suggestedAction: "inspect"
+      suggestedAction: "inspect",
+      riskScore: computeViolationRiskScore("repeated_client_errors", severity),
+      recommendedScope: "account",
+      autoBlockEligible: false
     });
   }
   const dep30m = Number(snapshot.depositCount30m || 0);
@@ -22709,10 +23050,28 @@ function evaluateActivityRiskRules(snapshot) {
       title: "High-frequency deposit submissions",
       description: `${dep30m} deposit submissions created within 30 minutes.`,
       evidence: { depositCount30m: dep30m },
-      suggestedAction: "inspect"
+      suggestedAction: "inspect",
+      riskScore: computeViolationRiskScore("high_frequency_deposits", "low"),
+      recommendedScope: "account",
+      autoBlockEligible: false
     });
   }
   return flags;
+}
+function extractNormalizedClientIp(headers) {
+  const candidates = [
+    headers.cfConnectingIp,
+    headers.xForwardedFor ? String(headers.xForwardedFor).split(",")[0] : null,
+    headers.xRealIp,
+    headers.remoteAddress
+  ];
+  for (const raw of candidates) {
+    const ip = String(raw || "").trim().replace(/^::ffff:/i, "");
+    if (ip && ip.length <= 64 && ip !== "unknown") {
+      return ip;
+    }
+  }
+  return null;
 }
 function sortRiskFlagsByPriority(flags) {
   return [...flags].sort((a, b) => {
@@ -22942,6 +23301,155 @@ async function testAndInitNeonConnection() {
 function cleanText(val, maxLen) {
   return String(val ?? "").trim().slice(0, maxLen);
 }
+function readRuntimeEnv(env) {
+  const procEnv = typeof process !== "undefined" && process?.env ? process.env : {};
+  const rawMode = env?.WATCHER_MODE ?? procEnv.WATCHER_MODE ?? "FLAG_ONLY";
+  const rawKill = env?.WATCHER_KILL_SWITCH ?? procEnv.WATCHER_KILL_SWITCH ?? "false";
+  return {
+    defaultMode: normalizeWatcherMode(rawMode),
+    envKillSwitch: parseEnvBooleanFlag(rawKill)
+  };
+}
+function buildTimeBucketKey(prefix, userRef, ruleCode, bucketMs = 15 * 6e4) {
+  const bucket = Math.floor(Date.now() / bucketMs);
+  return `${prefix}:${cleanText(userRef, 96).toLowerCase()}:${ruleCode}:${bucket}`;
+}
+async function getWatcherConfigSafe(queryFn, env) {
+  const { defaultMode, envKillSwitch } = readRuntimeEnv(env);
+  const circuitBreaker = getWatcherCircuitBreakerState();
+  try {
+    const rows = await queryFn(
+      `SELECT id, mode, kill_switch, updated_by, updated_at
+         FROM watcher_config
+        WHERE id = 'default'
+        LIMIT 1`
+    );
+    const row = rows[0];
+    const mode = row ? normalizeWatcherMode(row.mode) : defaultMode;
+    const killSwitch = row ? Boolean(row.kill_switch) : false;
+    const effectiveMode = killSwitch || envKillSwitch || circuitBreaker.tripped ? "FLAG_ONLY" : mode;
+    return {
+      config: {
+        id: "default",
+        mode,
+        kill_switch: killSwitch,
+        env_kill_switch: envKillSwitch,
+        effective_mode: effectiveMode,
+        updated_by: row?.updated_by ? String(row.updated_by) : null,
+        updated_at: row?.updated_at ? new Date(row.updated_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+      },
+      envKillSwitch,
+      circuitBreaker,
+      effectiveMode
+    };
+  } catch {
+    return {
+      config: {
+        id: "default",
+        mode: defaultMode,
+        kill_switch: false,
+        env_kill_switch: envKillSwitch,
+        effective_mode: "FLAG_ONLY",
+        updated_by: null,
+        updated_at: (/* @__PURE__ */ new Date()).toISOString()
+      },
+      envKillSwitch,
+      circuitBreaker,
+      effectiveMode: "FLAG_ONLY"
+    };
+  }
+}
+async function updateWatcherConfig(queryFn, input) {
+  const current = await getWatcherConfigSafe(queryFn, input.env);
+  const nextMode = input.mode ? normalizeWatcherMode(input.mode) : current.config.mode;
+  const nextKill = typeof input.killSwitch === "boolean" ? input.killSwitch : current.config.kill_switch;
+  const actor = cleanText(input.adminEmail || input.adminUserId || "admin", 180);
+  const rows = await queryFn(
+    `INSERT INTO watcher_config (id, mode, kill_switch, updated_by, updated_at)
+     VALUES ('default', $1, $2, $3, NOW())
+     ON CONFLICT (id) DO UPDATE
+       SET mode = EXCLUDED.mode,
+           kill_switch = EXCLUDED.kill_switch,
+           updated_by = EXCLUDED.updated_by,
+           updated_at = NOW()
+     RETURNING id, mode, kill_switch, updated_by, updated_at`,
+    [nextMode, nextKill, actor]
+  );
+  const saved = rows[0] || {
+    id: "default",
+    mode: nextMode,
+    kill_switch: nextKill,
+    updated_by: actor,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  await appendWatcherAuditRecord(queryFn, {
+    idempotencyKey: `config:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+    userId: input.adminUserId || null,
+    userEmail: input.adminEmail || null,
+    ruleCode: "watcher_config_changed",
+    severity: nextKill ? "high" : "low",
+    riskScore: 0,
+    mode: nextMode,
+    enforcementAction: nextKill ? "kill_switch_enabled" : `mode_set_${nextMode.toLowerCase()}`,
+    enforcementScope: null,
+    summary: `Watcher config updated by ${actor}: mode=${nextMode}, kill_switch=${nextKill}`,
+    evidence: {
+      previousMode: current.config.mode,
+      previousKillSwitch: current.config.kill_switch,
+      nextMode,
+      nextKillSwitch: nextKill
+    }
+  }).catch(() => {
+  });
+  await queryFn(
+    `INSERT INTO admin_audit_logs (admin_user_id, admin_email, action, target_user_id, summary, metadata)
+     VALUES ($1, $2, 'WATCHER_CONFIG_UPDATE', NULL, $3, $4::jsonb)`,
+    [
+      input.adminUserId || null,
+      input.adminEmail || null,
+      `Activity Watcher set to ${nextMode} (kill_switch=${nextKill})`,
+      JSON.stringify({ mode: nextMode, killSwitch: nextKill })
+    ]
+  ).catch(() => {
+  });
+  const effectiveMode = Boolean(saved.kill_switch) || current.envKillSwitch || current.circuitBreaker.tripped ? "FLAG_ONLY" : normalizeWatcherMode(saved.mode);
+  return {
+    id: "default",
+    mode: normalizeWatcherMode(saved.mode),
+    kill_switch: Boolean(saved.kill_switch),
+    env_kill_switch: current.envKillSwitch,
+    effective_mode: effectiveMode,
+    updated_by: saved.updated_by ? String(saved.updated_by) : actor,
+    updated_at: saved.updated_at ? new Date(saved.updated_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+async function appendWatcherAuditRecord(queryFn, input) {
+  const safeKey = cleanText(input.idempotencyKey, 180);
+  if (!safeKey) return;
+  const safeEvidence = JSON.stringify(sanitizeEventMetadata(input.evidence || {}));
+  await queryFn(
+    `INSERT INTO watcher_audit_log (
+       idempotency_key, user_id, user_email, account_id, rule_code,
+       severity, risk_score, mode, enforcement_action, enforcement_scope,
+       summary, evidence, created_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, NOW())
+     ON CONFLICT (idempotency_key) DO NOTHING`,
+    [
+      safeKey,
+      input.userId ? cleanText(input.userId, 128) : null,
+      input.userEmail ? cleanText(input.userEmail, 180).toLowerCase() : null,
+      input.accountId ? cleanText(input.accountId, 128) : null,
+      cleanText(input.ruleCode, 80),
+      input.severity,
+      Math.max(0, Math.min(100, Math.round(Number(input.riskScore || 0)))),
+      normalizeWatcherMode(input.mode),
+      cleanText(input.enforcementAction, 64),
+      input.enforcementScope ? cleanText(input.enforcementScope, 32) : null,
+      cleanText(input.summary, 480),
+      safeEvidence
+    ]
+  );
+}
 async function upsertOpenRiskFlag(queryFn, candidate) {
   const userId = candidate.userId ? cleanText(candidate.userId, 128) : null;
   const userEmail = candidate.userEmail ? cleanText(candidate.userEmail, 180).toLowerCase() : null;
@@ -22959,7 +23467,13 @@ async function upsertOpenRiskFlag(queryFn, candidate) {
       LIMIT 1`,
     [candidate.ruleCode, userId, userEmail]
   );
-  const safeEvidence = JSON.stringify(sanitizeEventMetadata(candidate.evidence));
+  const safeEvidence = JSON.stringify(
+    sanitizeEventMetadata({
+      ...candidate.evidence || {},
+      riskScore: typeof candidate.riskScore === "number" ? candidate.riskScore : computeViolationRiskScore(candidate.ruleCode, candidate.severity),
+      accountId: candidate.accountId || null
+    })
+  );
   if (existing.length > 0) {
     await queryFn(
       `UPDATE risk_flags
@@ -22998,12 +23512,215 @@ async function upsertOpenRiskFlag(queryFn, candidate) {
     ]
   );
 }
-async function evaluateUserActivityRulesInDb(queryFn, userId, userEmail, latestErrorMessage) {
+async function applyConfirmedViolationSafe(queryFn, candidate, env) {
+  const userId = candidate.userId ? cleanText(candidate.userId, 128) : null;
+  const userEmail = candidate.userEmail ? cleanText(candidate.userEmail, 180).toLowerCase() : null;
+  const accountId = candidate.accountId ? cleanText(candidate.accountId, 128) : null;
+  const { config, envKillSwitch, circuitBreaker } = await getWatcherConfigSafe(queryFn, env);
+  const decision = resolveEnforcementPolicy({
+    ruleCode: candidate.ruleCode,
+    severity: candidate.severity,
+    mode: config.mode,
+    killSwitch: config.kill_switch,
+    envKillSwitch,
+    circuitBreakerTripped: circuitBreaker.tripped,
+    recommendedScope: candidate.recommendedScope,
+    autoBlockEligible: candidate.autoBlockEligible
+  });
+  const userRef = userId || userEmail || "anonymous";
+  const baseIdempKey = candidate.idempotencyKey || buildTimeBucketKey("viol", userRef, candidate.ruleCode);
+  let flagged = false;
+  let audited = false;
+  let enforced = false;
+  try {
+    await upsertOpenRiskFlag(queryFn, {
+      ...candidate,
+      riskScore: decision.riskScore,
+      evidence: {
+        ...candidate.evidence || {},
+        enforcementDecision: decision.shouldAutoBlock ? "auto_blocked" : "flagged_only",
+        suppressionReason: decision.suppressionReason,
+        scope: decision.scope
+      }
+    });
+    flagged = true;
+  } catch {
+    flagged = false;
+  }
+  if (decision.shouldAutoBlock && (userId || userEmail)) {
+    try {
+      const existingActive = await queryFn(
+        `SELECT id
+           FROM watcher_enforcements
+          WHERE status = 'active'
+            AND scope = $1
+            AND rule_code = $2
+            AND (
+              ($3::text IS NOT NULL AND user_id = $3::text)
+              OR ($4::text IS NOT NULL AND LOWER(user_email) = LOWER($4::text))
+            )
+            AND COALESCE(account_id, '') = COALESCE($5::text, '')
+          LIMIT 1`,
+        [decision.scope, candidate.ruleCode, userId, userEmail, accountId]
+      );
+      if (existingActive.length === 0) {
+        const enfKey = `enf:${baseIdempKey}:${decision.scope}`;
+        await queryFn(
+          `INSERT INTO watcher_enforcements (
+             idempotency_key, user_id, user_email, account_id, scope, status,
+             rule_code, severity, risk_score, reason_internal, source_mode, created_at
+           ) VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9, 'AUTO_BLOCK', NOW())
+           ON CONFLICT (idempotency_key) DO NOTHING`,
+          [
+            cleanText(enfKey, 180),
+            userId,
+            userEmail,
+            accountId,
+            decision.scope,
+            candidate.ruleCode,
+            candidate.severity,
+            decision.riskScore,
+            cleanText(`${candidate.title}: ${candidate.description}`, 420)
+          ]
+        );
+      }
+      enforced = true;
+    } catch {
+      enforced = false;
+    }
+  }
+  try {
+    await appendWatcherAuditRecord(queryFn, {
+      idempotencyKey: `aud:${baseIdempKey}:${enforced ? "blocked" : "flagged"}`,
+      userId,
+      userEmail,
+      accountId,
+      ruleCode: candidate.ruleCode,
+      severity: candidate.severity,
+      riskScore: decision.riskScore,
+      mode: decision.effectiveMode,
+      enforcementAction: enforced ? `auto_block_${decision.scope}` : decision.suppressionReason ? `flagged_${decision.suppressionReason}` : "flagged",
+      enforcementScope: enforced ? decision.scope : null,
+      summary: candidate.description || candidate.title,
+      evidence: {
+        ...candidate.evidence || {},
+        configuredMode: config.mode,
+        killSwitch: config.kill_switch,
+        envKillSwitch,
+        circuitBreakerTripped: circuitBreaker.tripped,
+        suppressionReason: decision.suppressionReason
+      }
+    });
+    audited = true;
+  } catch {
+    audited = false;
+  }
+  return {
+    flagged,
+    audited,
+    enforced,
+    scope: decision.scope,
+    suppressionReason: decision.suppressionReason
+  };
+}
+async function checkActiveWatcherEnforcement(queryFn, input) {
+  const userId = input.userId ? cleanText(input.userId, 128) : null;
+  const userEmail = input.userEmail ? cleanText(input.userEmail, 180).toLowerCase() : null;
+  const accountId = input.accountId ? cleanText(input.accountId, 128) : null;
+  if (!userId && !userEmail) return { blocked: false };
+  try {
+    const { config, envKillSwitch } = await getWatcherConfigSafe(queryFn, input.env);
+    if (config.kill_switch || envKillSwitch) {
+      return { blocked: false };
+    }
+    const rows = await queryFn(
+      `SELECT id::text AS id, scope
+         FROM watcher_enforcements
+        WHERE status = 'active'
+          AND (scope = 'account' OR scope = $3)
+          AND (
+            ($1::text IS NOT NULL AND user_id = $1::text)
+            OR ($2::text IS NOT NULL AND LOWER(user_email) = LOWER($2::text))
+          )
+          AND (
+            account_id IS NULL
+            OR account_id = ''
+            OR ($4::text IS NOT NULL AND account_id = $4::text)
+          )
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [userId, userEmail, input.requiredScope, accountId]
+    );
+    if (rows.length > 0) {
+      return {
+        blocked: true,
+        enforcementId: String(rows[0].id),
+        scope: rows[0].scope
+      };
+    }
+    return { blocked: false };
+  } catch {
+    recordWatcherTransientServerError();
+    return { blocked: false };
+  }
+}
+async function releaseWatcherEnforcement(queryFn, input) {
+  const actor = cleanText(input.adminEmail || input.adminUserId || "admin", 180);
+  const note = cleanText(input.note || "Released by admin", 240);
+  const rows = await queryFn(
+    `UPDATE watcher_enforcements
+        SET status = 'released',
+            released_at = NOW(),
+            released_by = $2,
+            release_note = $3
+      WHERE id::text = $1
+        AND status = 'active'
+      RETURNING *`,
+    [cleanText(input.enforcementId, 64), actor, note]
+  );
+  if (rows.length === 0) return null;
+  const r = rows[0];
+  await appendWatcherAuditRecord(queryFn, {
+    idempotencyKey: `release:${r.id}:${Date.now()}`,
+    userId: r.user_id || null,
+    userEmail: r.user_email || null,
+    accountId: r.account_id || null,
+    ruleCode: String(r.rule_code || "manual_release"),
+    severity: "low",
+    riskScore: 0,
+    mode: "FLAG_ONLY",
+    enforcementAction: "enforcement_released",
+    enforcementScope: r.scope || null,
+    summary: `Enforcement #${r.id} (${r.scope}) released by ${actor}: ${note}`,
+    evidence: { enforcementId: String(r.id), releasedBy: actor, note }
+  }).catch(() => {
+  });
+  await queryFn(
+    `INSERT INTO admin_audit_logs (admin_user_id, admin_email, action, target_user_id, summary, metadata)
+     VALUES ($1, $2, 'WATCHER_ENFORCEMENT_RELEASE', $3, $4, $5::jsonb)`,
+    [
+      input.adminUserId || null,
+      input.adminEmail || null,
+      r.user_id || r.user_email || null,
+      `Released ${r.scope} enforcement #${r.id} (${r.rule_code})`,
+      JSON.stringify({ enforcementId: String(r.id), scope: r.scope, ruleCode: r.rule_code, note })
+    ]
+  ).catch(() => {
+  });
+  return {
+    ...r,
+    id: String(r.id),
+    created_at: r.created_at ? new Date(r.created_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+    released_at: r.released_at ? new Date(r.released_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+async function evaluateUserActivityRulesInDb(queryFn, userId, userEmail, latestErrorMessage, env) {
   if (!userId && !userEmail) return 0;
   const rows = await queryFn(
     `SELECT
        COUNT(*) FILTER (WHERE event_type IN ('login_failed', 'two_fa_failed') AND created_at >= NOW() - INTERVAL '15 minutes') AS failed_auth_15m,
        COUNT(*) FILTER (WHERE event_type = 'device_change' AND created_at >= NOW() - INTERVAL '60 minutes') AS device_change_60m,
+       COUNT(DISTINCT NULLIF(metadata->>'clientIp', '')) FILTER (WHERE created_at >= NOW() - INTERVAL '30 minutes') AS distinct_ips_30m,
        COUNT(*) FILTER (WHERE event_type = 'withdrawal_requested' AND created_at >= NOW() - INTERVAL '30 minutes') AS withdrawals_30m,
        COUNT(*) FILTER (WHERE event_type = 'withdrawal_requested' AND created_at >= NOW() - INTERVAL '24 hours') AS withdrawals_24h,
        COUNT(*) FILTER (WHERE event_type = 'deposit_submitted' AND created_at >= NOW() - INTERVAL '30 minutes') AS deposits_30m,
@@ -23023,6 +23740,7 @@ async function evaluateUserActivityRulesInDb(queryFn, userId, userEmail, latestE
     userEmail,
     failedAuthCount15m: Number(counts.failed_auth_15m || 0),
     deviceChangeCount60m: Number(counts.device_change_60m || 0),
+    distinctIpCount30m: Number(counts.distinct_ips_30m || 0),
     withdrawalCount30m: Number(counts.withdrawals_30m || 0),
     withdrawalCount24h: Number(counts.withdrawals_24h || 0),
     depositCount30m: Number(counts.deposits_30m || 0),
@@ -23030,7 +23748,7 @@ async function evaluateUserActivityRulesInDb(queryFn, userId, userEmail, latestE
     latestErrorMessage: latestErrorMessage || null
   });
   for (const cand of candidates) {
-    await upsertOpenRiskFlag(queryFn, cand);
+    await applyConfirmedViolationSafe(queryFn, cand, env);
   }
   return candidates.length;
 }
@@ -23039,15 +23757,18 @@ async function recordActivityEventSafe(queryFn, input) {
     const userId = input.userId ? cleanText(input.userId, 128) : null;
     const userEmail = input.userEmail ? cleanText(input.userEmail, 180).toLowerCase() : null;
     const fingerprint = input.fingerprint ? cleanText(input.fingerprint, 128) : null;
+    const clientIp = input.clientIp ? cleanText(input.clientIp, 64) : null;
     const severity = input.severity || deriveEventSeverity(input.eventType);
     const summary = cleanText(input.summary, 280);
-    const metadata = sanitizeEventMetadata(input.metadata);
-    if (input.eventType === "login" && fingerprint && (userId || userEmail)) {
+    const metadata = sanitizeEventMetadata({
+      ...input.metadata || {},
+      ...clientIp ? { clientIp } : {}
+    });
+    if (input.eventType === "login" && (fingerprint || clientIp) && (userId || userEmail)) {
       const prev = await queryFn(
-        `SELECT fingerprint
+        `SELECT fingerprint, metadata->>'clientIp' AS prev_ip
            FROM activity_events
           WHERE event_type = 'login'
-            AND fingerprint IS NOT NULL
             AND (
               ($1::text IS NOT NULL AND user_id = $1::text)
               OR ($2::text IS NOT NULL AND LOWER(user_email) = LOWER($2::text))
@@ -23056,7 +23777,7 @@ async function recordActivityEventSafe(queryFn, input) {
           LIMIT 1`,
         [userId, userEmail]
       ).catch(() => []);
-      if (prev.length > 0 && prev[0].fingerprint && prev[0].fingerprint !== fingerprint) {
+      if (prev.length > 0 && fingerprint && prev[0].fingerprint && prev[0].fingerprint !== fingerprint) {
         await queryFn(
           `INSERT INTO activity_events (user_id, user_email, event_type, severity, fingerprint, summary, metadata)
            VALUES ($1, $2, 'device_change', 'medium', $3, $4, $5::jsonb)`,
@@ -23065,7 +23786,21 @@ async function recordActivityEventSafe(queryFn, input) {
             userEmail,
             fingerprint,
             "Sign-in from a different device/browser fingerprint",
-            JSON.stringify({ previousSeen: true })
+            JSON.stringify({ previousSeen: true, ...clientIp ? { clientIp } : {} })
+          ]
+        ).catch(() => {
+        });
+      }
+      if (prev.length > 0 && clientIp && prev[0].prev_ip && prev[0].prev_ip !== clientIp) {
+        await queryFn(
+          `INSERT INTO activity_events (user_id, user_email, event_type, severity, fingerprint, summary, metadata)
+           VALUES ($1, $2, 'ip_anomaly', 'medium', $3, $4, $5::jsonb)`,
+          [
+            userId,
+            userEmail,
+            fingerprint,
+            "Session IP changed across sign-ins",
+            JSON.stringify({ clientIp, previousIpChanged: true })
           ]
         ).catch(() => {
         });
@@ -23076,15 +23811,99 @@ async function recordActivityEventSafe(queryFn, input) {
        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
       [userId, userEmail, input.eventType, severity, fingerprint, summary, JSON.stringify(metadata)]
     );
-    if (input.eventType !== "trade_settled") {
+    if (input.eventType !== "trade_settled" && input.eventType !== "trade_opened") {
       const latestErr = input.eventType === "client_error" && typeof metadata.message === "string" ? metadata.message : null;
-      await evaluateUserActivityRulesInDb(queryFn, userId, userEmail, latestErr);
+      await evaluateUserActivityRulesInDb(queryFn, userId, userEmail, latestErr, input.env);
     }
   } catch (err) {
     console.warn("[ActivityWatcher] Non-blocking write skipped:", err?.message || err);
   }
 }
-async function runDeterministicRiskScan(queryFn) {
+async function monitorTradeExecutionSafe(queryFn, input) {
+  try {
+    const userId = input.userId ? cleanText(input.userId, 128) : null;
+    const userEmail = input.userEmail ? cleanText(input.userEmail, 180).toLowerCase() : null;
+    const accountId = cleanText(input.accountId, 128);
+    const accountType = cleanText(input.accountType, 32).toLowerCase();
+    const asset = cleanText(input.asset, 48);
+    const tradeId = cleanText(input.tradeId || `trd_${Date.now()}`, 96);
+    await recordActivityEventSafe(queryFn, {
+      userId,
+      userEmail,
+      eventType: input.breachCodeFromLedger ? "rule_violation" : "trade_opened",
+      fingerprint: input.fingerprint || null,
+      clientIp: input.clientIp || null,
+      summary: input.breachCodeFromLedger ? `Trade rule violation (${input.breachCodeFromLedger}) on ${asset} (${input.durationSeconds}s, $${input.stake})` : `Trade opened on ${asset} (${input.direction}, ${input.durationSeconds}s, $${input.stake})`,
+      metadata: {
+        tradeId,
+        accountId,
+        accountType,
+        asset,
+        direction: input.direction,
+        stake: input.stake,
+        durationSeconds: input.durationSeconds,
+        breachCode: input.breachCodeFromLedger || null
+      },
+      env: input.env
+    });
+    if (accountType === "demo") {
+      return;
+    }
+    const [activeSameAssetRows, recentClosedRows] = await Promise.all([
+      queryFn(
+        `SELECT COALESCE(legacy_trade_id, id::text) AS id, direction, stake_amount::text AS stake_amount
+           FROM trades
+          WHERE account_id::text = $1
+            AND UPPER(asset_symbol) = UPPER($2)
+            AND LOWER(COALESCE(status, '')) IN ('open', 'active', 'pending')
+            AND settled_at IS NULL
+          LIMIT 10`,
+        [accountId, asset]
+      ).catch(() => []),
+      queryFn(
+        `SELECT COALESCE(legacy_trade_id, id::text) AS id, status, stake_amount::text AS stake_amount,
+                COALESCE(settled_at, closed_at, opened_at) AS closed_at
+           FROM trades
+          WHERE account_id::text = $1
+            AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
+          ORDER BY COALESCE(settled_at, closed_at, opened_at) DESC
+          LIMIT 5`,
+        [accountId]
+      ).catch(() => [])
+    ]);
+    const candidates = evaluateTradePatternViolations({
+      userId,
+      userEmail,
+      accountId,
+      accountType,
+      tradeId,
+      asset,
+      direction: input.direction,
+      stake: Number(input.stake || 0),
+      durationSeconds: Number(input.durationSeconds || 0),
+      activeSameAssetTrades: activeSameAssetRows.map((r) => ({
+        id: String(r.id),
+        direction: String(r.direction),
+        stake: Number(r.stake_amount || 0)
+      })),
+      recentClosedTrades: recentClosedRows.map((r) => ({
+        id: String(r.id),
+        status: String(r.status),
+        stake: Number(r.stake_amount || 0),
+        closedAtMs: r.closed_at ? new Date(r.closed_at).getTime() : void 0
+      }))
+    });
+    for (const cand of candidates) {
+      await applyConfirmedViolationSafe(queryFn, cand, input.env);
+    }
+    if (input.clientIp) {
+      await evaluateUserActivityRulesInDb(queryFn, userId, userEmail, null, input.env);
+    }
+  } catch (err) {
+    console.warn("[ActivityWatcher] Trade monitor skipped:", err?.message || err);
+  }
+}
+async function runDeterministicRiskScan(queryFn, env) {
   let flagsUpserted = 0;
   let stuckTradesDetected = 0;
   const seenUsers = /* @__PURE__ */ new Set();
@@ -23092,7 +23911,7 @@ async function runDeterministicRiskScan(queryFn) {
     `SELECT DISTINCT user_id, LOWER(user_email) AS user_email
        FROM activity_events
       WHERE created_at >= NOW() - INTERVAL '24 hours'
-        AND event_type IN ('login_failed', 'two_fa_failed', 'device_change', 'withdrawal_requested', 'deposit_submitted', 'client_error')
+        AND event_type IN ('login_failed', 'two_fa_failed', 'device_change', 'ip_anomaly', 'withdrawal_requested', 'deposit_submitted', 'rule_violation', 'client_error')
       LIMIT 150`
   ).catch(() => []);
   for (const row of activeUsers) {
@@ -23102,7 +23921,9 @@ async function runDeterministicRiskScan(queryFn) {
     flagsUpserted += await evaluateUserActivityRulesInDb(
       queryFn,
       row.user_id || null,
-      row.user_email || null
+      row.user_email || null,
+      null,
+      env
     );
   }
   const stuckRows = await queryFn(
@@ -23136,7 +23957,7 @@ async function runDeterministicRiskScan(queryFn) {
       stuckTradeIds: Array.isArray(st.trade_ids) ? st.trade_ids.slice(0, 5) : []
     });
     for (const cand of candidates) {
-      await upsertOpenRiskFlag(queryFn, cand);
+      await applyConfirmedViolationSafe(queryFn, cand, env);
       flagsUpserted++;
     }
   }
@@ -23150,13 +23971,42 @@ async function listAdminActivityQueue(queryFn, options = {}) {
   const safeLimit = Math.max(10, Math.min(200, Number(options.limit || 80)));
   const statusFilter = options.statusFilter || "all";
   const includeRoutine = Boolean(options.includeRoutine);
-  const flagRows = statusFilter === "all" ? await queryFn(
-    `SELECT * FROM risk_flags ORDER BY updated_at DESC LIMIT $1`,
-    [safeLimit]
-  ) : await queryFn(
-    `SELECT * FROM risk_flags WHERE status = $1 ORDER BY updated_at DESC LIMIT $2`,
-    [statusFilter, safeLimit]
-  );
+  const [flagRows, eventRows, countRows, watcherState, enforcementRows, auditRows] = await Promise.all([
+    statusFilter === "all" ? queryFn(
+      `SELECT * FROM risk_flags ORDER BY updated_at DESC LIMIT $1`,
+      [safeLimit]
+    ).catch(() => []) : queryFn(
+      `SELECT * FROM risk_flags WHERE status = $1 ORDER BY updated_at DESC LIMIT $2`,
+      [statusFilter, safeLimit]
+    ).catch(() => []),
+    queryFn(
+      includeRoutine ? `SELECT * FROM activity_events ORDER BY created_at DESC LIMIT $1` : `SELECT * FROM activity_events
+              WHERE event_type NOT IN ('login', 'trade_opened', 'trade_settled')
+              ORDER BY created_at DESC
+              LIMIT $1`,
+      [safeLimit]
+    ).catch(() => []),
+    queryFn(
+      `SELECT
+           COUNT(*) FILTER (WHERE status = 'open') AS open_count,
+           COUNT(*) FILTER (WHERE status IN ('open', 'acknowledged') AND severity IN ('high', 'critical')) AS high_critical_count,
+           COUNT(*) FILTER (WHERE status IN ('open', 'acknowledged') AND rule_code = 'stuck_trade') AS stuck_trade_count,
+           COUNT(*) FILTER (WHERE status = 'acknowledged') AS acknowledged_count
+         FROM risk_flags`
+    ).catch(() => []),
+    getWatcherConfigSafe(queryFn, options.env),
+    queryFn(
+      `SELECT * FROM watcher_enforcements
+          WHERE status = 'active'
+          ORDER BY created_at DESC
+          LIMIT 60`
+    ).catch(() => []),
+    queryFn(
+      `SELECT * FROM watcher_audit_log
+          ORDER BY created_at DESC
+          LIMIT 50`
+    ).catch(() => [])
+  ]);
   const normalizedFlags = flagRows.map((r) => ({
     ...r,
     id: String(r.id),
@@ -23172,13 +24022,6 @@ async function listAdminActivityQueue(queryFn, options = {}) {
   }));
   const sortedFlags = sortRiskFlagsByPriority(normalizedFlags);
   const flaggedUsers = groupFlaggedUsers(sortedFlags);
-  const eventRows = await queryFn(
-    includeRoutine ? `SELECT * FROM activity_events ORDER BY created_at DESC LIMIT $1` : `SELECT * FROM activity_events
-          WHERE event_type NOT IN ('login', 'trade_settled')
-          ORDER BY created_at DESC
-          LIMIT $1`,
-    [safeLimit]
-  );
   const normalizedEvents = eventRows.filter((e) => includeRoutine || !isRoutineActivityEvent(String(e.event_type))).map((e) => ({
     ...e,
     id: String(e.id),
@@ -23187,25 +24030,42 @@ async function listAdminActivityQueue(queryFn, options = {}) {
     metadata: e.metadata && typeof e.metadata === "object" ? e.metadata : {},
     created_at: e.created_at ? new Date(e.created_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
   }));
-  const countRows = await queryFn(
-    `SELECT
-       COUNT(*) FILTER (WHERE status = 'open') AS open_count,
-       COUNT(*) FILTER (WHERE status IN ('open', 'acknowledged') AND severity IN ('high', 'critical')) AS high_critical_count,
-       COUNT(*) FILTER (WHERE status IN ('open', 'acknowledged') AND rule_code = 'stuck_trade') AS stuck_trade_count,
-       COUNT(*) FILTER (WHERE status = 'acknowledged') AS acknowledged_count
-     FROM risk_flags`
-  ).catch(() => []);
+  const activeEnforcements = enforcementRows.map((e) => ({
+    ...e,
+    id: String(e.id),
+    user_id: e.user_id ? String(e.user_id) : null,
+    user_email: e.user_email ? String(e.user_email) : null,
+    account_id: e.account_id ? String(e.account_id) : null,
+    risk_score: Number(e.risk_score || 0),
+    created_at: e.created_at ? new Date(e.created_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+    released_at: e.released_at ? new Date(e.released_at).toISOString() : null
+  }));
+  const recentAuditLogs = auditRows.map((a) => ({
+    ...a,
+    id: String(a.id),
+    user_id: a.user_id ? String(a.user_id) : null,
+    user_email: a.user_email ? String(a.user_email) : null,
+    account_id: a.account_id ? String(a.account_id) : null,
+    risk_score: Number(a.risk_score || 0),
+    evidence: a.evidence && typeof a.evidence === "object" ? a.evidence : {},
+    created_at: a.created_at ? new Date(a.created_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+  }));
   const c = countRows[0];
   return {
     flags: sortedFlags,
     flaggedUsers,
     events: normalizedEvents,
+    config: watcherState.config,
+    circuitBreaker: watcherState.circuitBreaker,
+    activeEnforcements,
+    recentAuditLogs,
     counts: {
       openFlags: Number(c?.open_count || 0),
       highCritical: Number(c?.high_critical_count || 0),
       stuckTrades: Number(c?.stuck_trade_count || 0),
       acknowledged: Number(c?.acknowledged_count || 0),
-      flaggedUsers: flaggedUsers.filter((u) => u.openCount > 0).length
+      flaggedUsers: flaggedUsers.filter((u) => u.openCount > 0).length,
+      activeBlocks: activeEnforcements.length
     }
   };
 }
@@ -23255,8 +24115,9 @@ STRICT RULES:
 - Never instruct automatic balance mutations, automatic trade settlements, or automatic commission changes.
 - Be concise, factual, and strictly based on the provided flag evidence.
 - Keep overview under 2 sentences and each flag summary under 1 sentence.`;
-async function runGeminiRiskFlagTriage(openFlags) {
-  const apiKey = String(process.env.GEMINI_API_KEY || "").trim();
+async function runGeminiRiskFlagTriage(openFlags, apiKeyOverride) {
+  const procKey = typeof process !== "undefined" && process?.env ? String(process.env.GEMINI_API_KEY || "") : "";
+  const apiKey = String(apiKeyOverride || procKey || "").trim();
   if (!apiKey) {
     return {
       ok: false,
@@ -33805,11 +34666,18 @@ function registerNeonRoutes(app, deps) {
       const selfAcc = accounts.find((a) => a.tier === "personal" || a.phase === "personal_live");
       const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
       const uaFingerprint = String(req.headers["user-agent"] || "").trim().slice(0, 120) || null;
+      const loginIp = extractNormalizedClientIp({
+        cfConnectingIp: String(req.headers["cf-connecting-ip"] || ""),
+        xForwardedFor: String(req.headers["x-forwarded-for"] || ""),
+        xRealIp: String(req.headers["x-real-ip"] || ""),
+        remoteAddress: req.ip || req.socket?.remoteAddress || null
+      });
       void recordActivityEventSafe(queryNeon, {
         userId: String(existing.id),
         userEmail: String(existing.email),
         eventType: "login",
         fingerprint: uaFingerprint,
+        clientIp: loginIp,
         summary: "User signed in",
         metadata: { route: "/api/auth/login", twoFaEnabled }
       });
@@ -34556,25 +35424,81 @@ function registerNeonRoutes(app, deps) {
       if (!accountId || !asset || !direction || !investment) {
         return res.status(400).json({ ok: false, error: "Missing required trade parameters." });
       }
+      const tradeClientIp = extractNormalizedClientIp({
+        cfConnectingIp: String(req.headers["cf-connecting-ip"] || ""),
+        xForwardedFor: String(req.headers["x-forwarded-for"] || ""),
+        xRealIp: String(req.headers["x-real-ip"] || ""),
+        remoteAddress: req.ip || req.socket?.remoteAddress || null
+      });
+      const tradeFingerprint = String(req.headers["user-agent"] || "").trim().slice(0, 120) || null;
+      const normalizedDir = normalizeTradeDirection(direction);
+      const safeDurationSec = Number(durationSeconds) || 30;
+      const terminalEnf = await checkActiveWatcherEnforcement(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        accountId: String(accountId),
+        requiredScope: "terminal"
+      });
+      if (terminalEnf.blocked) {
+        return res.set(NO_CACHE_HEADERS).status(403).json({
+          ok: false,
+          code: "ACCOUNT_RESTRICTED",
+          error: NEUTRAL_USER_RESTRICTION_MESSAGE
+        });
+      }
       const serverPrice = deps.marketEngine.getPrice(String(asset));
       const executionPrice = Number(strikePrice) || serverPrice || 1;
-      const result = await openTradeAtomic(runNeonTransaction, {
-        userProfile: user,
-        tradeId: id ? String(id) : null,
-        accountId: String(accountId),
-        accountTier: accountTier ? String(accountTier) : null,
-        asset: String(asset),
-        direction: normalizeTradeDirection(direction),
-        strikePrice: executionPrice,
-        investment: Number(investment),
-        payoutPercentage: Number(payoutPercentage) || 92,
-        durationSeconds: Number(durationSeconds) || 30,
-        expiryMode: expiryMode ?? expiry_mode ?? null,
-        expiresAt: expiresAt ?? expires_at ?? endTime ?? null,
-        isPending: Boolean(isPending)
-      });
+      let result;
+      try {
+        result = await openTradeAtomic(runNeonTransaction, {
+          userProfile: user,
+          tradeId: id ? String(id) : null,
+          accountId: String(accountId),
+          accountTier: accountTier ? String(accountTier) : null,
+          asset: String(asset),
+          direction: normalizedDir,
+          strikePrice: executionPrice,
+          investment: Number(investment),
+          payoutPercentage: Number(payoutPercentage) || 92,
+          durationSeconds: safeDurationSec,
+          expiryMode: expiryMode ?? expiry_mode ?? null,
+          expiresAt: expiresAt ?? expires_at ?? endTime ?? null,
+          isPending: Boolean(isPending)
+        });
+      } catch (openErr) {
+        if (openErr instanceof LedgerBusinessError && /BREACH|MARTINGALE|HEDG|SUB_30/i.test(openErr.code)) {
+          void monitorTradeExecutionSafe(queryNeon, {
+            userId: String(user.id),
+            userEmail: String(user.email),
+            accountId: String(accountId),
+            accountType: String(accountTier || "live_funded"),
+            tradeId: String(id || `breach_${Date.now()}`),
+            asset: String(asset),
+            direction: normalizedDir,
+            stake: Number(investment),
+            durationSeconds: safeDurationSec,
+            clientIp: tradeClientIp,
+            fingerprint: tradeFingerprint,
+            breachCodeFromLedger: openErr.code
+          });
+        }
+        throw openErr;
+      }
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       const matchedAccount = accounts.find((a) => a.id === result.resolvedAccountId) || null;
+      void monitorTradeExecutionSafe(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        accountId: result.resolvedAccountId || String(accountId),
+        accountType: String(matchedAccount?.accountType || matchedAccount?.tier || accountTier || "demo"),
+        tradeId: String(result.trade?.id || id || ""),
+        asset: String(asset),
+        direction: normalizedDir,
+        stake: Number(investment),
+        durationSeconds: safeDurationSec,
+        clientIp: tradeClientIp,
+        fingerprint: tradeFingerprint
+      });
       return res.set(NO_CACHE_HEADERS).json({
         ok: true,
         source: "neon",
@@ -34603,6 +35527,9 @@ function registerNeonRoutes(app, deps) {
       const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured(), {
         routePath: req.path
       });
+      if (classified.status >= 500) {
+        recordWatcherTransientServerError();
+      }
       return res.set(NO_CACHE_HEADERS).status(classified.status).json({
         ok: false,
         code: classified.code,
@@ -34735,10 +35662,31 @@ function registerNeonRoutes(app, deps) {
     try {
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const wdAccountId = String(req.body?.accountId || "").trim();
+      const wdClientIp = extractNormalizedClientIp({
+        cfConnectingIp: String(req.headers["cf-connecting-ip"] || ""),
+        xForwardedFor: String(req.headers["x-forwarded-for"] || ""),
+        xRealIp: String(req.headers["x-real-ip"] || ""),
+        remoteAddress: req.ip || req.socket?.remoteAddress || null
+      });
+      const wdFingerprint = String(req.headers["user-agent"] || "").trim().slice(0, 120) || null;
+      const payoutEnf = await checkActiveWatcherEnforcement(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        accountId: wdAccountId || null,
+        requiredScope: "payout"
+      });
+      if (payoutEnf.blocked) {
+        return res.set(NO_CACHE_HEADERS).status(403).json({
+          ok: false,
+          code: "ACCOUNT_RESTRICTED",
+          error: NEUTRAL_USER_RESTRICTION_MESSAGE
+        });
+      }
       const headerIdemp = req.headers["x-idempotency-key"];
       const wdResult = await createWithdrawalAtomic(runNeonTransaction, {
         userProfile: user,
-        accountId: String(req.body?.accountId || "").trim(),
+        accountId: wdAccountId,
         accountTypeHint: req.body?.accountTier || req.body?.accountType,
         amount: Number(req.body?.amount),
         walletAddress: String(req.body?.walletAddress || req.body?.purseAddress || "").trim(),
@@ -34751,11 +35699,13 @@ function registerNeonRoutes(app, deps) {
         userId: String(user.id),
         userEmail: String(user.email),
         eventType: "withdrawal_requested",
+        clientIp: wdClientIp,
+        fingerprint: wdFingerprint,
         summary: `Withdrawal requested ($${Number(req.body?.amount || 0).toFixed(2)})`,
         metadata: {
           amount: Number(req.body?.amount || 0),
           companySplitAmount: wdResult.companySplitAmount || 0,
-          accountId: wdResult.resolvedAccountId || null
+          accountId: wdResult.resolvedAccountId || wdAccountId || null
         }
       });
       return res.json({
@@ -36768,6 +37718,75 @@ function registerNeonRoutes(app, deps) {
       return res.status(500).json({
         ok: false,
         error: err?.message || "Failed to run AI triage."
+      });
+    }
+  });
+  app.post("/api/admin/activity-alerts/config", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const mode = req.body?.mode !== void 0 ? normalizeWatcherMode(req.body.mode) : void 0;
+      const killSwitch = typeof req.body?.killSwitch === "boolean" ? req.body.killSwitch : typeof req.body?.kill_switch === "boolean" ? req.body.kill_switch : void 0;
+      if (mode === void 0 && killSwitch === void 0) {
+        return res.status(400).json({
+          ok: false,
+          error: "Provide mode ('FLAG_ONLY' | 'AUTO_BLOCK') or killSwitch (boolean)."
+        });
+      }
+      await testAndInitNeonConnection();
+      const config = await updateWatcherConfig(queryNeon, {
+        mode,
+        killSwitch,
+        adminUserId: String(adminUser.id || ""),
+        adminEmail: String(adminUser.email || "")
+      });
+      return res.json({
+        ok: true,
+        config,
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString()
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: "Failed to update watcher configuration."
+      });
+    }
+  });
+  app.post("/api/admin/activity-alerts/enforcements/:enforcementId/release", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const enforcementId = String(req.params.enforcementId || "").trim();
+      if (!enforcementId) {
+        return res.status(400).json({ ok: false, error: "Valid enforcementId is required." });
+      }
+      await testAndInitNeonConnection();
+      const released = await releaseWatcherEnforcement(queryNeon, {
+        enforcementId,
+        adminUserId: String(adminUser.id || ""),
+        adminEmail: String(adminUser.email || ""),
+        note: req.body?.note ? String(req.body.note) : null
+      });
+      if (!released) {
+        return res.status(404).json({ ok: false, error: "Active enforcement not found." });
+      }
+      return res.json({
+        ok: true,
+        enforcement: released,
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString()
+      });
+    } catch (err) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: "Failed to release active enforcement."
       });
     }
   });

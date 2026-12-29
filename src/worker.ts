@@ -117,6 +117,25 @@ import {
   markUserNotificationsReadInNeon,
   updateAdminAnnouncementInNeon,
 } from "./utils/notificationCenter";
+import {
+  ACTIVITY_WATCHER_SCHEMA_STATEMENTS,
+  NEUTRAL_USER_RESTRICTION_MESSAGE,
+  extractNormalizedClientIp,
+  normalizeWatcherMode,
+  recordWatcherTransientServerError,
+  type RiskFlagStatus,
+} from "./utils/activityWatcher";
+import {
+  checkActiveWatcherEnforcement,
+  listAdminActivityQueue,
+  monitorTradeExecutionSafe,
+  recordActivityEventSafe,
+  releaseWatcherEnforcement,
+  runDeterministicRiskScan,
+  updateRiskFlagStatus,
+  updateWatcherConfig,
+} from "./server/activityWatcherService";
+import { runGeminiRiskFlagTriage } from "./server/activityTriageGemini";
 
 export interface WorkerR2Object {
   arrayBuffer: () => Promise<ArrayBuffer>;
@@ -138,6 +157,8 @@ export interface WorkerEnv extends RuntimeDatabaseEnv {
   };
   KYC_BUCKET?: WorkerR2Bucket;
   GEMINI_API_KEY?: string;
+  WATCHER_MODE?: string;
+  WATCHER_KILL_SWITCH?: string;
 }
 
 const ADMIN_EMAILS = new Set([
@@ -748,6 +769,11 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
     has_provider_cols: boolean;
     has_deposit_cols: boolean;
     has_profile_ext_cols: boolean;
+    wcfg: string | null;
+    wenf: string | null;
+    waud: string | null;
+    rflg: string | null;
+    aevt: string | null;
   }>(
     `SELECT
       to_regclass('public.users')::text AS u,
@@ -762,6 +788,11 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
       to_regclass('public.user_notifications')::text AS un,
       to_regclass('public.global_announcements')::text AS ga,
       to_regclass('public.notification_reads')::text AS nr,
+      to_regclass('public.watcher_config')::text AS wcfg,
+      to_regclass('public.watcher_enforcements')::text AS wenf,
+      to_regclass('public.watcher_audit_log')::text AS waud,
+      to_regclass('public.risk_flags')::text AS rflg,
+      to_regclass('public.activity_events')::text AS aevt,
       (
         SELECT COUNT(*)::int >= 3
         FROM information_schema.columns
@@ -799,6 +830,11 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
     probe.un &&
     probe.ga &&
     probe.nr &&
+    probe.wcfg &&
+    probe.wenf &&
+    probe.waud &&
+    probe.rflg &&
+    probe.aevt &&
     probe.has_provider_cols &&
     probe.has_deposit_cols &&
     probe.has_profile_ext_cols
@@ -860,6 +896,9 @@ async function ensureWorkerSchema(query: ReturnType<typeof createQueryRunner>, d
   }
   if (!probe?.un || !probe?.ga || !probe?.nr || !probe?.has_profile_ext_cols) {
     statements.push(...NEON_NOTIFICATION_AND_TIMEZONE_SCHEMA_STATEMENTS);
+  }
+  if (!probe?.wcfg || !probe?.wenf || !probe?.waud || !probe?.rflg || !probe?.aevt) {
+    statements.push(...ACTIVITY_WATCHER_SCHEMA_STATEMENTS);
   }
 
   // Cap per-request DDL subrequests to leave ample headroom for the actual API query
@@ -1797,8 +1836,29 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         );
       }
 
+      const reqClientIp = extractNormalizedClientIp({
+        cfConnectingIp: request.headers.get("CF-Connecting-IP"),
+        xForwardedFor: request.headers.get("X-Forwarded-For"),
+        xRealIp: request.headers.get("X-Real-IP"),
+      });
+      const reqFingerprint = String(request.headers.get("User-Agent") || "").slice(0, 120) || null;
+      const watcherEnv = {
+        WATCHER_MODE: env.WATCHER_MODE,
+        WATCHER_KILL_SWITCH: env.WATCHER_KILL_SWITCH,
+      };
+
       const existing = await findUser(query, { email });
       if (!existing) {
+        await recordActivityEventSafe(query, {
+          userId: null,
+          userEmail: email,
+          eventType: "login_failed",
+          clientIp: reqClientIp,
+          fingerprint: reqFingerprint,
+          summary: "Failed sign-in attempt (unknown email)",
+          metadata: { route: "/api/auth/login" },
+          env: watcherEnv,
+        });
         return jsonResponse(
           request,
           {
@@ -1814,12 +1874,32 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         if (stored.startsWith("pbkdf2$")) {
           const valid = await verifyPasswordWeb(password, stored);
           if (!valid) {
+            await recordActivityEventSafe(query, {
+              userId: String(existing.id),
+              userEmail: String(existing.email),
+              eventType: "login_failed",
+              clientIp: reqClientIp,
+              fingerprint: reqFingerprint,
+              summary: "Failed sign-in attempt (invalid password)",
+              metadata: { route: "/api/auth/login" },
+              env: watcherEnv,
+            });
             return jsonResponse(request, { ok: false, error: "Invalid email or password." }, 401);
           }
         } else {
           // Legacy hash format — upgrade seamlessly on verified reset/migration or reject empty
           const valid = await verifyPasswordWeb(password, stored);
           if (!valid) {
+            await recordActivityEventSafe(query, {
+              userId: String(existing.id),
+              userEmail: String(existing.email),
+              eventType: "login_failed",
+              clientIp: reqClientIp,
+              fingerprint: reqFingerprint,
+              summary: "Failed sign-in attempt (invalid password)",
+              metadata: { route: "/api/auth/login" },
+              env: watcherEnv,
+            });
             return jsonResponse(request, { ok: false, error: "Invalid email or password." }, 401);
           }
         }
@@ -1858,6 +1938,16 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         }
         const valid2fa = await verifyTotpCode(suppliedCode, twoFaSecret, 1);
         if (!valid2fa) {
+          await recordActivityEventSafe(query, {
+            userId: String(existing.id),
+            userEmail: String(existing.email),
+            eventType: "two_fa_failed",
+            clientIp: reqClientIp,
+            fingerprint: reqFingerprint,
+            summary: "Failed 2FA verification during login",
+            metadata: { route: "/api/auth/login" },
+            env: watcherEnv,
+          });
           return jsonResponse(
             request,
             {
@@ -1885,6 +1975,16 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         rememberMe,
         expiresAtMs: expiresAt,
         userAgent: request.headers.get("User-Agent") || "",
+      });
+      await recordActivityEventSafe(query, {
+        userId: String(existing.id),
+        userEmail: String(existing.email),
+        eventType: "login",
+        clientIp: reqClientIp,
+        fingerprint: reqFingerprint,
+        summary: "User signed in",
+        metadata: { route: "/api/auth/login", twoFaEnabled },
+        env: watcherEnv,
       });
       const [latestKyc, accounts] = await Promise.all([
         getLatestKyc(query, String(existing.id)),
@@ -2871,30 +2971,101 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         return jsonResponse(request, { ok: false, error: "Missing required trade parameters." }, 400);
       }
 
+      const watcherEnv = {
+        WATCHER_MODE: env.WATCHER_MODE,
+        WATCHER_KILL_SWITCH: env.WATCHER_KILL_SWITCH,
+      };
+      const reqClientIp = extractNormalizedClientIp({
+        cfConnectingIp: request.headers.get("CF-Connecting-IP"),
+        xForwardedFor: request.headers.get("X-Forwarded-For"),
+        xRealIp: request.headers.get("X-Real-IP"),
+      });
+      const reqFingerprint = String(request.headers.get("User-Agent") || "").slice(0, 120) || null;
+      const durationSec = Number(body.durationSeconds ?? body.duration_seconds ?? 30);
+
+      // Server-side idempotent terminal/account enforcement check (neutral error, zero watcher leakage)
+      const terminalEnf = await checkActiveWatcherEnforcement(query, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        accountId,
+        requiredScope: "terminal",
+        env: watcherEnv,
+      });
+      if (terminalEnf.blocked) {
+        return jsonResponse(
+          request,
+          { ok: false, code: "ACCOUNT_RESTRICTED", error: NEUTRAL_USER_RESTRICTION_MESSAGE },
+          403
+        );
+      }
+
       const requestedStrike = Number(body.strikePrice ?? body.entryPrice ?? body.strike_price ?? 0);
       const executionPrice =
         Number.isFinite(requestedStrike) && requestedStrike > 0
           ? requestedStrike
           : resolveCanonicalSettlementPriceAtExpiry(asset, Date.now(), 1) ?? 1;
 
-      const result = await openTradeAtomic(runTx, {
-        userProfile: user,
-        tradeId: body.id ? String(body.id) : null,
-        accountId,
-        accountTier: body.accountTier || body.accountType || body.account_type || null,
-        asset,
-        direction,
-        strikePrice: executionPrice,
-        investment,
-        payoutPercentage: Number(body.payoutPercentage ?? body.payout_percentage ?? 92),
-        durationSeconds: Number(body.durationSeconds ?? body.duration_seconds ?? 30),
-        expiryMode: body.expiryMode ?? body.expiry_mode ?? null,
-        expiresAt: body.expiresAt ?? body.expires_at ?? body.endTime ?? null,
-        isPending: Boolean(body.isPending),
-      });
+      let result: Awaited<ReturnType<typeof openTradeAtomic>>;
+      try {
+        result = await openTradeAtomic(runTx, {
+          userProfile: user,
+          tradeId: body.id ? String(body.id) : null,
+          accountId,
+          accountTier: body.accountTier || body.accountType || body.account_type || null,
+          asset,
+          direction,
+          strikePrice: executionPrice,
+          investment,
+          payoutPercentage: Number(body.payoutPercentage ?? body.payout_percentage ?? 92),
+          durationSeconds: durationSec,
+          expiryMode: body.expiryMode ?? body.expiry_mode ?? null,
+          expiresAt: body.expiresAt ?? body.expires_at ?? body.endTime ?? null,
+          isPending: Boolean(body.isPending),
+        });
+      } catch (openErr: any) {
+        if (openErr instanceof LedgerBusinessError && /BREACH|MARTINGALE|HEDG|SUB_30/i.test(openErr.code)) {
+          await monitorTradeExecutionSafe(query, {
+            userId: String(user.id),
+            userEmail: String(user.email),
+            accountId,
+            accountType: String(body.accountTier || body.accountType || body.account_type || "live_funded"),
+            tradeId: String(body.id || `breach_${Date.now()}`),
+            asset,
+            direction,
+            stake: investment,
+            durationSeconds: durationSec,
+            clientIp: reqClientIp,
+            fingerprint: reqFingerprint,
+            breachCodeFromLedger: openErr.code,
+            env: watcherEnv,
+          });
+        }
+        throw openErr;
+      }
 
       const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
       const matchedAccount = accounts.find((a) => a.id === result.resolvedAccountId) || null;
+      await monitorTradeExecutionSafe(query, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        accountId: result.resolvedAccountId || accountId,
+        accountType: String(
+          matchedAccount?.accountType ||
+            matchedAccount?.tier ||
+            body.accountTier ||
+            body.accountType ||
+            "demo"
+        ),
+        tradeId: String((result.trade as any)?.id || body.id || ""),
+        asset,
+        direction,
+        stake: investment,
+        durationSeconds: durationSec,
+        clientIp: reqClientIp,
+        fingerprint: reqFingerprint,
+        env: watcherEnv,
+      });
+
       return jsonResponse(
         request,
         {
@@ -3082,9 +3253,37 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       const user = await resolveAuthUser(request, env, query, body);
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
 
+      const watcherEnv = {
+        WATCHER_MODE: env.WATCHER_MODE,
+        WATCHER_KILL_SWITCH: env.WATCHER_KILL_SWITCH,
+      };
+      const reqClientIp = extractNormalizedClientIp({
+        cfConnectingIp: request.headers.get("CF-Connecting-IP"),
+        xForwardedFor: request.headers.get("X-Forwarded-For"),
+        xRealIp: request.headers.get("X-Real-IP"),
+      });
+      const reqFingerprint = String(request.headers.get("User-Agent") || "").slice(0, 120) || null;
+      const reqAccountId = String(body.accountId || "").trim();
+
+      // Server-side idempotent payout/account enforcement check (neutral error, zero watcher leakage)
+      const payoutEnf = await checkActiveWatcherEnforcement(query, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        accountId: reqAccountId || null,
+        requiredScope: "payout",
+        env: watcherEnv,
+      });
+      if (payoutEnf.blocked) {
+        return jsonResponse(
+          request,
+          { ok: false, code: "ACCOUNT_RESTRICTED", error: NEUTRAL_USER_RESTRICTION_MESSAGE },
+          403
+        );
+      }
+
       const wdResult = await createWithdrawalAtomic(runTx, {
         userProfile: user,
-        accountId: String(body.accountId || "").trim(),
+        accountId: reqAccountId,
         accountTypeHint: body.accountTier || body.accountType,
         amount: Number(body.amount ?? 0),
         walletAddress: String(body.walletAddress || body.purseAddress || "").trim(),
@@ -3093,6 +3292,21 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           body.idempotencyKey
             ? String(body.idempotencyKey).trim()
             : request.headers.get("x-idempotency-key")?.trim() || null,
+      });
+
+      await recordActivityEventSafe(query, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        eventType: "withdrawal_requested",
+        clientIp: reqClientIp,
+        fingerprint: reqFingerprint,
+        summary: `Withdrawal requested ($${Number(body.amount || 0).toFixed(2)})`,
+        metadata: {
+          amount: Number(body.amount || 0),
+          companySplitAmount: wdResult.companySplitAmount || 0,
+          accountId: wdResult.resolvedAccountId || reqAccountId || null,
+        },
+        env: watcherEnv,
       });
 
       const accounts = await getAccountsForUser(query, String(user.id), String(user.email));
@@ -4871,6 +5085,277 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       );
     }
 
+    // -------------------------------------------------------------------------
+    // Admin-Only Invisible Activity Watcher & Auto-Enforcement Endpoints
+    // -------------------------------------------------------------------------
+    if (rawPath === "/api/admin/activity-alerts" && method === "GET") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Access Denied: Admin authorization required." },
+          403,
+          NO_CACHE_HEADERS
+        );
+      }
+      const urlObj = new URL(request.url);
+      const rawStatus = String(urlObj.searchParams.get("status") || "all").trim().toLowerCase();
+      const statusFilter: RiskFlagStatus | "all" =
+        rawStatus === "open" ||
+        rawStatus === "acknowledged" ||
+        rawStatus === "resolved" ||
+        rawStatus === "dismissed"
+          ? rawStatus
+          : "all";
+      const includeRoutine = String(urlObj.searchParams.get("includeRoutine") || "0") === "1";
+      const limit = Number(urlObj.searchParams.get("limit") || 80);
+
+      const data = await listAdminActivityQueue(query, {
+        statusFilter,
+        includeRoutine,
+        limit,
+        env: { WATCHER_MODE: env.WATCHER_MODE, WATCHER_KILL_SWITCH: env.WATCHER_KILL_SWITCH },
+      });
+      return jsonResponse(
+        request,
+        {
+          ok: true,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+          ...data,
+        },
+        200,
+        NO_CACHE_HEADERS
+      );
+    }
+
+    if (rawPath === "/api/admin/activity-alerts/scan" && method === "POST") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Access Denied: Admin authorization required." },
+          403,
+          NO_CACHE_HEADERS
+        );
+      }
+      const watcherEnv = {
+        WATCHER_MODE: env.WATCHER_MODE,
+        WATCHER_KILL_SWITCH: env.WATCHER_KILL_SWITCH,
+      };
+      const scan = await runDeterministicRiskScan(query, watcherEnv);
+      const queue = await listAdminActivityQueue(query, {
+        statusFilter: "all",
+        includeRoutine: false,
+        env: watcherEnv,
+      });
+      return jsonResponse(
+        request,
+        {
+          ok: true,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+          scan,
+          ...queue,
+        },
+        200,
+        NO_CACHE_HEADERS
+      );
+    }
+
+    if (rawPath === "/api/admin/activity-alerts/config" && method === "POST") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Access Denied: Admin authorization required." },
+          403,
+          NO_CACHE_HEADERS
+        );
+      }
+      const body = await readJsonBody(request);
+      const mode =
+        body.mode !== undefined ? normalizeWatcherMode(body.mode) : undefined;
+      const killSwitch =
+        typeof body.killSwitch === "boolean"
+          ? body.killSwitch
+          : typeof body.kill_switch === "boolean"
+          ? body.kill_switch
+          : undefined;
+      if (mode === undefined && killSwitch === undefined) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Provide mode ('FLAG_ONLY' | 'AUTO_BLOCK') or killSwitch (boolean)." },
+          400,
+          NO_CACHE_HEADERS
+        );
+      }
+      const watcherEnv = {
+        WATCHER_MODE: env.WATCHER_MODE,
+        WATCHER_KILL_SWITCH: env.WATCHER_KILL_SWITCH,
+      };
+      const config = await updateWatcherConfig(query, {
+        mode,
+        killSwitch,
+        adminUserId: String(adminUser.id || ""),
+        adminEmail: String(adminUser.email || ""),
+        env: watcherEnv,
+      });
+      return jsonResponse(
+        request,
+        {
+          ok: true,
+          config,
+          syncedAt: new Date().toISOString(),
+        },
+        200,
+        NO_CACHE_HEADERS
+      );
+    }
+
+    if (rawPath === "/api/admin/activity-alerts/ai-triage" && method === "POST") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Access Denied: Admin authorization required." },
+          403,
+          NO_CACHE_HEADERS
+        );
+      }
+      const watcherEnv = {
+        WATCHER_MODE: env.WATCHER_MODE,
+        WATCHER_KILL_SWITCH: env.WATCHER_KILL_SWITCH,
+      };
+      const queue = await listAdminActivityQueue(query, {
+        statusFilter: "all",
+        includeRoutine: false,
+        limit: 80,
+        env: watcherEnv,
+      });
+      const openFlags = queue.flags.filter(
+        (f) => f.status === "open" || f.status === "acknowledged"
+      );
+      const aiRes = await runGeminiRiskFlagTriage(openFlags, env.GEMINI_API_KEY);
+      if (!aiRes.ok) {
+        return jsonResponse(
+          request,
+          { ok: false, error: aiRes.error },
+          aiRes.status,
+          NO_CACHE_HEADERS
+        );
+      }
+      for (const item of aiRes.triage.items) {
+        await query(
+          `UPDATE risk_flags
+              SET ai_summary = $2,
+                  ai_recommended_action = $3,
+                  ai_triaged_at = NOW(),
+                  updated_at = NOW()
+            WHERE id::text = $1`,
+          [item.flagId, item.summary, item.recommendedAction]
+        ).catch(() => {});
+      }
+      const refreshed = await listAdminActivityQueue(query, {
+        statusFilter: "all",
+        includeRoutine: false,
+        limit: 80,
+        env: watcherEnv,
+      });
+      return jsonResponse(
+        request,
+        {
+          ok: true,
+          triage: aiRes.triage,
+          ...refreshed,
+          syncedAt: new Date().toISOString(),
+        },
+        200,
+        NO_CACHE_HEADERS
+      );
+    }
+
+    const adminFlagStatusMatch = rawPath.match(/^\/api\/admin\/activity-alerts\/([^/]+)\/status$/);
+    if (adminFlagStatusMatch && method === "POST") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Access Denied: Admin authorization required." },
+          403,
+          NO_CACHE_HEADERS
+        );
+      }
+      const flagId = decodeURIComponent(adminFlagStatusMatch[1]).trim();
+      const body = await readJsonBody(request);
+      const nextStatus = String(body.status || "").trim().toLowerCase();
+      if (!flagId || !["open", "acknowledged", "resolved", "dismissed"].includes(nextStatus)) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Valid flagId and status are required." },
+          400,
+          NO_CACHE_HEADERS
+        );
+      }
+      const updated = await updateRiskFlagStatus(query, {
+        flagId,
+        status: nextStatus as RiskFlagStatus,
+        adminUserId: String(adminUser.id || ""),
+        adminEmail: String(adminUser.email || ""),
+      });
+      if (!updated) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Risk flag not found." },
+          404,
+          NO_CACHE_HEADERS
+        );
+      }
+      return jsonResponse(
+        request,
+        { ok: true, flag: updated, syncedAt: new Date().toISOString() },
+        200,
+        NO_CACHE_HEADERS
+      );
+    }
+
+    const adminEnforcementReleaseMatch = rawPath.match(
+      /^\/api\/admin\/activity-alerts\/enforcements\/([^/]+)\/release$/
+    );
+    if (adminEnforcementReleaseMatch && method === "POST") {
+      const adminUser = await resolveWorkerAdminUser(request, env, query);
+      if (!adminUser) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Access Denied: Admin authorization required." },
+          403,
+          NO_CACHE_HEADERS
+        );
+      }
+      const enforcementId = decodeURIComponent(adminEnforcementReleaseMatch[1]).trim();
+      const body = await readJsonBody(request);
+      const released = await releaseWatcherEnforcement(query, {
+        enforcementId,
+        adminUserId: String(adminUser.id || ""),
+        adminEmail: String(adminUser.email || ""),
+        note: body.note ? String(body.note) : null,
+      });
+      if (!released) {
+        return jsonResponse(
+          request,
+          { ok: false, error: "Active enforcement not found." },
+          404,
+          NO_CACHE_HEADERS
+        );
+      }
+      return jsonResponse(
+        request,
+        { ok: true, enforcement: released, syncedAt: new Date().toISOString() },
+        200,
+        NO_CACHE_HEADERS
+      );
+    }
+
     return jsonResponse(
       request,
       { ok: false, error: `API endpoint not found: ${method} ${rawPath}`, code: "NOT_FOUND" },
@@ -4895,6 +5380,9 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
     const classified = classifyServerDatabaseError(err, databaseConfigured, {
       routePath: rawPath,
     });
+    if (classified.status >= 500) {
+      recordWatcherTransientServerError();
+    }
     return jsonResponse(
       request,
       {

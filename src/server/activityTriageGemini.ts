@@ -21,9 +21,12 @@ STRICT RULES:
 - Keep overview under 2 sentences and each flag summary under 1 sentence.`;
 
 export async function runGeminiRiskFlagTriage(
-  openFlags: RiskFlagRecord[]
+  openFlags: RiskFlagRecord[],
+  apiKeyOverride?: string
 ): Promise<{ ok: true; triage: AiTriageResult } | { ok: false; status: number; error: string }> {
-  const apiKey = String(process.env.GEMINI_API_KEY || "").trim();
+  const procKey =
+    typeof process !== "undefined" && process?.env ? String(process.env.GEMINI_API_KEY || "") : "";
+  const apiKey = String(apiKeyOverride || procKey || "").trim();
   if (!apiKey) {
     return {
       ok: false,

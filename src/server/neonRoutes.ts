@@ -7,13 +7,23 @@ import {
   isNeonDatabaseConfigured,
 } from "./neonDb.ts";
 import {
+  checkActiveWatcherEnforcement,
   listAdminActivityQueue,
+  monitorTradeExecutionSafe,
   recordActivityEventSafe,
+  releaseWatcherEnforcement,
   runDeterministicRiskScan,
   updateRiskFlagStatus,
+  updateWatcherConfig,
 } from "./activityWatcherService.ts";
 import { runGeminiRiskFlagTriage } from "./activityTriageGemini.ts";
-import type { RiskFlagStatus } from "../utils/activityWatcher.ts";
+import {
+  NEUTRAL_USER_RESTRICTION_MESSAGE,
+  extractNormalizedClientIp,
+  normalizeWatcherMode,
+  recordWatcherTransientServerError,
+  type RiskFlagStatus,
+} from "../utils/activityWatcher.ts";
 import {
   LedgerBusinessError,
   adminApproveDepositAtomic,
@@ -650,11 +660,18 @@ export function registerNeonRoutes(
       const authoritativeSelfBalance = selfAcc ? Number(selfAcc.currentBalance ?? 0) : null;
 
       const uaFingerprint = String(req.headers["user-agent"] || "").trim().slice(0, 120) || null;
+      const loginIp = extractNormalizedClientIp({
+        cfConnectingIp: String(req.headers["cf-connecting-ip"] || ""),
+        xForwardedFor: String(req.headers["x-forwarded-for"] || ""),
+        xRealIp: String(req.headers["x-real-ip"] || ""),
+        remoteAddress: req.ip || req.socket?.remoteAddress || null,
+      });
       void recordActivityEventSafe(queryNeon, {
         userId: String(existing.id),
         userEmail: String(existing.email),
         eventType: "login",
         fingerprint: uaFingerprint,
+        clientIp: loginIp,
         summary: "User signed in",
         metadata: { route: "/api/auth/login", twoFaEnabled },
       });
@@ -1496,27 +1513,87 @@ export function registerNeonRoutes(
         return res.status(400).json({ ok: false, error: "Missing required trade parameters." });
       }
 
+      const tradeClientIp = extractNormalizedClientIp({
+        cfConnectingIp: String(req.headers["cf-connecting-ip"] || ""),
+        xForwardedFor: String(req.headers["x-forwarded-for"] || ""),
+        xRealIp: String(req.headers["x-real-ip"] || ""),
+        remoteAddress: req.ip || req.socket?.remoteAddress || null,
+      });
+      const tradeFingerprint = String(req.headers["user-agent"] || "").trim().slice(0, 120) || null;
+      const normalizedDir = normalizeTradeDirection(direction);
+      const safeDurationSec = Number(durationSeconds) || 30;
+
+      // Server-side idempotent terminal/account enforcement check (neutral error, zero watcher leakage)
+      const terminalEnf = await checkActiveWatcherEnforcement(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        accountId: String(accountId),
+        requiredScope: "terminal",
+      });
+      if (terminalEnf.blocked) {
+        return res.set(NO_CACHE_HEADERS).status(403).json({
+          ok: false,
+          code: "ACCOUNT_RESTRICTED",
+          error: NEUTRAL_USER_RESTRICTION_MESSAGE,
+        });
+      }
+
       const serverPrice = deps.marketEngine.getPrice(String(asset));
       const executionPrice = Number(strikePrice) || serverPrice || 1;
 
-      const result = await openTradeAtomic(runNeonTransaction, {
-        userProfile: user,
-        tradeId: id ? String(id) : null,
-        accountId: String(accountId),
-        accountTier: accountTier ? String(accountTier) : null,
-        asset: String(asset),
-        direction: normalizeTradeDirection(direction),
-        strikePrice: executionPrice,
-        investment: Number(investment),
-        payoutPercentage: Number(payoutPercentage) || 92,
-        durationSeconds: Number(durationSeconds) || 30,
-        expiryMode: expiryMode ?? expiry_mode ?? null,
-        expiresAt: expiresAt ?? expires_at ?? endTime ?? null,
-        isPending: Boolean(isPending),
-      });
+      let result: Awaited<ReturnType<typeof openTradeAtomic>>;
+      try {
+        result = await openTradeAtomic(runNeonTransaction, {
+          userProfile: user,
+          tradeId: id ? String(id) : null,
+          accountId: String(accountId),
+          accountTier: accountTier ? String(accountTier) : null,
+          asset: String(asset),
+          direction: normalizedDir,
+          strikePrice: executionPrice,
+          investment: Number(investment),
+          payoutPercentage: Number(payoutPercentage) || 92,
+          durationSeconds: safeDurationSec,
+          expiryMode: expiryMode ?? expiry_mode ?? null,
+          expiresAt: expiresAt ?? expires_at ?? endTime ?? null,
+          isPending: Boolean(isPending),
+        });
+      } catch (openErr: any) {
+        if (openErr instanceof LedgerBusinessError && /BREACH|MARTINGALE|HEDG|SUB_30/i.test(openErr.code)) {
+          void monitorTradeExecutionSafe(queryNeon, {
+            userId: String(user.id),
+            userEmail: String(user.email),
+            accountId: String(accountId),
+            accountType: String(accountTier || "live_funded"),
+            tradeId: String(id || `breach_${Date.now()}`),
+            asset: String(asset),
+            direction: normalizedDir,
+            stake: Number(investment),
+            durationSeconds: safeDurationSec,
+            clientIp: tradeClientIp,
+            fingerprint: tradeFingerprint,
+            breachCodeFromLedger: openErr.code,
+          });
+        }
+        throw openErr;
+      }
 
       const accounts = await getNeonAccountsForUser(String(user.id), String(user.email));
       const matchedAccount = accounts.find((a) => a.id === result.resolvedAccountId) || null;
+
+      void monitorTradeExecutionSafe(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        accountId: result.resolvedAccountId || String(accountId),
+        accountType: String(matchedAccount?.accountType || matchedAccount?.tier || accountTier || "demo"),
+        tradeId: String((result.trade as any)?.id || id || ""),
+        asset: String(asset),
+        direction: normalizedDir,
+        stake: Number(investment),
+        durationSeconds: safeDurationSec,
+        clientIp: tradeClientIp,
+        fingerprint: tradeFingerprint,
+      });
 
       return res.set(NO_CACHE_HEADERS).json({
         ok: true,
@@ -1546,6 +1623,9 @@ export function registerNeonRoutes(
       const classified = classifyServerDatabaseError(err, isNeonDatabaseConfigured(), {
         routePath: req.path,
       });
+      if (classified.status >= 500) {
+        recordWatcherTransientServerError();
+      }
       return res.set(NO_CACHE_HEADERS).status(classified.status).json({
         ok: false,
         code: classified.code,
@@ -1706,10 +1786,34 @@ export function registerNeonRoutes(
       const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
       if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
 
+      const wdAccountId = String(req.body?.accountId || "").trim();
+      const wdClientIp = extractNormalizedClientIp({
+        cfConnectingIp: String(req.headers["cf-connecting-ip"] || ""),
+        xForwardedFor: String(req.headers["x-forwarded-for"] || ""),
+        xRealIp: String(req.headers["x-real-ip"] || ""),
+        remoteAddress: req.ip || req.socket?.remoteAddress || null,
+      });
+      const wdFingerprint = String(req.headers["user-agent"] || "").trim().slice(0, 120) || null;
+
+      // Server-side idempotent payout/account enforcement check (neutral error, zero watcher leakage)
+      const payoutEnf = await checkActiveWatcherEnforcement(queryNeon, {
+        userId: String(user.id),
+        userEmail: String(user.email),
+        accountId: wdAccountId || null,
+        requiredScope: "payout",
+      });
+      if (payoutEnf.blocked) {
+        return res.set(NO_CACHE_HEADERS).status(403).json({
+          ok: false,
+          code: "ACCOUNT_RESTRICTED",
+          error: NEUTRAL_USER_RESTRICTION_MESSAGE,
+        });
+      }
+
       const headerIdemp = req.headers["x-idempotency-key"];
       const wdResult = await createWithdrawalAtomic(runNeonTransaction, {
         userProfile: user,
-        accountId: String(req.body?.accountId || "").trim(),
+        accountId: wdAccountId,
         accountTypeHint: req.body?.accountTier || req.body?.accountType,
         amount: Number(req.body?.amount),
         walletAddress: String(req.body?.walletAddress || req.body?.purseAddress || "").trim(),
@@ -1729,11 +1833,13 @@ export function registerNeonRoutes(
         userId: String(user.id),
         userEmail: String(user.email),
         eventType: "withdrawal_requested",
+        clientIp: wdClientIp,
+        fingerprint: wdFingerprint,
         summary: `Withdrawal requested ($${Number(req.body?.amount || 0).toFixed(2)})`,
         metadata: {
           amount: Number(req.body?.amount || 0),
           companySplitAmount: wdResult.companySplitAmount || 0,
-          accountId: wdResult.resolvedAccountId || null,
+          accountId: wdResult.resolvedAccountId || wdAccountId || null,
         },
       });
 
@@ -3910,6 +4016,83 @@ export function registerNeonRoutes(
       return res.status(500).json({
         ok: false,
         error: err?.message || "Failed to run AI triage.",
+      });
+    }
+  });
+
+  app.post("/api/admin/activity-alerts/config", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const mode =
+        req.body?.mode !== undefined ? normalizeWatcherMode(req.body.mode) : undefined;
+      const killSwitch =
+        typeof req.body?.killSwitch === "boolean"
+          ? req.body.killSwitch
+          : typeof req.body?.kill_switch === "boolean"
+          ? req.body.kill_switch
+          : undefined;
+      if (mode === undefined && killSwitch === undefined) {
+        return res.status(400).json({
+          ok: false,
+          error: "Provide mode ('FLAG_ONLY' | 'AUTO_BLOCK') or killSwitch (boolean).",
+        });
+      }
+      await testAndInitNeonConnection();
+      const config = await updateWatcherConfig(queryNeon, {
+        mode,
+        killSwitch,
+        adminUserId: String((adminUser as any).id || ""),
+        adminEmail: String((adminUser as any).email || ""),
+      });
+      return res.json({
+        ok: true,
+        config,
+        syncedAt: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: "Failed to update watcher configuration.",
+      });
+    }
+  });
+
+  app.post("/api/admin/activity-alerts/enforcements/:enforcementId/release", async (req, res) => {
+    try {
+      res.set(NO_CACHE_HEADERS);
+      const adminUser = await resolveAdminRequest(req);
+      if (!adminUser) {
+        return res.status(403).json({ ok: false, error: "Access Denied: Admin authorization required." });
+      }
+      const enforcementId = String(req.params.enforcementId || "").trim();
+      if (!enforcementId) {
+        return res.status(400).json({ ok: false, error: "Valid enforcementId is required." });
+      }
+      await testAndInitNeonConnection();
+      const released = await releaseWatcherEnforcement(queryNeon, {
+        enforcementId,
+        adminUserId: String((adminUser as any).id || ""),
+        adminEmail: String((adminUser as any).email || ""),
+        note: req.body?.note ? String(req.body.note) : null,
+      });
+      if (!released) {
+        return res.status(404).json({ ok: false, error: "Active enforcement not found." });
+      }
+      return res.json({
+        ok: true,
+        enforcement: released,
+        syncedAt: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      res.set(NO_CACHE_HEADERS);
+      return res.status(500).json({
+        ok: false,
+        error: "Failed to release active enforcement.",
       });
     }
   });

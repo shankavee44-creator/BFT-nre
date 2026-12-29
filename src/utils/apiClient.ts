@@ -4076,12 +4076,17 @@ export interface ActivityAlertsResponse {
   flags: import('./activityWatcher').RiskFlagRecord[];
   flaggedUsers: import('./activityWatcher').FlaggedUserSummary[];
   events: import('./activityWatcher').ActivityEventRecord[];
+  config?: import('./activityWatcher').WatcherConfigRecord;
+  circuitBreaker?: import('./activityWatcher').WatcherCircuitBreakerState;
+  activeEnforcements?: import('./activityWatcher').WatcherEnforcementRecord[];
+  recentAuditLogs?: import('./activityWatcher').WatcherAuditRecord[];
   counts: {
     openFlags: number;
     highCritical: number;
     stuckTrades: number;
     acknowledged: number;
     flaggedUsers: number;
+    activeBlocks?: number;
   };
   scan?: {
     flagsUpserted: number;
@@ -4098,6 +4103,7 @@ const EMPTY_ACTIVITY_COUNTS = {
   stuckTrades: 0,
   acknowledged: 0,
   flaggedUsers: 0,
+  activeBlocks: 0,
 };
 
 export async function apiAdminGetActivityAlerts(params?: {
@@ -4123,6 +4129,8 @@ export async function apiAdminGetActivityAlerts(params?: {
         flags: [],
         flaggedUsers: [],
         events: [],
+        activeEnforcements: [],
+        recentAuditLogs: [],
         counts: EMPTY_ACTIVITY_COUNTS,
         error: data?.error || 'Failed to load activity alerts.',
       };
@@ -4132,6 +4140,10 @@ export async function apiAdminGetActivityAlerts(params?: {
       flags: Array.isArray(data.flags) ? data.flags : [],
       flaggedUsers: Array.isArray(data.flaggedUsers) ? data.flaggedUsers : [],
       events: Array.isArray(data.events) ? data.events : [],
+      config: data.config,
+      circuitBreaker: data.circuitBreaker,
+      activeEnforcements: Array.isArray(data.activeEnforcements) ? data.activeEnforcements : [],
+      recentAuditLogs: Array.isArray(data.recentAuditLogs) ? data.recentAuditLogs : [],
       counts: data.counts || EMPTY_ACTIVITY_COUNTS,
     };
   } catch (err: any) {
@@ -4140,6 +4152,8 @@ export async function apiAdminGetActivityAlerts(params?: {
       flags: [],
       flaggedUsers: [],
       events: [],
+      activeEnforcements: [],
+      recentAuditLogs: [],
       counts: EMPTY_ACTIVITY_COUNTS,
       error: err?.message || 'Network error.',
     };
@@ -4161,6 +4175,8 @@ export async function apiAdminScanActivityAlerts(): Promise<ActivityAlertsRespon
         flags: [],
         flaggedUsers: [],
         events: [],
+        activeEnforcements: [],
+        recentAuditLogs: [],
         counts: EMPTY_ACTIVITY_COUNTS,
         error: data?.error || 'Failed to run rule scan.',
       };
@@ -4170,6 +4186,10 @@ export async function apiAdminScanActivityAlerts(): Promise<ActivityAlertsRespon
       flags: Array.isArray(data.flags) ? data.flags : [],
       flaggedUsers: Array.isArray(data.flaggedUsers) ? data.flaggedUsers : [],
       events: Array.isArray(data.events) ? data.events : [],
+      config: data.config,
+      circuitBreaker: data.circuitBreaker,
+      activeEnforcements: Array.isArray(data.activeEnforcements) ? data.activeEnforcements : [],
+      recentAuditLogs: Array.isArray(data.recentAuditLogs) ? data.recentAuditLogs : [],
       counts: data.counts || EMPTY_ACTIVITY_COUNTS,
       scan: data.scan,
     };
@@ -4179,6 +4199,8 @@ export async function apiAdminScanActivityAlerts(): Promise<ActivityAlertsRespon
       flags: [],
       flaggedUsers: [],
       events: [],
+      activeEnforcements: [],
+      recentAuditLogs: [],
       counts: EMPTY_ACTIVITY_COUNTS,
       error: err?.message || 'Network error.',
     };
@@ -4229,6 +4251,8 @@ export async function apiAdminRunAiTriage(): Promise<ActivityAlertsResponse> {
         flags: [],
         flaggedUsers: [],
         events: [],
+        activeEnforcements: [],
+        recentAuditLogs: [],
         counts: EMPTY_ACTIVITY_COUNTS,
         error: data?.error || 'Failed to run AI triage.',
       };
@@ -4238,6 +4262,10 @@ export async function apiAdminRunAiTriage(): Promise<ActivityAlertsResponse> {
       flags: Array.isArray(data.flags) ? data.flags : [],
       flaggedUsers: Array.isArray(data.flaggedUsers) ? data.flaggedUsers : [],
       events: Array.isArray(data.events) ? data.events : [],
+      config: data.config,
+      circuitBreaker: data.circuitBreaker,
+      activeEnforcements: Array.isArray(data.activeEnforcements) ? data.activeEnforcements : [],
+      recentAuditLogs: Array.isArray(data.recentAuditLogs) ? data.recentAuditLogs : [],
       counts: data.counts || EMPTY_ACTIVITY_COUNTS,
       triage: data.triage,
     };
@@ -4247,9 +4275,66 @@ export async function apiAdminRunAiTriage(): Promise<ActivityAlertsResponse> {
       flags: [],
       flaggedUsers: [],
       events: [],
+      activeEnforcements: [],
+      recentAuditLogs: [],
       counts: EMPTY_ACTIVITY_COUNTS,
       error: err?.message || 'Network error.',
     };
+  }
+}
+
+export async function apiAdminUpdateWatcherConfig(params: {
+  mode?: import('./activityWatcher').WatcherEnforcementMode;
+  killSwitch?: boolean;
+}): Promise<{
+  ok: boolean;
+  config?: import('./activityWatcher').WatcherConfigRecord;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/activity-alerts/config`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify(params),
+    });
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to update watcher configuration.' };
+    }
+    return { ok: true, config: data.config };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error.' };
+  }
+}
+
+export async function apiAdminReleaseWatcherEnforcement(
+  enforcementId: string,
+  note?: string
+): Promise<{
+  ok: boolean;
+  enforcement?: import('./activityWatcher').WatcherEnforcementRecord;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/admin/activity-alerts/enforcements/${encodeURIComponent(enforcementId)}/release`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        credentials: 'include',
+        cache: 'no-store',
+        body: JSON.stringify({ note: note || 'Released by admin' }),
+      }
+    );
+    const data = await safeJsonResponse(res);
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || 'Failed to release active enforcement.' };
+    }
+    return { ok: true, enforcement: data.enforcement };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error.' };
   }
 }
 
