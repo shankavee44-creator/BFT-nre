@@ -58,6 +58,7 @@ import {
   readAuthoritativeTwoFaStatus,
   recordNeonUserSession,
   repairMissedTradePayoutsAtomic,
+  resolveNowPaymentsApiBaseUrl,
   revokeNeonUserSession,
   settleExpiredTradesForUserAtomic,
   settleTradeAtomic,
@@ -160,6 +161,12 @@ export interface WorkerEnv extends RuntimeDatabaseEnv {
   WATCHER_MODE?: string;
   WATCHER_KILL_SWITCH?: string;
   FUNDED_MARTINGALE_MULTIPLIER?: string;
+  NOWPAYMENTS_API_KEY?: string;
+  NOWPAYMENTS_IPN_SECRET?: string;
+  NOWPAYMENTS_IPN_SECRET_KEY?: string;
+  NOWPAYMENTS_API_BASE_URL?: string;
+  NOWPAYMENTS_ALLOW_SANDBOX?: string;
+  APP_URL?: string;
 }
 
 const ADMIN_EMAILS = new Set([
@@ -1714,20 +1721,27 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
 
     // 1. Health — verify live Neon PostgreSQL connectivity using resolved server env
     if ((rawPath === "/api/health" || rawPath === "/healthz") && method === "GET") {
-      const [check, npApiKey, npIpnSecret, npIpnSecretAlt] = await Promise.all([
-        query<{ db_name: string; server_time: string }>(
-          "SELECT current_database() AS db_name, NOW()::text AS server_time"
-        ),
-        resolveServerSecret(env, "NOWPAYMENTS_API_KEY"),
-        resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET"),
-        resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET_KEY"),
-      ]);
+      const [check, npApiKey, npIpnSecret, npIpnSecretAlt, npRawBaseUrl, npAllowSandboxRaw] =
+        await Promise.all([
+          query<{ db_name: string; server_time: string }>(
+            "SELECT current_database() AS db_name, NOW()::text AS server_time"
+          ),
+          resolveServerSecret(env, "NOWPAYMENTS_API_KEY"),
+          resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET"),
+          resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET_KEY"),
+          resolveServerSecret(env, "NOWPAYMENTS_API_BASE_URL"),
+          resolveServerSecret(env, "NOWPAYMENTS_ALLOW_SANDBOX"),
+        ]);
+      const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(npRawBaseUrl, {
+        allowSandbox: /^(1|true|yes)$/i.test(String(npAllowSandboxRaw || "")),
+      });
       return jsonResponse(request, {
         ok: true,
         status: "healthy",
         databaseConfigured: true,
         nowpaymentsConfigured: Boolean(npApiKey),
         nowpaymentsIpnConfigured: Boolean(npIpnSecret || npIpnSecretAlt),
+        nowpaymentsApiBaseUrl: npApiBaseUrl,
         database: "neon_postgresql",
         dbName: check[0]?.db_name || "neondb",
         serverTime: check[0]?.server_time || new Date().toISOString(),
@@ -3436,8 +3450,15 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
       const amountUsd = Number(body.amount ?? body.price_amount ?? body.amountUsd);
       const payCurrency = String(body.pay_currency ?? body.payCurrency ?? body.currency ?? "usdttrc20");
-      const npApiKey = await resolveServerSecret(env, "NOWPAYMENTS_API_KEY");
-      const appUrl = (await resolveServerSecret(env, "APP_URL")) || `${url.protocol}//${url.host}`;
+      const [npApiKey, npRawBaseUrl, npAllowSandboxRaw, envAppUrl] = await Promise.all([
+        resolveServerSecret(env, "NOWPAYMENTS_API_KEY"),
+        resolveServerSecret(env, "NOWPAYMENTS_API_BASE_URL"),
+        resolveServerSecret(env, "NOWPAYMENTS_ALLOW_SANDBOX"),
+        resolveServerSecret(env, "APP_URL"),
+      ]);
+      const allowSandbox = /^(1|true|yes)$/i.test(String(npAllowSandboxRaw || ""));
+      const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(npRawBaseUrl, { allowSandbox });
+      const appUrl = envAppUrl || `${url.protocol}//${url.host}`;
       const result = await createNowPaymentsInvoiceAtomic(runTx, {
         userProfile: user,
         amountUsd,
@@ -3448,6 +3469,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         bonusCode: body.bonusCode || body.bonus_code || null,
         ipnCallbackUrl: `${String(appUrl).replace(/\/+$/, "")}/api/webhooks/nowpayments`,
         apiKey: npApiKey || null,
+        apiBaseUrl: npApiBaseUrl,
+        allowSandbox,
       });
       return jsonResponse(
         request,
@@ -3477,13 +3500,20 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         return jsonResponse(request, { ok: false, error: "Invoice not found." }, 404);
       }
       let inv = invRows[0];
-      const npApiKey = await resolveServerSecret(env, "NOWPAYMENTS_API_KEY");
+      const [npApiKey, npRawBaseUrl, npAllowSandboxRaw] = await Promise.all([
+        resolveServerSecret(env, "NOWPAYMENTS_API_KEY"),
+        resolveServerSecret(env, "NOWPAYMENTS_API_BASE_URL"),
+        resolveServerSecret(env, "NOWPAYMENTS_ALLOW_SANDBOX"),
+      ]);
+      const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(npRawBaseUrl, {
+        allowSandbox: /^(1|true|yes)$/i.test(String(npAllowSandboxRaw || "")),
+      });
       if (npApiKey && inv.is_live_invoice && inv.payment_status !== "finished" && inv.payment_status !== "failed") {
         try {
           const controller = new AbortController();
           const t = setTimeout(() => controller.abort(), 8000);
           const npRes = await fetch(
-            `https://api.nowpayments.io/v1/payment/${encodeURIComponent(String(inv.payment_id))}`,
+            `${npApiBaseUrl}/payment/${encodeURIComponent(String(inv.payment_id))}`,
             { headers: { "x-api-key": npApiKey }, signal: controller.signal }
           );
           clearTimeout(t);

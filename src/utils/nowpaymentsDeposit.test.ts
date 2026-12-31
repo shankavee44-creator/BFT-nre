@@ -1,8 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  NOWPAYMENTS_PRODUCTION_API_BASE_URL,
+  NOWPAYMENTS_SANDBOX_API_BASE_URL,
   createNowPaymentsInvoiceAtomic,
+  normalizeNowPaymentsPayCurrency,
   processNowPaymentsWebhookOrStatusAtomic,
+  resolveNowPaymentsApiBaseUrl,
+  sanitizeNowPaymentsLogText,
   settleTradeAtomic,
 } from "./neonUnifiedOperations";
 import { normalizeNowPaymentsStatus } from "./neonUnifiedEngine";
@@ -325,4 +330,157 @@ test("settleTradeAtomic credits stake + profit on $500 Funded Account win ($25,0
   });
   assert.equal(replay.alreadySettled, true);
   assert.equal(replay.accountBalance, 25460);
+});
+
+test("resolveNowPaymentsApiBaseUrl enforces production HTTPS allowlist and appends /v1", () => {
+  assert.equal(resolveNowPaymentsApiBaseUrl(undefined), NOWPAYMENTS_PRODUCTION_API_BASE_URL);
+  assert.equal(resolveNowPaymentsApiBaseUrl(""), NOWPAYMENTS_PRODUCTION_API_BASE_URL);
+  assert.equal(
+    resolveNowPaymentsApiBaseUrl("https://api.nowpayments.io"),
+    NOWPAYMENTS_PRODUCTION_API_BASE_URL
+  );
+  assert.equal(
+    resolveNowPaymentsApiBaseUrl("https://api.nowpayments.io/payment"),
+    NOWPAYMENTS_PRODUCTION_API_BASE_URL
+  );
+  assert.equal(
+    resolveNowPaymentsApiBaseUrl("https://api.nowpayments.io/v1/payments/"),
+    NOWPAYMENTS_PRODUCTION_API_BASE_URL
+  );
+  assert.equal(
+    resolveNowPaymentsApiBaseUrl("https://evil.example.com/v1"),
+    NOWPAYMENTS_PRODUCTION_API_BASE_URL
+  );
+  assert.equal(
+    resolveNowPaymentsApiBaseUrl("http://api.nowpayments.io/v1"),
+    NOWPAYMENTS_PRODUCTION_API_BASE_URL
+  );
+  assert.equal(
+    resolveNowPaymentsApiBaseUrl(NOWPAYMENTS_SANDBOX_API_BASE_URL),
+    NOWPAYMENTS_PRODUCTION_API_BASE_URL
+  );
+  assert.equal(
+    resolveNowPaymentsApiBaseUrl(NOWPAYMENTS_SANDBOX_API_BASE_URL, { allowSandbox: true }),
+    NOWPAYMENTS_SANDBOX_API_BASE_URL
+  );
+});
+
+test("normalizeNowPaymentsPayCurrency maps network labels to canonical NOWPayments tickers", () => {
+  assert.equal(normalizeNowPaymentsPayCurrency("USDT (TRC-20)"), "usdttrc20");
+  assert.equal(normalizeNowPaymentsPayCurrency("trc20"), "usdttrc20");
+  assert.equal(normalizeNowPaymentsPayCurrency("USDT-BEP20"), "usdtbsc");
+  assert.equal(normalizeNowPaymentsPayCurrency("usdtbsc"), "usdtbsc");
+  assert.equal(normalizeNowPaymentsPayCurrency("USDT (Polygon)"), "usdtpolygon");
+  assert.equal(normalizeNowPaymentsPayCurrency("usdtpolygon"), "usdtpolygon");
+  assert.equal(normalizeNowPaymentsPayCurrency("USDT (MATIC)"), "usdtmatic");
+  assert.equal(normalizeNowPaymentsPayCurrency("USDT (ERC-20)"), "usdterc20");
+  assert.equal(normalizeNowPaymentsPayCurrency("Bitcoin"), "btc");
+  assert.equal(normalizeNowPaymentsPayCurrency("TRON"), "trx");
+  assert.equal(normalizeNowPaymentsPayCurrency(""), "usdttrc20");
+});
+
+test("sanitizeNowPaymentsLogText redacts API keys and caps length", () => {
+  const key = "ABCD123-EFGH456-IJKL789-MNOP012";
+  const redacted = sanitizeNowPaymentsLogText(
+    `Failed using ${key}\nwith key ZXCV123-ASDF456-QWER789-TYUI012`,
+    key
+  );
+  assert.equal(redacted.includes(key), false);
+  assert.equal(redacted.includes("ZXCV123-ASDF456-QWER789-TYUI012"), false);
+  assert.equal(redacted.includes("\n"), false);
+  assert.ok(redacted.includes("[REDACTED]"));
+
+  const long = "x".repeat(800);
+  assert.equal(sanitizeNowPaymentsLogText(long).length, 500);
+});
+
+test("createNowPaymentsInvoiceAtomic retries Polygon alias on 404, normalizes missing /v1, and logs without secrets", async () => {
+  const queries: Array<{ sql: string; params?: any[] }> = [];
+  const origFetch = globalThis.fetch;
+  const origError = console.error;
+  const origWarn = console.warn;
+  const secretKey = "LIVEKEY1-LIVEKEY2-LIVEKEY3-LIVEKEY4";
+  const seenUrls: string[] = [];
+  const seenCurrencies: string[] = [];
+  const errorLogs: string[] = [];
+
+  console.error = (...args: any[]) => {
+    errorLogs.push(args.map((a) => String(a)).join(" "));
+  };
+  console.warn = () => {};
+  globalThis.fetch = (async (url: any, init: any) => {
+    seenUrls.push(String(url));
+    const body = JSON.parse(String(init?.body || "{}"));
+    seenCurrencies.push(String(body.pay_currency));
+    if (seenCurrencies.length === 1) {
+      return new Response(`Not Found for key ${secretKey}`, { status: 404 });
+    }
+    return new Response(
+      JSON.stringify({
+        payment_id: "777666555",
+        pay_address: "0xPolygonDepositAddress0000000000000000001",
+        pay_amount: 50.0,
+        pay_currency: "usdtpolygon",
+        payment_status: "waiting",
+      }),
+      { status: 201, headers: { "Content-Type": "application/json" } }
+    );
+  }) as any;
+
+  try {
+    const res = await createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+      userProfile: { id: "usr_1", email: "trader@example.com" },
+      amountUsd: 50,
+      payCurrency: "USDT (Polygon)",
+      apiKey: secretKey,
+      apiBaseUrl: "https://api.nowpayments.io",
+      ipnCallbackUrl: "https://binaryfundedtrader.com/api/webhooks/nowpayments",
+    });
+
+    assert.equal(res.ok, true);
+    assert.deepEqual(seenUrls, [
+      "https://api.nowpayments.io/v1/payment",
+      "https://api.nowpayments.io/v1/payment",
+    ]);
+    assert.deepEqual(seenCurrencies, ["usdtpolygon", "usdtmatic"]);
+    assert.ok(errorLogs.length >= 1, "Expected structured diagnostic log on HTTP 404");
+    assert.equal(errorLogs.join(" ").includes(secretKey), false, "Secret key must never appear in logs");
+    assert.ok(errorLogs[0].includes("https://api.nowpayments.io/v1/payment"));
+    assert.ok(errorLogs[0].includes("usdtpolygon"));
+    assert.ok(errorLogs[0].includes('"status":404'));
+  } finally {
+    globalThis.fetch = origFetch;
+    console.error = origError;
+    console.warn = origWarn;
+  }
+});
+
+test("createNowPaymentsInvoiceAtomic surfaces descriptive 404 message when non-JSON 404 persists", async () => {
+  const queries: Array<{ sql: string; params?: any[] }> = [];
+  const origFetch = globalThis.fetch;
+  const origError = console.error;
+  console.error = () => {};
+  globalThis.fetch = (async () => new Response("Not Found", { status: 404 })) as any;
+
+  try {
+    await assert.rejects(
+      () =>
+        createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+          userProfile: { id: "usr_1", email: "trader@example.com" },
+          amountUsd: 50,
+          payCurrency: "usdttrc20",
+          apiKey: "TESTKEY1-TESTKEY2-TESTKEY3-TESTKEY4",
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 502 &&
+        err.code === "NOWPAYMENTS_PROVIDER_ERROR" &&
+        err.message.includes("HTTP 404") &&
+        err.message.includes("usdttrc20")
+    );
+    assert.equal(queries.length, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+    console.error = origError;
+  }
 });

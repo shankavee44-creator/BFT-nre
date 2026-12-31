@@ -404,6 +404,133 @@ export async function creditThreeTierAffiliateCommissionsTx(
 // 2. NOWPayments Invoice Creation & Idempotent IPN / Status Settlement
 // ============================================================================
 
+export const NOWPAYMENTS_PRODUCTION_API_BASE_URL = "https://api.nowpayments.io/v1";
+export const NOWPAYMENTS_SANDBOX_API_BASE_URL = "https://api-sandbox.nowpayments.io/v1";
+
+/**
+ * Strictly validates and normalizes the NOWPayments API base URL.
+ * Always defaults to production `https://api.nowpayments.io/v1`, rejects arbitrary
+ * untrusted hosts, strips accidental `/payment` or `/invoice` suffixes, and guarantees
+ * the `/v1` path segment is present so requests never 404 due to a malformed base URL.
+ */
+export function resolveNowPaymentsApiBaseUrl(
+  raw?: string | null,
+  opts?: { allowSandbox?: boolean }
+): string {
+  const allowSandbox = Boolean(opts?.allowSandbox);
+  const trimmed = String(raw || "").trim().replace(/^["']|["']$/g, "");
+  if (!trimmed) {
+    return NOWPAYMENTS_PRODUCTION_API_BASE_URL;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return NOWPAYMENTS_PRODUCTION_API_BASE_URL;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const isProdHost = host === "api.nowpayments.io";
+  const isSandboxHost = host === "api-sandbox.nowpayments.io";
+  if (parsed.protocol !== "https:" || (!isProdHost && !(allowSandbox && isSandboxHost))) {
+    return NOWPAYMENTS_PRODUCTION_API_BASE_URL;
+  }
+
+  let cleanPath = parsed.pathname.replace(/\/+$/, "");
+  cleanPath = cleanPath.replace(/\/(payments?|invoices?)$/i, "");
+  if (!cleanPath || cleanPath === "/") {
+    cleanPath = "/v1";
+  } else if (!/\/v1$/i.test(cleanPath)) {
+    cleanPath = `${cleanPath}/v1`;
+  }
+
+  return `${parsed.origin}${cleanPath}`;
+}
+
+/**
+ * Maps human-readable or legacy crypto network names to canonical NOWPayments `pay_currency` tickers.
+ */
+export function normalizeNowPaymentsPayCurrency(raw?: string | null): string {
+  const compact = String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_()\-/]+/g, "");
+  if (!compact) return "usdttrc20";
+
+  if (compact === "usdttrc20" || compact === "trc20" || compact === "usdttron") {
+    return "usdttrc20";
+  }
+  if (
+    compact === "usdtbsc" ||
+    compact === "usdtbep20" ||
+    compact === "bep20" ||
+    compact === "usdtbnb"
+  ) {
+    return "usdtbsc";
+  }
+  if (
+    compact === "usdtmatic" ||
+    compact === "polygon" ||
+    compact === "matic"
+  ) {
+    return "usdtmatic";
+  }
+  if (compact === "usdtpolygon") {
+    return "usdtpolygon";
+  }
+  if (compact === "usdterc20" || compact === "erc20" || compact === "usdteth") {
+    return "usdterc20";
+  }
+  if (compact === "btc" || compact === "bitcoin") {
+    return "btc";
+  }
+  if (compact === "trx" || compact === "tron") {
+    return "trx";
+  }
+
+  const sanitized = compact.replace(/[^a-z0-9]/g, "").slice(0, 24);
+  return sanitized || "usdttrc20";
+}
+
+/**
+ * Same-network alias fallback ONLY for Polygon USDT (`usdtmatic` <-> `usdtpolygon`).
+ * Never substitutes across different blockchain networks.
+ */
+export function resolveNowPaymentsCurrencyFallback(payCurrency: string): string | null {
+  const c = String(payCurrency || "").trim().toLowerCase();
+  if (c === "usdtmatic") return "usdtpolygon";
+  if (c === "usdtpolygon") return "usdtmatic";
+  return null;
+}
+
+export function sanitizeNowPaymentsLogText(raw: string, apiKey?: string | null): string {
+  let text = String(raw || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  const key = String(apiKey || "").trim();
+  if (key) {
+    text = text.split(key).join("[REDACTED]");
+  }
+  text = text.replace(/([A-Za-z0-9]{6,}-[A-Za-z0-9]{6,}-[A-Za-z0-9]{6,}-[A-Za-z0-9]{6,})/g, "[REDACTED]");
+  return text.slice(0, 500);
+}
+
+function parseSafeIpnCallbackUrl(raw?: string | null): { url: string | null; host: string | null } {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return { url: null, host: null };
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return { url: null, host: null };
+    }
+    return { url: parsed.toString(), host: parsed.host };
+  } catch {
+    return { url: null, host: null };
+  }
+}
+
 export async function createNowPaymentsInvoiceAtomic(
   runTx: SqlTransactionRunner,
   params: {
@@ -417,6 +544,7 @@ export async function createNowPaymentsInvoiceAtomic(
     ipnCallbackUrl?: string | null;
     apiKey?: string | null;
     apiBaseUrl?: string;
+    allowSandbox?: boolean;
   }
 ) {
   const amount = roundMoney2(Number(params.amountUsd));
@@ -424,7 +552,8 @@ export async function createNowPaymentsInvoiceAtomic(
     throw new LedgerBusinessError(400, "INVALID_AMOUNT", "Deposit amount must be at least $1.00 USD.");
   }
 
-  const payCurrency = String(params.payCurrency || "usdttrc20").trim().toLowerCase();
+  const rawPayCurrency = String(params.payCurrency || "usdttrc20").trim();
+  let payCurrency = normalizeNowPaymentsPayCurrency(rawPayCurrency);
   const networkLabel = formatCryptoNetworkLabel(payCurrency);
   const orderId = `BFT-NP-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
   const cleanBonus = params.bonusCode ? String(params.bonusCode).trim().toUpperCase() : null;
@@ -443,28 +572,34 @@ export async function createNowPaymentsInvoiceAtomic(
     );
   }
 
-  const baseUrl = String(params.apiBaseUrl || "https://api.nowpayments.io/v1").replace(/\/+$/, "");
+  const baseUrl = resolveNowPaymentsApiBaseUrl(params.apiBaseUrl, {
+    allowSandbox: params.allowSandbox,
+  });
+  const outgoingUrl = `${baseUrl}/payment`;
+  const ipn = parseSafeIpnCallbackUrl(params.ipnCallbackUrl);
   let livePayment: Record<string, any> | null = null;
   let lastProviderError = "";
+  let triedAliasFallback = false;
 
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
-      const res = await fetch(`${baseUrl}/payment`, {
+      const requestPayload = {
+        price_amount: amount,
+        price_currency: "usd",
+        pay_currency: payCurrency,
+        order_id: orderId,
+        order_description: pkgName,
+        ...(ipn.url ? { ipn_callback_url: ipn.url } : {}),
+      };
+      const res = await fetch(outgoingUrl, {
         method: "POST",
         headers: {
           "x-api-key": apiKey,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          price_amount: amount,
-          price_currency: "usd",
-          pay_currency: payCurrency,
-          order_id: orderId,
-          order_description: pkgName,
-          ...(params.ipnCallbackUrl ? { ipn_callback_url: params.ipnCallbackUrl } : {}),
-        }),
+        body: JSON.stringify(requestPayload),
         signal: controller.signal,
       });
       const rawText = await res.text().catch(() => "");
@@ -478,9 +613,60 @@ export async function createNowPaymentsInvoiceAtomic(
         livePayment = parsed;
         break;
       }
+
+      const sanitizedBody = sanitizeNowPaymentsLogText(rawText, apiKey);
+      const parsedMessage = String(parsed?.message || parsed?.error || "").trim();
+      const parsedCode = String(parsed?.code || "").trim();
+      const isCurrencyOrNotFound =
+        res.status === 404 ||
+        /currency|not[\s_-]*found|unsupported|unavailable/i.test(`${parsedMessage} ${parsedCode} ${sanitizedBody}`);
+      const fallbackCurrency = !triedAliasFallback
+        ? resolveNowPaymentsCurrencyFallback(payCurrency)
+        : null;
+
+      console.error(
+        "[NOWPayments] Deposit address request failed",
+        JSON.stringify({
+          url: outgoingUrl,
+          method: "POST",
+          status: res.status,
+          rawPayCurrency,
+          pay_currency: payCurrency,
+          networkLabel,
+          attempt,
+          hasApiKey: true,
+          apiKeyLength: apiKey.length,
+          ipnCallbackHost: ipn.host,
+          responseBody: sanitizedBody || "<empty>",
+          ...(res.status === 404
+            ? {
+                hint: "HTTP 404 from NOWPayments: verify production base URL (/v1/payment), enabled pay_currency in NOWPayments dashboard, and production vs sandbox API key.",
+              }
+            : {}),
+        })
+      );
+
+      if (isCurrencyOrNotFound && fallbackCurrency) {
+        console.warn(
+          "[NOWPayments] Retrying Polygon USDT alias after non-OK response",
+          JSON.stringify({
+            url: outgoingUrl,
+            from: payCurrency,
+            to: fallbackCurrency,
+            status: res.status,
+          })
+        );
+        triedAliasFallback = true;
+        payCurrency = fallbackCurrency;
+        continue;
+      }
+
       lastProviderError =
-        String(parsed?.message || parsed?.error || "").trim() ||
-        `NOWPayments returned HTTP ${res.status || 502}`;
+        parsedMessage ||
+        (res.status === 404
+          ? `NOWPayments returned HTTP 404 (endpoint or currency '${payCurrency}' not found)`
+          : `NOWPayments returned HTTP ${res.status || 502}`);
+
       const isRetryableHttp = res.status >= 500 || res.status === 429 || res.status === 408;
       if (!isRetryableHttp || attempt >= 2) {
         break;
@@ -490,6 +676,18 @@ export async function createNowPaymentsInvoiceAtomic(
         err?.name === "AbortError"
           ? "NOWPayments request timed out."
           : String(err?.message || "Network error contacting NOWPayments.");
+      console.error(
+        "[NOWPayments] Network error creating deposit invoice",
+        JSON.stringify({
+          url: outgoingUrl,
+          method: "POST",
+          rawPayCurrency,
+          pay_currency: payCurrency,
+          attempt,
+          hasApiKey: true,
+          error: sanitizeNowPaymentsLogText(lastProviderError, apiKey),
+        })
+      );
       if (attempt >= 2) {
         break;
       }
@@ -1175,7 +1373,7 @@ export async function syncPendingNowPaymentsDepositsForUser(
     return { syncedCount: 0, updatedCount: 0, creditedCount: 0, errors: [] };
   }
 
-  const baseUrl = apiBaseUrl.replace(/\/+$/, "");
+  const baseUrl = resolveNowPaymentsApiBaseUrl(apiBaseUrl);
   let updatedCount = 0;
   let creditedCount = 0;
   const errors: string[] = [];

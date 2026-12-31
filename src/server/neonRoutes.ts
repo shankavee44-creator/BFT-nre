@@ -58,6 +58,7 @@ import {
   readAuthoritativeTwoFaStatus,
   recordNeonUserSession,
   repairMissedTradePayoutsAtomic,
+  resolveNowPaymentsApiBaseUrl,
   revokeNeonUserSession,
   settleExpiredTradesForUserAtomic,
   settleTradeAtomic,
@@ -351,12 +352,17 @@ export function registerNeonRoutes(
       const npIpnSecret = String(
         process.env.NOWPAYMENTS_IPN_SECRET || process.env.NOWPAYMENTS_IPN_SECRET_KEY || ""
       ).trim();
+      const allowSandbox = /^(1|true|yes)$/i.test(String(process.env.NOWPAYMENTS_ALLOW_SANDBOX || ""));
+      const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(process.env.NOWPAYMENTS_API_BASE_URL, {
+        allowSandbox,
+      });
       return res.status(200).json({
         ok: true,
         status: "healthy",
         databaseConfigured: true,
         nowpaymentsConfigured: Boolean(npApiKey),
         nowpaymentsIpnConfigured: Boolean(npIpnSecret),
+        nowpaymentsApiBaseUrl: npApiBaseUrl,
         database: "neon_postgresql",
         dbName: dbStatus.database,
         serverTime: dbStatus.serverTime,
@@ -2153,6 +2159,10 @@ export function registerNeonRoutes(
         const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https");
         const host = String(req.headers["x-forwarded-host"] || req.headers.host || "");
         const baseAppUrl = String(process.env.APP_URL || (host ? `${proto}://${host}` : "")).replace(/\/+$/, "");
+        const allowSandbox = /^(1|true|yes)$/i.test(String(process.env.NOWPAYMENTS_ALLOW_SANDBOX || ""));
+        const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(process.env.NOWPAYMENTS_API_BASE_URL, {
+          allowSandbox,
+        });
         const result = await createNowPaymentsInvoiceAtomic(runNeonTransaction, {
           userProfile: user,
           amountUsd,
@@ -2163,6 +2173,8 @@ export function registerNeonRoutes(
           bonusCode: body.bonusCode || body.bonus_code || null,
           ipnCallbackUrl: baseAppUrl ? `${baseAppUrl}/api/webhooks/nowpayments` : null,
           apiKey: process.env.NOWPAYMENTS_API_KEY || null,
+          apiBaseUrl: npApiBaseUrl,
+          allowSandbox,
         });
         return res.status(201).json({
           ...result,
@@ -2196,11 +2208,15 @@ export function registerNeonRoutes(
       }
       let inv = invRows[0];
       const apiKey = String(process.env.NOWPAYMENTS_API_KEY || "").trim();
+      const allowSandbox = /^(1|true|yes)$/i.test(String(process.env.NOWPAYMENTS_ALLOW_SANDBOX || ""));
+      const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(process.env.NOWPAYMENTS_API_BASE_URL, {
+        allowSandbox,
+      });
       if (apiKey && inv.is_live_invoice && inv.payment_status !== "finished" && inv.payment_status !== "failed") {
         try {
           const controller = new AbortController();
           const t = setTimeout(() => controller.abort(), 8000);
-          const npRes = await fetch(`https://api.nowpayments.io/v1/payment/${encodeURIComponent(String(inv.payment_id))}`, {
+          const npRes = await fetch(`${npApiBaseUrl}/payment/${encodeURIComponent(String(inv.payment_id))}`, {
             headers: { "x-api-key": apiKey },
             signal: controller.signal,
           });
