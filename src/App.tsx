@@ -22,6 +22,8 @@ import {
   type PassedCertificateRecord,
 } from './components/PassedChallengeCertificateModal';
 import { GitHubSyncModal } from './components/GitHubSyncModal';
+import { FundedRulesPopupModal } from './components/FundedRulesPopupModal';
+import { evaluateFundedRulesTransition } from './utils/fundedRulesPopup';
 import { FAQSection } from './components/FAQSection';
 import { Footer } from './components/Footer';
 const LandingAiChatWidget = React.lazy(() =>
@@ -3657,6 +3659,34 @@ export default function App() {
     [userAccounts, explicitTerminalAccountId, activeAccountId, userProfile, currentTab]
   );
 
+  // Compact Funded Rules popup: trigger every time the active account transitions into an active Funded account.
+  const [isFundedRulesPopupOpen, setIsFundedRulesPopupOpen] = useState(false);
+  const lastObservedFundedRulesAccountIdRef = useRef<string | null>(null);
+  const handleCloseFundedRulesPopup = useCallback(() => {
+    setIsFundedRulesPopupOpen(false);
+  }, []);
+
+  useEffect(() => {
+    const isAuthenticated = Boolean(userProfile?.isLoggedIn);
+    const transition = evaluateFundedRulesTransition({
+      isAuthenticated,
+      previousAccountId: lastObservedFundedRulesAccountIdRef.current,
+      nextAccount: activeAccount || null,
+    });
+    lastObservedFundedRulesAccountIdRef.current = transition.nextObservedAccountId;
+    if (!isAuthenticated) {
+      setIsFundedRulesPopupOpen(false);
+    } else if (transition.shouldOpen) {
+      setIsFundedRulesPopupOpen(true);
+    } else if (
+      activeAccount &&
+      lastObservedFundedRulesAccountIdRef.current === String(activeAccount.id) &&
+      activeAccount.status === 'breached'
+    ) {
+      setIsFundedRulesPopupOpen(false);
+    }
+  }, [activeAccount, userProfile?.isLoggedIn]);
+
   // Reactive guard: if the currently selected activeAccountId ever resolves to a breached/inactive funded account,
   // auto-fallback to an eligible funded / self-capital / demo account immediately.
   useEffect(() => {
@@ -4260,6 +4290,12 @@ export default function App() {
       <GitHubSyncModal
         isOpen={isGitHubSyncOpen}
         onClose={() => setIsGitHubSyncOpen(false)}
+      />
+
+      {/* Compact Funded Rules Popup Modal (triggered on transition into any active Funded account) */}
+      <FundedRulesPopupModal
+        isOpen={isFundedRulesPopupOpen}
+        onClose={handleCloseFundedRulesPopup}
       />
 
       {/* Institutional Footer */}
