@@ -210,6 +210,15 @@ describe('depositModalHelpers', () => {
     assert.ok(
       formatCurrencyUnavailableMessage('usdttrc20', ['usdtbsc', 'trx']).includes('TRON (TRX)')
     );
+
+    const validation422 = resolveUnavailableCurrencyState([], 'usdttrc20', {
+      status: 422,
+      code: 'NOWPAYMENTS_VALIDATION_ERROR',
+      error: 'NOWPayments rejected the deposit request: Invalid ipn_callback_url',
+    });
+    assert.equal(validation422.isCurrencyUnavailable, false);
+    assert.deepEqual(validation422.unavailableCodes, []);
+    assert.ok(validation422.message.includes('Invalid ipn_callback_url'));
   });
 });
 

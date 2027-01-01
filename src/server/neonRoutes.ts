@@ -2201,6 +2201,8 @@ export function registerNeonRoutes(
           apiKey: process.env.NOWPAYMENTS_API_KEY || null,
           apiBaseUrl: npApiBaseUrl,
           allowSandbox,
+          runtimeEnv: "node_express",
+          rawApiBaseUrlCustom: Boolean(process.env.NOWPAYMENTS_API_BASE_URL && String(process.env.NOWPAYMENTS_API_BASE_URL).trim()),
         });
         return res.status(201).json({
           ...result,

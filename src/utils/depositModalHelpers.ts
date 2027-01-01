@@ -367,8 +367,7 @@ export function resolveUnavailableCurrencyState(
 ): UnavailableCurrencyResolution {
   const isCurrencyUnavailable =
     response?.code === 'CURRENCY_UNAVAILABLE' ||
-    response?.code === 'NOWPAYMENTS_CURRENCY_UNAVAILABLE' ||
-    Number(response?.status) === 422;
+    response?.code === 'NOWPAYMENTS_CURRENCY_UNAVAILABLE';
 
   if (!isCurrencyUnavailable) {
     return {

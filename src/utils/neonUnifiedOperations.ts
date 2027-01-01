@@ -626,6 +626,20 @@ export function classifyNowPaymentsError(params: {
   }
 
   if (
+    httpStatus === 422 &&
+    /ipn|callback|order_?id|price_amount|price_currency|pay_address|validation/i.test(combined) &&
+    !/currency|coin/i.test(combined)
+  ) {
+    return {
+      status: 422,
+      code: "NOWPAYMENTS_VALIDATION_ERROR",
+      message: rawMessage
+        ? `NOWPayments rejected the deposit request: ${rawMessage}`
+        : "NOWPayments rejected the deposit request parameters. Please contact support.",
+    };
+  }
+
+  if (
     httpStatus === 404 ||
     httpStatus === 422 ||
     /currency|not[\s_-]*found|unsupported|unavailable|coin/.test(combined)
@@ -696,6 +710,8 @@ export interface NowPaymentsCurrencyValidationResult {
   activeCurrencies: string[] | null;
   source: "merchant_coins" | "currencies" | "skipped";
   globallySupported: boolean | null;
+  cacheHit: boolean;
+  coinCount: number | null;
 }
 
 /**
@@ -709,6 +725,7 @@ export async function validateNowPaymentsCurrencyActive(params: {
   apiKey: string;
   payCurrency: string;
   networkLabel: string;
+  runtimeEnv?: string;
   fetchFn?: typeof fetch;
   timeoutMs?: number;
 }): Promise<NowPaymentsCurrencyValidationResult> {
@@ -721,6 +738,7 @@ export async function validateNowPaymentsCurrencyActive(params: {
     nowPaymentsCurrencyCache.delete(cacheKey);
     entry = undefined;
   }
+  const cacheHit = Boolean(entry);
 
   if (!entry) {
     // 1. Try merchant-specific enabled coins first
@@ -834,6 +852,8 @@ export async function validateNowPaymentsCurrencyActive(params: {
       activeCurrencies: null,
       source: "skipped",
       globallySupported: null,
+      cacheHit: false,
+      coinCount: null,
     };
   }
 
@@ -844,6 +864,8 @@ export async function validateNowPaymentsCurrencyActive(params: {
       activeCurrencies: Array.from(entry.currencies),
       source: entry.source,
       globallySupported: true,
+      cacheHit,
+      coinCount: entry.currencies.size,
     };
   }
 
@@ -854,6 +876,8 @@ export async function validateNowPaymentsCurrencyActive(params: {
       activeCurrencies: Array.from(entry.currencies),
       source: entry.source,
       globallySupported: true,
+      cacheHit,
+      coinCount: entry.currencies.size,
     };
   }
 
@@ -869,6 +893,24 @@ export async function validateNowPaymentsCurrencyActive(params: {
     entry.source === "merchant_coins"
       ? `${params.networkLabel} (${requested}) is not enabled in the NOWPayments merchant dashboard.`
       : `${params.networkLabel} (${requested}) is not supported by NOWPayments.`;
+  const apiMode = params.apiBaseUrl.includes("api-sandbox") ? "sandbox" : "production";
+
+  console.error(
+    "[NOWPayments] Currency pre-flight rejected request",
+    JSON.stringify({
+      runtimeEnv: params.runtimeEnv || "unknown",
+      apiBaseUrl: params.apiBaseUrl,
+      apiMode,
+      currencySource: entry.source,
+      cacheHit,
+      coinCount: entry.currencies.size,
+      requestedCurrency: requested,
+      hasApiKey: true,
+      apiKeyLength: params.apiKey.length,
+      activePreferredCurrencies: supportedPreferred,
+      suggestedAlternatives,
+    })
+  );
 
   throw new LedgerBusinessError(
     422,
@@ -877,7 +919,11 @@ export async function validateNowPaymentsCurrencyActive(params: {
     {
       payCurrency: requested,
       networkLabel: params.networkLabel,
+      upstreamStatus: null,
+      upstreamReason: entry.source === "merchant_coins" ? "not_in_merchant_coins" : "not_in_currencies",
       currencySource: entry.source,
+      cacheHit,
+      apiMode,
       supportedCurrencies: supportedPreferred,
       suggestedAlternatives,
     }
@@ -899,6 +945,8 @@ export async function createNowPaymentsInvoiceAtomic(
     apiBaseUrl?: string;
     allowSandbox?: boolean;
     validateCurrencies?: boolean;
+    runtimeEnv?: string;
+    rawApiBaseUrlCustom?: boolean;
   }
 ) {
   const amount = roundMoney2(Number(params.amountUsd));
@@ -929,17 +977,26 @@ export async function createNowPaymentsInvoiceAtomic(
   const baseUrl = resolveNowPaymentsApiBaseUrl(params.apiBaseUrl, {
     allowSandbox: params.allowSandbox,
   });
+  const apiMode: "production" | "sandbox" = baseUrl.includes("api-sandbox") ? "sandbox" : "production";
+  const apiKeyFormatValid = /^[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}$/.test(apiKey);
   let currencyGloballySupported: boolean | null = null;
   let activeSupportedCurrencies: string[] | null = null;
+  let currencySource: "merchant_coins" | "currencies" | "skipped" = "skipped";
+  let currencyCacheHit = false;
+  let merchantCoinCount: number | null = null;
   if (params.validateCurrencies !== false) {
     const validation = await validateNowPaymentsCurrencyActive({
       apiBaseUrl: baseUrl,
       apiKey,
       payCurrency,
       networkLabel,
+      runtimeEnv: params.runtimeEnv,
     });
     payCurrency = validation.resolvedCurrency;
     currencyGloballySupported = validation.globallySupported;
+    currencySource = validation.source;
+    currencyCacheHit = validation.cacheHit;
+    merchantCoinCount = validation.coinCount;
     if (validation.activeCurrencies && validation.activeCurrencies.length > 0) {
       activeSupportedCurrencies = PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES.filter((c) =>
         validation.activeCurrencies!.some((a) => String(a || "").trim().toLowerCase() === c)
@@ -1005,21 +1062,33 @@ export async function createNowPaymentsInvoiceAtomic(
       console.error(
         "[NOWPayments] Deposit address request failed",
         JSON.stringify({
+          runtimeEnv: params.runtimeEnv || "unknown",
+          apiBaseUrl: baseUrl,
+          apiMode,
+          allowSandbox: Boolean(params.allowSandbox),
+          rawApiBaseUrlCustom: Boolean(params.rawApiBaseUrlCustom),
           url: outgoingUrl,
           method: "POST",
           status: res.status,
           rawPayCurrency,
           pay_currency: payCurrency,
           networkLabel,
+          amountUsd: amount,
           attempt,
           hasApiKey: true,
           apiKeyLength: apiKey.length,
+          apiKeyFormatValid,
           ipnCallbackHost: ipn.host,
+          currencySource,
+          cacheHit: currencyCacheHit,
+          merchantCoinCount,
           currencyGloballySupported,
+          upstreamCode: parsedCode ? sanitizeNowPaymentsLogText(parsedCode, apiKey) : null,
+          upstreamMessage: parsedMessage ? sanitizeNowPaymentsLogText(parsedMessage, apiKey) : null,
           responseBody: sanitizedBody || "<empty>",
-          ...(res.status === 404
+          ...(res.status === 404 || res.status === 422
             ? {
-                hint: "HTTP 404 from NOWPayments: verify production base URL (/v1/payment), enabled pay_currency in NOWPayments dashboard, and production vs sandbox API key.",
+                hint: "Verify live Worker NOWPAYMENTS_API_KEY matches production mode, NOWPAYMENTS_ALLOW_SANDBOX is unset, and pay_currency is enabled in NOWPayments dashboard.",
               }
             : {}),
         })
@@ -1083,10 +1152,16 @@ export async function createNowPaymentsInvoiceAtomic(
   const paymentId = livePayment?.payment_id ? String(livePayment.payment_id).trim() : "";
   const payAddress = livePayment?.pay_address ? String(livePayment.pay_address).trim() : "";
   if (!livePayment || !paymentId || !payAddress || /^PENDING-/i.test(paymentId)) {
+      const sanitizedUpstreamMessage = lastProviderMessage
+        ? sanitizeNowPaymentsLogText(lastProviderMessage, apiKey).slice(0, 240)
+        : undefined;
+      const sanitizedUpstreamCode = lastProviderCode
+        ? sanitizeNowPaymentsLogText(lastProviderCode, apiKey).slice(0, 64)
+        : undefined;
       const classified = classifyNowPaymentsError({
         httpStatus: lastHttpStatus,
-        providerMessage: lastProviderMessage,
-        providerCode: lastProviderCode,
+        providerMessage: sanitizedUpstreamMessage,
+        providerCode: sanitizedUpstreamCode,
         payCurrency,
         networkLabel,
         isTimeout: lastWasTimeout,
@@ -1100,8 +1175,13 @@ export async function createNowPaymentsInvoiceAtomic(
         : undefined;
       throw new LedgerBusinessError(classified.status, classified.code, classified.message, {
         ...(lastHttpStatus ? { upstreamStatus: lastHttpStatus } : {}),
+        ...(sanitizedUpstreamCode ? { upstreamCode: sanitizedUpstreamCode } : {}),
+        ...(sanitizedUpstreamMessage ? { upstreamMessage: sanitizedUpstreamMessage } : {}),
         payCurrency,
         networkLabel,
+        currencySource,
+        cacheHit: currencyCacheHit,
+        apiMode,
         ...(currencyGloballySupported !== null ? { currencyGloballySupported } : {}),
         ...(activeSupportedCurrencies ? { supportedCurrencies: activeSupportedCurrencies } : {}),
         ...(suggestedAlternatives ? { suggestedAlternatives } : {}),

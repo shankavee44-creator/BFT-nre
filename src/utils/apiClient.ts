@@ -1630,6 +1630,12 @@ export async function apiCreateNowPaymentsPayment(params: {
       status: res.status,
       code: data?.code,
       payCurrency: data?.payCurrency,
+      upstreamStatus: data?.upstreamStatus,
+      upstreamCode: data?.upstreamCode,
+      upstreamMessage: data?.upstreamMessage,
+      currencySource: data?.currencySource,
+      cacheHit: data?.cacheHit,
+      apiMode: data?.apiMode,
       supportedCurrencies: Array.isArray(data?.supportedCurrencies)
         ? data.supportedCurrencies
         : undefined,

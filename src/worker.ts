@@ -3497,6 +3497,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           apiKey: npApiKey || null,
           apiBaseUrl: npApiBaseUrl,
           allowSandbox,
+          runtimeEnv: "live_worker",
+          rawApiBaseUrlCustom: Boolean(npRawBaseUrl && String(npRawBaseUrl).trim()),
         });
         return jsonResponse(
           request,

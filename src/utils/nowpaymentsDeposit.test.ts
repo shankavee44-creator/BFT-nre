@@ -596,6 +596,68 @@ test("classifyNowPaymentsError maps upstream statuses without raw 502 masking", 
   });
   assert.equal(netErr.status, 503);
   assert.equal(netErr.code, "NOWPAYMENTS_UNAVAILABLE");
+
+  const validationErr = classifyNowPaymentsError({
+    httpStatus: 422,
+    providerMessage: "Invalid ipn_callback_url format",
+    payCurrency: "usdttrc20",
+    networkLabel: "USDT (TRC-20)",
+  });
+  assert.equal(validationErr.status, 422);
+  assert.equal(validationErr.code, "NOWPAYMENTS_VALIDATION_ERROR");
+  assert.ok(validationErr.message.includes("Invalid ipn_callback_url"));
+});
+
+test("createNowPaymentsInvoiceAtomic logs exact secret-free 422 env/upstream payload and attaches safe diagnostics", async () => {
+  const queries: Array<{ sql: string; params?: any[] }> = [];
+  const origFetch = globalThis.fetch;
+  const origError = console.error;
+  const logs: string[] = [];
+  const secretKey = "LIVE422A-LIVE422B-LIVE422C-LIVE422D";
+  console.error = (...args: any[]) => {
+    logs.push(args.map((a) => String(a)).join(" "));
+  };
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        code: "INVALID_CALLBACK",
+        message: `Rejected ipn_callback_url for key ${secretKey}`,
+      }),
+      { status: 422, headers: { "Content-Type": "application/json" } }
+    )) as any;
+
+  try {
+    await assert.rejects(
+      () =>
+        createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+          userProfile: { id: "usr_1", email: "trader@example.com" },
+          amountUsd: 50,
+          payCurrency: "usdttrc20",
+          apiKey: secretKey,
+          runtimeEnv: "live_worker",
+          rawApiBaseUrlCustom: false,
+          ipnCallbackUrl: "https://binaryfundedtrader.com/api/webhooks/nowpayments",
+          validateCurrencies: false,
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 422 &&
+        err.code === "NOWPAYMENTS_VALIDATION_ERROR" &&
+        err.details?.upstreamStatus === 422 &&
+        err.details?.upstreamCode === "INVALID_CALLBACK" &&
+        err.details?.apiMode === "production" &&
+        !String(err.details?.upstreamMessage || "").includes(secretKey)
+    );
+    const joined = logs.join(" ");
+    assert.ok(joined.includes('"runtimeEnv":"live_worker"'));
+    assert.ok(joined.includes('"apiMode":"production"'));
+    assert.ok(joined.includes('"ipnCallbackHost":"binaryfundedtrader.com"'));
+    assert.ok(joined.includes('"upstreamCode":"INVALID_CALLBACK"'));
+    assert.equal(joined.includes(secretKey), false, "API key must never appear in diagnostic logs");
+  } finally {
+    globalThis.fetch = origFetch;
+    console.error = origError;
+  }
 });
 
 test("validateNowPaymentsCurrencyActive checks /merchant/coins, handles 403 auth errors, and falls back to /currencies", async () => {
