@@ -52,6 +52,7 @@ import {
   getUserChartDrawingsFromNeon,
   isNeonUserSessionRevoked,
   listUnifiedPaymentHistoryFromNeon,
+  listUserPurchasesFromNeon,
   listUserTradesFromNeon,
   openTradeAtomic,
   processNowPaymentsWebhookOrStatusAtomic,
@@ -3436,6 +3437,30 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
       return jsonResponse(request, { ok: true, transactions, serverTime: Date.now() });
     }
 
+    if ((rawPath === "/api/purchases" || rawPath === "/api/orders") && method === "GET") {
+      try {
+        const user = await resolveAuthUser(request, env, query);
+        if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+        const purchases = await listUserPurchasesFromNeon(query, user);
+        return jsonResponse(request, {
+          ok: true,
+          purchases,
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+          serverTime: Date.now(),
+        });
+      } catch (err: any) {
+        console.error("[Worker GET /api/purchases] Error:", redactDatabaseSecrets(String(err?.message || err || "")));
+        return jsonResponse(request, {
+          ok: true,
+          purchases: [],
+          source: "neon",
+          syncedAt: new Date().toISOString(),
+          serverTime: Date.now(),
+        });
+      }
+    }
+
     // 13b. NOWPayments Invoice Creation, Status Reconciliation & HMAC-SHA512 IPN Webhook
     if (
       (rawPath === "/api/deposits/nowpayments" ||
@@ -3445,43 +3470,71 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         rawPath === "/api/payment") &&
       method === "POST"
     ) {
-      const body = await readJsonBody(request);
-      const user = await resolveAuthUser(request, env, query, body, { requireValidToken: true });
-      if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
-      const amountUsd = Number(body.amount ?? body.price_amount ?? body.amountUsd);
-      const payCurrency = String(body.pay_currency ?? body.payCurrency ?? body.currency ?? "usdttrc20");
-      const [npApiKey, npRawBaseUrl, npAllowSandboxRaw, envAppUrl] = await Promise.all([
-        resolveServerSecret(env, "NOWPAYMENTS_API_KEY"),
-        resolveServerSecret(env, "NOWPAYMENTS_API_BASE_URL"),
-        resolveServerSecret(env, "NOWPAYMENTS_ALLOW_SANDBOX"),
-        resolveServerSecret(env, "APP_URL"),
-      ]);
-      const allowSandbox = /^(1|true|yes)$/i.test(String(npAllowSandboxRaw || ""));
-      const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(npRawBaseUrl, { allowSandbox });
-      const appUrl = envAppUrl || `${url.protocol}//${url.host}`;
-      const result = await createNowPaymentsInvoiceAtomic(runTx, {
-        userProfile: user,
-        amountUsd,
-        payCurrency,
-        accountType: body.accountType || body.account_type || "self_capital",
-        accountId: body.accountId || body.account_id || null,
-        packageName: body.order_description || body.packageName || null,
-        bonusCode: body.bonusCode || body.bonus_code || null,
-        ipnCallbackUrl: `${String(appUrl).replace(/\/+$/, "")}/api/webhooks/nowpayments`,
-        apiKey: npApiKey || null,
-        apiBaseUrl: npApiBaseUrl,
-        allowSandbox,
-      });
-      return jsonResponse(
-        request,
-        {
-          ...result,
-          source: "neon",
-          syncedAt: new Date().toISOString(),
-          serverTime: Date.now(),
-        },
-        201
-      );
+      try {
+        const body = await readJsonBody(request);
+        const user = await resolveAuthUser(request, env, query, body, { requireValidToken: true });
+        if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
+        const amountUsd = Number(body.amount ?? body.price_amount ?? body.amountUsd);
+        const payCurrency = String(body.pay_currency ?? body.payCurrency ?? body.currency ?? "usdttrc20");
+        const [npApiKey, npRawBaseUrl, npAllowSandboxRaw, envAppUrl] = await Promise.all([
+          resolveServerSecret(env, "NOWPAYMENTS_API_KEY"),
+          resolveServerSecret(env, "NOWPAYMENTS_API_BASE_URL"),
+          resolveServerSecret(env, "NOWPAYMENTS_ALLOW_SANDBOX"),
+          resolveServerSecret(env, "APP_URL"),
+        ]);
+        const allowSandbox = /^(1|true|yes)$/i.test(String(npAllowSandboxRaw || ""));
+        const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(npRawBaseUrl, { allowSandbox });
+        const appUrl = envAppUrl || `${url.protocol}//${url.host}`;
+        const result = await createNowPaymentsInvoiceAtomic(runTx, {
+          userProfile: user,
+          amountUsd,
+          payCurrency,
+          accountType: body.accountType || body.account_type || "self_capital",
+          accountId: body.accountId || body.account_id || null,
+          packageName: body.order_description || body.packageName || null,
+          bonusCode: body.bonusCode || body.bonus_code || null,
+          ipnCallbackUrl: `${String(appUrl).replace(/\/+$/, "")}/api/webhooks/nowpayments`,
+          apiKey: npApiKey || null,
+          apiBaseUrl: npApiBaseUrl,
+          allowSandbox,
+        });
+        return jsonResponse(
+          request,
+          {
+            ...result,
+            source: "neon",
+            syncedAt: new Date().toISOString(),
+            serverTime: Date.now(),
+          },
+          201
+        );
+      } catch (err: any) {
+        if (err instanceof LedgerBusinessError) {
+          return jsonResponse(
+            request,
+            {
+              ok: false,
+              code: err.code,
+              error: err.message,
+              ...(err.details || {}),
+              timestamp: Date.now(),
+            },
+            err.status
+          );
+        }
+        const safeErrMsg = redactDatabaseSecrets(String(err?.message || err || ""));
+        console.error("[Worker POST /api/deposits/nowpayments] Error:", safeErrMsg);
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            code: "NOWPAYMENTS_UNAVAILABLE",
+            error: "Unable to create NOWPayments deposit address right now. Please try again.",
+            timestamp: Date.now(),
+          },
+          503
+        );
+      }
     }
 
     const npStatusMatch = rawPath.match(/^\/api\/nowpayments\/payment-status\/([^/]+)$/);

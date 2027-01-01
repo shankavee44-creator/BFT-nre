@@ -3,12 +3,16 @@ import assert from "node:assert/strict";
 import {
   NOWPAYMENTS_PRODUCTION_API_BASE_URL,
   NOWPAYMENTS_SANDBOX_API_BASE_URL,
+  classifyNowPaymentsError,
+  clearNowPaymentsCurrencyCache,
   createNowPaymentsInvoiceAtomic,
+  listUserPurchasesFromNeon,
   normalizeNowPaymentsPayCurrency,
   processNowPaymentsWebhookOrStatusAtomic,
   resolveNowPaymentsApiBaseUrl,
   sanitizeNowPaymentsLogText,
   settleTradeAtomic,
+  validateNowPaymentsCurrencyActive,
 } from "./neonUnifiedOperations";
 import { normalizeNowPaymentsStatus } from "./neonUnifiedEngine";
 import { LedgerBusinessError } from "./neonLedgerOperations";
@@ -65,7 +69,7 @@ test("createNowPaymentsInvoiceAtomic throws 503 MISSING_NOWPAYMENTS_KEY when api
   assert.equal(queries.length, 0);
 });
 
-test("createNowPaymentsInvoiceAtomic fails cleanly with 502 and writes zero PENDING- rows if NOWPayments omits pay_address", async () => {
+test("createNowPaymentsInvoiceAtomic fails cleanly with 422 and writes zero PENDING- rows if NOWPayments omits pay_address", async () => {
   const queries: Array<{ sql: string; params?: any[] }> = [];
   const origFetch = globalThis.fetch;
   globalThis.fetch = (async () =>
@@ -82,10 +86,11 @@ test("createNowPaymentsInvoiceAtomic fails cleanly with 502 and writes zero PEND
           amountUsd: 100,
           payCurrency: "usdttrc20",
           apiKey: "live-np-test-key",
+          validateCurrencies: false,
         }),
       (err: any) =>
         err instanceof LedgerBusinessError &&
-        err.status === 502 &&
+        err.status === 422 &&
         err.code === "NOWPAYMENTS_PROVIDER_ERROR"
     );
     assert.equal(queries.length, 0);
@@ -124,6 +129,7 @@ test("createNowPaymentsInvoiceAtomic retries transient 503, persists public.depo
       amountUsd: 100,
       payCurrency: "usdttrc20",
       apiKey: "live-np-test-key",
+      validateCurrencies: false,
     });
 
     assert.equal(attempts, 2);
@@ -370,8 +376,8 @@ test("normalizeNowPaymentsPayCurrency maps network labels to canonical NOWPaymen
   assert.equal(normalizeNowPaymentsPayCurrency("trc20"), "usdttrc20");
   assert.equal(normalizeNowPaymentsPayCurrency("USDT-BEP20"), "usdtbsc");
   assert.equal(normalizeNowPaymentsPayCurrency("usdtbsc"), "usdtbsc");
-  assert.equal(normalizeNowPaymentsPayCurrency("USDT (Polygon)"), "usdtpolygon");
-  assert.equal(normalizeNowPaymentsPayCurrency("usdtpolygon"), "usdtpolygon");
+  assert.equal(normalizeNowPaymentsPayCurrency("USDT (Polygon)"), "usdtmatic");
+  assert.equal(normalizeNowPaymentsPayCurrency("usdtpolygon"), "usdtmatic");
   assert.equal(normalizeNowPaymentsPayCurrency("USDT (MATIC)"), "usdtmatic");
   assert.equal(normalizeNowPaymentsPayCurrency("USDT (ERC-20)"), "usdterc20");
   assert.equal(normalizeNowPaymentsPayCurrency("Bitcoin"), "btc");
@@ -435,6 +441,7 @@ test("createNowPaymentsInvoiceAtomic retries Polygon alias on 404, normalizes mi
       apiKey: secretKey,
       apiBaseUrl: "https://api.nowpayments.io",
       ipnCallbackUrl: "https://binaryfundedtrader.com/api/webhooks/nowpayments",
+      validateCurrencies: false,
     });
 
     assert.equal(res.ok, true);
@@ -442,11 +449,11 @@ test("createNowPaymentsInvoiceAtomic retries Polygon alias on 404, normalizes mi
       "https://api.nowpayments.io/v1/payment",
       "https://api.nowpayments.io/v1/payment",
     ]);
-    assert.deepEqual(seenCurrencies, ["usdtpolygon", "usdtmatic"]);
+    assert.deepEqual(seenCurrencies, ["usdtmatic", "usdtpolygon"]);
     assert.ok(errorLogs.length >= 1, "Expected structured diagnostic log on HTTP 404");
     assert.equal(errorLogs.join(" ").includes(secretKey), false, "Secret key must never appear in logs");
     assert.ok(errorLogs[0].includes("https://api.nowpayments.io/v1/payment"));
-    assert.ok(errorLogs[0].includes("usdtpolygon"));
+    assert.ok(errorLogs[0].includes("usdtmatic"));
     assert.ok(errorLogs[0].includes('"status":404'));
   } finally {
     globalThis.fetch = origFetch;
@@ -455,7 +462,7 @@ test("createNowPaymentsInvoiceAtomic retries Polygon alias on 404, normalizes mi
   }
 });
 
-test("createNowPaymentsInvoiceAtomic surfaces descriptive 404 message when non-JSON 404 persists", async () => {
+test("createNowPaymentsInvoiceAtomic surfaces 422 currency-unavailable (never opaque 502) when non-JSON 404 persists", async () => {
   const queries: Array<{ sql: string; params?: any[] }> = [];
   const origFetch = globalThis.fetch;
   const origError = console.error;
@@ -470,12 +477,12 @@ test("createNowPaymentsInvoiceAtomic surfaces descriptive 404 message when non-J
           amountUsd: 50,
           payCurrency: "usdttrc20",
           apiKey: "TESTKEY1-TESTKEY2-TESTKEY3-TESTKEY4",
+          validateCurrencies: false,
         }),
       (err: any) =>
         err instanceof LedgerBusinessError &&
-        err.status === 502 &&
-        err.code === "NOWPAYMENTS_PROVIDER_ERROR" &&
-        err.message.includes("HTTP 404") &&
+        err.status === 422 &&
+        err.code === "NOWPAYMENTS_CURRENCY_UNAVAILABLE" &&
         err.message.includes("usdttrc20")
     );
     assert.equal(queries.length, 0);
@@ -483,4 +490,190 @@ test("createNowPaymentsInvoiceAtomic surfaces descriptive 404 message when non-J
     globalThis.fetch = origFetch;
     console.error = origError;
   }
+});
+
+test("classifyNowPaymentsError maps upstream statuses without raw 502 masking", () => {
+  const auth = classifyNowPaymentsError({
+    httpStatus: 403,
+    providerCode: "INVALID_API_KEY",
+    providerMessage: "Invalid api key",
+    payCurrency: "usdttrc20",
+    networkLabel: "USDT (TRC-20)",
+  });
+  assert.equal(auth.status, 503);
+  assert.equal(auth.code, "NOWPAYMENTS_AUTH_ERROR");
+
+  const timeout = classifyNowPaymentsError({
+    isTimeout: true,
+    payCurrency: "usdttrc20",
+    networkLabel: "USDT (TRC-20)",
+  });
+  assert.equal(timeout.status, 504);
+  assert.equal(timeout.code, "NOWPAYMENTS_TIMEOUT");
+
+  const rate = classifyNowPaymentsError({
+    httpStatus: 429,
+    payCurrency: "usdttrc20",
+    networkLabel: "USDT (TRC-20)",
+  });
+  assert.equal(rate.status, 429);
+  assert.equal(rate.code, "NOWPAYMENTS_RATE_LIMITED");
+
+  const minAmt = classifyNowPaymentsError({
+    httpStatus: 400,
+    providerMessage: "Amount is less than minimal",
+    payCurrency: "usdttrc20",
+    networkLabel: "USDT (TRC-20)",
+  });
+  assert.equal(minAmt.status, 400);
+  assert.equal(minAmt.code, "NOWPAYMENTS_MIN_AMOUNT");
+
+  const notFound = classifyNowPaymentsError({
+    httpStatus: 404,
+    payCurrency: "usdttrc20",
+    networkLabel: "USDT (TRC-20)",
+    currencyGloballySupported: true,
+  });
+  assert.equal(notFound.status, 422);
+  assert.equal(notFound.code, "NOWPAYMENTS_CURRENCY_UNAVAILABLE");
+  assert.ok(notFound.message.includes("merchant dashboard"));
+
+  const netErr = classifyNowPaymentsError({
+    isNetworkError: true,
+    payCurrency: "usdttrc20",
+    networkLabel: "USDT (TRC-20)",
+  });
+  assert.equal(netErr.status, 503);
+  assert.equal(netErr.code, "NOWPAYMENTS_UNAVAILABLE");
+});
+
+test("validateNowPaymentsCurrencyActive checks /merchant/coins, handles 403 auth errors, and falls back to /currencies", async () => {
+  clearNowPaymentsCurrencyCache();
+
+  // 1. Enabled coin in merchant_coins succeeds
+  const okMerchant = await validateNowPaymentsCurrencyActive({
+    apiBaseUrl: NOWPAYMENTS_PRODUCTION_API_BASE_URL,
+    apiKey: "KEY-MERCHANT-OK-1",
+    payCurrency: "usdttrc20",
+    networkLabel: "USDT (TRC-20)",
+    fetchFn: (async () =>
+      new Response(JSON.stringify({ selectedCurrencies: ["usdttrc20", "usdtbsc"] }), {
+        status: 200,
+      })) as any,
+  });
+  assert.equal(okMerchant.source, "merchant_coins");
+  assert.equal(okMerchant.resolvedCurrency, "usdttrc20");
+
+  // 2. Disabled coin throws 400 with available networks
+  await assert.rejects(
+    () =>
+      validateNowPaymentsCurrencyActive({
+        apiBaseUrl: NOWPAYMENTS_PRODUCTION_API_BASE_URL,
+        apiKey: "KEY-MERCHANT-OK-1",
+        payCurrency: "trx",
+        networkLabel: "TRON (TRX)",
+      }),
+    (err: any) =>
+      err instanceof LedgerBusinessError &&
+      err.status === 400 &&
+      err.code === "NOWPAYMENTS_CURRENCY_UNAVAILABLE" &&
+      err.message.includes("not enabled in the NOWPayments merchant dashboard")
+  );
+
+  // 3. 403 INVALID_API_KEY fails immediately with 503 NOWPAYMENTS_AUTH_ERROR
+  const origError = console.error;
+  console.error = () => {};
+  try {
+    await assert.rejects(
+      () =>
+        validateNowPaymentsCurrencyActive({
+          apiBaseUrl: NOWPAYMENTS_PRODUCTION_API_BASE_URL,
+          apiKey: "KEY-BAD-AUTH-2",
+          payCurrency: "usdttrc20",
+          networkLabel: "USDT (TRC-20)",
+          fetchFn: (async () =>
+            new Response(
+              JSON.stringify({ code: "INVALID_API_KEY", message: "Invalid api key" }),
+              { status: 403 }
+            )) as any,
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 503 &&
+        err.code === "NOWPAYMENTS_AUTH_ERROR"
+    );
+  } finally {
+    console.error = origError;
+  }
+
+  // 4. Fallback to public /currencies when /merchant/coins is unavailable
+  const pubFallback = await validateNowPaymentsCurrencyActive({
+    apiBaseUrl: NOWPAYMENTS_PRODUCTION_API_BASE_URL,
+    apiKey: "KEY-FALLBACK-3",
+    payCurrency: "usdttrc20",
+    networkLabel: "USDT (TRC-20)",
+    fetchFn: (async (url: any) => {
+      if (String(url).includes("/merchant/coins")) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      return new Response(JSON.stringify({ currencies: ["usdttrc20", "usdtmatic", "btc"] }), {
+        status: 200,
+      });
+    }) as any,
+  });
+  assert.equal(pubFallback.source, "currencies");
+  assert.equal(pubFallback.globallySupported, true);
+});
+
+test("listUserPurchasesFromNeon returns deduplicated user purchases and never mixes deposits", async () => {
+  const seenSql: string[] = [];
+  const mockQuery = async (sql: string) => {
+    seenSql.push(sql);
+    if (sql.includes("FROM funded_accounts")) {
+      return [
+        {
+          id: "BFT-FUNDED-10K",
+          user_id: "usr_1",
+          tier_name: "Direct Live $10K",
+          initial_balance: "10000",
+          balance: "10250",
+          status: "active",
+          created_at: "2026-12-20T00:00:00.000Z",
+        },
+      ];
+    }
+    if (sql.includes("FROM wallet_transactions")) {
+      return [
+        {
+          id: "wt_dup",
+          account_id: "BFT-FUNDED-10K",
+          tx_type: "funded_purchase",
+          amount: "179",
+          status: "completed",
+        },
+        {
+          id: "wt_purchase_2",
+          account_id: "BFT-FUNDED-5K",
+          tx_type: "funded_purchase",
+          package_name: "Direct Live $5K",
+          amount: "139",
+          status: "completed",
+          created_at: "2026-12-19T00:00:00.000Z",
+        },
+      ];
+    }
+    return [];
+  };
+
+  const rows = await listUserPurchasesFromNeon(mockQuery as any, {
+    id: "usr_1",
+    email: "trader@example.com",
+  });
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].id, "BFT-FUNDED-10K");
+  assert.equal(rows[1].id, "wt_purchase_2");
+  assert.ok(seenSql.some((s) => s.includes("'funded_purchase'")));
+
+  const empty = await listUserPurchasesFromNeon(mockQuery as any, {});
+  assert.deepEqual(empty, []);
 });

@@ -52,6 +52,7 @@ import {
   getUserChartDrawingsFromNeon,
   isNeonUserSessionRevoked,
   listUnifiedPaymentHistoryFromNeon,
+  listUserPurchasesFromNeon,
   listUserTradesFromNeon,
   openTradeAtomic,
   processNowPaymentsWebhookOrStatusAtomic,
@@ -2139,6 +2140,31 @@ export function registerNeonRoutes(
     }
   });
 
+  app.get(["/api/purchases", "/api/orders"], async (req, res) => {
+    res.set(NO_CACHE_HEADERS);
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const purchases = await listUserPurchasesFromNeon(queryNeon, user);
+      return res.json({
+        ok: true,
+        purchases,
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        serverTime: Date.now(),
+      });
+    } catch (err: any) {
+      console.error("[GET /api/purchases] Neon error:", err?.message || err);
+      return res.json({
+        ok: true,
+        purchases: [],
+        source: "neon",
+        syncedAt: new Date().toISOString(),
+        serverTime: Date.now(),
+      });
+    }
+  });
+
   // 13b. NOWPayments Invoice Creation, Status Reconciliation & HMAC-SHA512 IPN Webhook
   app.post(
     [
@@ -2184,9 +2210,18 @@ export function registerNeonRoutes(
         });
       } catch (err: any) {
         if (err instanceof LedgerBusinessError) {
-          return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+          return res.status(err.status).json({
+            ok: false,
+            code: err.code,
+            error: err.message,
+            ...(err.details || {}),
+          });
         }
-        return res.status(500).json({ ok: false, error: err?.message || "Failed to create NOWPayments invoice." });
+        return res.status(503).json({
+          ok: false,
+          code: "NOWPAYMENTS_UNAVAILABLE",
+          error: err?.message || "Failed to create NOWPayments invoice.",
+        });
       }
     }
   );

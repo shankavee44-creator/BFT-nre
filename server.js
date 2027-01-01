@@ -15749,6 +15749,7 @@ function mergeFundedWithCanonicalRow(fundedRow, canonicalMatch) {
     status: pickStatus(),
     ...mergedState ? { state: mergedState } : {},
     ...mergedAccStatus ? { account_status: mergedAccStatus } : {},
+    breach_code: canonicalMatch.breach_code ?? fundedRow.breach_code ?? null,
     breach_reason: canonicalMatch.breach_reason ?? fundedRow.breach_reason,
     breached_at: canonicalMatch.breached_at ?? fundedRow.breached_at ?? null,
     disabled_at: canonicalMatch.disabled_at ?? fundedRow.disabled_at ?? null,
@@ -20799,6 +20800,68 @@ async function verifyTotpCode(token, secretBase32, windowSteps = 1, timestampMs 
   }
   return false;
 }
+var FUNDED_BREACH_RULE_CODES = Object.freeze({
+  MIN_DURATION: "FUNDED_MIN_DURATION_VIOLATION",
+  RISK_LIMIT: "FUNDED_RISK_LIMIT_VIOLATION",
+  SAME_ASSET_LIMIT: "FUNDED_SAME_ASSET_LIMIT",
+  HEDGING: "FUNDED_HEDGING_VIOLATION",
+  MARTINGALE: "FUNDED_MARTINGALE_VIOLATION",
+  MAX_LOSS_12: "MAX_LOSS_LIMIT_12",
+  DAILY_DRAWDOWN: "DAILY_DRAWDOWN_LIMIT"
+});
+function buildFundedBreachExplanation(code, ctx) {
+  const cleanCode = String(code || "").trim().toUpperCase();
+  const asset = String(ctx?.assetSymbol || "this asset").trim();
+  const dur = ctx?.durationSeconds !== void 0 ? Math.floor(Number(ctx.durationSeconds)) : 0;
+  const stake = ctx?.stakeAmount !== void 0 ? roundMoney2(Number(ctx.stakeAmount)) : 0;
+  const maxStake = ctx?.maxAllowedStake !== void 0 ? roundMoney2(Number(ctx.maxAllowedStake)) : 0;
+  const cap = ctx?.currentCapital !== void 0 ? roundMoney2(Number(ctx.currentCapital)) : 0;
+  const exposure = ctx?.existingExposure !== void 0 ? roundMoney2(Number(ctx.existingExposure)) : 0;
+  const prevStake = ctx?.previousLossStake !== void 0 ? roundMoney2(Number(ctx.previousLossStake)) : 0;
+  const mult = ctx?.multiplier !== void 0 ? Number(ctx.multiplier) : LIVE_FUNDED_RISK_LIMITS.martingaleRatioThreshold;
+  const ddPct = ctx?.drawdownPct !== void 0 ? Number(ctx.drawdownPct) : 12;
+  const limitPct = ctx?.limitPct !== void 0 ? Number(ctx.limitPct) : 12;
+  switch (cleanCode) {
+    case FUNDED_BREACH_RULE_CODES.MIN_DURATION: {
+      const en = `Minimum trade duration < 30s violated (${dur}s expiry on ${asset}). Funded accounts require at least 30 seconds per trade.`;
+      const si = `\u0D85\u0DC0\u0DB8 \u0DC0\u0DD9\u0DC5\u0DB3 \u0D9A\u0DCF\u0DBD \u0DC3\u0DD3\u0DB8\u0DCF\u0DC0 \u0DAD\u0DAD\u0DCA\u0DB4\u0DBB 30 \u0DA7 \u0D85\u0DA9\u0DD4 \u0DC0\u0DD3\u0DB8\u0DDA \u0DB1\u0DD3\u0DAD\u0DD2 \u0D9A\u0DA9\u0DC0\u0DD3\u0DB8 (${asset} \u0DC3\u0DB3\u0DC4\u0DCF ${dur}s). Funded \u0D9C\u0DD2\u0DAB\u0DD4\u0DB8\u0DCA\u0DC0\u0DBD \u0D85\u0DC0\u0DB8 \u0D9A\u0DCF\u0DBD\u0DBA \u0DAD\u0DAD\u0DCA\u0DB4\u0DBB 30 \u0D9A\u0DD2.`;
+      return { breachCode: cleanCode, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+    case FUNDED_BREACH_RULE_CODES.HEDGING: {
+      const en = `Hedging Prohibited: opposing CALL and PUT positions detected on ${asset}. Simultaneous opposite-direction trades are strictly prohibited on funded accounts.`;
+      const si = `Hedging \u0DAD\u0DC4\u0DB1\u0DB8\u0DCA \u0DB1\u0DD3\u0DAD\u0DD2\u0DBA \u0D9A\u0DA9\u0DC0\u0DD3\u0DB8: ${asset} \u0DB8\u0DAD \u0D91\u0D9A\u0DC0\u0DBB \u0DC0\u0DD2\u0DBB\u0DD4\u0DAF\u0DCA\u0DB0 \u0DAF\u0DD2\u0DC1\u0DCF (BUY/CALL \u0DC3\u0DC4 SELL/PUT) \u0D9C\u0DB1\u0DD4\u0DAF\u0DD9\u0DB1\u0DD4 \u0DC0\u0DD2\u0DC0\u0DD8\u0DAD \u0D9A\u0DD2\u0DBB\u0DD3\u0DB8 Funded \u0D9C\u0DD2\u0DAB\u0DD4\u0DB8\u0DCA\u0DC0\u0DBD \u0DC3\u0DB8\u0DCA\u0DB4\u0DD6\u0DBB\u0DCA\u0DAB\u0DBA\u0DD9\u0DB1\u0DCA \u0DAD\u0DC4\u0DB1\u0DB8\u0DCA\u0DBA.`;
+      return { breachCode: cleanCode, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+    case FUNDED_BREACH_RULE_CODES.SAME_ASSET_LIMIT: {
+      const en = `Max 1 open trade per asset violated on ${asset}. Opening a second concurrent position on the same asset permanently breaches the funded account.`;
+      const si = `\u0D91\u0D9A\u0DCA asset \u0D91\u0D9A\u0D9A\u0DCA \u0DC3\u0DB3\u0DC4\u0DCF \u0D8B\u0DB4\u0DBB\u0DD2\u0DB8 \u0DC0\u0DD2\u0DC0\u0DD8\u0DAD trade 1 \u0D9A \u0DB1\u0DD3\u0DAD\u0DD2\u0DBA \u0D9A\u0DA9\u0DC0\u0DD3\u0DB8 (${asset}). \u0D91\u0D9A\u0DB8 asset \u0D91\u0D9A\u0DDA \u0D91\u0D9A\u0DC0\u0DBB trade 2 \u0D9A\u0DCA \u0DC0\u0DD2\u0DC0\u0DD8\u0DAD \u0D9A\u0DD2\u0DBB\u0DD3\u0DB8\u0DD9\u0DB1\u0DCA Funded \u0D9C\u0DD2\u0DAB\u0DD4\u0DB8 \u0DC3\u0DCA\u0DAE\u0DD2\u0DBB\u0DC0\u0DB8 \u0D85\u0DC0\u0DBD\u0D82\u0D9C\u0DD4 \u0DC0\u0DDA.`;
+      return { breachCode: cleanCode, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+    case FUNDED_BREACH_RULE_CODES.MARTINGALE: {
+      const en = `Martingale Prohibited: stake $${stake.toFixed(2)} escalated >= ${mult}\xD7 previous losing stake $${prevStake.toFixed(2)} in a recovery pattern.`;
+      const si = `Martingale \u0DB1\u0DD3\u0DAD\u0DD2\u0DBA \u0D9A\u0DA9\u0DC0\u0DD3\u0DB8: \u0DB4\u0DCF\u0DA9\u0DD4 \u0DC0\u0DD6 trade \u0D91\u0D9A\u0D9A\u0DD2\u0DB1\u0DCA ($${prevStake.toFixed(2)}) \u0DB4\u0DC3\u0DD4 ${mult}\xD7 \u0DC4\u0DDD \u0D8A\u0DA7 \u0DC0\u0DD0\u0DA9\u0DD2 \u0DB8\u0DD4\u0DAF\u0DBD\u0D9A\u0DCA ($${stake.toFixed(2)}) \u0DBA\u0DD9\u0DAF\u0DD3\u0DB8 Funded \u0D9C\u0DD2\u0DAB\u0DD4\u0DB8\u0DCA\u0DC0\u0DBD \u0DAD\u0DC4\u0DB1\u0DB8\u0DCA\u0DBA.`;
+      return { breachCode: cleanCode, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+    case FUNDED_BREACH_RULE_CODES.RISK_LIMIT: {
+      const isCombined = exposure > 0;
+      const totalRisk = roundMoney2(exposure + stake);
+      const en = isCombined ? `Max Open Position Violated: total open exposure ($${totalRisk.toFixed(2)}) exceeds the 2% Live Funded limit ($${maxStake.toFixed(2)} of $${cap.toFixed(2)} capital).` : `Max Risk Per Trade Violated: single trade stake ($${stake.toFixed(2)}) exceeds the 2% Live Funded limit ($${maxStake.toFixed(2)} of $${cap.toFixed(2)} capital).`;
+      const si = isCombined ? `\u0D8B\u0DB4\u0DBB\u0DD2\u0DB8 \u0DC0\u0DD2\u0DC0\u0DD8\u0DAD \u0D85\u0DC0\u0DAF\u0DCF\u0DB1\u0DB8\u0DCA \u0DC3\u0DD3\u0DB8\u0DCF\u0DC0 (2%) \u0D89\u0D9A\u0DCA\u0DB8\u0DC0\u0DCF \u0DBA\u0DCF\u0DB8: \u0DB8\u0DD4\u0DC5\u0DD4 \u0DC0\u0DD2\u0DC0\u0DD8\u0DAD \u0D85\u0DC0\u0DAF\u0DCF\u0DB1\u0DB8 $${totalRisk.toFixed(2)} (\u0D8B\u0DB4\u0DBB\u0DD2\u0DB8\u0DBA $${maxStake.toFixed(2)}).` : `\u0D91\u0D9A\u0DCA trade \u0D91\u0D9A\u0D9A \u0D8B\u0DB4\u0DBB\u0DD2\u0DB8 2% \u0DC3\u0DD3\u0DB8\u0DCF\u0DC0 \u0D89\u0D9A\u0DCA\u0DB8\u0DC0\u0DCF \u0DBA\u0DCF\u0DB8: \u0D94\u0DB6 \u0DBA\u0DD9\u0DAF\u0DD6 \u0DB8\u0DD4\u0DAF\u0DBD $${stake.toFixed(2)} (\u0D8B\u0DB4\u0DBB\u0DD2\u0DB8\u0DBA $${maxStake.toFixed(2)}).`;
+      return { breachCode: cleanCode, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+    case FUNDED_BREACH_RULE_CODES.DAILY_DRAWDOWN: {
+      const en = `Daily drawdown limit breached (${ddPct.toFixed(2)}% >= ${limitPct}%).`;
+      const si = `\u0DAF\u0DDB\u0DB1\u0DD2\u0D9A \u0D85\u0DBD\u0DCF\u0DB7 \u0DC3\u0DD3\u0DB8\u0DCF\u0DC0 \u0D89\u0D9A\u0DCA\u0DB8\u0DC0\u0DCF \u0DBA\u0DCF\u0DB8 (${ddPct.toFixed(2)}% >= ${limitPct}%).`;
+      return { breachCode: cleanCode, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+    case FUNDED_BREACH_RULE_CODES.MAX_LOSS_12:
+    default: {
+      const en = `Overall drawdown limit breached (${ddPct.toFixed(2)}% >= ${limitPct}%). Maximum 12% loss limit reached.`;
+      const si = `\u0DB8\u0DD4\u0DC5\u0DD4 \u0D8B\u0DB4\u0DBB\u0DD2\u0DB8 \u0D85\u0DBD\u0DCF\u0DB7 \u0DC3\u0DD3\u0DB8\u0DCF\u0DC0 (12%) \u0D89\u0D9A\u0DCA\u0DB8\u0DC0\u0DCF \u0DBA\u0DCF\u0DB8 (${ddPct.toFixed(2)}% >= ${limitPct}%). Funded \u0D9C\u0DD2\u0DAB\u0DD4\u0DB8 \u0DC3\u0DCA\u0DAE\u0DD2\u0DBB\u0DC0\u0DB8 Breach \u0DC0\u0DD3 \u0D87\u0DAD.`;
+      return { breachCode: FUNDED_BREACH_RULE_CODES.MAX_LOSS_12, breachReason: `${en} ${si}`, enReason: en, siReason: si };
+    }
+  }
+}
 function normalizeAssetKey(symbol) {
   return String(symbol || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
@@ -20853,6 +20916,7 @@ function evaluateLiveFundedOrderRules(params) {
     const label = params.isActive === false ? "disabled" : status === "active" && (params.breachedAt != null || params.disabledAt != null || params.closedAt != null || params.isBreached === true) ? "breached" : status || "breached";
     return {
       allowed: false,
+      triggersBreach: false,
       code: "ACCOUNT_BREACHED",
       error: `This Live Funded account is ${label} and cannot open new trades.`
     };
@@ -20860,6 +20924,7 @@ function evaluateLiveFundedOrderRules(params) {
   if (status !== "active") {
     return {
       allowed: false,
+      triggersBreach: false,
       code: "ACCOUNT_NOT_ACTIVE",
       error: `This Live Funded account is currently ${status} and cannot open new trades.`
     };
@@ -20868,6 +20933,7 @@ function evaluateLiveFundedOrderRules(params) {
   if (!Number.isFinite(stake) || stake <= 0) {
     return {
       allowed: false,
+      triggersBreach: false,
       code: "FUNDED_RISK_LIMIT_VIOLATION",
       error: "Investment stake must be greater than $0.00."
     };
@@ -20875,16 +20941,23 @@ function evaluateLiveFundedOrderRules(params) {
   if (stake > roundMoney2(params.currentBalance)) {
     return {
       allowed: false,
+      triggersBreach: false,
       code: "INSUFFICIENT_BALANCE",
       error: `Insufficient balance ($${roundMoney2(params.currentBalance).toFixed(2)}) for $${stake.toFixed(2)} trade.`
     };
   }
   const duration = Math.floor(Number(params.durationSeconds || 0));
   if (duration < LIVE_FUNDED_RISK_LIMITS.minDurationSeconds) {
+    const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.MIN_DURATION, {
+      assetSymbol: params.assetSymbol,
+      durationSeconds: duration
+    });
     return {
       allowed: false,
+      triggersBreach: true,
+      breachCode: explained.breachCode,
       code: "FUNDED_MIN_DURATION_VIOLATION",
-      error: "Live Funded accounts require a minimum trade duration of 30 seconds."
+      error: explained.breachReason
     };
   }
   const assetKey = normalizeAssetKey(params.assetSymbol);
@@ -20895,46 +20968,95 @@ function evaluateLiveFundedOrderRules(params) {
     (t) => String(t.direction || "").toUpperCase() !== params.direction
   );
   if (opposing) {
+    const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.HEDGING, {
+      assetSymbol: params.assetSymbol
+    });
     return {
       allowed: false,
+      triggersBreach: true,
+      breachCode: explained.breachCode,
       code: "FUNDED_HEDGING_VIOLATION",
-      error: "Hedging is strictly prohibited on Live Funded accounts (opposing position already open on this asset)."
+      error: explained.breachReason
     };
   }
   if (sameAssetTrades.length >= LIVE_FUNDED_RISK_LIMITS.maxOpenTradesPerAsset) {
+    const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.SAME_ASSET_LIMIT, {
+      assetSymbol: params.assetSymbol
+    });
     return {
       allowed: false,
+      triggersBreach: true,
+      breachCode: explained.breachCode,
       code: "FUNDED_SAME_ASSET_LIMIT",
-      error: "Live Funded accounts allow a maximum of 1 open trade per asset at a time."
+      error: explained.breachReason
     };
   }
-  const last = params.lastSettledTrade;
-  if (last && String(last.status || "").toLowerCase() === "lost" && Number(last.stakeAmount) > 0 && stake >= roundMoney2(Number(last.stakeAmount) * LIVE_FUNDED_RISK_LIMITS.martingaleRatioThreshold)) {
-    return {
-      allowed: false,
-      code: "FUNDED_MARTINGALE_VIOLATION",
-      error: `Martingale is strictly prohibited on Live Funded accounts (stake $${stake.toFixed(2)} exceeds 1.5\xD7 previous losing stake $${roundMoney2(last.stakeAmount).toFixed(2)}).`
-    };
+  const rawMult = Number(params.martingaleMultiplierThreshold);
+  const martingaleThreshold = Number.isFinite(rawMult) && rawMult >= 1.1 && rawMult <= 10 ? rawMult : LIVE_FUNDED_RISK_LIMITS.martingaleRatioThreshold;
+  const candidateLosses = [params.lastSettledTrade, params.lastSettledSameAssetTrade].filter(
+    (t) => {
+      if (!t) return false;
+      const st = String(t.status || "").toLowerCase();
+      return (st === "lost" || st === "loss") && Number(t.stakeAmount) > 0;
+    }
+  );
+  for (const prevLoss of candidateLosses) {
+    const prevStake = Number(prevLoss.stakeAmount);
+    if (stake >= roundMoney2(prevStake * martingaleThreshold)) {
+      const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.MARTINGALE, {
+        assetSymbol: params.assetSymbol,
+        stakeAmount: stake,
+        previousLossStake: prevStake,
+        multiplier: martingaleThreshold
+      });
+      return {
+        allowed: false,
+        triggersBreach: true,
+        breachCode: explained.breachCode,
+        code: "FUNDED_MARTINGALE_VIOLATION",
+        error: explained.breachReason
+      };
+    }
   }
-  const cap = Number(params.initialBalance) > 0 ? Number(params.initialBalance) : Number(params.currentBalance);
+  const existingExposure = roundMoney2(
+    (params.openTrades || []).reduce((sum, t) => sum + Math.max(0, Number(t.stakeAmount || 0)), 0)
+  );
+  const effectiveCurrentCapital = roundMoney2(
+    Math.max(0, Number(params.currentBalance || 0) + existingExposure)
+  );
+  const cap = effectiveCurrentCapital > 0 ? effectiveCurrentCapital : Number(params.initialBalance) > 0 ? Number(params.initialBalance) : 0;
   if (cap > 0) {
     const maxAllowedRisk = roundMoney2(cap * (LIVE_FUNDED_RISK_LIMITS.maxRiskPerTradePct / 100));
     if (stake > maxAllowedRisk + 0.01) {
+      const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.RISK_LIMIT, {
+        assetSymbol: params.assetSymbol,
+        stakeAmount: stake,
+        maxAllowedStake: maxAllowedRisk,
+        currentCapital: cap,
+        existingExposure: 0
+      });
       return {
         allowed: false,
+        triggersBreach: true,
+        breachCode: explained.breachCode,
         code: "FUNDED_RISK_LIMIT_VIOLATION",
-        error: `Single trade risk ($${stake.toFixed(2)}) exceeds the 2% Live Funded limit ($${maxAllowedRisk.toFixed(2)}).`
+        error: explained.breachReason
       };
     }
-    const existingExposure = (params.openTrades || []).reduce(
-      (sum, t) => sum + Number(t.stakeAmount || 0),
-      0
-    );
     if (roundMoney2(existingExposure + stake) > maxAllowedRisk + 0.01) {
+      const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.RISK_LIMIT, {
+        assetSymbol: params.assetSymbol,
+        stakeAmount: stake,
+        maxAllowedStake: maxAllowedRisk,
+        currentCapital: cap,
+        existingExposure
+      });
       return {
         allowed: false,
+        triggersBreach: true,
+        breachCode: explained.breachCode,
         code: "FUNDED_RISK_LIMIT_VIOLATION",
-        error: `Total open exposure ($${roundMoney2(existingExposure + stake).toFixed(2)}) exceeds the 2% Live Funded limit ($${maxAllowedRisk.toFixed(2)}).`
+        error: explained.breachReason
       };
     }
   }
@@ -20949,6 +21071,7 @@ function computeDrawdownMetrics(params) {
       overallDrawdownPct: 0,
       dailyBreached: false,
       overallBreached: false,
+      breachCode: null,
       breachReason: null
     };
   }
@@ -20958,17 +21081,29 @@ function computeDrawdownMetrics(params) {
   const dailyDrawdownPct = roundMoney2(cleanDailyLoss / initial * 100);
   const overallBreached = overallDrawdownPct >= LIVE_FUNDED_RISK_LIMITS.overallDrawdownLimitPct;
   const dailyBreached = dailyDrawdownPct >= LIVE_FUNDED_RISK_LIMITS.dailyDrawdownLimitPct;
+  let breachCode = null;
   let breachReason = null;
   if (overallBreached) {
-    breachReason = `Overall drawdown limit breached (${overallDrawdownPct.toFixed(2)}% >= ${LIVE_FUNDED_RISK_LIMITS.overallDrawdownLimitPct}%).`;
+    const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.MAX_LOSS_12, {
+      drawdownPct: overallDrawdownPct,
+      limitPct: LIVE_FUNDED_RISK_LIMITS.overallDrawdownLimitPct
+    });
+    breachCode = explained.breachCode;
+    breachReason = explained.breachReason;
   } else if (dailyBreached) {
-    breachReason = `Daily drawdown limit breached (${dailyDrawdownPct.toFixed(2)}% >= ${LIVE_FUNDED_RISK_LIMITS.dailyDrawdownLimitPct}%).`;
+    const explained = buildFundedBreachExplanation(FUNDED_BREACH_RULE_CODES.DAILY_DRAWDOWN, {
+      drawdownPct: dailyDrawdownPct,
+      limitPct: LIVE_FUNDED_RISK_LIMITS.dailyDrawdownLimitPct
+    });
+    breachCode = explained.breachCode;
+    breachReason = explained.breachReason;
   }
   return {
     dailyDrawdownPct,
     overallDrawdownPct,
     dailyBreached,
     overallBreached,
+    breachCode,
     breachReason
   };
 }
@@ -21665,7 +21800,11 @@ var NEON_LEDGER_SCHEMA_STATEMENTS = [
   `ALTER TABLE trading_accounts DROP CONSTRAINT IF EXISTS trading_accounts_initial_balance_check`,
   `ALTER TABLE trading_accounts ADD CONSTRAINT trading_accounts_initial_balance_check CHECK (initial_balance >= 0)`,
   `ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS legacy_account_id TEXT`,
+  `ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS breach_code TEXT`,
+  `ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS breached_at TIMESTAMPTZ`,
   `ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS trading_account_uuid UUID`,
+  `ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS breach_code TEXT`,
+  `ALTER TABLE funded_accounts ADD COLUMN IF NOT EXISTS breached_at TIMESTAMPTZ`,
   `ALTER TABLE affiliate_commissions ADD COLUMN IF NOT EXISTS source_type TEXT`,
   `ALTER TABLE affiliate_commissions ADD COLUMN IF NOT EXISTS source_id TEXT`,
   `ALTER TABLE affiliate_commissions ADD COLUMN IF NOT EXISTS idempotency_key TEXT`,
@@ -22718,6 +22857,9 @@ function computeViolationRiskScore(ruleCode, severity) {
     sub_30s_trade_violation: 82,
     martingale_pattern: 85,
     hedging_pattern: 88,
+    aml_deposit_withdrawal_layering: 84,
+    aml_split_payout_structuring: 86,
+    aml_velocity_anomaly: 76,
     rapid_payout_requests: 78,
     session_ip_anomaly: 80,
     repeated_failed_auth: 72,
@@ -22739,6 +22881,9 @@ var AUTO_BLOCK_ELIGIBLE_RULES = /* @__PURE__ */ new Set([
   "sub_30s_trade_violation",
   "martingale_pattern",
   "hedging_pattern",
+  "aml_deposit_withdrawal_layering",
+  "aml_split_payout_structuring",
+  "aml_velocity_anomaly",
   "rapid_payout_requests",
   "session_ip_anomaly",
   "repeated_failed_auth"
@@ -22750,6 +22895,9 @@ function resolveEnforcementScopeForRule(ruleCode) {
     case "hedging_pattern":
       return "terminal";
     case "rapid_payout_requests":
+    case "aml_deposit_withdrawal_layering":
+    case "aml_split_payout_structuring":
+    case "aml_velocity_anomaly":
       return "payout";
     case "session_ip_anomaly":
     case "repeated_failed_auth":
@@ -23054,6 +23202,59 @@ function evaluateActivityRiskRules(snapshot) {
       riskScore: computeViolationRiskScore("high_frequency_deposits", "low"),
       recommendedScope: "account",
       autoBlockEligible: false
+    });
+  }
+  const hasExplicitLayeringMetrics = typeof snapshot.depositCount60m === "number" && typeof snapshot.tradeCount15m === "number";
+  const dep60m = Number(snapshot.depositCount60m || 0);
+  const trades15m = Number(snapshot.tradeCount15m || 0);
+  if (hasExplicitLayeringMetrics && dep60m >= 2 && wd30m >= 1 && trades15m <= 1) {
+    const severity = dep60m >= 3 || wd30m >= 2 ? "critical" : "high";
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: "aml_deposit_withdrawal_layering",
+      severity,
+      title: "Potential deposit/withdrawal layering detected",
+      description: `${dep60m} deposit(s) in 60m paired with ${wd30m} withdrawal request(s) in 30m and minimal trading activity (${trades15m} trade(s)).`,
+      evidence: { depositCount60m: dep60m, withdrawalCount30m: wd30m, tradeCount15m: trades15m },
+      suggestedAction: "hold",
+      riskScore: computeViolationRiskScore("aml_deposit_withdrawal_layering", severity),
+      recommendedScope: "payout",
+      autoBlockEligible: true
+    });
+  }
+  const splitCount = Number(snapshot.splitPayoutCount24h || 0);
+  const splitTotal = Number(snapshot.splitPayoutTotal24h || 0);
+  if (splitCount >= 2 && splitTotal >= 3e3) {
+    const severity = splitCount >= 3 || splitTotal >= 6e3 ? "critical" : "high";
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: "aml_split_payout_structuring",
+      severity,
+      title: "Split-payout structuring alert (< $3,000 threshold)",
+      description: `${splitCount} withdrawal requests below $3,000 submitted within 24h totaling $${splitTotal.toFixed(2)}.`,
+      evidence: { splitPayoutCount24h: splitCount, splitPayoutTotal24h: Number(splitTotal.toFixed(2)) },
+      suggestedAction: "hold",
+      riskScore: computeViolationRiskScore("aml_split_payout_structuring", severity),
+      recommendedScope: "payout",
+      autoBlockEligible: true
+    });
+  }
+  if (trades15m >= 40) {
+    const severity = trades15m >= 80 ? "critical" : "high";
+    flags.push({
+      userId,
+      userEmail,
+      ruleCode: "aml_velocity_anomaly",
+      severity,
+      title: "Anomalous trade execution velocity",
+      description: `${trades15m} trades executed within 15 minutes \u2014 flagged for anti-gambling / abuse review.`,
+      evidence: { tradeCount15m: trades15m },
+      suggestedAction: "hold",
+      riskScore: computeViolationRiskScore("aml_velocity_anomaly", severity),
+      recommendedScope: "payout",
+      autoBlockEligible: severity === "critical"
     });
   }
   return flags;
@@ -23724,6 +23925,8 @@ async function evaluateUserActivityRulesInDb(queryFn, userId, userEmail, latestE
        COUNT(*) FILTER (WHERE event_type = 'withdrawal_requested' AND created_at >= NOW() - INTERVAL '30 minutes') AS withdrawals_30m,
        COUNT(*) FILTER (WHERE event_type = 'withdrawal_requested' AND created_at >= NOW() - INTERVAL '24 hours') AS withdrawals_24h,
        COUNT(*) FILTER (WHERE event_type = 'deposit_submitted' AND created_at >= NOW() - INTERVAL '30 minutes') AS deposits_30m,
+       COUNT(*) FILTER (WHERE event_type = 'deposit_submitted' AND created_at >= NOW() - INTERVAL '60 minutes') AS deposits_60m,
+       COUNT(*) FILTER (WHERE event_type = 'trade_opened' AND created_at >= NOW() - INTERVAL '15 minutes') AS trades_15m,
        COUNT(*) FILTER (WHERE event_type = 'client_error' AND created_at >= NOW() - INTERVAL '15 minutes') AS client_errors_15m
      FROM activity_events
      WHERE (
@@ -23735,6 +23938,23 @@ async function evaluateUserActivityRulesInDb(queryFn, userId, userEmail, latestE
   );
   const counts = rows[0];
   if (!counts) return 0;
+  let splitPayoutCount24h = 0;
+  let splitPayoutTotal24h = 0;
+  if (Number(counts.withdrawals_24h || 0) >= 2 && userId) {
+    const splitRows = await queryFn(
+      `SELECT COUNT(*)::text AS cnt, COALESCE(SUM(amount), 0)::text AS total_amt
+         FROM withdrawals
+        WHERE user_id = $1
+          AND created_at >= NOW() - INTERVAL '24 hours'
+          AND amount > 0
+          AND amount < 3000`,
+      [userId]
+    ).catch(() => []);
+    if (splitRows[0]) {
+      splitPayoutCount24h = Number(splitRows[0].cnt || 0);
+      splitPayoutTotal24h = Number(splitRows[0].total_amt || 0);
+    }
+  }
   const candidates = evaluateActivityRiskRules({
     userId,
     userEmail,
@@ -23744,6 +23964,10 @@ async function evaluateUserActivityRulesInDb(queryFn, userId, userEmail, latestE
     withdrawalCount30m: Number(counts.withdrawals_30m || 0),
     withdrawalCount24h: Number(counts.withdrawals_24h || 0),
     depositCount30m: Number(counts.deposits_30m || 0),
+    depositCount60m: Number(counts.deposits_60m || 0),
+    tradeCount15m: Number(counts.trades_15m || 0),
+    splitPayoutCount24h,
+    splitPayoutTotal24h,
     clientErrorCount15m: Number(counts.client_errors_15m || 0),
     latestErrorMessage: latestErrorMessage || null
   });
@@ -23895,6 +24119,42 @@ async function monitorTradeExecutionSafe(queryFn, input) {
     });
     for (const cand of candidates) {
       await applyConfirmedViolationSafe(queryFn, cand, input.env);
+    }
+    if (input.breachCodeFromLedger) {
+      const upperCode = String(input.breachCodeFromLedger).trim().toUpperCase();
+      const mappedRuleCode = upperCode.includes("MIN_DURATION") || upperCode.includes("SUB_30") ? "sub_30s_trade_violation" : upperCode.includes("HEDG") ? "hedging_pattern" : upperCode.includes("MARTINGALE") ? "martingale_pattern" : upperCode.includes("RISK_LIMIT") ? "funded_risk_limit_violation" : upperCode.includes("SAME_ASSET") ? "funded_same_asset_limit" : upperCode.includes("MAX_LOSS") ? "max_loss_limit_12" : upperCode.includes("DRAWDOWN") ? "daily_drawdown_limit" : "funded_rule_violation";
+      const alreadyCovered = candidates.some((c) => c.ruleCode === mappedRuleCode);
+      if (!alreadyCovered) {
+        const isDrawdownBreach = upperCode.includes("MAX_LOSS") || upperCode.includes("DRAWDOWN");
+        await applyConfirmedViolationSafe(
+          queryFn,
+          {
+            userId,
+            userEmail,
+            accountId,
+            ruleCode: mappedRuleCode,
+            severity: isDrawdownBreach ? "critical" : "high",
+            title: `Funded Breach: ${upperCode}`,
+            description: `Server ledger confirmed funded account rule breach (${upperCode}) on ${asset} (stake $${input.stake}, duration ${input.durationSeconds}s).`,
+            evidence: {
+              breachCode: upperCode,
+              tradeId,
+              accountId,
+              accountType,
+              asset,
+              direction: input.direction,
+              stake: input.stake,
+              durationSeconds: input.durationSeconds,
+              clientIp: input.clientIp || null
+            },
+            suggestedAction: "hold",
+            recommendedScope: "terminal",
+            autoBlockEligible: false,
+            idempotencyKey: `ledger_breach:${accountId}:${upperCode}:${tradeId}`
+          },
+          input.env
+        );
+      }
     }
     if (input.clientIp) {
       await evaluateUserActivityRulesInDb(queryFn, userId, userEmail, null, input.env);
@@ -26711,12 +26971,307 @@ async function ensureCanonicalTradingAccount(q, params) {
   );
   return inserted[0] || null;
 }
+var NOWPAYMENTS_PRODUCTION_API_BASE_URL = "https://api.nowpayments.io/v1";
+function resolveNowPaymentsApiBaseUrl(raw, opts) {
+  const allowSandbox = Boolean(opts?.allowSandbox);
+  const trimmed = String(raw || "").trim().replace(/^["']|["']$/g, "");
+  if (!trimmed) {
+    return NOWPAYMENTS_PRODUCTION_API_BASE_URL;
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return NOWPAYMENTS_PRODUCTION_API_BASE_URL;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isProdHost = host === "api.nowpayments.io";
+  const isSandboxHost = host === "api-sandbox.nowpayments.io";
+  if (parsed.protocol !== "https:" || !isProdHost && !(allowSandbox && isSandboxHost)) {
+    return NOWPAYMENTS_PRODUCTION_API_BASE_URL;
+  }
+  let cleanPath = parsed.pathname.replace(/\/+$/, "");
+  cleanPath = cleanPath.replace(/\/(payments?|invoices?)$/i, "");
+  if (!cleanPath || cleanPath === "/") {
+    cleanPath = "/v1";
+  } else if (!/\/v1$/i.test(cleanPath)) {
+    cleanPath = `${cleanPath}/v1`;
+  }
+  return `${parsed.origin}${cleanPath}`;
+}
+function normalizeNowPaymentsPayCurrency(raw) {
+  const compact = String(raw || "").trim().toLowerCase().replace(/[\s_()\-/]+/g, "");
+  if (!compact) return "usdttrc20";
+  if (compact === "usdttrc20" || compact === "trc20" || compact === "usdttron") {
+    return "usdttrc20";
+  }
+  if (compact === "usdtbsc" || compact === "usdtbep20" || compact === "bep20" || compact === "usdtbnb") {
+    return "usdtbsc";
+  }
+  if (compact === "usdtmatic" || compact === "usdtpolygon" || compact === "polygon" || compact === "matic") {
+    return "usdtmatic";
+  }
+  if (compact === "usdterc20" || compact === "erc20" || compact === "usdteth") {
+    return "usdterc20";
+  }
+  if (compact === "btc" || compact === "bitcoin") {
+    return "btc";
+  }
+  if (compact === "trx" || compact === "tron") {
+    return "trx";
+  }
+  const sanitized = compact.replace(/[^a-z0-9]/g, "").slice(0, 24);
+  return sanitized || "usdttrc20";
+}
+function resolveNowPaymentsCurrencyFallback(payCurrency) {
+  const c = String(payCurrency || "").trim().toLowerCase();
+  if (c === "usdtmatic") return "usdtpolygon";
+  if (c === "usdtpolygon") return "usdtmatic";
+  return null;
+}
+function sanitizeNowPaymentsLogText(raw, apiKey) {
+  let text = String(raw || "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+  const key = String(apiKey || "").trim();
+  if (key) {
+    text = text.split(key).join("[REDACTED]");
+  }
+  text = text.replace(/([A-Za-z0-9]{6,}-[A-Za-z0-9]{6,}-[A-Za-z0-9]{6,}-[A-Za-z0-9]{6,})/g, "[REDACTED]");
+  return text.slice(0, 500);
+}
+function parseSafeIpnCallbackUrl(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return { url: null, host: null };
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return { url: null, host: null };
+    }
+    return { url: parsed.toString(), host: parsed.host };
+  } catch {
+    return { url: null, host: null };
+  }
+}
+function classifyNowPaymentsError(params) {
+  const httpStatus = Number(params.httpStatus || 0);
+  const rawMessage = String(params.providerMessage || "").trim();
+  const rawCode = String(params.providerCode || "").trim().toUpperCase();
+  const combined = `${rawCode} ${rawMessage}`.toLowerCase();
+  if (params.isTimeout) {
+    return {
+      status: 504,
+      code: "NOWPAYMENTS_TIMEOUT",
+      message: "NOWPayments gateway timed out while generating your deposit address. Please try again."
+    };
+  }
+  if (params.isNetworkError) {
+    return {
+      status: 503,
+      code: "NOWPAYMENTS_UNAVAILABLE",
+      message: "Unable to reach NOWPayments right now. Please try again in a moment."
+    };
+  }
+  if (httpStatus === 401 || httpStatus === 403 || rawCode === "INVALID_API_KEY" || /invalid[\s_-]*api[\s_-]*key|unauthorized/.test(combined)) {
+    return {
+      status: 503,
+      code: "NOWPAYMENTS_AUTH_ERROR",
+      message: "Payment gateway authentication failed. Please verify the production NOWPayments API key configuration."
+    };
+  }
+  if (httpStatus === 429) {
+    return {
+      status: 429,
+      code: "NOWPAYMENTS_RATE_LIMITED",
+      message: "Payment gateway is temporarily busy. Please wait a few seconds and retry."
+    };
+  }
+  if (/less than minimal|minimum amount|min_amount|amount.*too small|estimate failed/.test(combined)) {
+    return {
+      status: 400,
+      code: "NOWPAYMENTS_MIN_AMOUNT",
+      message: rawMessage || "Deposit amount is below the minimum supported by NOWPayments for this network."
+    };
+  }
+  if (httpStatus === 404 || /currency|not[\s_-]*found|unsupported|unavailable|coin/.test(combined)) {
+    const suffix = params.currencyGloballySupported === true ? ` '${params.payCurrency}' (${params.networkLabel}) is supported globally by NOWPayments but may be disabled in the merchant dashboard or mismatched with the active API environment.` : ` '${params.payCurrency}' (${params.networkLabel}) is not currently available from NOWPayments.`;
+    return {
+      status: httpStatus === 404 ? 422 : 400,
+      code: "NOWPAYMENTS_CURRENCY_UNAVAILABLE",
+      message: rawMessage ? `Unable to generate ${params.networkLabel} deposit address: ${rawMessage}` : `Unable to generate deposit address:${suffix} Please try another network or contact support.`
+    };
+  }
+  if (httpStatus >= 500) {
+    return {
+      status: 503,
+      code: "NOWPAYMENTS_UPSTREAM_UNAVAILABLE",
+      message: rawMessage ? `NOWPayments is temporarily unavailable: ${rawMessage}` : "NOWPayments is temporarily unavailable. Please retry shortly."
+    };
+  }
+  return {
+    status: httpStatus >= 400 && httpStatus < 500 ? httpStatus : 422,
+    code: "NOWPAYMENTS_PROVIDER_ERROR",
+    message: rawMessage ? `Unable to generate NOWPayments deposit address: ${rawMessage}. Please retry.` : "NOWPayments did not return a valid payment ID and destination wallet address. Please retry."
+  };
+}
+var NOWPAYMENTS_CURRENCY_CACHE_TTL_MS = 5 * 60 * 1e3;
+var nowPaymentsCurrencyCache = /* @__PURE__ */ new Map();
+function buildNonSecretCacheTag(apiKey) {
+  let hash = 2166136261;
+  for (let i = 0; i < apiKey.length; i++) {
+    hash ^= apiKey.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${apiKey.length}:${(hash >>> 0).toString(16)}`;
+}
+async function validateNowPaymentsCurrencyActive(params) {
+  const fetchImpl = params.fetchFn || fetch;
+  const timeoutMs = Math.max(1e3, Math.min(8e3, params.timeoutMs ?? 4500));
+  const cacheKey = `${params.apiBaseUrl}::${buildNonSecretCacheTag(params.apiKey)}`;
+  const now = Date.now();
+  let entry = nowPaymentsCurrencyCache.get(cacheKey);
+  if (entry && entry.expiresAt <= now) {
+    nowPaymentsCurrencyCache.delete(cacheKey);
+    entry = void 0;
+  }
+  if (!entry) {
+    const merchantCtrl = new AbortController();
+    const merchantTimer = setTimeout(() => merchantCtrl.abort(), timeoutMs);
+    try {
+      const mRes = await fetchImpl(`${params.apiBaseUrl}/merchant/coins`, {
+        method: "GET",
+        headers: { "x-api-key": params.apiKey },
+        signal: merchantCtrl.signal
+      });
+      const mText = await mRes.text().catch(() => "");
+      let mJson = {};
+      try {
+        mJson = mText ? JSON.parse(mText) : {};
+      } catch {
+        mJson = {};
+      }
+      if (mRes.ok && Array.isArray(mJson.selectedCurrencies)) {
+        const set = new Set(
+          mJson.selectedCurrencies.map((c) => String(c || "").trim().toLowerCase()).filter(Boolean)
+        );
+        if (set.size > 0) {
+          entry = {
+            expiresAt: now + NOWPAYMENTS_CURRENCY_CACHE_TTL_MS,
+            source: "merchant_coins",
+            currencies: set
+          };
+          nowPaymentsCurrencyCache.set(cacheKey, entry);
+        }
+      } else if ((mRes.status === 401 || mRes.status === 403) && (String(mJson?.code || "").toUpperCase() === "INVALID_API_KEY" || /invalid[\s_-]*api[\s_-]*key|unauthorized/i.test(String(mJson?.message || "")))) {
+        console.error(
+          "[NOWPayments] API key rejected during /merchant/coins validation",
+          JSON.stringify({
+            url: `${params.apiBaseUrl}/merchant/coins`,
+            method: "GET",
+            status: mRes.status,
+            hasApiKey: true,
+            apiKeyLength: params.apiKey.length,
+            responseBody: sanitizeNowPaymentsLogText(mText, params.apiKey) || "<empty>"
+          })
+        );
+        const classified = classifyNowPaymentsError({
+          httpStatus: mRes.status,
+          providerCode: mJson?.code,
+          providerMessage: mJson?.message,
+          payCurrency: params.payCurrency,
+          networkLabel: params.networkLabel
+        });
+        throw new LedgerBusinessError(classified.status, classified.code, classified.message, {
+          upstreamStatus: mRes.status,
+          payCurrency: params.payCurrency
+        });
+      }
+    } catch (err) {
+      if (err instanceof LedgerBusinessError) throw err;
+    } finally {
+      clearTimeout(merchantTimer);
+    }
+  }
+  if (!entry) {
+    const pubCtrl = new AbortController();
+    const pubTimer = setTimeout(() => pubCtrl.abort(), timeoutMs);
+    try {
+      const cRes = await fetchImpl(`${params.apiBaseUrl}/currencies`, {
+        method: "GET",
+        signal: pubCtrl.signal
+      });
+      const cText = await cRes.text().catch(() => "");
+      let cJson = {};
+      try {
+        cJson = cText ? JSON.parse(cText) : {};
+      } catch {
+        cJson = {};
+      }
+      if (cRes.ok && Array.isArray(cJson.currencies)) {
+        const set = new Set(
+          cJson.currencies.map((c) => String(c || "").trim().toLowerCase()).filter(Boolean)
+        );
+        if (set.size > 0) {
+          entry = {
+            expiresAt: now + NOWPAYMENTS_CURRENCY_CACHE_TTL_MS,
+            source: "currencies",
+            currencies: set
+          };
+          nowPaymentsCurrencyCache.set(cacheKey, entry);
+        }
+      }
+    } catch {
+    } finally {
+      clearTimeout(pubTimer);
+    }
+  }
+  if (!entry) {
+    return {
+      resolvedCurrency: params.payCurrency,
+      activeCurrencies: null,
+      source: "skipped",
+      globallySupported: null
+    };
+  }
+  const requested = params.payCurrency.toLowerCase();
+  if (entry.currencies.has(requested)) {
+    return {
+      resolvedCurrency: requested,
+      activeCurrencies: Array.from(entry.currencies),
+      source: entry.source,
+      globallySupported: true
+    };
+  }
+  const fallback = resolveNowPaymentsCurrencyFallback(requested);
+  if (fallback && entry.currencies.has(fallback)) {
+    return {
+      resolvedCurrency: fallback,
+      activeCurrencies: Array.from(entry.currencies),
+      source: entry.source,
+      globallySupported: true
+    };
+  }
+  const supportedPreferred = ["usdttrc20", "usdtbsc", "usdtmatic", "usdterc20", "btc", "trx"].filter(
+    (c) => entry.currencies.has(c)
+  );
+  const altLabels = supportedPreferred.map((c) => formatCryptoNetworkLabel(c)).join(", ");
+  const reason = entry.source === "merchant_coins" ? `${params.networkLabel} (${requested}) is not enabled in the NOWPayments merchant dashboard.` : `${params.networkLabel} (${requested}) is not supported by NOWPayments.`;
+  throw new LedgerBusinessError(
+    400,
+    "NOWPAYMENTS_CURRENCY_UNAVAILABLE",
+    `${reason}${altLabels ? ` Available networks: ${altLabels}.` : ""}`,
+    {
+      payCurrency: requested,
+      currencySource: entry.source,
+      supportedCurrencies: supportedPreferred
+    }
+  );
+}
 async function createNowPaymentsInvoiceAtomic(runTx, params) {
   const amount = roundMoney2(Number(params.amountUsd));
   if (!Number.isFinite(amount) || amount < 1) {
     throw new LedgerBusinessError(400, "INVALID_AMOUNT", "Deposit amount must be at least $1.00 USD.");
   }
-  const payCurrency = String(params.payCurrency || "usdttrc20").trim().toLowerCase();
+  const rawPayCurrency = String(params.payCurrency || "usdttrc20").trim();
+  let payCurrency = normalizeNowPaymentsPayCurrency(rawPayCurrency);
   const networkLabel = formatCryptoNetworkLabel(payCurrency);
   const orderId = `BFT-NP-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
   const cleanBonus = params.bonusCode ? String(params.bonusCode).trim().toUpperCase() : null;
@@ -26730,27 +27285,48 @@ async function createNowPaymentsInvoiceAtomic(runTx, params) {
       "NOWPayments gateway is not configured on the server. Please verify NOWPAYMENTS_API_KEY and try again."
     );
   }
-  const baseUrl = String(params.apiBaseUrl || "https://api.nowpayments.io/v1").replace(/\/+$/, "");
+  const baseUrl = resolveNowPaymentsApiBaseUrl(params.apiBaseUrl, {
+    allowSandbox: params.allowSandbox
+  });
+  let currencyGloballySupported = null;
+  if (params.validateCurrencies !== false) {
+    const validation = await validateNowPaymentsCurrencyActive({
+      apiBaseUrl: baseUrl,
+      apiKey,
+      payCurrency,
+      networkLabel
+    });
+    payCurrency = validation.resolvedCurrency;
+    currencyGloballySupported = validation.globallySupported;
+  }
+  const outgoingUrl = `${baseUrl}/payment`;
+  const ipn = parseSafeIpnCallbackUrl(params.ipnCallbackUrl);
   let livePayment = null;
-  let lastProviderError = "";
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  let lastHttpStatus = 0;
+  let lastProviderMessage = "";
+  let lastProviderCode = "";
+  let lastWasTimeout = false;
+  let lastWasNetworkError = false;
+  let triedAliasFallback = false;
+  for (let attempt = 1; attempt <= 3; attempt++) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12e3);
     try {
-      const res = await fetch(`${baseUrl}/payment`, {
+      const requestPayload = {
+        price_amount: amount,
+        price_currency: "usd",
+        pay_currency: payCurrency,
+        order_id: orderId,
+        order_description: pkgName,
+        ...ipn.url ? { ipn_callback_url: ipn.url } : {}
+      };
+      const res = await fetch(outgoingUrl, {
         method: "POST",
         headers: {
           "x-api-key": apiKey,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({
-          price_amount: amount,
-          price_currency: "usd",
-          pay_currency: payCurrency,
-          order_id: orderId,
-          order_description: pkgName,
-          ...params.ipnCallbackUrl ? { ipn_callback_url: params.ipnCallbackUrl } : {}
-        }),
+        body: JSON.stringify(requestPayload),
         signal: controller.signal
       });
       const rawText = await res.text().catch(() => "");
@@ -26762,15 +27338,77 @@ async function createNowPaymentsInvoiceAtomic(runTx, params) {
       }
       if (res.ok && parsed && parsed.payment_id && parsed.pay_address) {
         livePayment = parsed;
+        lastWasTimeout = false;
+        lastWasNetworkError = false;
         break;
       }
-      lastProviderError = String(parsed?.message || parsed?.error || "").trim() || `NOWPayments returned HTTP ${res.status || 502}`;
+      const sanitizedBody = sanitizeNowPaymentsLogText(rawText, apiKey);
+      const parsedMessage = String(parsed?.message || parsed?.error || "").trim();
+      const parsedCode = String(parsed?.code || "").trim();
+      const isCurrencyOrNotFound = res.status === 404 || /currency|not[\s_-]*found|unsupported|unavailable/i.test(`${parsedMessage} ${parsedCode} ${sanitizedBody}`);
+      const fallbackCurrency = !triedAliasFallback ? resolveNowPaymentsCurrencyFallback(payCurrency) : null;
+      console.error(
+        "[NOWPayments] Deposit address request failed",
+        JSON.stringify({
+          url: outgoingUrl,
+          method: "POST",
+          status: res.status,
+          rawPayCurrency,
+          pay_currency: payCurrency,
+          networkLabel,
+          attempt,
+          hasApiKey: true,
+          apiKeyLength: apiKey.length,
+          ipnCallbackHost: ipn.host,
+          currencyGloballySupported,
+          responseBody: sanitizedBody || "<empty>",
+          ...res.status === 404 ? {
+            hint: "HTTP 404 from NOWPayments: verify production base URL (/v1/payment), enabled pay_currency in NOWPayments dashboard, and production vs sandbox API key."
+          } : {}
+        })
+      );
+      if (isCurrencyOrNotFound && fallbackCurrency) {
+        console.warn(
+          "[NOWPayments] Retrying Polygon USDT alias after non-OK response",
+          JSON.stringify({
+            url: outgoingUrl,
+            from: payCurrency,
+            to: fallbackCurrency,
+            status: res.status
+          })
+        );
+        triedAliasFallback = true;
+        payCurrency = fallbackCurrency;
+        continue;
+      }
+      lastHttpStatus = res.status;
+      lastProviderMessage = parsedMessage;
+      lastProviderCode = parsedCode;
+      lastWasTimeout = false;
+      lastWasNetworkError = false;
       const isRetryableHttp = res.status >= 500 || res.status === 429 || res.status === 408;
       if (!isRetryableHttp || attempt >= 2) {
         break;
       }
     } catch (err) {
-      lastProviderError = err?.name === "AbortError" ? "NOWPayments request timed out." : String(err?.message || "Network error contacting NOWPayments.");
+      lastHttpStatus = 0;
+      lastProviderCode = "";
+      lastWasTimeout = err?.name === "AbortError";
+      lastWasNetworkError = !lastWasTimeout;
+      lastProviderMessage = lastWasTimeout ? "NOWPayments request timed out." : String(err?.message || "Network error contacting NOWPayments.");
+      console.error(
+        "[NOWPayments] Network error creating deposit invoice",
+        JSON.stringify({
+          url: outgoingUrl,
+          method: "POST",
+          rawPayCurrency,
+          pay_currency: payCurrency,
+          attempt,
+          hasApiKey: true,
+          isTimeout: lastWasTimeout,
+          error: sanitizeNowPaymentsLogText(lastProviderMessage, apiKey)
+        })
+      );
       if (attempt >= 2) {
         break;
       }
@@ -26782,11 +27420,22 @@ async function createNowPaymentsInvoiceAtomic(runTx, params) {
   const paymentId = livePayment?.payment_id ? String(livePayment.payment_id).trim() : "";
   const payAddress = livePayment?.pay_address ? String(livePayment.pay_address).trim() : "";
   if (!livePayment || !paymentId || !payAddress || /^PENDING-/i.test(paymentId)) {
-    throw new LedgerBusinessError(
-      502,
-      "NOWPAYMENTS_PROVIDER_ERROR",
-      lastProviderError ? `Unable to generate NOWPayments deposit address: ${lastProviderError}. Please retry.` : "NOWPayments did not return a valid payment ID and destination wallet address. Please retry."
-    );
+    const classified = classifyNowPaymentsError({
+      httpStatus: lastHttpStatus,
+      providerMessage: lastProviderMessage,
+      providerCode: lastProviderCode,
+      payCurrency,
+      networkLabel,
+      isTimeout: lastWasTimeout,
+      isNetworkError: lastWasNetworkError,
+      currencyGloballySupported
+    });
+    throw new LedgerBusinessError(classified.status, classified.code, classified.message, {
+      ...lastHttpStatus ? { upstreamStatus: lastHttpStatus } : {},
+      payCurrency,
+      networkLabel,
+      ...currencyGloballySupported !== null ? { currencyGloballySupported } : {}
+    });
   }
   const payAmountRaw = Number(livePayment.pay_amount);
   const payAmount = Number.isFinite(payAmountRaw) && payAmountRaw > 0 ? payAmountRaw : amount;
@@ -27370,7 +28019,7 @@ async function syncPendingNowPaymentsDepositsForUser(runQuery, runTx, userProfil
   if (pendingRows.length === 0) {
     return { syncedCount: 0, updatedCount: 0, creditedCount: 0, errors: [] };
   }
-  const baseUrl = apiBaseUrl.replace(/\/+$/, "");
+  const baseUrl = resolveNowPaymentsApiBaseUrl(apiBaseUrl);
   let updatedCount = 0;
   let creditedCount = 0;
   const errors = [];
@@ -27452,7 +28101,7 @@ async function openTradeAtomic(runTx, params) {
   const accHint = String(params.accountTier || params.accountId || "").toLowerCase();
   const mappedAccountType = accHint.includes("demo") ? "demo" : accHint.includes("self") || accHint.includes("personal") || String(params.accountId).startsWith("BFT-LIVE") ? "self_capital" : "live_funded";
   const legacyTradeId = params.tradeId ? String(params.tradeId).trim() : `TRD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-  return runTx(async (q) => {
+  const txResult = await runTx(async (q) => {
     const canonicalUser = await ensureCanonicalNeonUser(q, params.userProfile);
     const canonicalUserId = String(canonicalUser.id);
     const legacyUserId = String(params.userProfile.id);
@@ -27570,6 +28219,18 @@ async function openTradeAtomic(runTx, params) {
           [tradingAccount.id]
         )
       );
+      const lastSettledSameAssetRows = await runTxOptionalQuery(
+        q,
+        `SELECT status, COALESCE(locked_stake, stake_amount) AS stake_amount
+         FROM trades
+         WHERE account_id = $1::uuid
+           AND UPPER(asset_symbol) = UPPER($2)
+           AND LOWER(COALESCE(status, '')) IN ('won', 'win', 'lost', 'loss', 'draw', 'tie', 'breached')
+         ORDER BY COALESCE(settled_at, closed_at) DESC NULLS LAST, opened_at DESC
+         LIMIT 1`,
+        [tradingAccount.id, symbol],
+        []
+      );
       const ruleDurationSec = useExactClockExpiresAt && parsedExpiresAtMs !== null && parsedExpiresAtMs % 6e4 === 0 && durationSec >= 27 && durationSec < 30 ? 30 : durationSec;
       const check = evaluateLiveFundedOrderRules({
         accountStatus: effectiveStatus,
@@ -27594,9 +28255,72 @@ async function openTradeAtomic(runTx, params) {
         lastSettledTrade: lastSettledRows[0] ? {
           status: String(lastSettledRows[0].status),
           stakeAmount: Number(lastSettledRows[0].stake_amount)
-        } : null
+        } : null,
+        lastSettledSameAssetTrade: lastSettledSameAssetRows[0] ? {
+          status: String(lastSettledSameAssetRows[0].status),
+          stakeAmount: Number(lastSettledSameAssetRows[0].stake_amount)
+        } : null,
+        martingaleMultiplierThreshold: params.martingaleMultiplierThreshold
       });
       if (!check.allowed) {
+        if (check.triggersBreach) {
+          const breachCode = String(check.breachCode || check.code || "FUNDED_RULE_VIOLATION");
+          const breachReason = String(check.error || "Funded account rule violated.");
+          const breachedAtIso = (/* @__PURE__ */ new Date()).toISOString();
+          const resolvedBreachLegacyId = String(tradingAccount.legacy_account_id || tradingAccount.id);
+          await runTxQueryWithFallback(
+            q,
+            () => q(
+              `UPDATE trading_accounts
+                 SET status = 'breached',
+                     breach_reason = $1,
+                     breach_code = $2,
+                     breached_at = COALESCE(breached_at, NOW()),
+                     updated_at = NOW()
+                 WHERE id = $3::uuid`,
+              [breachReason, breachCode, tradingAccount.id]
+            ),
+            () => q(
+              `UPDATE trading_accounts
+                 SET status = 'breached',
+                     breach_reason = $1,
+                     updated_at = NOW()
+                 WHERE id = $2::uuid`,
+              [breachReason, tradingAccount.id]
+            )
+          );
+          await runTxQueryWithFallback(
+            q,
+            () => q(
+              `UPDATE funded_accounts
+                 SET status = 'breached',
+                     breach_reason = $1,
+                     breach_code = $2,
+                     breached_at = COALESCE(breached_at, NOW()),
+                     updated_at = NOW()
+                 WHERE (id = $3 OR trading_account_uuid = $5::uuid) AND user_id = $4`,
+              [breachReason, breachCode, resolvedBreachLegacyId, legacyUserId, tradingAccount.id]
+            ),
+            () => q(
+              `UPDATE funded_accounts
+                 SET status = 'breached',
+                     breach_reason = $1,
+                     breached_at = COALESCE(breached_at, NOW()),
+                     updated_at = NOW()
+                 WHERE id = $2 AND user_id = $3`,
+              [breachReason, resolvedBreachLegacyId, legacyUserId]
+            )
+          );
+          return {
+            ok: false,
+            __txBreached: true,
+            status: 403,
+            code: breachCode,
+            message: breachReason,
+            accountId: resolvedBreachLegacyId,
+            breachedAt: breachedAtIso
+          };
+        }
         const httpStatus = check.code === "ACCOUNT_BREACHED" || check.code === "ACCOUNT_NOT_ACTIVE" ? 403 : 400;
         throw new LedgerBusinessError(
           httpStatus,
@@ -27816,6 +28540,17 @@ async function openTradeAtomic(runTx, params) {
       drawdown
     };
   });
+  if (txResult && "__txBreached" in txResult && txResult.__txBreached) {
+    throw new LedgerBusinessError(403, txResult.code, txResult.message, {
+      breached: true,
+      accountStatus: "breached",
+      breachCode: txResult.code,
+      breachReason: txResult.message,
+      breachedAt: txResult.breachedAt,
+      accountId: txResult.accountId
+    });
+  }
+  return txResult;
 }
 async function settleTradeAtomic(runTx, params) {
   const cleanId = String(params.tradeId || "").trim();
@@ -27901,7 +28636,10 @@ async function settleTradeAtomic(runTx, params) {
           creditedAmount: legSnapshot.grossPayout,
           pnl: legPnl,
           affiliateCommissions: [],
-          drawdown: null
+          drawdown: null,
+          breached: false,
+          breachCode: null,
+          breachReason: null
         };
       }
       const acctTypeHint = String(legacyTrade.account_type || "").toLowerCase() === "demo" ? "demo" : String(legacyTrade.account_type || "").toLowerCase().includes("self") ? "self_capital" : "live_funded";
@@ -27997,7 +28735,10 @@ async function settleTradeAtomic(runTx, params) {
           resolvedAccountId: String(ta2?.legacy_account_id || legacyTrade.account_id || ""),
           accountBalance: ta2 ? roundMoney2(Number(ta2.balance)) : null,
           affiliateCommissions: [],
-          drawdown: null
+          drawdown: null,
+          breached: false,
+          breachCode: null,
+          breachReason: null
         };
       }
       let newBalance2 = ta2 ? roundMoney2(Number(ta2.balance)) : null;
@@ -28052,7 +28793,10 @@ async function settleTradeAtomic(runTx, params) {
         resolvedAccountId: resolvedLegacyAcctId,
         accountBalance: newBalance2,
         drawdown: null,
-        affiliateCommissions: []
+        affiliateCommissions: [],
+        breached: false,
+        breachCode: null,
+        breachReason: null
       };
     }
     const buildAlreadySettledCanonicalResponse = async (settledRow) => {
@@ -28118,7 +28862,10 @@ async function settleTradeAtomic(runTx, params) {
         pnl: existingPnl,
         settlementAdjustmentReason: existingSnapshot.adjustmentReason,
         affiliateCommissions: [],
-        drawdown: null
+        drawdown: null,
+        breached: false,
+        breachCode: null,
+        breachReason: null
       };
     };
     if (!isOpenTradeStatus(trade.status) || trade.settled_at) {
@@ -28285,20 +29032,41 @@ async function settleTradeAtomic(runTx, params) {
       currentBalance: newBalance,
       dailyRealizedLoss: Number(ddLossRows[0]?.loss_today ?? 0)
     });
+    let didBreachOnSettle = false;
+    let settleBreachCode = null;
     if (acctType === "live_funded" && (drawdown.dailyBreached || drawdown.overallBreached)) {
-      await q(
-        `UPDATE trading_accounts
-         SET status = 'breached', breach_reason = $1, updated_at = NOW()
-         WHERE id = $2::uuid`,
-        [drawdown.breachReason, updatedTa.id]
+      didBreachOnSettle = true;
+      settleBreachCode = drawdown.breachCode || (drawdown.overallBreached ? "MAX_LOSS_LIMIT_12" : "DAILY_DRAWDOWN_LIMIT");
+      await runTxQueryWithFallback(
+        q,
+        () => q(
+          `UPDATE trading_accounts
+             SET status = 'breached',
+                 breach_reason = $1,
+                 breach_code = $2,
+                 breached_at = COALESCE(breached_at, NOW()),
+                 updated_at = NOW()
+             WHERE id = $3::uuid`,
+          [drawdown.breachReason, settleBreachCode, updatedTa.id]
+        ),
+        () => q(
+          `UPDATE trading_accounts
+             SET status = 'breached', breach_reason = $1, updated_at = NOW()
+             WHERE id = $2::uuid`,
+          [drawdown.breachReason, updatedTa.id]
+        )
       );
       await runTxQueryWithFallback(
         q,
         () => q(
           `UPDATE funded_accounts
-             SET status = 'breached', breach_reason = $1, breached_at = COALESCE(breached_at, NOW()), updated_at = NOW()
-             WHERE (id = $2 OR trading_account_uuid = $4::uuid) AND user_id = $3`,
-          [drawdown.breachReason, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
+             SET status = 'breached',
+                 breach_reason = $1,
+                 breach_code = $2,
+                 breached_at = COALESCE(breached_at, NOW()),
+                 updated_at = NOW()
+             WHERE (id = $3 OR trading_account_uuid = $5::uuid) AND user_id = $4`,
+          [drawdown.breachReason, settleBreachCode, resolvedLegacyAccountId, legacyUserId, updatedTa.id]
         ),
         () => q(
           `UPDATE funded_accounts
@@ -28449,6 +29217,9 @@ async function settleTradeAtomic(runTx, params) {
       pnl: profitLoss,
       settlementAdjustmentReason,
       drawdown,
+      breached: didBreachOnSettle,
+      breachCode: settleBreachCode,
+      breachReason: didBreachOnSettle ? drawdown.breachReason : null,
       affiliateCommissions
     };
   });
@@ -29862,6 +30633,81 @@ async function upsertUserChartDrawingsAtomic(runTx, params) {
       updatedAtMs: Number.isFinite(finalUpdatedAt) && finalUpdatedAt > 0 ? Math.floor(finalUpdatedAt) : safeUpdatedAtMs
     };
   });
+}
+async function listUserPurchasesFromNeon(runQuery, userProfile) {
+  const userId = String(userProfile?.id || "").trim();
+  const email = String(userProfile?.email || "").trim();
+  if (!userId && !email) return [];
+  const [fundedRows, purchaseTxRows] = await Promise.all([
+    runQuery(
+      `SELECT id, user_id, tier_name, account_size, initial_balance, balance,
+              status, created_at, updated_at
+       FROM funded_accounts
+       WHERE ($1 <> '' AND user_id = $1)
+       ORDER BY created_at DESC
+       LIMIT 100`,
+      [userId]
+    ).catch(() => []),
+    runQuery(
+      `SELECT wt.id, wt.account_id, wt.tx_type, wt.amount, wt.status,
+              wt.package_name, wt.account_type, wt.tx_hash, wt.created_at, wt.updated_at
+       FROM wallet_transactions wt
+       LEFT JOIN users u ON u.id = wt.user_id
+       WHERE (wt.legacy_user_id = $1 OR ($2 <> '' AND LOWER(COALESCE(u.email, '')) = LOWER($2)))
+         AND LOWER(COALESCE(wt.tx_type, '')) IN (
+           'funded_purchase', 'challenge_purchase', 'purchase', 'package_purchase', 'account_purchase'
+         )
+       ORDER BY wt.created_at DESC
+       LIMIT 100`,
+      [userId, email]
+    ).catch(() => [])
+  ]);
+  const seenIds = /* @__PURE__ */ new Set();
+  const purchases = [];
+  for (const f of fundedRows) {
+    const id = String(f.id || "").trim();
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    const size = roundMoney2(Number(f.initial_balance ?? f.account_size ?? f.balance ?? 0));
+    const bal = roundMoney2(Number(f.balance ?? size));
+    purchases.push({
+      id,
+      account_id: id,
+      user_id: String(f.user_id || userId),
+      account_type: "live_funded",
+      tier: "funded",
+      phase: "live_funded",
+      package_name: String(f.tier_name || `Live Funded ($${size.toLocaleString()})`),
+      amount: size,
+      account_size: size,
+      initial_balance: size,
+      balance: bal,
+      status: String(f.status || "active").toLowerCase(),
+      created_at: f.created_at ? new Date(f.created_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+      updated_at: f.updated_at ? new Date(f.updated_at).toISOString() : void 0
+    });
+  }
+  for (const wt of purchaseTxRows) {
+    const id = String(wt.id || "").trim();
+    const accId = wt.account_id ? String(wt.account_id).trim() : id;
+    if (!id || seenIds.has(id) || accId && seenIds.has(accId)) continue;
+    seenIds.add(id);
+    const amt = roundMoney2(Math.abs(Number(wt.amount ?? 0)));
+    purchases.push({
+      id,
+      account_id: accId || void 0,
+      user_id: userId,
+      account_type: String(wt.account_type || "live_funded"),
+      package_name: String(wt.package_name || "Funded Account Purchase"),
+      amount: amt,
+      tx_type: String(wt.tx_type || "funded_purchase"),
+      tx_hash: wt.tx_hash ? String(wt.tx_hash) : void 0,
+      status: String(wt.status || "completed").toLowerCase(),
+      created_at: wt.created_at ? new Date(wt.created_at).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+      updated_at: wt.updated_at ? new Date(wt.updated_at).toISOString() : void 0
+    });
+  }
+  return purchases;
 }
 
 // src/utils/timezonePreference.ts
@@ -33434,6 +34280,8 @@ function mapNeonAccountsToTradingAccounts(params) {
       phase,
       accountCategory: "funded",
       breachReason: f.breach_reason || void 0,
+      breachCode: f.breach_code || void 0,
+      breach_code: f.breach_code || null,
       breachType: isBreachedOrInactiveStatusString(status) || Boolean(f.breached_at) || rowIsBreached ? status.includes("soft") ? "soft" : "hard" : void 0,
       breachedAt: f.breached_at ? new Date(f.breached_at).getTime() : void 0,
       breached_at: f.breached_at ? new Date(f.breached_at).toISOString() : null,
@@ -34022,6 +34870,7 @@ async function getNeonAccountsForUser(userId, userEmail) {
         ...cf.state ? { state: String(cf.state).toLowerCase() } : {},
         ...cf.account_status ? { account_status: String(cf.account_status).toLowerCase() } : {},
         breach_reason: cf.breach_reason || null,
+        breach_code: cf.breach_code || null,
         breached_at: cf.breached_at ?? null,
         disabled_at: cf.disabled_at ?? null,
         closed_at: cf.closed_at ?? null,
@@ -34400,12 +35249,17 @@ function registerNeonRoutes(app, deps) {
       const npIpnSecret = String(
         process.env.NOWPAYMENTS_IPN_SECRET || process.env.NOWPAYMENTS_IPN_SECRET_KEY || ""
       ).trim();
+      const allowSandbox = /^(1|true|yes)$/i.test(String(process.env.NOWPAYMENTS_ALLOW_SANDBOX || ""));
+      const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(process.env.NOWPAYMENTS_API_BASE_URL, {
+        allowSandbox
+      });
       return res.status(200).json({
         ok: true,
         status: "healthy",
         databaseConfigured: true,
         nowpaymentsConfigured: Boolean(npApiKey),
         nowpaymentsIpnConfigured: Boolean(npIpnSecret),
+        nowpaymentsApiBaseUrl: npApiBaseUrl,
         database: "neon_postgresql",
         dbName: dbStatus.database,
         serverTime: dbStatus.serverTime,
@@ -35448,6 +36302,8 @@ function registerNeonRoutes(app, deps) {
       }
       const serverPrice = deps.marketEngine.getPrice(String(asset));
       const executionPrice = Number(strikePrice) || serverPrice || 1;
+      const parsedMartingaleMult = Number(process.env.FUNDED_MARTINGALE_MULTIPLIER);
+      const martingaleMultiplierThreshold = Number.isFinite(parsedMartingaleMult) && parsedMartingaleMult > 1 ? parsedMartingaleMult : void 0;
       let result;
       try {
         result = await openTradeAtomic(runNeonTransaction, {
@@ -35463,10 +36319,11 @@ function registerNeonRoutes(app, deps) {
           durationSeconds: safeDurationSec,
           expiryMode: expiryMode ?? expiry_mode ?? null,
           expiresAt: expiresAt ?? expires_at ?? endTime ?? null,
-          isPending: Boolean(isPending)
+          isPending: Boolean(isPending),
+          martingaleMultiplierThreshold
         });
       } catch (openErr) {
-        if (openErr instanceof LedgerBusinessError && /BREACH|MARTINGALE|HEDG|SUB_30/i.test(openErr.code)) {
+        if (openErr instanceof LedgerBusinessError && /BREACH|MARTINGALE|HEDG|SUB_30|DURATION|SAME_ASSET|RISK_LIMIT|MAX_LOSS/i.test(openErr.code)) {
           void monitorTradeExecutionSafe(queryNeon, {
             userId: String(user.id),
             userEmail: String(user.email),
@@ -35565,6 +36422,28 @@ function registerNeonRoutes(app, deps) {
       const settledTradeObj = result.trade;
       const resolvedId = result.resolvedAccountId || settledTradeObj?.accountId || settledTradeObj?.account_id;
       const matchedAccount = accounts.find((a) => a.id === resolvedId) || null;
+      if (result.breached) {
+        const settleClientIp = extractNormalizedClientIp({
+          cfConnectingIp: String(req.headers["cf-connecting-ip"] || ""),
+          xForwardedFor: String(req.headers["x-forwarded-for"] || ""),
+          xRealIp: String(req.headers["x-real-ip"] || ""),
+          remoteAddress: req.ip || req.socket?.remoteAddress || null
+        });
+        void monitorTradeExecutionSafe(queryNeon, {
+          userId: String(user.id),
+          userEmail: String(user.email),
+          accountId: String(resolvedId || ""),
+          accountType: String(matchedAccount?.accountCategory || matchedAccount?.tier || "live_funded"),
+          tradeId,
+          asset: String(settledTradeObj?.asset || settledTradeObj?.symbol || "UNKNOWN"),
+          direction: String(settledTradeObj?.direction || "CALL"),
+          stake: Number(settledTradeObj?.investment ?? settledTradeObj?.stake ?? 0),
+          durationSeconds: Number(settledTradeObj?.durationSeconds ?? settledTradeObj?.duration_seconds ?? 30),
+          clientIp: settleClientIp,
+          fingerprint: String(req.headers["user-agent"] || "").trim().slice(0, 120) || null,
+          breachCodeFromLedger: String(result.breachCode || "MAX_LOSS_LIMIT_12")
+        });
+      }
       void recordActivityEventSafe(queryNeon, {
         userId: String(user.id),
         userEmail: String(user.email),
@@ -35953,6 +36832,30 @@ function registerNeonRoutes(app, deps) {
       });
     }
   });
+  app.get(["/api/purchases", "/api/orders"], async (req, res) => {
+    res.set(NO_CACHE_HEADERS);
+    try {
+      const user = await resolveAuthenticatedNeonUser(req, { allowAutoProvision: false });
+      if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
+      const purchases = await listUserPurchasesFromNeon(queryNeon, user);
+      return res.json({
+        ok: true,
+        purchases,
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        serverTime: Date.now()
+      });
+    } catch (err) {
+      console.error("[GET /api/purchases] Neon error:", err?.message || err);
+      return res.json({
+        ok: true,
+        purchases: [],
+        source: "neon",
+        syncedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        serverTime: Date.now()
+      });
+    }
+  });
   app.post(
     [
       "/api/deposits/nowpayments",
@@ -35972,6 +36875,10 @@ function registerNeonRoutes(app, deps) {
         const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https");
         const host = String(req.headers["x-forwarded-host"] || req.headers.host || "");
         const baseAppUrl = String(process.env.APP_URL || (host ? `${proto}://${host}` : "")).replace(/\/+$/, "");
+        const allowSandbox = /^(1|true|yes)$/i.test(String(process.env.NOWPAYMENTS_ALLOW_SANDBOX || ""));
+        const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(process.env.NOWPAYMENTS_API_BASE_URL, {
+          allowSandbox
+        });
         const result = await createNowPaymentsInvoiceAtomic(runNeonTransaction, {
           userProfile: user,
           amountUsd,
@@ -35981,7 +36888,9 @@ function registerNeonRoutes(app, deps) {
           packageName: body.order_description || body.packageName || null,
           bonusCode: body.bonusCode || body.bonus_code || null,
           ipnCallbackUrl: baseAppUrl ? `${baseAppUrl}/api/webhooks/nowpayments` : null,
-          apiKey: process.env.NOWPAYMENTS_API_KEY || null
+          apiKey: process.env.NOWPAYMENTS_API_KEY || null,
+          apiBaseUrl: npApiBaseUrl,
+          allowSandbox
         });
         return res.status(201).json({
           ...result,
@@ -35991,9 +36900,18 @@ function registerNeonRoutes(app, deps) {
         });
       } catch (err) {
         if (err instanceof LedgerBusinessError) {
-          return res.status(err.status).json({ ok: false, code: err.code, error: err.message });
+          return res.status(err.status).json({
+            ok: false,
+            code: err.code,
+            error: err.message,
+            ...err.details || {}
+          });
         }
-        return res.status(500).json({ ok: false, error: err?.message || "Failed to create NOWPayments invoice." });
+        return res.status(503).json({
+          ok: false,
+          code: "NOWPAYMENTS_UNAVAILABLE",
+          error: err?.message || "Failed to create NOWPayments invoice."
+        });
       }
     }
   );
@@ -36014,11 +36932,15 @@ function registerNeonRoutes(app, deps) {
       }
       let inv = invRows[0];
       const apiKey = String(process.env.NOWPAYMENTS_API_KEY || "").trim();
+      const allowSandbox = /^(1|true|yes)$/i.test(String(process.env.NOWPAYMENTS_ALLOW_SANDBOX || ""));
+      const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(process.env.NOWPAYMENTS_API_BASE_URL, {
+        allowSandbox
+      });
       if (apiKey && inv.is_live_invoice && inv.payment_status !== "finished" && inv.payment_status !== "failed") {
         try {
           const controller = new AbortController();
           const t = setTimeout(() => controller.abort(), 8e3);
-          const npRes = await fetch(`https://api.nowpayments.io/v1/payment/${encodeURIComponent(String(inv.payment_id))}`, {
+          const npRes = await fetch(`${npApiBaseUrl}/payment/${encodeURIComponent(String(inv.payment_id))}`, {
             headers: { "x-api-key": apiKey },
             signal: controller.signal
           });
