@@ -2181,7 +2181,9 @@ export function registerNeonRoutes(
         if (!user) return res.status(401).json({ ok: false, error: "Unauthenticated" });
         const body = req.body || {};
         const amountUsd = Number(body.amount ?? body.price_amount ?? body.amountUsd);
-        const payCurrency = String(body.pay_currency ?? body.payCurrency ?? body.currency ?? "usdttrc20");
+        const payCurrency = String(
+          body.pay_currency || body.payCurrency || body.currency || "usdttrc20"
+        ).trim();
         const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https");
         const host = String(req.headers["x-forwarded-host"] || req.headers.host || "");
         const baseAppUrl = String(process.env.APP_URL || (host ? `${proto}://${host}` : "")).replace(/\/+$/, "");

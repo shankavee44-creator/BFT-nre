@@ -1560,6 +1560,7 @@ export async function apiDepositPersonalAccount(params: {
 export async function apiCreateNowPaymentsPayment(params: {
   amount: number;
   currency?: string;
+  pay_currency?: string;
   userId?: string;
   userEmail?: string;
   accountId?: string;
@@ -1574,7 +1575,18 @@ export async function apiCreateNowPaymentsPayment(params: {
   [key: string]: any;
 }) {
   const numericAmount = Math.max(1, Number(params.amount) || 10);
-  const payCurrency = params.currency || 'usdttrc20';
+  const payCurrency = String(params.pay_currency || params.currency || '')
+    .trim()
+    .toLowerCase();
+
+  if (!payCurrency) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'CURRENCY_UNAVAILABLE',
+      error: 'Please select an active deposit network before continuing.',
+    };
+  }
 
   try {
     const res = await fetch(`${API_BASE}/api/deposits/nowpayments`, {

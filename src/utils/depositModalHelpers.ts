@@ -301,6 +301,7 @@ export interface UnavailableCurrencyResolution {
   isCurrencyUnavailable: boolean;
   unavailableCodes: NowPaymentsCurrencyCode[];
   suggestedAlternatives: NowPaymentsCurrencyCode[];
+  nextSelectedCurrency: NowPaymentsCurrencyCode | null;
   message: string;
 }
 
@@ -335,6 +336,77 @@ function normalizeDepositCodeOrNull(raw?: string | null): NowPaymentsCurrencyCod
   return VALID_DEPOSIT_CODES.has(compact as NowPaymentsCurrencyCode)
     ? (compact as NowPaymentsCurrencyCode)
     : null;
+}
+
+/**
+ * Selects the preferred network when it is active, or resets to the first
+ * active network from `DEPOSIT_NETWORK_OPTIONS` (never returning an unavailable
+ * network such as `usdttrc20` or `usdtbsc` when marked unavailable).
+ */
+export function selectFirstAvailableDepositNetwork(
+  unavailableCodes: readonly NowPaymentsCurrencyCode[],
+  preferredCode?: NowPaymentsCurrencyCode | null
+): NowPaymentsCurrencyCode | null {
+  const unavailableSet = new Set<NowPaymentsCurrencyCode>(unavailableCodes);
+  if (preferredCode && VALID_DEPOSIT_CODES.has(preferredCode) && !unavailableSet.has(preferredCode)) {
+    return preferredCode;
+  }
+  for (const opt of DEPOSIT_NETWORK_OPTIONS) {
+    if (!unavailableSet.has(opt.code)) {
+      return opt.code;
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns true only when the active network code is valid and not marked unavailable.
+ */
+export function canSubmitDepositForNetwork(
+  selectedCode: NowPaymentsCurrencyCode | null | undefined,
+  unavailableCodes: readonly NowPaymentsCurrencyCode[]
+): boolean {
+  if (!selectedCode || !VALID_DEPOSIT_CODES.has(selectedCode)) return false;
+  return !unavailableCodes.includes(selectedCode);
+}
+
+/**
+ * Validates the target network before submitting `POST /api/deposits/nowpayments`
+ * and guarantees both `currency` and `pay_currency` carry the identical active code.
+ */
+export function resolveDepositRequestCurrencies(
+  selectedCode: NowPaymentsCurrencyCode | null | undefined,
+  unavailableCodes: readonly NowPaymentsCurrencyCode[]
+):
+  | { ok: true; currency: NowPaymentsCurrencyCode; pay_currency: NowPaymentsCurrencyCode }
+  | { ok: false; reason: string; nextSelectedCurrency: NowPaymentsCurrencyCode | null; suggestedAlternatives: NowPaymentsCurrencyCode[] } {
+  const remainingAlts = DEPOSIT_NETWORK_OPTIONS.map((o) => o.code).filter(
+    (c) => !unavailableCodes.includes(c)
+  );
+  if (!selectedCode || !VALID_DEPOSIT_CODES.has(selectedCode)) {
+    return {
+      ok: false,
+      reason:
+        remainingAlts.length > 0
+          ? `Please choose an active network: ${remainingAlts.map((c) => getNetworkDisplayMeta(c).title).join(', ')}.`
+          : 'No active deposit networks are currently available. Please try again later.',
+      nextSelectedCurrency: remainingAlts[0] ?? null,
+      suggestedAlternatives: remainingAlts,
+    };
+  }
+  if (unavailableCodes.includes(selectedCode)) {
+    return {
+      ok: false,
+      reason: formatCurrencyUnavailableMessage(selectedCode, remainingAlts),
+      nextSelectedCurrency: remainingAlts[0] ?? null,
+      suggestedAlternatives: remainingAlts,
+    };
+  }
+  return {
+    ok: true,
+    currency: selectedCode,
+    pay_currency: selectedCode,
+  };
 }
 
 export function formatCurrencyUnavailableMessage(
@@ -374,6 +446,7 @@ export function resolveUnavailableCurrencyState(
       isCurrencyUnavailable: false,
       unavailableCodes: currentUnavailable,
       suggestedAlternatives: [],
+      nextSelectedCurrency: selectFirstAvailableDepositNetwork(currentUnavailable, requestedCode),
       message: response?.error || 'NOWPayments did not return a valid deposit address. Please try again.',
     };
   }
@@ -381,25 +454,25 @@ export function resolveUnavailableCurrencyState(
   const nextUnavailable = new Set<NowPaymentsCurrencyCode>(currentUnavailable);
   const failedNormalized = normalizeDepositCodeOrNull(response?.payCurrency) || requestedCode;
   nextUnavailable.add(failedNormalized);
+  nextUnavailable.add(requestedCode);
 
-  if (Array.isArray(response?.supportedCurrencies) && response.supportedCurrencies.length > 0) {
+  if (Array.isArray(response?.supportedCurrencies)) {
     const activeSet = new Set<NowPaymentsCurrencyCode>();
     for (const raw of response.supportedCurrencies) {
       const normalized = normalizeDepositCodeOrNull(raw);
       if (normalized) activeSet.add(normalized);
     }
-    if (activeSet.size > 0) {
-      for (const opt of DEPOSIT_NETWORK_OPTIONS) {
-        if (!activeSet.has(opt.code)) {
-          nextUnavailable.add(opt.code);
-        }
+    for (const opt of DEPOSIT_NETWORK_OPTIONS) {
+      if (!activeSet.has(opt.code)) {
+        nextUnavailable.add(opt.code);
       }
     }
   }
 
-  const rawAlts = Array.isArray(response?.suggestedAlternatives) && response.suggestedAlternatives.length > 0
-    ? response.suggestedAlternatives
-    : ['usdtbsc', 'usdtmatic', 'usdterc20', 'trx', 'btc'];
+  const rawAlts =
+    Array.isArray(response?.suggestedAlternatives) && response.suggestedAlternatives.length > 0
+      ? response.suggestedAlternatives
+      : DEPOSIT_NETWORK_OPTIONS.map((opt) => opt.code);
   const altSet = new Set<NowPaymentsCurrencyCode>();
   for (const raw of rawAlts) {
     const normalized = normalizeDepositCodeOrNull(raw);
@@ -410,6 +483,8 @@ export function resolveUnavailableCurrencyState(
 
   const suggestedAlternatives = Array.from(altSet);
   const unavailableCodes = Array.from(nextUnavailable);
+  const nextSelectedCurrency =
+    suggestedAlternatives[0] ?? selectFirstAvailableDepositNetwork(unavailableCodes, null);
   const message =
     suggestedAlternatives.length > 0
       ? formatCurrencyUnavailableMessage(failedNormalized, suggestedAlternatives)
@@ -419,8 +494,10 @@ export function resolveUnavailableCurrencyState(
     isCurrencyUnavailable: true,
     unavailableCodes,
     suggestedAlternatives,
+    nextSelectedCurrency,
     message,
   };
 }
+
 
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ScopedErrorBoundary } from './ScopedErrorBoundary';
 import {
   X,
@@ -35,8 +35,11 @@ import {
 } from '../utils/neonUnifiedEngine';
 import {
   DEPOSIT_NETWORK_OPTIONS,
+  canSubmitDepositForNetwork,
   getNetworkDisplayMeta,
+  resolveDepositRequestCurrencies,
   resolveUnavailableCurrencyState,
+  selectFirstAvailableDepositNetwork,
 } from '../utils/depositModalHelpers';
 import { PaymentIcon } from './icons/PaymentLogos';
 import { NowPaymentsCheckout } from './NowPaymentsCheckout';
@@ -65,8 +68,10 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
 }) => {
   const [step, setStep] = useState<'amount' | 'payment'>('amount');
   const [activeModalTab, setActiveModalTab] = useState<'deposit' | 'history'>('deposit');
-  const [selectedCurrency, setSelectedCurrency] =
-    useState<NowPaymentsCurrencyCode>('usdttrc20');
+  const [selectedCurrency, setSelectedCurrency] = useState<NowPaymentsCurrencyCode>(
+    () => selectFirstAvailableDepositNetwork([], null) || DEPOSIT_NETWORK_OPTIONS[0].code
+  );
+  const selectedCurrencyRef = useRef<NowPaymentsCurrencyCode>(selectedCurrency);
   const [amountInput, setAmountInput] = useState<string>('300');
   const [accountType] = useState<CryptoDepositAccountType>('self_funded');
 
@@ -91,6 +96,11 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
   // Modal GPU entrance/exit animation state
   const [isClosing, setIsClosing] = useState<boolean>(false);
 
+  const selectActiveNetwork = useCallback((nextCode: NowPaymentsCurrencyCode) => {
+    selectedCurrencyRef.current = nextCode;
+    setSelectedCurrency(nextCode);
+  }, []);
+
   const handleClose = useCallback(() => {
     if (isClosing) return;
     setIsClosing(true);
@@ -101,15 +111,26 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
     }, 155);
   }, [isClosing, onClose]);
 
-  // Reset closing state when reopened
+  // Reset transient modal error/closing state only when reopening
   useEffect(() => {
     if (isOpen) {
       setIsClosing(false);
       setSubmissionError(null);
-      setUnavailableCurrencies([]);
       setSuggestedAlternatives([]);
     }
   }, [isOpen]);
+
+  // Always keep selectedCurrency pointed at an active network (never stuck on unavailable usdttrc20/usdtbsc)
+  useEffect(() => {
+    if (!canSubmitDepositForNetwork(selectedCurrency, unavailableCurrencies)) {
+      const firstActive = selectFirstAvailableDepositNetwork(unavailableCurrencies, null);
+      if (firstActive && firstActive !== selectedCurrency) {
+        selectActiveNetwork(firstActive);
+      }
+    } else {
+      selectedCurrencyRef.current = selectedCurrency;
+    }
+  }, [isOpen, selectedCurrency, unavailableCurrencies, selectActiveNetwork]);
 
   // Re-sync deposit history on open, tab focus, visibility return, and reconnect
   useEffect(() => {
@@ -178,6 +199,10 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
   if (!isOpen) return null;
 
   const selectedNetwork = getNetworkDisplayMeta(selectedCurrency);
+  const isActiveNetworkSubmittable = canSubmitDepositForNetwork(
+    selectedCurrency,
+    unavailableCurrencies
+  );
   const numericAmount = Math.max(0, Number(amountInput) || 0);
   const minRequired = selectedNetwork.minAmountUsd;
   const maxAllowed = selectedNetwork.maxAmountUsd;
@@ -189,29 +214,29 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  const createPaymentSession = async () => {
-    if (unavailableCurrencies.includes(selectedCurrency)) {
-      const remainingAlts = DEPOSIT_NETWORK_OPTIONS.map((o) => o.code).filter(
-        (c) => !unavailableCurrencies.includes(c)
-      );
-      setSuggestedAlternatives(remainingAlts);
-      setSubmissionError(
-        resolveUnavailableCurrencyState(unavailableCurrencies, selectedCurrency, {
-          status: 422,
-          code: 'CURRENCY_UNAVAILABLE',
-          payCurrency: selectedCurrency,
-          suggestedAlternatives: remainingAlts,
-        }).message
-      );
+  const createPaymentSession = async (currencyOverride?: NowPaymentsCurrencyCode) => {
+    const targetCurrency = currencyOverride ?? selectedCurrencyRef.current ?? selectedCurrency;
+    const currencyGuard = resolveDepositRequestCurrencies(
+      targetCurrency,
+      unavailableCurrencies
+    );
+    if (!currencyGuard.ok) {
+      if (currencyGuard.nextSelectedCurrency) {
+        selectActiveNetwork(currencyGuard.nextSelectedCurrency);
+      }
+      setSuggestedAlternatives(currencyGuard.suggestedAlternatives);
+      setSubmissionError(currencyGuard.reason);
       return;
     }
-    if (numericAmount < minRequired) {
-      setSubmissionError(`Minimum deposit amount is $${minRequired.toFixed(2)}.`);
+
+    const activeNetworkMeta = getNetworkDisplayMeta(currencyGuard.currency);
+    if (numericAmount < activeNetworkMeta.minAmountUsd) {
+      setSubmissionError(`Minimum deposit amount is $${activeNetworkMeta.minAmountUsd.toFixed(2)}.`);
       return;
     }
-    if (numericAmount > maxAllowed) {
+    if (numericAmount > activeNetworkMeta.maxAmountUsd) {
       setSubmissionError(
-        `Maximum deposit amount is $${maxAllowed.toLocaleString('en-US')}.`
+        `Maximum deposit amount is $${activeNetworkMeta.maxAmountUsd.toLocaleString('en-US')}.`
       );
       return;
     }
@@ -223,7 +248,8 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
     try {
       const res = await apiCreateNowPaymentsPayment({
         amount: numericAmount,
-        currency: selectedCurrency,
+        currency: currencyGuard.currency,
+        pay_currency: currencyGuard.pay_currency,
         userId: userProfile?.id,
         userEmail: userProfile?.email,
         accountId: activeAccount?.id || 'BFT-PERS-LIVE',
@@ -241,7 +267,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
         setNowPaymentsPayment({
           ...res.payment,
           network: formatCryptoNetworkLabel(
-            res.payment.network || res.payment.pay_currency || selectedCurrency
+            res.payment.network || res.payment.pay_currency || currencyGuard.currency
           ),
         });
         setRemainingSeconds(3599);
@@ -250,12 +276,15 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
         setNowPaymentsPayment(null);
         const availability = resolveUnavailableCurrencyState(
           unavailableCurrencies,
-          selectedCurrency,
+          currencyGuard.currency,
           res || {}
         );
         if (availability.isCurrencyUnavailable) {
           setUnavailableCurrencies(availability.unavailableCodes);
           setSuggestedAlternatives(availability.suggestedAlternatives);
+          if (availability.nextSelectedCurrency) {
+            selectActiveNetwork(availability.nextSelectedCurrency);
+          }
         } else {
           setSuggestedAlternatives([]);
         }
@@ -430,18 +459,19 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {DEPOSIT_NETWORK_OPTIONS.map((net) => {
-                  const isSelected = selectedCurrency === net.code;
                   const isUnavailable = unavailableCurrencies.includes(net.code);
+                  const isSelected = !isUnavailable && selectedCurrency === net.code;
                   return (
                     <button
                       key={net.code}
                       type="button"
                       disabled={isUnavailable}
                       aria-disabled={isUnavailable}
+                      aria-pressed={isSelected}
                       data-testid={`nowpayments-cur-${net.code}`}
                       onClick={() => {
                         if (isUnavailable) return;
-                        setSelectedCurrency(net.code);
+                        selectActiveNetwork(net.code);
                         setSubmissionError(null);
                         setSuggestedAlternatives([]);
                       }}
@@ -709,7 +739,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                       <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
                       <span className="leading-snug">{submissionError}</span>
                     </div>
-                    {!unavailableCurrencies.includes(selectedCurrency) && (
+                    {suggestedAlternatives.length === 0 && isActiveNetworkSubmittable && (
                       <button
                         type="submit"
                         disabled={isGeneratingInvoice}
@@ -723,17 +753,20 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                     <div className="flex flex-wrap items-center gap-1.5 pl-6">
                       {suggestedAlternatives.map((altCode) => {
                         const altMeta = getNetworkDisplayMeta(altCode);
+                        const altUnavailable = unavailableCurrencies.includes(altCode);
                         return (
                           <button
                             key={altCode}
                             type="button"
+                            disabled={altUnavailable || isGeneratingInvoice}
                             data-testid={`switch-alt-network-${altCode}`}
                             onClick={() => {
-                              setSelectedCurrency(altCode);
+                              if (altUnavailable) return;
+                              selectActiveNetwork(altCode);
                               setSubmissionError(null);
                               setSuggestedAlternatives([]);
                             }}
-                            className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-[#10b981]/20 border border-white/15 hover:border-[#10b981]/50 text-[11px] font-medium text-slate-100 transition-colors cursor-pointer"
+                            className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-[#10b981]/20 border border-white/15 hover:border-[#10b981]/50 disabled:opacity-50 disabled:cursor-not-allowed text-[11px] font-medium text-slate-100 transition-colors cursor-pointer"
                           >
                             Use {altMeta.title}
                           </button>
@@ -747,7 +780,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
               <button
                 type="submit"
                 data-testid="proceed-to-pay-btn"
-                disabled={isGeneratingInvoice || unavailableCurrencies.includes(selectedCurrency)}
+                disabled={isGeneratingInvoice || !isActiveNetworkSubmittable}
                 className="w-full py-3 rounded-xl bg-[#10b981] hover:bg-[#059669] active:scale-[0.995] disabled:opacity-60 disabled:cursor-not-allowed text-[#04140d] font-semibold text-sm transition-all cursor-pointer flex items-center justify-center gap-2 shadow-[0_8px_24px_-8px_rgba(16,185,129,0.5)]"
               >
                 {isGeneratingInvoice ? (

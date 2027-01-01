@@ -70,13 +70,21 @@ test("createNowPaymentsInvoiceAtomic throws 503 MISSING_NOWPAYMENTS_KEY when api
 });
 
 test("createNowPaymentsInvoiceAtomic fails cleanly with 422 and writes zero PENDING- rows if NOWPayments omits pay_address", async () => {
+  clearNowPaymentsCurrencyCache();
   const queries: Array<{ sql: string; params?: any[] }> = [];
   const origFetch = globalThis.fetch;
-  globalThis.fetch = (async () =>
-    new Response(
+  globalThis.fetch = (async (url: any) => {
+    if (String(url).includes("/merchant/coins")) {
+      return new Response(JSON.stringify({ selectedCurrencies: ["usdttrc20", "usdtmatic"] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(
       JSON.stringify({ payment_id: "999888777", pay_address: "", payment_status: "waiting" }),
       { status: 200, headers: { "Content-Type": "application/json" } }
-    )) as any;
+    );
+  }) as any;
 
   try {
     await assert.rejects(
@@ -86,12 +94,12 @@ test("createNowPaymentsInvoiceAtomic fails cleanly with 422 and writes zero PEND
           amountUsd: 100,
           payCurrency: "usdttrc20",
           apiKey: "live-np-test-key",
-          validateCurrencies: false,
         }),
       (err: any) =>
         err instanceof LedgerBusinessError &&
         err.status === 422 &&
-        err.code === "NOWPAYMENTS_PROVIDER_ERROR"
+        err.code === "NOWPAYMENTS_PROVIDER_ERROR" &&
+        err.details?.currencySource === "merchant_coins"
     );
     assert.equal(queries.length, 0);
   } finally {
@@ -100,12 +108,19 @@ test("createNowPaymentsInvoiceAtomic fails cleanly with 422 and writes zero PEND
 });
 
 test("createNowPaymentsInvoiceAtomic retries transient 503, persists public.deposits, and returns valid pay_address + USDT (TRC-20)", async () => {
+  clearNowPaymentsCurrencyCache();
   const queries: Array<{ sql: string; params?: any[] }> = [];
   const origFetch = globalThis.fetch;
-  let attempts = 0;
-  globalThis.fetch = (async () => {
-    attempts += 1;
-    if (attempts === 1) {
+  let paymentAttempts = 0;
+  globalThis.fetch = (async (url: any) => {
+    if (String(url).includes("/merchant/coins")) {
+      return new Response(JSON.stringify({ selectedCurrencies: ["usdttrc20", "usdtmatic"] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    paymentAttempts += 1;
+    if (paymentAttempts === 1) {
       return new Response(JSON.stringify({ message: "Upstream temporarily busy" }), {
         status: 503,
         headers: { "Content-Type": "application/json" },
@@ -129,10 +144,9 @@ test("createNowPaymentsInvoiceAtomic retries transient 503, persists public.depo
       amountUsd: 100,
       payCurrency: "usdttrc20",
       apiKey: "live-np-test-key",
-      validateCurrencies: false,
     });
 
-    assert.equal(attempts, 2);
+    assert.equal(paymentAttempts, 2);
     assert.equal(res.ok, true);
     assert.equal(res.isLiveInvoice, true);
     assert.equal(res.payment.payment_id, "654321987");
@@ -401,6 +415,7 @@ test("sanitizeNowPaymentsLogText redacts API keys and caps length", () => {
 });
 
 test("createNowPaymentsInvoiceAtomic retries Polygon alias on 404, normalizes missing /v1, and logs without secrets", async () => {
+  clearNowPaymentsCurrencyCache();
   const queries: Array<{ sql: string; params?: any[] }> = [];
   const origFetch = globalThis.fetch;
   const origError = console.error;
@@ -415,7 +430,14 @@ test("createNowPaymentsInvoiceAtomic retries Polygon alias on 404, normalizes mi
   };
   console.warn = () => {};
   globalThis.fetch = (async (url: any, init: any) => {
-    seenUrls.push(String(url));
+    const urlStr = String(url);
+    if (urlStr.includes("/merchant/coins")) {
+      return new Response(JSON.stringify({ selectedCurrencies: ["usdtmatic", "trx", "btc"] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    seenUrls.push(urlStr);
     const body = JSON.parse(String(init?.body || "{}"));
     seenCurrencies.push(String(body.pay_currency));
     if (seenCurrencies.length === 1) {
@@ -441,7 +463,6 @@ test("createNowPaymentsInvoiceAtomic retries Polygon alias on 404, normalizes mi
       apiKey: secretKey,
       apiBaseUrl: "https://api.nowpayments.io",
       ipnCallbackUrl: "https://binaryfundedtrader.com/api/webhooks/nowpayments",
-      validateCurrencies: false,
     });
 
     assert.equal(res.ok, true);
@@ -462,13 +483,21 @@ test("createNowPaymentsInvoiceAtomic retries Polygon alias on 404, normalizes mi
   }
 });
 
-test("createNowPaymentsInvoiceAtomic surfaces 422 CURRENCY_UNAVAILABLE once (no retry loop) with alternative networks for usdttrc20", async () => {
+test("createNowPaymentsInvoiceAtomic rejects disabled usdtbsc pre-flight before /v1/payment with no skipped source and no upstreamStatus 404", async () => {
+  clearNowPaymentsCurrencyCache();
   const queries: Array<{ sql: string; params?: any[] }> = [];
   const origFetch = globalThis.fetch;
   const origError = console.error;
   console.error = () => {};
   let paymentCalls = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (url: any) => {
+    const urlStr = String(url);
+    if (urlStr.includes("/merchant/coins")) {
+      return new Response(
+        JSON.stringify({ selectedCurrencies: ["usdtmatic", "usdterc20", "trx", "btc"] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
     paymentCalls += 1;
     return new Response("Not Found", { status: 404 });
   }) as any;
@@ -479,21 +508,22 @@ test("createNowPaymentsInvoiceAtomic surfaces 422 CURRENCY_UNAVAILABLE once (no 
         createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
           userProfile: { id: "usr_1", email: "trader@example.com" },
           amountUsd: 50,
-          payCurrency: "usdttrc20",
+          payCurrency: "usdtbsc",
           apiKey: "TESTKEY1-TESTKEY2-TESTKEY3-TESTKEY4",
-          validateCurrencies: false,
         }),
       (err: any) =>
         err instanceof LedgerBusinessError &&
         err.status === 422 &&
         err.code === "CURRENCY_UNAVAILABLE" &&
-        err.message.includes("usdttrc20") &&
+        err.details?.currencySource === "merchant_coins" &&
+        err.details?.upstreamStatus === undefined &&
         Array.isArray(err.details?.suggestedAlternatives) &&
+        !err.details.suggestedAlternatives.includes("usdtbsc") &&
         !err.details.suggestedAlternatives.includes("usdttrc20") &&
-        err.details.suggestedAlternatives.includes("usdtbsc") &&
-        err.details.suggestedAlternatives.includes("usdtmatic")
+        err.details.suggestedAlternatives.includes("usdtmatic") &&
+        err.details.suggestedAlternatives.includes("trx")
     );
-    assert.equal(paymentCalls, 1, "Must not retry in a loop for unavailable usdttrc20");
+    assert.equal(paymentCalls, 0, "Disabled currency must be rejected before calling /v1/payment");
     assert.equal(queries.length, 0);
   } finally {
     globalThis.fetch = origFetch;
@@ -501,17 +531,28 @@ test("createNowPaymentsInvoiceAtomic surfaces 422 CURRENCY_UNAVAILABLE once (no 
   }
 });
 
-test("createNowPaymentsInvoiceAtomic handles upstream HTTP 422 without retrying in a loop", async () => {
+test("createNowPaymentsInvoiceAtomic handles upstream 404/422 on /v1/payment cleanly (no skipped source, no upstreamStatus 404, evicts cache)", async () => {
+  clearNowPaymentsCurrencyCache();
   const queries: Array<{ sql: string; params?: any[] }> = [];
   const origFetch = globalThis.fetch;
   const origError = console.error;
   console.error = () => {};
   let paymentCalls = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (url: any) => {
+    const urlStr = String(url);
+    if (urlStr.includes("/merchant/coins")) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (urlStr.includes("/currencies")) {
+      return new Response(
+        JSON.stringify({ currencies: ["usdtbsc", "usdtmatic", "trx", "btc"] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
     paymentCalls += 1;
     return new Response(
       JSON.stringify({ message: "Can not create payment for selected currency" }),
-      { status: 422, headers: { "Content-Type": "application/json" } }
+      { status: 404, headers: { "Content-Type": "application/json" } }
     );
   }) as any;
 
@@ -521,19 +562,80 @@ test("createNowPaymentsInvoiceAtomic handles upstream HTTP 422 without retrying 
         createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
           userProfile: { id: "usr_1", email: "trader@example.com" },
           amountUsd: 50,
-          payCurrency: "usdttrc20",
-          apiKey: "TESTKEY1-TESTKEY2-TESTKEY3-TESTKEY4",
-          validateCurrencies: false,
+          payCurrency: "usdtbsc",
+          apiKey: "EVICTKEY-EVICTKEY-EVICTKEY-EVICTKEY",
         }),
       (err: any) =>
         err instanceof LedgerBusinessError &&
         err.status === 422 &&
         err.code === "CURRENCY_UNAVAILABLE" &&
+        err.details?.currencySource === "currencies" &&
+        err.details?.upstreamStatus === undefined &&
+        Array.isArray(err.details?.supportedCurrencies) &&
+        !err.details.supportedCurrencies.includes("usdtbsc") &&
         Array.isArray(err.details?.suggestedAlternatives) &&
-        err.details.suggestedAlternatives.includes("trx") &&
-        err.details.suggestedAlternatives.includes("btc")
+        !err.details.suggestedAlternatives.includes("usdtbsc") &&
+        err.details.suggestedAlternatives.includes("usdtmatic") &&
+        err.details.suggestedAlternatives.includes("trx")
     );
-    assert.equal(paymentCalls, 1, "HTTP 422 must never retry in a loop");
+    assert.equal(paymentCalls, 1, "HTTP 404/422 must never retry in a loop");
+
+    // Second request for usdtbsc must now be rejected pre-flight from evicted cache with 0 additional /v1/payment calls
+    await assert.rejects(
+      () =>
+        createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+          userProfile: { id: "usr_1", email: "trader@example.com" },
+          amountUsd: 50,
+          payCurrency: "usdtbsc",
+          apiKey: "EVICTKEY-EVICTKEY-EVICTKEY-EVICTKEY",
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 422 &&
+        err.code === "CURRENCY_UNAVAILABLE" &&
+        err.details?.currencySource === "currencies"
+    );
+    assert.equal(paymentCalls, 1, "Evicted currency must be blocked before calling /v1/payment again");
+    assert.equal(queries.length, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+    console.error = origError;
+  }
+});
+
+test("createNowPaymentsInvoiceAtomic never skips live validation when currency list endpoints fail", async () => {
+  clearNowPaymentsCurrencyCache();
+  const queries: Array<{ sql: string; params?: any[] }> = [];
+  const origFetch = globalThis.fetch;
+  const origError = console.error;
+  console.error = () => {};
+  let paymentCalls = 0;
+  globalThis.fetch = (async (url: any) => {
+    const urlStr = String(url);
+    if (urlStr.includes("/merchant/coins") || urlStr.includes("/currencies")) {
+      return new Response("Service Unavailable", { status: 503 });
+    }
+    paymentCalls += 1;
+    return new Response("Not Found", { status: 404 });
+  }) as any;
+
+  try {
+    await assert.rejects(
+      () =>
+        createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+          userProfile: { id: "usr_1", email: "trader@example.com" },
+          amountUsd: 50,
+          payCurrency: "usdtbsc",
+          apiKey: "FAILVAL1-FAILVAL2-FAILVAL3-FAILVAL4",
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 503 &&
+        err.code === "NOWPAYMENTS_CURRENCY_VALIDATION_FAILED" &&
+        err.details?.currencySource === undefined &&
+        err.details?.upstreamStatus === undefined
+    );
+    assert.equal(paymentCalls, 0, "Must never skip validation into an unvalidated /v1/payment call");
     assert.equal(queries.length, 0);
   } finally {
     globalThis.fetch = origFetch;
@@ -609,6 +711,7 @@ test("classifyNowPaymentsError maps upstream statuses without raw 502 masking", 
 });
 
 test("createNowPaymentsInvoiceAtomic logs exact secret-free 422 env/upstream payload and attaches safe diagnostics", async () => {
+  clearNowPaymentsCurrencyCache();
   const queries: Array<{ sql: string; params?: any[] }> = [];
   const origFetch = globalThis.fetch;
   const origError = console.error;
@@ -617,14 +720,21 @@ test("createNowPaymentsInvoiceAtomic logs exact secret-free 422 env/upstream pay
   console.error = (...args: any[]) => {
     logs.push(args.map((a) => String(a)).join(" "));
   };
-  globalThis.fetch = (async () =>
-    new Response(
+  globalThis.fetch = (async (url: any) => {
+    if (String(url).includes("/merchant/coins")) {
+      return new Response(JSON.stringify({ selectedCurrencies: ["usdttrc20", "trx"] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(
       JSON.stringify({
         code: "INVALID_CALLBACK",
         message: `Rejected ipn_callback_url for key ${secretKey}`,
       }),
       { status: 422, headers: { "Content-Type": "application/json" } }
-    )) as any;
+    );
+  }) as any;
 
   try {
     await assert.rejects(
@@ -637,7 +747,6 @@ test("createNowPaymentsInvoiceAtomic logs exact secret-free 422 env/upstream pay
           runtimeEnv: "live_worker",
           rawApiBaseUrlCustom: false,
           ipnCallbackUrl: "https://binaryfundedtrader.com/api/webhooks/nowpayments",
-          validateCurrencies: false,
         }),
       (err: any) =>
         err instanceof LedgerBusinessError &&
@@ -645,6 +754,7 @@ test("createNowPaymentsInvoiceAtomic logs exact secret-free 422 env/upstream pay
         err.code === "NOWPAYMENTS_VALIDATION_ERROR" &&
         err.details?.upstreamStatus === 422 &&
         err.details?.upstreamCode === "INVALID_CALLBACK" &&
+        err.details?.currencySource === "merchant_coins" &&
         err.details?.apiMode === "production" &&
         !String(err.details?.upstreamMessage || "").includes(secretKey)
     );
@@ -721,16 +831,19 @@ test("validateNowPaymentsCurrencyActive checks /merchant/coins, handles 403 auth
     console.error = origError;
   }
 
-  // 4. Fallback to public /currencies when /merchant/coins is unavailable
+  // 4. Fallback to live /currencies sends x-api-key when /merchant/coins is unavailable
+  const seenCurrencyHeaders: Array<string | null> = [];
   const pubFallback = await validateNowPaymentsCurrencyActive({
     apiBaseUrl: NOWPAYMENTS_PRODUCTION_API_BASE_URL,
     apiKey: "KEY-FALLBACK-3",
     payCurrency: "usdttrc20",
     networkLabel: "USDT (TRC-20)",
-    fetchFn: (async (url: any) => {
+    fetchFn: (async (url: any, init: any) => {
+      const keyHeader = init?.headers?.["x-api-key"] ?? null;
       if (String(url).includes("/merchant/coins")) {
         return new Response("Forbidden", { status: 403 });
       }
+      seenCurrencyHeaders.push(keyHeader);
       return new Response(JSON.stringify({ currencies: ["usdttrc20", "usdtmatic", "btc"] }), {
         status: 200,
       });
@@ -738,6 +851,7 @@ test("validateNowPaymentsCurrencyActive checks /merchant/coins, handles 403 auth
   });
   assert.equal(pubFallback.source, "currencies");
   assert.equal(pubFallback.globallySupported, true);
+  assert.deepEqual(seenCurrencyHeaders, ["KEY-FALLBACK-3"]);
 });
 
 test("listUserPurchasesFromNeon returns deduplicated user purchases and never mixes deposits", async () => {

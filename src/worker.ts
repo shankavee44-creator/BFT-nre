@@ -3475,7 +3475,9 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         const user = await resolveAuthUser(request, env, query, body, { requireValidToken: true });
         if (!user) return jsonResponse(request, { ok: false, error: "Unauthenticated." }, 401);
         const amountUsd = Number(body.amount ?? body.price_amount ?? body.amountUsd);
-        const payCurrency = String(body.pay_currency ?? body.payCurrency ?? body.currency ?? "usdttrc20");
+        const payCurrency = String(
+          body.pay_currency || body.payCurrency || body.currency || "usdttrc20"
+        ).trim();
         const [npApiKey, npRawBaseUrl, npAllowSandboxRaw, envAppUrl] = await Promise.all([
           resolveServerSecret(env, "NOWPAYMENTS_API_KEY"),
           resolveServerSecret(env, "NOWPAYMENTS_API_BASE_URL"),

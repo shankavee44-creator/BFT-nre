@@ -13,6 +13,9 @@ import {
   formatDepositMethodDisplay,
   formatCurrencyUnavailableMessage,
   resolveUnavailableCurrencyState,
+  selectFirstAvailableDepositNetwork,
+  canSubmitDepositForNetwork,
+  resolveDepositRequestCurrencies,
 } from './depositModalHelpers';
 
 describe('depositModalHelpers', () => {
@@ -181,7 +184,7 @@ describe('depositModalHelpers', () => {
     );
   });
 
-  it('handles HTTP 422 CURRENCY_UNAVAILABLE by marking unavailable networks and suggesting active alternatives', () => {
+  it('handles HTTP 422 CURRENCY_UNAVAILABLE by marking unavailable networks, suggesting active alternatives, and resetting to first active network', () => {
     const res422 = resolveUnavailableCurrencyState([], 'usdttrc20', {
       status: 422,
       code: 'CURRENCY_UNAVAILABLE',
@@ -193,9 +196,25 @@ describe('depositModalHelpers', () => {
     assert.ok(res422.unavailableCodes.includes('usdttrc20'));
     assert.ok(res422.unavailableCodes.includes('usdterc20'));
     assert.deepEqual(res422.suggestedAlternatives, ['usdtbsc', 'usdtmatic', 'trx', 'btc']);
+    assert.equal(res422.nextSelectedCurrency, 'usdtbsc');
     assert.ok(res422.message.includes('USDT (TRC-20)'));
     assert.ok(res422.message.includes('USDT (BEP-20)'));
     assert.ok(res422.message.includes('USDT (Polygon)'));
+
+    // When both usdttrc20 and usdtbsc are unavailable, never defaults to either
+    const bothBlocked = resolveUnavailableCurrencyState(['usdttrc20'], 'usdtbsc', {
+      status: 422,
+      code: 'CURRENCY_UNAVAILABLE',
+      payCurrency: 'usdtbsc',
+      supportedCurrencies: ['usdtmatic', 'usdterc20', 'trx', 'btc'],
+      suggestedAlternatives: ['usdtmatic', 'usdterc20', 'trx', 'btc'],
+    });
+    assert.equal(bothBlocked.isCurrencyUnavailable, true);
+    assert.ok(bothBlocked.unavailableCodes.includes('usdttrc20'));
+    assert.ok(bothBlocked.unavailableCodes.includes('usdtbsc'));
+    assert.equal(bothBlocked.nextSelectedCurrency, 'usdtmatic');
+    assert.ok(!bothBlocked.suggestedAlternatives.includes('usdtbsc'));
+    assert.ok(!bothBlocked.suggestedAlternatives.includes('usdttrc20'));
 
     const passThrough = resolveUnavailableCurrencyState(['usdttrc20'], 'usdtbsc', {
       status: 503,
@@ -205,6 +224,7 @@ describe('depositModalHelpers', () => {
     assert.equal(passThrough.isCurrencyUnavailable, false);
     assert.deepEqual(passThrough.unavailableCodes, ['usdttrc20']);
     assert.deepEqual(passThrough.suggestedAlternatives, []);
+    assert.equal(passThrough.nextSelectedCurrency, 'usdtbsc');
     assert.equal(passThrough.message, 'Temporarily down');
 
     assert.ok(
@@ -220,6 +240,48 @@ describe('depositModalHelpers', () => {
     assert.deepEqual(validation422.unavailableCodes, []);
     assert.ok(validation422.message.includes('Invalid ipn_callback_url'));
   });
+
+  it('blocks submission for unavailable networks, resets to first active network, and syncs currency + pay_currency', () => {
+    // Never defaults to usdttrc20 or usdtbsc when unavailable
+    assert.equal(
+      selectFirstAvailableDepositNetwork(['usdttrc20', 'usdtbsc'], 'usdtbsc'),
+      'usdtmatic'
+    );
+    assert.equal(
+      selectFirstAvailableDepositNetwork(['usdttrc20', 'usdtbsc'], null),
+      'usdtmatic'
+    );
+    assert.equal(
+      selectFirstAvailableDepositNetwork(
+        ['usdttrc20', 'usdtbsc', 'usdtmatic', 'usdterc20', 'btc', 'trx'],
+        'usdttrc20'
+      ),
+      null
+    );
+
+    // Submission guard blocks unavailable networks
+    assert.equal(canSubmitDepositForNetwork('usdtbsc', ['usdtbsc']), false);
+    assert.equal(canSubmitDepositForNetwork('usdtmatic', ['usdttrc20', 'usdtbsc']), true);
+    assert.equal(canSubmitDepositForNetwork(null, []), false);
+
+    // Request currency resolution blocks stale usdtbsc and returns first active alternative
+    const blocked = resolveDepositRequestCurrencies('usdtbsc', ['usdttrc20', 'usdtbsc']);
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) {
+      assert.equal(blocked.nextSelectedCurrency, 'usdtmatic');
+      assert.ok(!blocked.suggestedAlternatives.includes('usdtbsc'));
+      assert.ok(!blocked.suggestedAlternatives.includes('usdttrc20'));
+    }
+
+    // Alternative network selection syncs both currency and pay_currency identically
+    const active = resolveDepositRequestCurrencies('trx', ['usdttrc20', 'usdtbsc']);
+    assert.deepEqual(active, {
+      ok: true,
+      currency: 'trx',
+      pay_currency: 'trx',
+    });
+  });
 });
+
 
 
