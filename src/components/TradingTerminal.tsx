@@ -32,6 +32,7 @@ import {
   Headphones,
   User,
   PenTool,
+  Wrench,
   Move,
   Trash2,
   Minus,
@@ -5437,10 +5438,10 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
               />
             </ScopedErrorBoundary>
 
-            {/* Floating Chart Controls: Horizontal [1m v][fx][pencil] on Mobile, Vertical Stack on Desktop */}
+            {/* Floating Chart Controls: Horizontal [1m v][Indicators fx][Tools] on Mobile, Vertical Stack on Desktop */}
             <div
               data-testid="chart-floating-left-controls"
-              className="absolute bottom-5 left-2 md:bottom-8 md:left-3 z-25 flex flex-row md:flex-col items-center md:items-start gap-1 md:gap-1.5 select-none"
+              className="absolute bottom-7 left-2.5 md:bottom-8 md:left-3 z-25 flex flex-row md:flex-col items-center md:items-start gap-1.5 select-none"
             >
               {/* 1. Timeframe Selector Pill */}
               <div className="relative">
@@ -5451,15 +5452,15 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                     soundEngine.playUiClick();
                     setMobileToolbarPopover((prev) => (prev === 'timeframe' ? 'none' : 'timeframe'));
                   }}
-                  className={`h-7 px-2 md:h-8 md:w-9 md:px-0 rounded-lg border font-mono text-[11px] font-bold flex items-center justify-center gap-0.5 md:gap-1 transition-colors cursor-pointer ${
+                  className={`h-[30px] px-2.5 md:h-8 md:w-9 md:px-0 rounded-lg border font-sans md:font-mono text-[12px] md:text-[11px] font-medium md:font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
                     mobileToolbarPopover === 'timeframe'
                       ? 'bg-[#262B34] border-white/25 text-white'
-                      : 'bg-[#131720]/95 hover:bg-[#1E222A] border-white/[0.1] text-[#E5E7EB]'
+                      : 'bg-[#11151d]/95 md:bg-[#131720]/95 hover:bg-[#1E222A] border-white/[0.14] md:border-white/[0.1] text-[#E5E7EB]'
                   }`}
                   title={`Timeframe: ${timeframe}`}
                 >
                   <span>{timeframe}</span>
-                  <ChevronDown className="w-2.5 h-2.5 text-[#9BA3AF] md:hidden" />
+                  <ChevronDown className="w-3 h-3 text-[#9BA3AF] md:hidden" />
                 </button>
                 {mobileToolbarPopover === 'timeframe' && (
                   <div
@@ -5552,7 +5553,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 )}
               </div>
 
-              {/* 3. Technical Indicators Overlay Button (fx on mobile, Radio on desktop) */}
+              {/* 3. Technical Indicators Overlay Button (Indicators fx on mobile, Radio on desktop) */}
               <button
                 type="button"
                 data-testid="mobile-chart-indicators-btn"
@@ -5561,10 +5562,13 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   setMobileToolbarPopover('none');
                   setIsIndicatorModalOpen(true);
                 }}
-                className="relative w-7 h-7 md:w-9 md:h-8 rounded-lg bg-[#131720]/95 hover:bg-[#1E222A] border border-white/[0.1] flex items-center justify-center text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
+                className="relative h-[30px] px-2.5 md:w-9 md:h-8 md:px-0 rounded-lg bg-[#11151d]/95 md:bg-[#131720]/95 hover:bg-[#1E222A] border border-white/[0.14] md:border-white/[0.1] flex items-center justify-center gap-1.5 text-[#E5E7EB] md:text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
                 title="Technical Indicators"
               >
-                <span className="md:hidden font-serif italic text-[13px] font-semibold leading-none tracking-tight">
+                <span className="md:hidden text-[12px] font-medium leading-none tracking-tight whitespace-nowrap">
+                  Indicators
+                </span>
+                <span className="md:hidden font-serif italic text-[13px] font-medium text-[#9BA3AF] leading-none">
                   fx
                 </span>
                 <Radio className="hidden md:block w-4 h-4" />
@@ -5573,7 +5577,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                 )}
               </button>
 
-              {/* 4. Drawing Tools Button */}
+              {/* 4. Drawing Tools Button (Tools on mobile, PenTool on desktop) */}
               <button
                 type="button"
                 data-testid="mobile-chart-tools-btn"
@@ -5582,14 +5586,18 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
                   setMobileToolbarPopover('none');
                   setIsDrawingDrawerOpen((prev) => !prev);
                 }}
-                className={`relative w-7 h-7 md:w-9 md:h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                className={`relative h-[30px] px-2.5 md:w-9 md:h-8 md:px-0 rounded-lg border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                   isDrawingDrawerOpen || activeDrawingTool !== 'none'
                     ? 'bg-[#0ECB81]/20 border-[#0ECB81]/50 text-[#0ECB81]'
-                    : 'bg-[#131720]/95 hover:bg-[#1E222A] border-white/[0.1] text-[#D1D5DB] hover:text-white'
+                    : 'bg-[#11151d]/95 md:bg-[#131720]/95 hover:bg-[#1E222A] border-white/[0.14] md:border-white/[0.1] text-[#E5E7EB] md:text-[#D1D5DB] hover:text-white'
                 }`}
                 title="Drawing Tools"
               >
-                <PenTool className="w-3 h-3 md:w-3.5 md:h-3.5" />
+                <Wrench className="w-3.5 h-3.5 text-[#9BA3AF] md:hidden" />
+                <span className="md:hidden text-[12px] font-medium leading-none whitespace-nowrap">
+                  Tools
+                </span>
+                <PenTool className="hidden md:block w-3.5 h-3.5" />
                 {drawings.length > 0 && (
                   <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#0ECB81]" />
                 )}
@@ -6493,7 +6501,7 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
       {isTradesDrawerOpen && (
         <div
           data-testid="mobile-trades-sheet-overlay"
-          className="md:hidden fixed inset-x-0 top-0 bottom-[44px] z-[75] bg-black/65 flex flex-col justify-end bft-mobile-fade-in"
+          className="md:hidden fixed inset-x-0 top-0 bottom-[56px] z-[75] bg-black/65 flex flex-col justify-end bft-mobile-fade-in"
           onClick={() => setIsTradesDrawerOpen(false)}
         >
           <div

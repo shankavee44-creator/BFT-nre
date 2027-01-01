@@ -79,11 +79,11 @@ export const AssetFavoriteTabBar: React.FC<AssetFavoriteTabBarProps> = React.mem
           data-testid="mobile-asset-ticker-bar"
           role="tablist"
           aria-label="Favorite Assets"
-          className="flex md:hidden items-center gap-1 px-2 py-[2px] bg-[#090b0f] border-b border-white/[0.06] shrink-0 z-25 select-none mobile-trading-controls w-full max-w-full overflow-hidden"
+          className="flex md:hidden items-center gap-1.5 px-2.5 h-[40px] bg-[#090b0f] border-b border-white/[0.06] shrink-0 z-25 select-none mobile-trading-controls w-full max-w-full overflow-hidden"
         >
           <div
             ref={mobileScrollRef}
-            className="flex-1 flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0"
+            className="flex-1 flex items-center gap-2 overflow-x-auto no-scrollbar min-w-0"
           >
             {safeOpenTabs.map((tabAsset, index) => {
               const isTabActive = index === activeIndex;
@@ -117,10 +117,10 @@ export const AssetFavoriteTabBar: React.FC<AssetFavoriteTabBarProps> = React.mem
                   data-testid={`mobile-asset-chip-${cleanTestKey}`}
                   data-active={isTabActive ? 'true' : 'false'}
                   onClick={() => onSelectTab(tabAsset)}
-                  className={`relative h-[26px] px-1.5 rounded-md border flex items-center gap-1 shrink-0 cursor-pointer transition-colors duration-150 ${
+                  className={`relative h-[28px] rounded-full border flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors duration-150 ${
                     isTabActive
-                      ? 'bg-[#0b2018] border-[#0ECB81]/65 text-white'
-                      : 'bg-white/[0.03] border-transparent text-[#cbd5e1] hover:bg-white/[0.06]'
+                      ? 'px-2.5 bg-[#d4a238]/[0.10] border-[#d4a238]/85 text-white'
+                      : 'px-1.5 bg-transparent border-transparent text-[#9ca3af] hover:text-white hover:bg-white/[0.04]'
                   }`}
                 >
                   <span className="relative shrink-0 flex items-center">
@@ -132,31 +132,45 @@ export const AssetFavoriteTabBar: React.FC<AssetFavoriteTabBarProps> = React.mem
                     />
                     {activeBadge.hasActiveTrades && (
                       <span className="absolute -top-0.5 -right-0.5 flex h-1.5 w-1.5">
-                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#0ECB81] border border-[#090b0f]" />
+                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#16e088] border border-[#090b0f]" />
                       </span>
                     )}
                   </span>
 
-                  <span className="flex flex-col items-start text-left leading-none">
-                    <span
-                      className={`text-[9px] font-medium tracking-tight whitespace-nowrap ${
-                        isTabActive ? 'text-white' : 'text-[#cbd5e1]'
-                      }`}
-                    >
-                      {mobileChipLabel}
-                    </span>
-                    <span
-                      className={`text-[9px] font-mono font-bold tabular-nums mt-[1px] leading-none ${
-                        activeBadge.hasActiveTrades
-                          ? activeBadge.isWinning
-                            ? 'text-[#0ECB81]'
-                            : 'text-[#F6465D]'
-                          : 'text-[#0ECB81]'
-                      }`}
-                    >
-                      {activeBadge.hasActiveTrades ? activeBadge.formattedPnL : `${livePayout}%`}
-                    </span>
+                  <span
+                    className={`text-[11.5px] tracking-tight whitespace-nowrap leading-none ${
+                      isTabActive ? 'font-bold text-white' : 'font-medium text-[#9ca3af]'
+                    }`}
+                  >
+                    {mobileChipLabel}
                   </span>
+
+                  {isTabActive ? (
+                    <>
+                      <span className="text-[#d4a238]/80 text-[10px] leading-none" aria-hidden="true">
+                        ·
+                      </span>
+                      <span
+                        className={`text-[11.5px] font-mono font-bold tabular-nums leading-none whitespace-nowrap ${
+                          activeBadge.hasActiveTrades
+                            ? activeBadge.isWinning
+                              ? 'text-[#16e088]'
+                              : 'text-[#F6465D]'
+                            : 'text-[#f2c14e]'
+                        }`}
+                      >
+                        {activeBadge.hasActiveTrades ? activeBadge.formattedPnL : `${livePayout}%`}
+                      </span>
+                    </>
+                  ) : activeBadge.hasActiveTrades ? (
+                    <span
+                      className={`text-[10.5px] font-mono font-semibold tabular-nums leading-none whitespace-nowrap ${
+                        activeBadge.isWinning ? 'text-[#16e088]' : 'text-[#F6465D]'
+                      }`}
+                    >
+                      {activeBadge.formattedPnL}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
@@ -168,9 +182,9 @@ export const AssetFavoriteTabBar: React.FC<AssetFavoriteTabBarProps> = React.mem
             onClick={onOpenAssetModal}
             title="Search & Add Markets"
             aria-label="Search Markets"
-            className="w-[26px] h-[26px] rounded-md bg-white/[0.04] hover:bg-white/[0.08] text-[#cbd5e1] hover:text-white flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-transform duration-150"
+            className="w-[28px] h-[28px] rounded-full bg-transparent hover:bg-white/[0.06] text-[#9ca3af] hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors duration-150"
           >
-            <Search className="w-3 h-3 stroke-[2]" />
+            <Search className="w-[15px] h-[15px] stroke-[2]" />
           </button>
         </div>
 

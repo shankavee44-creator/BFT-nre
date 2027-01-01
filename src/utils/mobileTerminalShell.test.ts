@@ -4,6 +4,7 @@ import {
   formatFundedRulesCue,
   formatMobileAccountLabel,
   formatMobileAccountShortType,
+  formatMobileDurationDisplay,
   shouldMobileDockSkipRender,
   sortMobileEligibleAccounts,
   type MobileDockComparableProps,
@@ -61,6 +62,14 @@ test('formatFundedRulesCue returns concise funded reminder only when restricted'
   assert.equal(formatFundedRulesCue(undefined), null);
   const cue = formatFundedRulesCue(true);
   assert.ok(cue && cue.includes('30s') && cue.includes('2%'));
+});
+
+test('formatMobileDurationDisplay formats short and hour-scale durations cleanly', () => {
+  assert.equal(formatMobileDurationDisplay(30), '00:30 min');
+  assert.equal(formatMobileDurationDisplay(60), '01:00 min');
+  assert.equal(formatMobileDurationDisplay(120), '02:00 min');
+  assert.equal(formatMobileDurationDisplay(300), '05:00 min');
+  assert.equal(formatMobileDurationDisplay(3600), '01:00:00');
 });
 
 test('shouldMobileDockSkipRender ignores idle timer ticks and quantizes active countdown ticks to 1s', () => {

@@ -22,6 +22,7 @@ import { BUILTIN_AVATARS } from '../utils/storage';
 import { loadCustomAvatarBackup, resolveCustomAvatarUrl } from '../utils/profileAvatar';
 import {
   formatMobileAccountLabel,
+  formatMobileAccountShortType,
   sortMobileEligibleAccounts,
 } from '../utils/mobileTerminalShell';
 
@@ -66,19 +67,20 @@ export const MobileTerminalHeader: React.FC<MobileTerminalHeaderProps> = React.m
       const isDemoAcc = isDemoAccount(effectiveAccount);
       const isSelfCapAcc = isPersonalLiveAccount(effectiveAccount);
       const isRealFunded = effBadge.account_tier === 'REAL_FUNDED';
-      const labelText = formatMobileAccountLabel(effectiveAccount);
+      const labelText = formatMobileAccountShortType(effectiveAccount);
+      const fullLabelText = formatMobileAccountLabel(effectiveAccount);
       const labelTone = isDemoAcc
-        ? 'text-[#f5b749]'
+        ? 'text-[#9BA3AF]'
         : isSelfCapAcc
-        ? 'text-[#0ECB81]'
+        ? 'text-[#16e088]'
         : isRealFunded
         ? 'text-[#7dd3fc]'
-        : 'text-[#0ECB81]';
+        : 'text-[#16e088]';
       const pillBorder = isRealFunded
-        ? 'border-sky-300/25 bg-[#0c131d]'
+        ? 'border-sky-300/30 bg-[#0d1520]'
         : isSelfCapAcc
-        ? 'border-emerald-400/25 bg-[#0a1410]'
-        : 'border-white/[0.08] bg-white/[0.03]';
+        ? 'border-emerald-400/30 bg-[#0b1611]'
+        : 'border-white/[0.12] bg-[#11151d]';
       const badgeColorAttr = effBadge.isPassedChallenge
         ? 'emerald'
         : isRealFunded
@@ -90,6 +92,7 @@ export const MobileTerminalHeader: React.FC<MobileTerminalHeaderProps> = React.m
         isSelfCapAcc,
         isRealFunded,
         labelText,
+        fullLabelText,
         labelTone,
         pillBorder,
         badgeColorAttr,
@@ -119,87 +122,76 @@ export const MobileTerminalHeader: React.FC<MobileTerminalHeaderProps> = React.m
     return (
       <div
         data-testid="quotex-mobile-top-header"
-        className="flex md:hidden flex-col bg-[#090b0f] border-b border-white/[0.06] shrink-0 z-40 mobile-trading-controls select-none"
+        className="flex md:hidden items-center justify-between gap-1 h-[48px] px-1.5 bg-[#090b0f] border-b border-white/[0.06] shrink-0 z-40 mobile-trading-controls select-none"
       >
-        {/* Row 1: Minimalist Brand Strip */}
-        <div className="h-[19px] px-2.5 pt-0.5 flex items-center justify-between">
+        {/* Left: Brand Mark + Binaryfundedtrader */}
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playUiClick();
+            onNavigateTab?.('dashboard');
+          }}
+          className="flex items-center gap-1 bg-transparent shrink min-w-0 cursor-pointer active:opacity-75 transition-opacity duration-150"
+          title="Return to Dashboard"
+          aria-label="Binaryfundedtrader Dashboard"
+        >
+          <BftLogo
+            imgClassName="h-[16px] w-[16px]"
+            testId="terminal-mobile-bft-logo"
+            alt="Binaryfundedtrader Logo"
+          />
+          <span className="text-[10px] font-bold tracking-[-0.03em] text-white leading-none whitespace-nowrap truncate">
+            Binaryfundedtrader
+          </span>
+        </button>
+
+        {/* Center: Active-Only Account Switcher Pill (Balance Never Truncated) */}
+        <div className="relative shrink-0 flex justify-center">
           <button
             type="button"
             onClick={() => {
               soundEngine.playUiClick();
-              onNavigateTab?.('dashboard');
+              onToggleAccountDropdown();
             }}
-            className="flex items-center gap-1 bg-transparent shrink-0 cursor-pointer active:opacity-75 transition-opacity duration-150"
-            title="Return to Dashboard"
-            aria-label="Binaryfundedtrader Dashboard"
+            data-testid="mobile-account-switcher"
+            aria-label={`${headerAccountMeta.fullLabelText}: $${formatMobileAccountBalance(effectiveAccount.currentBalance, 2)}`}
+            aria-expanded={accountDropdownOpen}
+            className={`flex items-center gap-0.5 h-[27px] px-1.5 rounded-lg text-[9.5px] font-sans cursor-pointer active:opacity-85 transition-opacity duration-150 border whitespace-nowrap ${headerAccountMeta.pillBorder}`}
           >
-            <BftLogo
-              imgClassName="h-[13px] w-[13px]"
-              testId="terminal-mobile-bft-logo"
-              alt="Binaryfundedtrader Logo"
-            />
-            <span className="text-[10px] font-bold tracking-tight text-white/95 leading-none whitespace-nowrap">
-              Binaryfundedtrader
-            </span>
-          </button>
-        </div>
-
-        {/* Row 2: Active Account Pill + Primary Controls */}
-        <div className="h-[35px] px-2 pb-1 flex items-center justify-between gap-1.5">
-          {/* Active-Only Account Switcher Pill */}
-          <div className="relative min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playUiClick();
-                onToggleAccountDropdown();
-              }}
-              data-testid="mobile-account-switcher"
-              aria-expanded={accountDropdownOpen}
-              className={`flex items-center gap-1.5 h-[30px] px-2 rounded-md text-[10px] font-sans max-w-full cursor-pointer active:opacity-85 transition-opacity duration-150 border ${headerAccountMeta.pillBorder}`}
+            <span
+              data-testid="terminal-active-account-badge"
+              data-badge-color={headerAccountMeta.badgeColorAttr}
+              className={`text-[9.5px] font-medium leading-none whitespace-nowrap shrink-0 ${headerAccountMeta.labelTone}`}
             >
-              {headerAccountMeta.isDemoAcc ? (
-                <DemoAccountBadgeIcon className="w-[15px] h-[15px] shrink-0" />
-              ) : headerAccountMeta.isSelfCapAcc ? (
-                <MobileLiveDiamondIcon className="w-[15px] h-[15px] shrink-0" />
-              ) : (
-                <MobileFundedDiamondIcon className="w-[15px] h-[15px] shrink-0" />
-              )}
-              <div className="flex flex-col items-start min-w-0 leading-none">
-                <div className="flex items-center gap-0.5">
-                  <span
-                    data-testid="terminal-active-account-badge"
-                    data-badge-color={headerAccountMeta.badgeColorAttr}
-                    className={`text-[9px] font-semibold leading-none whitespace-nowrap ${headerAccountMeta.labelTone}`}
-                  >
-                    {headerAccountMeta.labelText}
-                  </span>
-                  <ChevronDown
-                    className={`w-2.5 h-2.5 text-[#8B94A3] shrink-0 transition-transform duration-150 ${
-                      accountDropdownOpen ? 'rotate-180' : ''
-                    }`}
-                  />
-                </div>
-                <span className="text-[11px] font-bold font-mono text-white tabular-nums leading-tight mt-[1px] whitespace-nowrap">
-                  ${formatMobileAccountBalance(effectiveAccount.currentBalance, 2)}
-                </span>
-              </div>
-            </button>
+              {headerAccountMeta.labelText}
+            </span>
+            <span className="text-[#6E7681] text-[9px] leading-none shrink-0" aria-hidden="true">
+              ·
+            </span>
+            <span className="text-[9.5px] font-bold font-mono text-white tabular-nums leading-none whitespace-nowrap">
+              ${formatMobileAccountBalance(effectiveAccount.currentBalance, 2)}
+            </span>
+            <ChevronDown
+              className={`w-2.5 h-2.5 text-[#8B94A3] shrink-0 transition-transform duration-150 ${
+                accountDropdownOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
 
-            {/* Minimalist Single-Level Account Switcher Sheet (Strictly Active-Only) */}
-            {accountDropdownOpen && (
-              <>
-                <div
-                  onClick={onCloseAccountDropdown}
-                  className="fixed inset-0 z-[60] bg-black/65 bft-mobile-fade-in"
-                  aria-hidden="true"
-                />
-                <div
-                  data-testid="mobile-account-switcher-dropdown"
-                  role="dialog"
-                  aria-label="Switch Trading Account"
-                  className="fixed inset-x-2.5 top-[58px] max-h-[calc(100dvh-74px)] overflow-y-auto bg-[#090b0f] border border-white/[0.1] rounded-xl z-[70] font-sans bft-mobile-sheet-in"
-                >
+          {/* Minimalist Single-Level Account Switcher Sheet (Strictly Active-Only) */}
+          {accountDropdownOpen && (
+            <>
+              <div
+                onClick={onCloseAccountDropdown}
+                className="fixed inset-0 z-[60] bg-black/65 bft-mobile-fade-in"
+                aria-hidden="true"
+              />
+              <div
+                data-testid="mobile-account-switcher-dropdown"
+                role="dialog"
+                aria-label="Switch Trading Account"
+                className="fixed inset-x-2.5 top-[52px] max-h-[calc(100dvh-70px)] overflow-y-auto bg-[#090b0f] border border-white/[0.1] rounded-xl z-[70] font-sans bft-mobile-sheet-in"
+              >
                   {/* Sheet Header */}
                   <div className="flex items-center justify-between px-3 py-2 border-b border-white/[0.06]">
                     <span className="text-[11px] font-semibold text-white">Switch Account</span>
@@ -344,41 +336,42 @@ export const MobileTerminalHeader: React.FC<MobileTerminalHeaderProps> = React.m
             )}
           </div>
 
-          {/* Right Action Cluster: + Deposit, Notifications, Profile */}
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              data-testid="mobile-terminal-deposit-btn"
-              onClick={() => {
-                soundEngine.playUiClick();
-                if (onOpenDepositModal) onOpenDepositModal();
-                else onOpenChallengeModal?.();
-              }}
-              className="h-[28px] px-2 rounded-md bg-[#0ECB81] hover:bg-[#15db8d] text-[#05140b] font-bold text-[10.5px] flex items-center gap-0.5 shrink-0 cursor-pointer active:scale-[0.98] transition-transform duration-150 whitespace-nowrap"
-            >
-              <Plus className="w-3 h-3 stroke-[2.7]" />
-              <span>Deposit</span>
-            </button>
+        {/* Right Action Cluster: + Deposit, Notifications, Profile */}
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            data-testid="mobile-terminal-deposit-btn"
+            onClick={() => {
+              soundEngine.playUiClick();
+              if (onOpenDepositModal) onOpenDepositModal();
+              else onOpenChallengeModal?.();
+            }}
+            className="h-[27px] px-1.5 rounded-lg bg-[#16e088] hover:bg-[#22ec94] text-[#04140b] font-bold text-[10px] flex items-center gap-0.5 shrink-0 cursor-pointer active:scale-[0.98] transition-transform duration-150 whitespace-nowrap"
+          >
+            <Plus className="w-2.5 h-2.5 stroke-[2.9]" />
+            <span>Deposit</span>
+          </button>
 
-            <ScopedErrorBoundary scope="Notifications" compact resetKeys={[userProfile?.id]}>
-              <HeaderNotificationCenter
-                userId={userProfile?.id}
-                compact
-                buttonTestId="mobile-terminal-notifications-bell-btn"
-              />
-            </ScopedErrorBoundary>
+          <ScopedErrorBoundary scope="Notifications" compact resetKeys={[userProfile?.id]}>
+            <HeaderNotificationCenter
+              userId={userProfile?.id}
+              compact
+              buttonTestId="mobile-terminal-notifications-bell-btn"
+            />
+          </ScopedErrorBoundary>
 
-            <button
-              type="button"
-              data-testid="terminal-mobile-profile-avatar-btn"
-              aria-label="Open Profile & KYC"
-              title="Profile & KYC Verification"
-              onClick={() => {
-                soundEngine.playUiClick();
-                onNavigateTab?.('profile');
-              }}
-              className="w-[28px] h-[28px] rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] flex items-center justify-center overflow-hidden shrink-0 cursor-pointer active:opacity-80 transition-opacity duration-150"
-            >
+          <button
+            type="button"
+            data-testid="terminal-mobile-profile-avatar-btn"
+            aria-label="Open Profile & KYC"
+            title="Profile & KYC Verification"
+            onClick={() => {
+              soundEngine.playUiClick();
+              onNavigateTab?.('profile');
+            }}
+            className="relative w-[25px] h-[25px] rounded-full bg-[#161b23] hover:bg-[#1e2430] border border-white/[0.14] flex items-center justify-center shrink-0 cursor-pointer active:opacity-80 transition-opacity duration-150"
+          >
+            <span className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
               {mobileAvatarUrl ? (
                 <img
                   data-testid="terminal-mobile-profile-avatar-img"
@@ -387,10 +380,14 @@ export const MobileTerminalHeader: React.FC<MobileTerminalHeaderProps> = React.m
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <User className="w-3.5 h-3.5 text-[#9BA3AF]" />
+                <User className="w-3 h-3 text-[#9BA3AF]" />
               )}
-            </button>
-          </div>
+            </span>
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#16e088] border-[1.5px] border-[#090b0f]"
+            />
+          </button>
         </div>
       </div>
     );

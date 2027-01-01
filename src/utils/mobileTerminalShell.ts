@@ -121,6 +121,22 @@ export function formatFundedRulesCue(isFundedRestricted?: boolean): string | nul
 }
 
 /**
+ * Formats a duration in seconds for the compact mobile trade dock display
+ * (e.g. 60 -> "01:00 min", 30 -> "00:30 min", 3600 -> "01:00:00").
+ */
+export function formatMobileDurationDisplay(seconds: number): string {
+  const safeSec = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 60));
+  const h = Math.floor(safeSec / 3600);
+  const m = Math.floor((safeSec % 3600) / 60);
+  const s = safeSec % 60;
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  if (h > 0) {
+    return `${pad(h)}:${pad(m)}:${pad(s)}`;
+  }
+  return `${pad(m)}:${pad(s)} min`;
+}
+
+/**
  * Pure React.memo equality predicate for QuotexMobileDock.
  * Skips tick-driven re-renders completely when no active trades are running,
  * and quantizes countdown updates to whole-second boundaries when trades are open.
