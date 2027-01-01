@@ -36,6 +36,7 @@ import {
 import {
   DEPOSIT_NETWORK_OPTIONS,
   getNetworkDisplayMeta,
+  resolveUnavailableCurrencyState,
 } from '../utils/depositModalHelpers';
 import { PaymentIcon } from './icons/PaymentLogos';
 import { NowPaymentsCheckout } from './NowPaymentsCheckout';
@@ -74,6 +75,8 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
     useState<NowPaymentsPaymentResponse | null>(null);
   const [isGeneratingInvoice, setIsGeneratingInvoice] = useState<boolean>(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
+  const [unavailableCurrencies, setUnavailableCurrencies] = useState<NowPaymentsCurrencyCode[]>([]);
+  const [suggestedAlternatives, setSuggestedAlternatives] = useState<NowPaymentsCurrencyCode[]>([]);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(3599);
 
   // Bonus code state
@@ -103,6 +106,8 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
     if (isOpen) {
       setIsClosing(false);
       setSubmissionError(null);
+      setUnavailableCurrencies([]);
+      setSuggestedAlternatives([]);
     }
   }, [isOpen]);
 
@@ -185,6 +190,21 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
   };
 
   const createPaymentSession = async () => {
+    if (unavailableCurrencies.includes(selectedCurrency)) {
+      const remainingAlts = DEPOSIT_NETWORK_OPTIONS.map((o) => o.code).filter(
+        (c) => !unavailableCurrencies.includes(c)
+      );
+      setSuggestedAlternatives(remainingAlts);
+      setSubmissionError(
+        resolveUnavailableCurrencyState(unavailableCurrencies, selectedCurrency, {
+          status: 422,
+          code: 'CURRENCY_UNAVAILABLE',
+          payCurrency: selectedCurrency,
+          suggestedAlternatives: remainingAlts,
+        }).message
+      );
+      return;
+    }
     if (numericAmount < minRequired) {
       setSubmissionError(`Minimum deposit amount is $${minRequired.toFixed(2)}.`);
       return;
@@ -197,6 +217,7 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
     }
 
     setSubmissionError(null);
+    setSuggestedAlternatives([]);
     setIsGeneratingInvoice(true);
 
     try {
@@ -227,12 +248,21 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
         setStep('payment');
       } else {
         setNowPaymentsPayment(null);
-        setSubmissionError(
-          res?.error ||
-            'NOWPayments did not return a valid deposit address. Please try again.'
+        const availability = resolveUnavailableCurrencyState(
+          unavailableCurrencies,
+          selectedCurrency,
+          res || {}
         );
+        if (availability.isCurrencyUnavailable) {
+          setUnavailableCurrencies(availability.unavailableCodes);
+          setSuggestedAlternatives(availability.suggestedAlternatives);
+        } else {
+          setSuggestedAlternatives([]);
+        }
+        setSubmissionError(availability.message);
       }
     } catch (err: any) {
+      setSuggestedAlternatives([]);
       setSubmissionError(
         err?.message || 'Unable to connect to NOWPayments. Please try again.'
       );
@@ -401,19 +431,26 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {DEPOSIT_NETWORK_OPTIONS.map((net) => {
                   const isSelected = selectedCurrency === net.code;
+                  const isUnavailable = unavailableCurrencies.includes(net.code);
                   return (
                     <button
                       key={net.code}
                       type="button"
+                      disabled={isUnavailable}
+                      aria-disabled={isUnavailable}
                       data-testid={`nowpayments-cur-${net.code}`}
                       onClick={() => {
+                        if (isUnavailable) return;
                         setSelectedCurrency(net.code);
                         setSubmissionError(null);
+                        setSuggestedAlternatives([]);
                       }}
-                      className={`group px-2.5 sm:px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer flex items-center gap-2 sm:gap-3 min-w-0 ${
-                        isSelected
-                          ? 'bg-[#10b981]/[0.09] border-[#10b981]/75 sm:shadow-[0_0_0_1px_rgba(16,185,129,0.24)]'
-                          : 'bg-[#0d1118] hover:bg-[#111620] border-[rgba(148,210,255,0.14)] hover:border-[#38bdf8]/40'
+                      className={`group px-2.5 sm:px-3.5 py-2.5 rounded-xl border text-left transition-colors flex items-center gap-2 sm:gap-3 min-w-0 ${
+                        isUnavailable
+                          ? 'bg-[#0b0e14] border-rose-500/20 opacity-50 cursor-not-allowed'
+                          : isSelected
+                          ? 'bg-[#10b981]/[0.09] border-[#10b981]/75 sm:shadow-[0_0_0_1px_rgba(16,185,129,0.24)] cursor-pointer'
+                          : 'bg-[#0d1118] hover:bg-[#111620] border-[rgba(148,210,255,0.14)] hover:border-[#38bdf8]/40 cursor-pointer'
                       }`}
                     >
                       <PaymentIcon
@@ -428,8 +465,12 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
                         <div className="text-[12px] sm:text-[13px] font-semibold text-white leading-tight truncate">
                           {net.title}
                         </div>
-                        <div className="text-[10.5px] sm:text-[11px] text-slate-400 leading-tight mt-0.5 truncate">
-                          {net.chain}
+                        <div
+                          className={`text-[10.5px] sm:text-[11px] leading-tight mt-0.5 truncate ${
+                            isUnavailable ? 'text-rose-300/90' : 'text-slate-400'
+                          }`}
+                        >
+                          {isUnavailable ? 'Unavailable' : net.chain}
                         </div>
                       </div>
                     </button>
@@ -661,27 +702,53 @@ export const DirectDepositModal: React.FC<DirectDepositModalProps> = ({
               {submissionError && (
                 <div
                   data-testid="deposit-submission-error"
-                  className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-3.5 py-2.5 text-xs text-rose-200 flex items-center justify-between gap-3"
+                  className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-3.5 py-2.5 text-xs text-rose-200 space-y-2"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                    <span className="leading-snug">{submissionError}</span>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span className="leading-snug">{submissionError}</span>
+                    </div>
+                    {!unavailableCurrencies.includes(selectedCurrency) && (
+                      <button
+                        type="submit"
+                        disabled={isGeneratingInvoice}
+                        className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-100 font-semibold text-[11px] shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    )}
                   </div>
-                  <button
-                    type="submit"
-                    disabled={isGeneratingInvoice}
-                    className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-100 font-semibold text-[11px] shrink-0 cursor-pointer"
-                  >
-                    Retry
-                  </button>
+                  {suggestedAlternatives.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                      {suggestedAlternatives.map((altCode) => {
+                        const altMeta = getNetworkDisplayMeta(altCode);
+                        return (
+                          <button
+                            key={altCode}
+                            type="button"
+                            data-testid={`switch-alt-network-${altCode}`}
+                            onClick={() => {
+                              setSelectedCurrency(altCode);
+                              setSubmissionError(null);
+                              setSuggestedAlternatives([]);
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-[#10b981]/20 border border-white/15 hover:border-[#10b981]/50 text-[11px] font-medium text-slate-100 transition-colors cursor-pointer"
+                          >
+                            Use {altMeta.title}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
               <button
                 type="submit"
                 data-testid="proceed-to-pay-btn"
-                disabled={isGeneratingInvoice}
-                className="w-full py-3 rounded-xl bg-[#10b981] hover:bg-[#059669] active:scale-[0.995] disabled:opacity-60 text-[#04140d] font-semibold text-sm transition-all cursor-pointer flex items-center justify-center gap-2 shadow-[0_8px_24px_-8px_rgba(16,185,129,0.5)]"
+                disabled={isGeneratingInvoice || unavailableCurrencies.includes(selectedCurrency)}
+                className="w-full py-3 rounded-xl bg-[#10b981] hover:bg-[#059669] active:scale-[0.995] disabled:opacity-60 disabled:cursor-not-allowed text-[#04140d] font-semibold text-sm transition-all cursor-pointer flex items-center justify-center gap-2 shadow-[0_8px_24px_-8px_rgba(16,185,129,0.5)]"
               >
                 {isGeneratingInvoice ? (
                   <>

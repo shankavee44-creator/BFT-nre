@@ -535,6 +535,29 @@ export interface NowPaymentsClassifiedError {
   message: string;
 }
 
+export const PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES = [
+  "usdttrc20",
+  "usdtbsc",
+  "usdtmatic",
+  "usdterc20",
+  "trx",
+  "btc",
+] as const;
+
+export function buildNowPaymentsAlternativeCurrencies(
+  excludedCurrency: string,
+  activeCurrencies?: string[] | null
+): string[] {
+  const excluded = String(excludedCurrency || "").trim().toLowerCase();
+  const basePool =
+    Array.isArray(activeCurrencies) && activeCurrencies.length > 0
+      ? PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES.filter((c) =>
+          activeCurrencies.some((a) => String(a || "").trim().toLowerCase() === c)
+        )
+      : [...PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES];
+  return basePool.filter((c) => c !== excluded);
+}
+
 /**
  * Maps upstream NOWPayments HTTP statuses, error codes, and network failures
  * into accurate client-facing HTTP statuses and actionable messages without
@@ -549,6 +572,7 @@ export function classifyNowPaymentsError(params: {
   isTimeout?: boolean;
   isNetworkError?: boolean;
   currencyGloballySupported?: boolean | null;
+  supportedCurrencies?: string[] | null;
 }): NowPaymentsClassifiedError {
   const httpStatus = Number(params.httpStatus || 0);
   const rawMessage = String(params.providerMessage || "").trim();
@@ -603,18 +627,25 @@ export function classifyNowPaymentsError(params: {
 
   if (
     httpStatus === 404 ||
+    httpStatus === 422 ||
     /currency|not[\s_-]*found|unsupported|unavailable|coin/.test(combined)
   ) {
+    const alternatives = buildNowPaymentsAlternativeCurrencies(
+      params.payCurrency,
+      params.supportedCurrencies
+    );
+    const altLabels = alternatives.map((c) => formatCryptoNetworkLabel(c)).join(", ");
+    const altClause = altLabels ? ` Please use an active network such as ${altLabels}.` : " Please try another active network.";
     const suffix =
       params.currencyGloballySupported === true
-        ? ` '${params.payCurrency}' (${params.networkLabel}) is supported globally by NOWPayments but may be disabled in the merchant dashboard or mismatched with the active API environment.`
-        : ` '${params.payCurrency}' (${params.networkLabel}) is not currently available from NOWPayments.`;
+        ? `${params.networkLabel} (${params.payCurrency}) is currently unavailable for this merchant account.`
+        : `${params.networkLabel} (${params.payCurrency}) is currently unavailable.`;
     return {
-      status: httpStatus === 404 ? 422 : 400,
-      code: "NOWPAYMENTS_CURRENCY_UNAVAILABLE",
+      status: 422,
+      code: "CURRENCY_UNAVAILABLE",
       message: rawMessage
-        ? `Unable to generate ${params.networkLabel} deposit address: ${rawMessage}`
-        : `Unable to generate deposit address:${suffix} Please try another network or contact support.`,
+        ? `${params.networkLabel} is currently unavailable: ${rawMessage}.${altClause}`
+        : `${suffix}${altClause}`,
     };
   }
 
@@ -826,23 +857,29 @@ export async function validateNowPaymentsCurrencyActive(params: {
     };
   }
 
-  const supportedPreferred = ["usdttrc20", "usdtbsc", "usdtmatic", "usdterc20", "btc", "trx"].filter(
-    (c) => entry!.currencies.has(c)
+  const supportedPreferred = PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES.filter((c) =>
+    entry!.currencies.has(c)
   );
-  const altLabels = supportedPreferred.map((c) => formatCryptoNetworkLabel(c)).join(", ");
+  const suggestedAlternatives = buildNowPaymentsAlternativeCurrencies(
+    requested,
+    supportedPreferred
+  );
+  const altLabels = suggestedAlternatives.map((c) => formatCryptoNetworkLabel(c)).join(", ");
   const reason =
     entry.source === "merchant_coins"
       ? `${params.networkLabel} (${requested}) is not enabled in the NOWPayments merchant dashboard.`
       : `${params.networkLabel} (${requested}) is not supported by NOWPayments.`;
 
   throw new LedgerBusinessError(
-    400,
-    "NOWPAYMENTS_CURRENCY_UNAVAILABLE",
-    `${reason}${altLabels ? ` Available networks: ${altLabels}.` : ""}`,
+    422,
+    "CURRENCY_UNAVAILABLE",
+    `${reason}${altLabels ? ` Please use an active network such as ${altLabels}.` : ""}`,
     {
       payCurrency: requested,
+      networkLabel: params.networkLabel,
       currencySource: entry.source,
       supportedCurrencies: supportedPreferred,
+      suggestedAlternatives,
     }
   );
 }
@@ -893,6 +930,7 @@ export async function createNowPaymentsInvoiceAtomic(
     allowSandbox: params.allowSandbox,
   });
   let currencyGloballySupported: boolean | null = null;
+  let activeSupportedCurrencies: string[] | null = null;
   if (params.validateCurrencies !== false) {
     const validation = await validateNowPaymentsCurrencyActive({
       apiBaseUrl: baseUrl,
@@ -902,6 +940,11 @@ export async function createNowPaymentsInvoiceAtomic(
     });
     payCurrency = validation.resolvedCurrency;
     currencyGloballySupported = validation.globallySupported;
+    if (validation.activeCurrencies && validation.activeCurrencies.length > 0) {
+      activeSupportedCurrencies = PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES.filter((c) =>
+        validation.activeCurrencies!.some((a) => String(a || "").trim().toLowerCase() === c)
+      );
+    }
   }
 
   const outgoingUrl = `${baseUrl}/payment`;
@@ -1040,22 +1083,29 @@ export async function createNowPaymentsInvoiceAtomic(
   const paymentId = livePayment?.payment_id ? String(livePayment.payment_id).trim() : "";
   const payAddress = livePayment?.pay_address ? String(livePayment.pay_address).trim() : "";
   if (!livePayment || !paymentId || !payAddress || /^PENDING-/i.test(paymentId)) {
-    const classified = classifyNowPaymentsError({
-      httpStatus: lastHttpStatus,
-      providerMessage: lastProviderMessage,
-      providerCode: lastProviderCode,
-      payCurrency,
-      networkLabel,
-      isTimeout: lastWasTimeout,
-      isNetworkError: lastWasNetworkError,
-      currencyGloballySupported,
-    });
-    throw new LedgerBusinessError(classified.status, classified.code, classified.message, {
-      ...(lastHttpStatus ? { upstreamStatus: lastHttpStatus } : {}),
-      payCurrency,
-      networkLabel,
-      ...(currencyGloballySupported !== null ? { currencyGloballySupported } : {}),
-    });
+      const classified = classifyNowPaymentsError({
+        httpStatus: lastHttpStatus,
+        providerMessage: lastProviderMessage,
+        providerCode: lastProviderCode,
+        payCurrency,
+        networkLabel,
+        isTimeout: lastWasTimeout,
+        isNetworkError: lastWasNetworkError,
+        currencyGloballySupported,
+        supportedCurrencies: activeSupportedCurrencies,
+      });
+      const isCurrencyUnavailable = classified.code === "CURRENCY_UNAVAILABLE";
+      const suggestedAlternatives = isCurrencyUnavailable
+        ? buildNowPaymentsAlternativeCurrencies(payCurrency, activeSupportedCurrencies)
+        : undefined;
+      throw new LedgerBusinessError(classified.status, classified.code, classified.message, {
+        ...(lastHttpStatus ? { upstreamStatus: lastHttpStatus } : {}),
+        payCurrency,
+        networkLabel,
+        ...(currencyGloballySupported !== null ? { currencyGloballySupported } : {}),
+        ...(activeSupportedCurrencies ? { supportedCurrencies: activeSupportedCurrencies } : {}),
+        ...(suggestedAlternatives ? { suggestedAlternatives } : {}),
+      });
   }
 
   const payAmountRaw = Number(livePayment.pay_amount);

@@ -462,12 +462,16 @@ test("createNowPaymentsInvoiceAtomic retries Polygon alias on 404, normalizes mi
   }
 });
 
-test("createNowPaymentsInvoiceAtomic surfaces 422 currency-unavailable (never opaque 502) when non-JSON 404 persists", async () => {
+test("createNowPaymentsInvoiceAtomic surfaces 422 CURRENCY_UNAVAILABLE once (no retry loop) with alternative networks for usdttrc20", async () => {
   const queries: Array<{ sql: string; params?: any[] }> = [];
   const origFetch = globalThis.fetch;
   const origError = console.error;
   console.error = () => {};
-  globalThis.fetch = (async () => new Response("Not Found", { status: 404 })) as any;
+  let paymentCalls = 0;
+  globalThis.fetch = (async () => {
+    paymentCalls += 1;
+    return new Response("Not Found", { status: 404 });
+  }) as any;
 
   try {
     await assert.rejects(
@@ -482,9 +486,54 @@ test("createNowPaymentsInvoiceAtomic surfaces 422 currency-unavailable (never op
       (err: any) =>
         err instanceof LedgerBusinessError &&
         err.status === 422 &&
-        err.code === "NOWPAYMENTS_CURRENCY_UNAVAILABLE" &&
-        err.message.includes("usdttrc20")
+        err.code === "CURRENCY_UNAVAILABLE" &&
+        err.message.includes("usdttrc20") &&
+        Array.isArray(err.details?.suggestedAlternatives) &&
+        !err.details.suggestedAlternatives.includes("usdttrc20") &&
+        err.details.suggestedAlternatives.includes("usdtbsc") &&
+        err.details.suggestedAlternatives.includes("usdtmatic")
     );
+    assert.equal(paymentCalls, 1, "Must not retry in a loop for unavailable usdttrc20");
+    assert.equal(queries.length, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+    console.error = origError;
+  }
+});
+
+test("createNowPaymentsInvoiceAtomic handles upstream HTTP 422 without retrying in a loop", async () => {
+  const queries: Array<{ sql: string; params?: any[] }> = [];
+  const origFetch = globalThis.fetch;
+  const origError = console.error;
+  console.error = () => {};
+  let paymentCalls = 0;
+  globalThis.fetch = (async () => {
+    paymentCalls += 1;
+    return new Response(
+      JSON.stringify({ message: "Can not create payment for selected currency" }),
+      { status: 422, headers: { "Content-Type": "application/json" } }
+    );
+  }) as any;
+
+  try {
+    await assert.rejects(
+      () =>
+        createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+          userProfile: { id: "usr_1", email: "trader@example.com" },
+          amountUsd: 50,
+          payCurrency: "usdttrc20",
+          apiKey: "TESTKEY1-TESTKEY2-TESTKEY3-TESTKEY4",
+          validateCurrencies: false,
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 422 &&
+        err.code === "CURRENCY_UNAVAILABLE" &&
+        Array.isArray(err.details?.suggestedAlternatives) &&
+        err.details.suggestedAlternatives.includes("trx") &&
+        err.details.suggestedAlternatives.includes("btc")
+    );
+    assert.equal(paymentCalls, 1, "HTTP 422 must never retry in a loop");
     assert.equal(queries.length, 0);
   } finally {
     globalThis.fetch = origFetch;
@@ -533,10 +582,12 @@ test("classifyNowPaymentsError maps upstream statuses without raw 502 masking", 
     payCurrency: "usdttrc20",
     networkLabel: "USDT (TRC-20)",
     currencyGloballySupported: true,
+    supportedCurrencies: ["usdtbsc", "usdtmatic", "trx", "btc"],
   });
   assert.equal(notFound.status, 422);
-  assert.equal(notFound.code, "NOWPAYMENTS_CURRENCY_UNAVAILABLE");
-  assert.ok(notFound.message.includes("merchant dashboard"));
+  assert.equal(notFound.code, "CURRENCY_UNAVAILABLE");
+  assert.ok(notFound.message.includes("USDT (BEP-20)"));
+  assert.ok(notFound.message.includes("USDT (Polygon)"));
 
   const netErr = classifyNowPaymentsError({
     isNetworkError: true,
@@ -575,9 +626,11 @@ test("validateNowPaymentsCurrencyActive checks /merchant/coins, handles 403 auth
       }),
     (err: any) =>
       err instanceof LedgerBusinessError &&
-      err.status === 400 &&
-      err.code === "NOWPAYMENTS_CURRENCY_UNAVAILABLE" &&
-      err.message.includes("not enabled in the NOWPayments merchant dashboard")
+      err.status === 422 &&
+      err.code === "CURRENCY_UNAVAILABLE" &&
+      err.message.includes("not enabled in the NOWPayments merchant dashboard") &&
+      Array.isArray(err.details?.suggestedAlternatives) &&
+      err.details.suggestedAlternatives.includes("usdttrc20")
   );
 
   // 3. 403 INVALID_API_KEY fails immediately with 503 NOWPAYMENTS_AUTH_ERROR

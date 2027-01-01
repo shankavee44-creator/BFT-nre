@@ -297,3 +297,131 @@ export function formatDepositMethodDisplay(row: any): {
   return { methodTitle, currencyLine };
 }
 
+export interface UnavailableCurrencyResolution {
+  isCurrencyUnavailable: boolean;
+  unavailableCodes: NowPaymentsCurrencyCode[];
+  suggestedAlternatives: NowPaymentsCurrencyCode[];
+  message: string;
+}
+
+const VALID_DEPOSIT_CODES = new Set<NowPaymentsCurrencyCode>(
+  DEPOSIT_NETWORK_OPTIONS.map((opt) => opt.code)
+);
+
+function normalizeDepositCodeOrNull(raw?: string | null): NowPaymentsCurrencyCode | null {
+  const compact = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_()\-/]+/g, '');
+  if (!compact) return null;
+  if (compact === 'usdtmatic' || compact === 'usdtpolygon' || compact === 'polygon' || compact === 'matic') {
+    return 'usdtmatic';
+  }
+  if (compact === 'usdtbsc' || compact === 'usdtbep20' || compact === 'bep20') {
+    return 'usdtbsc';
+  }
+  if (compact === 'usdttrc20' || compact === 'trc20') {
+    return 'usdttrc20';
+  }
+  if (compact === 'usdterc20' || compact === 'erc20') {
+    return 'usdterc20';
+  }
+  if (compact === 'btc' || compact === 'bitcoin') {
+    return 'btc';
+  }
+  if (compact === 'trx' || compact === 'tron') {
+    return 'trx';
+  }
+  return VALID_DEPOSIT_CODES.has(compact as NowPaymentsCurrencyCode)
+    ? (compact as NowPaymentsCurrencyCode)
+    : null;
+}
+
+export function formatCurrencyUnavailableMessage(
+  unavailableCode: string,
+  alternativeCodes: NowPaymentsCurrencyCode[]
+): string {
+  const failedMeta = getNetworkDisplayMeta(unavailableCode);
+  const altNames = alternativeCodes.map((code) => getNetworkDisplayMeta(code).title);
+  if (altNames.length === 0) {
+    return `${failedMeta.title} is currently unavailable for deposits. Please try again later.`;
+  }
+  return `${failedMeta.title} is currently unavailable. Please choose an active network: ${altNames.join(', ')}.`;
+}
+
+/**
+ * Pure state transition helper for Deposit modal currency availability when
+ * `POST /api/deposits/nowpayments` returns HTTP 422 / `CURRENCY_UNAVAILABLE`.
+ */
+export function resolveUnavailableCurrencyState(
+  currentUnavailable: NowPaymentsCurrencyCode[],
+  requestedCode: NowPaymentsCurrencyCode,
+  response: {
+    status?: number;
+    code?: string;
+    error?: string;
+    payCurrency?: string;
+    supportedCurrencies?: string[];
+    suggestedAlternatives?: string[];
+  }
+): UnavailableCurrencyResolution {
+  const isCurrencyUnavailable =
+    response?.code === 'CURRENCY_UNAVAILABLE' ||
+    response?.code === 'NOWPAYMENTS_CURRENCY_UNAVAILABLE' ||
+    Number(response?.status) === 422;
+
+  if (!isCurrencyUnavailable) {
+    return {
+      isCurrencyUnavailable: false,
+      unavailableCodes: currentUnavailable,
+      suggestedAlternatives: [],
+      message: response?.error || 'NOWPayments did not return a valid deposit address. Please try again.',
+    };
+  }
+
+  const nextUnavailable = new Set<NowPaymentsCurrencyCode>(currentUnavailable);
+  const failedNormalized = normalizeDepositCodeOrNull(response?.payCurrency) || requestedCode;
+  nextUnavailable.add(failedNormalized);
+
+  if (Array.isArray(response?.supportedCurrencies) && response.supportedCurrencies.length > 0) {
+    const activeSet = new Set<NowPaymentsCurrencyCode>();
+    for (const raw of response.supportedCurrencies) {
+      const normalized = normalizeDepositCodeOrNull(raw);
+      if (normalized) activeSet.add(normalized);
+    }
+    if (activeSet.size > 0) {
+      for (const opt of DEPOSIT_NETWORK_OPTIONS) {
+        if (!activeSet.has(opt.code)) {
+          nextUnavailable.add(opt.code);
+        }
+      }
+    }
+  }
+
+  const rawAlts = Array.isArray(response?.suggestedAlternatives) && response.suggestedAlternatives.length > 0
+    ? response.suggestedAlternatives
+    : ['usdtbsc', 'usdtmatic', 'usdterc20', 'trx', 'btc'];
+  const altSet = new Set<NowPaymentsCurrencyCode>();
+  for (const raw of rawAlts) {
+    const normalized = normalizeDepositCodeOrNull(raw);
+    if (normalized && !nextUnavailable.has(normalized)) {
+      altSet.add(normalized);
+    }
+  }
+
+  const suggestedAlternatives = Array.from(altSet);
+  const unavailableCodes = Array.from(nextUnavailable);
+  const message =
+    suggestedAlternatives.length > 0
+      ? formatCurrencyUnavailableMessage(failedNormalized, suggestedAlternatives)
+      : response?.error || formatCurrencyUnavailableMessage(failedNormalized, []);
+
+  return {
+    isCurrencyUnavailable: true,
+    unavailableCodes,
+    suggestedAlternatives,
+    message,
+  };
+}
+
+

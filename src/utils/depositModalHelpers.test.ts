@@ -11,6 +11,8 @@ import {
   formatDepositAccountLabel,
   normalizeDepositHistoryStatus,
   formatDepositMethodDisplay,
+  formatCurrencyUnavailableMessage,
+  resolveUnavailableCurrencyState,
 } from './depositModalHelpers';
 
 describe('depositModalHelpers', () => {
@@ -178,5 +180,37 @@ describe('depositModalHelpers', () => {
       }
     );
   });
+
+  it('handles HTTP 422 CURRENCY_UNAVAILABLE by marking unavailable networks and suggesting active alternatives', () => {
+    const res422 = resolveUnavailableCurrencyState([], 'usdttrc20', {
+      status: 422,
+      code: 'CURRENCY_UNAVAILABLE',
+      payCurrency: 'usdttrc20',
+      supportedCurrencies: ['usdtbsc', 'usdtmatic', 'trx', 'btc'],
+      suggestedAlternatives: ['usdtbsc', 'usdtmatic', 'trx', 'btc'],
+    });
+    assert.equal(res422.isCurrencyUnavailable, true);
+    assert.ok(res422.unavailableCodes.includes('usdttrc20'));
+    assert.ok(res422.unavailableCodes.includes('usdterc20'));
+    assert.deepEqual(res422.suggestedAlternatives, ['usdtbsc', 'usdtmatic', 'trx', 'btc']);
+    assert.ok(res422.message.includes('USDT (TRC-20)'));
+    assert.ok(res422.message.includes('USDT (BEP-20)'));
+    assert.ok(res422.message.includes('USDT (Polygon)'));
+
+    const passThrough = resolveUnavailableCurrencyState(['usdttrc20'], 'usdtbsc', {
+      status: 503,
+      code: 'NOWPAYMENTS_UNAVAILABLE',
+      error: 'Temporarily down',
+    });
+    assert.equal(passThrough.isCurrencyUnavailable, false);
+    assert.deepEqual(passThrough.unavailableCodes, ['usdttrc20']);
+    assert.deepEqual(passThrough.suggestedAlternatives, []);
+    assert.equal(passThrough.message, 'Temporarily down');
+
+    assert.ok(
+      formatCurrencyUnavailableMessage('usdttrc20', ['usdtbsc', 'trx']).includes('TRON (TRX)')
+    );
+  });
 });
+
 

@@ -1627,7 +1627,15 @@ export async function apiCreateNowPaymentsPayment(params: {
     }
     return {
       ok: false,
+      status: res.status,
       code: data?.code,
+      payCurrency: data?.payCurrency,
+      supportedCurrencies: Array.isArray(data?.supportedCurrencies)
+        ? data.supportedCurrencies
+        : undefined,
+      suggestedAlternatives: Array.isArray(data?.suggestedAlternatives)
+        ? data.suggestedAlternatives
+        : undefined,
       error: data?.error || `Failed to create payment invoice (HTTP ${res.status}).`,
     };
   } catch (err: any) {
