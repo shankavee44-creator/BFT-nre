@@ -431,8 +431,10 @@ export function resolveUnavailableCurrencyState(
   response: {
     status?: number;
     code?: string;
+    message?: string;
     error?: string;
     payCurrency?: string;
+    currencySource?: string;
     supportedCurrencies?: string[];
     suggestedAlternatives?: string[];
   }
@@ -447,7 +449,10 @@ export function resolveUnavailableCurrencyState(
       unavailableCodes: currentUnavailable,
       suggestedAlternatives: [],
       nextSelectedCurrency: selectFirstAvailableDepositNetwork(currentUnavailable, requestedCode),
-      message: response?.error || 'NOWPayments did not return a valid deposit address. Please try again.',
+      message:
+        response?.message ||
+        response?.error ||
+        'NOWPayments did not return a valid deposit address. Please try again.',
     };
   }
 
@@ -456,15 +461,21 @@ export function resolveUnavailableCurrencyState(
   nextUnavailable.add(failedNormalized);
   nextUnavailable.add(requestedCode);
 
-  if (Array.isArray(response?.supportedCurrencies)) {
+  if (
+    Array.isArray(response?.supportedCurrencies) &&
+    response.supportedCurrencies.length > 0 &&
+    response?.currencySource !== 'degraded_fallback'
+  ) {
     const activeSet = new Set<NowPaymentsCurrencyCode>();
     for (const raw of response.supportedCurrencies) {
       const normalized = normalizeDepositCodeOrNull(raw);
       if (normalized) activeSet.add(normalized);
     }
-    for (const opt of DEPOSIT_NETWORK_OPTIONS) {
-      if (!activeSet.has(opt.code)) {
-        nextUnavailable.add(opt.code);
+    if (activeSet.size > 0) {
+      for (const opt of DEPOSIT_NETWORK_OPTIONS) {
+        if (!activeSet.has(opt.code)) {
+          nextUnavailable.add(opt.code);
+        }
       }
     }
   }
@@ -488,7 +499,7 @@ export function resolveUnavailableCurrencyState(
   const message =
     suggestedAlternatives.length > 0
       ? formatCurrencyUnavailableMessage(failedNormalized, suggestedAlternatives)
-      : response?.error || formatCurrencyUnavailableMessage(failedNormalized, []);
+      : response?.message || response?.error || formatCurrencyUnavailableMessage(failedNormalized, []);
 
   return {
     isCurrencyUnavailable: true,
@@ -498,6 +509,40 @@ export function resolveUnavailableCurrencyState(
     message,
   };
 }
+
+export interface DepositNetworkSwitchTransition {
+  accepted: boolean;
+  selectedCurrency: NowPaymentsCurrencyCode;
+  submissionError: string | null;
+  suggestedAlternatives: NowPaymentsCurrencyCode[];
+}
+
+/**
+ * Pure state transition when the user selects another deposit network
+ * (`USDT (Polygon)`, `USDT (ERC-20)`, `TRON (TRX)`, `Bitcoin (BTC)`, etc.).
+ * Immediately clears any stale `CURRENCY_UNAVAILABLE` / 422 banner and suggestion chips.
+ */
+export function resolveNetworkSwitchState(
+  nextCode: NowPaymentsCurrencyCode,
+  currentSelected: NowPaymentsCurrencyCode,
+  unavailableCodes: readonly NowPaymentsCurrencyCode[]
+): DepositNetworkSwitchTransition {
+  if (!canSubmitDepositForNetwork(nextCode, unavailableCodes)) {
+    return {
+      accepted: false,
+      selectedCurrency: currentSelected,
+      submissionError: null,
+      suggestedAlternatives: [],
+    };
+  }
+  return {
+    accepted: true,
+    selectedCurrency: nextCode,
+    submissionError: null,
+    suggestedAlternatives: [],
+  };
+}
+
 
 
 

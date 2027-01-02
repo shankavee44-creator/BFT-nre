@@ -16,6 +16,7 @@ import {
   selectFirstAvailableDepositNetwork,
   canSubmitDepositForNetwork,
   resolveDepositRequestCurrencies,
+  resolveNetworkSwitchState,
 } from './depositModalHelpers';
 
 describe('depositModalHelpers', () => {
@@ -281,7 +282,46 @@ describe('depositModalHelpers', () => {
       pay_currency: 'trx',
     });
   });
+
+  it('clears stale CURRENCY_UNAVAILABLE / 422 banners immediately on network switch and ignores empty/degraded supportedCurrencies', () => {
+    // Empty supportedCurrencies must NOT disable all 6 networks
+    const emptySupported = resolveUnavailableCurrencyState([], 'usdttrc20', {
+      status: 422,
+      code: 'CURRENCY_UNAVAILABLE',
+      currencySource: 'degraded_fallback',
+      supportedCurrencies: [],
+      message: 'USDT (TRC-20) is unavailable',
+    });
+    assert.equal(emptySupported.isCurrencyUnavailable, true);
+    assert.deepEqual(emptySupported.unavailableCodes, ['usdttrc20']);
+    assert.equal(canSubmitDepositForNetwork('usdtmatic', emptySupported.unavailableCodes), true);
+    assert.equal(canSubmitDepositForNetwork('usdterc20', emptySupported.unavailableCodes), true);
+    assert.equal(canSubmitDepositForNetwork('trx', emptySupported.unavailableCodes), true);
+    assert.equal(canSubmitDepositForNetwork('btc', emptySupported.unavailableCodes), true);
+
+    // Switching to any active network clears submissionError and suggestedAlternatives immediately
+    for (const target of ['usdtmatic', 'usdterc20', 'trx', 'btc'] as const) {
+      const switched = resolveNetworkSwitchState(target, 'usdttrc20', ['usdttrc20', 'usdtbsc']);
+      assert.deepEqual(switched, {
+        accepted: true,
+        selectedCurrency: target,
+        submissionError: null,
+        suggestedAlternatives: [],
+      });
+    }
+
+    // Non-currency 422 surfaces exact message without marking Polygon unavailable
+    const upstream422 = resolveUnavailableCurrencyState([], 'usdtmatic', {
+      status: 422,
+      code: 'NOWPAYMENTS_UPSTREAM_REJECTED',
+      message: 'NOWPayments upstream rejected the payment request (HTTP 404: Not found).',
+    });
+    assert.equal(upstream422.isCurrencyUnavailable, false);
+    assert.deepEqual(upstream422.unavailableCodes, []);
+    assert.ok(upstream422.message.includes('HTTP 404: Not found'));
+  });
 });
+
 
 
 

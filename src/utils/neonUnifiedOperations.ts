@@ -518,6 +518,27 @@ export function sanitizeNowPaymentsLogText(raw: string, apiKey?: string | null):
   return text.slice(0, 500);
 }
 
+/**
+ * Extracts a clean, HTML-stripped, secret-redacted snippet from a non-JSON upstream
+ * response body (e.g. plain-text "Not found" or Cloudflare edge rejection HTML)
+ * so 422 diagnostics never lose the real upstream rejection reason.
+ */
+export function extractSafeNowPaymentsUpstreamSnippet(
+  rawText: string,
+  apiKey?: string | null
+): string {
+  const raw = String(rawText || "").trim();
+  if (!raw) return "";
+  const stripped = raw
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!stripped) return "";
+  return sanitizeNowPaymentsLogText(stripped, apiKey).slice(0, 180);
+}
+
 export function normalizeNowPaymentsApiKey(raw?: string | null): string {
   let key = String(raw || "").trim();
   if (!key) return "";
@@ -703,6 +724,11 @@ export interface NowPaymentsRuntimeConfigDiagnostics {
   ipnCallbackSource: "explicit" | "env_app_url" | "request_origin" | "omitted_local" | "none";
   currencyAllowlist: string[];
   currencyAllowlistCustom: boolean;
+  currencyAllowlistEnvVar:
+    | "NOWPAYMENTS_CURRENCY_ALLOWLIST"
+    | "NOWPAYMENTS_CURRENCY_LIST"
+    | "NOWPAYMENTS_CURRENCIES"
+    | "default";
 }
 
 export interface ResolvedNowPaymentsRuntimeConfig extends NowPaymentsRuntimeConfigDiagnostics {
@@ -727,6 +753,8 @@ export function resolveNowPaymentsRuntimeConfig(params: {
   rawAppUrl?: string | null;
   requestOrigin?: string | null;
   rawCurrencyAllowlist?: string | null;
+  rawCurrencyList?: string | null;
+  rawCurrencies?: string | null;
 }): ResolvedNowPaymentsRuntimeConfig {
   const apiKey = normalizeNowPaymentsApiKey(params.rawApiKey);
   const ipnSecret = normalizeNowPaymentsApiKey(params.rawIpnSecret);
@@ -753,10 +781,20 @@ export function resolveNowPaymentsRuntimeConfig(params: {
     envAppUrl: params.rawAppUrl,
     requestOrigin: params.requestOrigin,
   });
-  const currencyAllowlistCustom = Boolean(
-    String(params.rawCurrencyAllowlist || "").trim().replace(/^["']|["']$/g, "")
-  );
-  const currencyAllowlist = resolveNowPaymentsCurrencyAllowlist(params.rawCurrencyAllowlist);
+  const trimmedAllowlist = String(params.rawCurrencyAllowlist || "").trim().replace(/^["']|["']$/g, "");
+  const trimmedCurrencyList = String(params.rawCurrencyList || "").trim().replace(/^["']|["']$/g, "");
+  const trimmedCurrencies = String(params.rawCurrencies || "").trim().replace(/^["']|["']$/g, "");
+  const effectiveRawAllowlist = trimmedAllowlist || trimmedCurrencyList || trimmedCurrencies || null;
+  const currencyAllowlistEnvVar: NowPaymentsRuntimeConfigDiagnostics["currencyAllowlistEnvVar"] =
+    trimmedAllowlist
+      ? "NOWPAYMENTS_CURRENCY_ALLOWLIST"
+      : trimmedCurrencyList
+        ? "NOWPAYMENTS_CURRENCY_LIST"
+        : trimmedCurrencies
+          ? "NOWPAYMENTS_CURRENCIES"
+          : "default";
+  const currencyAllowlistCustom = Boolean(effectiveRawAllowlist);
+  const currencyAllowlist = resolveNowPaymentsCurrencyAllowlist(effectiveRawAllowlist);
 
   const diagnostics: NowPaymentsRuntimeConfigDiagnostics = {
     runtimeEnv: params.runtimeEnv || "unknown",
@@ -776,6 +814,7 @@ export function resolveNowPaymentsRuntimeConfig(params: {
     ipnCallbackSource: ipn.source,
     currencyAllowlist,
     currencyAllowlistCustom,
+    currencyAllowlistEnvVar,
   };
 
   return {
@@ -913,6 +952,21 @@ export function classifyNowPaymentsError(params: {
       status: 400,
       code: "NOWPAYMENTS_MIN_AMOUNT",
       message: rawMessage || "Deposit amount is below the minimum supported by NOWPayments for this network.",
+    };
+  }
+
+  const isPlainGenericRouteNotFound =
+    httpStatus === 404 &&
+    !rawCode &&
+    /^(?:not[\s_-]*found|404[\s_-]*not[\s_-]*found|cannot\s+post\b.*|page\s+not\s+found|error\s*404\b.*)$/i.test(
+      rawMessage
+    );
+
+  if (isPlainGenericRouteNotFound) {
+    return {
+      status: 422,
+      code: "NOWPAYMENTS_UPSTREAM_REJECTED",
+      message: `NOWPayments upstream rejected the payment request (HTTP 404: ${rawMessage}). Please retry shortly.`,
     };
   }
 
@@ -1158,6 +1212,7 @@ async function fetchLiveNowPaymentsCurrencyList(params: {
         Accept: "application/json",
         "User-Agent": "BinaryFundedTrader/1.0",
       },
+      redirect: "follow",
       signal: merchantCtrl.signal,
     });
     diagnostics.merchantStatus = mRes.status;
@@ -1238,6 +1293,7 @@ async function fetchLiveNowPaymentsCurrencyList(params: {
         Accept: "application/json",
         "User-Agent": "BinaryFundedTrader/1.0",
       },
+      redirect: "follow",
       signal: pubCtrl.signal,
     });
     diagnostics.currenciesStatus = cRes.status;
@@ -1559,6 +1615,9 @@ export async function validateNowPaymentsCurrencyActive(params: {
         }`,
         {
           source: "local_validation",
+          upstreamStatus: null,
+          upstreamCode: null,
+          upstreamMessage: null,
           payCurrency: canonicalRequested,
           networkLabel: params.networkLabel,
           upstreamReason: localReason,
@@ -1658,6 +1717,9 @@ export async function validateNowPaymentsCurrencyActive(params: {
     `${reason}${altLabels ? ` Please use an active network such as ${altLabels}.` : ""}`,
     {
       source: "local_validation",
+      upstreamStatus: null,
+      upstreamCode: null,
+      upstreamMessage: null,
       payCurrency: requested,
       networkLabel: params.networkLabel,
       upstreamReason: entry.source === "merchant_coins" ? "not_in_merchant_coins" : "not_in_currencies",
@@ -1776,6 +1838,7 @@ export async function createNowPaymentsInvoiceAtomic(
   );
 
   const outgoingUrl = `${baseUrl}/payment`;
+  const primaryPayCurrencySent = payCurrency;
   let livePayment: Record<string, any> | null = null;
   let lastHttpStatus = 0;
   let lastProviderMessage = "";
@@ -1783,6 +1846,12 @@ export async function createNowPaymentsInvoiceAtomic(
   let lastWasTimeout = false;
   let lastWasNetworkError = false;
   let triedAliasFallback = false;
+  let primaryAttemptFailure: {
+    httpStatus: number;
+    providerMessage: string;
+    providerCode: string;
+    payCurrency: string;
+  } | null = null;
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     const controller = new AbortController();
@@ -1805,6 +1874,7 @@ export async function createNowPaymentsInvoiceAtomic(
           "User-Agent": "BinaryFundedTrader/1.0",
         },
         body: JSON.stringify(requestPayload),
+        redirect: "follow",
         signal: controller.signal,
       });
       const rawText = await res.text().catch(() => "");
@@ -1824,9 +1894,20 @@ export async function createNowPaymentsInvoiceAtomic(
       const sanitizedBody = sanitizeNowPaymentsLogText(rawText, apiKey);
       const parsedMessage = String(parsed?.message || parsed?.error || "").trim();
       const parsedCode = String(parsed?.code || "").trim();
+      const effectiveProviderMessage =
+        parsedMessage || extractSafeNowPaymentsUpstreamSnippet(rawText, apiKey);
+      const isPlainGenericRouteNotFound =
+        res.status === 404 &&
+        !parsedCode &&
+        /^(?:not[\s_-]*found|404[\s_-]*not[\s_-]*found|cannot\s+post\b.*|page\s+not\s+found|error\s*404\b.*)$/i.test(
+          effectiveProviderMessage
+        );
       const isCurrencyOrNotFound =
-        res.status === 404 ||
-        /currency|not[\s_-]*found|unsupported|unavailable/i.test(`${parsedMessage} ${parsedCode} ${sanitizedBody}`);
+        !isPlainGenericRouteNotFound &&
+        (res.status === 404 ||
+          /currency|coin|not[\s_-]*found|unsupported|unavailable|can\s*not create payment for|cannot create payment for/i.test(
+            `${effectiveProviderMessage} ${parsedCode} ${sanitizedBody}`
+          ));
       const fallbackCurrency = !triedAliasFallback
         ? resolveNowPaymentsCurrencyFallback(payCurrency)
         : null;
@@ -1862,7 +1943,9 @@ export async function createNowPaymentsInvoiceAtomic(
           merchantCoinCount,
           currencyGloballySupported,
           upstreamCode: parsedCode ? sanitizeNowPaymentsLogText(parsedCode, apiKey) : null,
-          upstreamMessage: parsedMessage ? sanitizeNowPaymentsLogText(parsedMessage, apiKey) : null,
+          upstreamMessage: effectiveProviderMessage
+            ? sanitizeNowPaymentsLogText(effectiveProviderMessage, apiKey)
+            : null,
           responseBody: sanitizedBody || "<empty>",
           ...(res.status === 404 || res.status === 422
             ? {
@@ -1873,6 +1956,14 @@ export async function createNowPaymentsInvoiceAtomic(
       );
 
       if (isCurrencyOrNotFound && fallbackCurrency) {
+        if (!primaryAttemptFailure) {
+          primaryAttemptFailure = {
+            httpStatus: res.status,
+            providerMessage: effectiveProviderMessage,
+            providerCode: parsedCode,
+            payCurrency,
+          };
+        }
         console.warn(
           "[NOWPayments] Retrying Polygon USDT alias after non-OK response",
           JSON.stringify({
@@ -1887,9 +1978,17 @@ export async function createNowPaymentsInvoiceAtomic(
         continue;
       }
 
-      lastHttpStatus = res.status;
-      lastProviderMessage = parsedMessage;
-      lastProviderCode = parsedCode;
+      if (triedAliasFallback && primaryAttemptFailure) {
+        // Alias fallback (e.g. usdtpolygon) also failed: preserve the real primary attempt error
+        lastHttpStatus = primaryAttemptFailure.httpStatus;
+        lastProviderMessage = primaryAttemptFailure.providerMessage || effectiveProviderMessage;
+        lastProviderCode = primaryAttemptFailure.providerCode || parsedCode;
+        payCurrency = primaryAttemptFailure.payCurrency;
+      } else {
+        lastHttpStatus = res.status;
+        lastProviderMessage = effectiveProviderMessage;
+        lastProviderCode = parsedCode;
+      }
       lastWasTimeout = false;
       lastWasNetworkError = false;
 
@@ -2009,6 +2108,7 @@ export async function createNowPaymentsInvoiceAtomic(
             ipnCallbackHost: ipn.host,
             currencyAllowlist: allowlist,
             payCurrency: failedCanonical,
+            upstreamPayCurrencySent: primaryPayCurrencySent,
             currencySource,
             cacheHit: currencyCacheHit,
             staleServed: currencyStaleServed,
@@ -2029,6 +2129,7 @@ export async function createNowPaymentsInvoiceAtomic(
             apiMode,
             apiKeyFingerprint,
             payCurrency: failedCanonical,
+            upstreamPayCurrencySent: primaryPayCurrencySent,
             currencySource,
             cacheHit: currencyCacheHit,
             staleServed: currencyStaleServed,
@@ -2037,22 +2138,21 @@ export async function createNowPaymentsInvoiceAtomic(
         );
       }
 
-      const exposeUpstreamStatus =
-        lastHttpStatus > 0 && !(isCurrencyUnavailable && lastHttpStatus === 404);
-
       throw new LedgerBusinessError(classified.status, classified.code, classified.message, {
         source: "upstream_nowpayments",
         ...(failureCategory ? { failureCategory } : {}),
-        ...(exposeUpstreamStatus ? { upstreamStatus: lastHttpStatus } : {}),
+        upstreamStatus: lastHttpStatus > 0 ? lastHttpStatus : null,
         ...(isCurrencyUnavailable ? { upstreamReason: "provider_currency_unavailable" } : {}),
-        ...(sanitizedUpstreamCode ? { upstreamCode: sanitizedUpstreamCode } : {}),
-        ...(sanitizedUpstreamMessage ? { upstreamMessage: sanitizedUpstreamMessage } : {}),
+        upstreamCode: sanitizedUpstreamCode || null,
+        upstreamMessage: sanitizedUpstreamMessage || null,
         payCurrency: failedCanonical,
+        upstreamPayCurrencySent: primaryPayCurrencySent,
         networkLabel,
         currencySource,
         cacheHit: currencyCacheHit,
         staleServed: currencyStaleServed,
         apiMode,
+        ipnCallbackHost: ipn.host,
         currencyGloballySupported,
         supportedCurrencies: remainingSupportedCurrencies,
         ...(suggestedAlternatives ? { suggestedAlternatives } : {}),

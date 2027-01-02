@@ -1637,15 +1637,17 @@ export async function apiCreateNowPaymentsPayment(params: {
       }
       return data;
     }
+    const resolvedError =
+      data?.message || data?.error || `Failed to create payment invoice (HTTP ${res.status}).`;
     return {
       ok: false,
       status: res.status,
       code: data?.code,
       source: data?.source,
       payCurrency: data?.payCurrency,
-      upstreamStatus: data?.upstreamStatus,
-      upstreamCode: data?.upstreamCode,
-      upstreamMessage: data?.upstreamMessage,
+      upstreamStatus: data?.upstreamStatus ?? null,
+      upstreamCode: data?.upstreamCode ?? null,
+      upstreamMessage: data?.upstreamMessage ?? null,
       currencySource: data?.currencySource,
       cacheHit: data?.cacheHit,
       apiMode: data?.apiMode,
@@ -1655,7 +1657,8 @@ export async function apiCreateNowPaymentsPayment(params: {
       suggestedAlternatives: Array.isArray(data?.suggestedAlternatives)
         ? data.suggestedAlternatives
         : undefined,
-      error: data?.error || `Failed to create payment invoice (HTTP ${res.status}).`,
+      message: resolvedError,
+      error: resolvedError,
     };
   } catch (err: any) {
     return {

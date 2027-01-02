@@ -174,6 +174,8 @@ export interface WorkerEnv extends RuntimeDatabaseEnv {
   NOWPAYMENTS_ALLOW_SANDBOX?: string;
   NOWPAYMENTS_SANDBOX?: string;
   NOWPAYMENTS_CURRENCY_ALLOWLIST?: string;
+  NOWPAYMENTS_CURRENCY_LIST?: string;
+  NOWPAYMENTS_CURRENCIES?: string;
   APP_URL?: string;
 }
 
@@ -1738,6 +1740,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         npAllowSandboxRaw,
         npLegacySandboxRaw,
         npAllowlistRaw,
+        npCurrencyListRaw,
+        npCurrenciesRaw,
         envAppUrl,
       ] = await Promise.all([
         query<{ db_name: string; server_time: string }>(
@@ -1750,6 +1754,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         resolveServerSecret(env, "NOWPAYMENTS_ALLOW_SANDBOX"),
         resolveServerSecret(env, "NOWPAYMENTS_SANDBOX"),
         resolveServerSecret(env, "NOWPAYMENTS_CURRENCY_ALLOWLIST"),
+        resolveServerSecret(env, "NOWPAYMENTS_CURRENCY_LIST"),
+        resolveServerSecret(env, "NOWPAYMENTS_CURRENCIES"),
         resolveServerSecret(env, "APP_URL"),
       ]);
       const npConfig = resolveNowPaymentsRuntimeConfig({
@@ -1762,6 +1768,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         rawAppUrl: envAppUrl,
         requestOrigin: `${url.protocol}//${url.host}`,
         rawCurrencyAllowlist: npAllowlistRaw,
+        rawCurrencyList: npCurrencyListRaw,
+        rawCurrencies: npCurrenciesRaw,
       });
       return jsonResponse(request, {
         ok: true,
@@ -3517,6 +3525,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           npAllowSandboxRaw,
           npLegacySandboxRaw,
           npAllowlistRaw,
+          npCurrencyListRaw,
+          npCurrenciesRaw,
           envAppUrl,
         ] = await Promise.all([
           resolveServerSecret(env, "NOWPAYMENTS_API_KEY"),
@@ -3526,6 +3536,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           resolveServerSecret(env, "NOWPAYMENTS_ALLOW_SANDBOX"),
           resolveServerSecret(env, "NOWPAYMENTS_SANDBOX"),
           resolveServerSecret(env, "NOWPAYMENTS_CURRENCY_ALLOWLIST"),
+          resolveServerSecret(env, "NOWPAYMENTS_CURRENCY_LIST"),
+          resolveServerSecret(env, "NOWPAYMENTS_CURRENCIES"),
           resolveServerSecret(env, "APP_URL"),
         ]);
         const npConfig = resolveNowPaymentsRuntimeConfig({
@@ -3538,6 +3550,8 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           rawAppUrl: envAppUrl,
           requestOrigin: `${url.protocol}//${url.host}`,
           rawCurrencyAllowlist: npAllowlistRaw,
+          rawCurrencyList: npCurrencyListRaw,
+          rawCurrencies: npCurrenciesRaw,
         });
         const result = await createNowPaymentsInvoiceAtomic(runTx, {
           userProfile: user,
@@ -3608,7 +3622,9 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
             {
               ok: false,
               code: err.code,
+              message: err.message,
               error: err.message,
+              upstreamStatus: err.details?.upstreamStatus ?? null,
               ...(err.details || {}),
               timestamp: Date.now(),
             },

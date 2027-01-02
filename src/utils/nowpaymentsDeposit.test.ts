@@ -520,7 +520,7 @@ test("createNowPaymentsInvoiceAtomic rejects disabled usdtbsc pre-flight before 
         err.status === 422 &&
         err.code === "CURRENCY_UNAVAILABLE" &&
         err.details?.currencySource === "merchant_coins" &&
-        err.details?.upstreamStatus === undefined &&
+        err.details?.upstreamStatus === null &&
         Array.isArray(err.details?.suggestedAlternatives) &&
         !err.details.suggestedAlternatives.includes("usdtbsc") &&
         !err.details.suggestedAlternatives.includes("usdttrc20") &&
@@ -574,7 +574,7 @@ test("createNowPaymentsInvoiceAtomic handles upstream 404/422 on /v1/payment cle
         err.status === 422 &&
         err.code === "CURRENCY_UNAVAILABLE" &&
         err.details?.currencySource === "currencies" &&
-        err.details?.upstreamStatus === undefined &&
+        err.details?.upstreamStatus === 404 &&
         Array.isArray(err.details?.supportedCurrencies) &&
         !err.details.supportedCurrencies.includes("usdtbsc") &&
         Array.isArray(err.details?.suggestedAlternatives) &&
@@ -678,7 +678,7 @@ test("createNowPaymentsInvoiceAtomic degrades gracefully on cold-cache transient
         err.status === 422 &&
         err.code === "CURRENCY_UNAVAILABLE" &&
         err.details?.currencySource === "degraded_fallback" &&
-        err.details?.upstreamStatus === undefined &&
+        err.details?.upstreamStatus === 404 &&
         Array.isArray(err.details?.suggestedAlternatives) &&
         !err.details.suggestedAlternatives.includes("usdtbsc")
     );
@@ -1380,5 +1380,159 @@ test("createNowPaymentsInvoiceAtomic returns upstreamStatus=422 and source=upstr
     console.error = origError;
   }
 });
+
+test("createNowPaymentsInvoiceAtomic classifies plain-text edge 404 as NOWPAYMENTS_UPSTREAM_REJECTED with upstreamStatus=404 without poisoning usdtmatic cache", async () => {
+  clearNowPaymentsCurrencyCache();
+  const queries: Array<{ sql: string; params?: any[] }> = [];
+  const origFetch = globalThis.fetch;
+  const origError = console.error;
+  console.error = () => {};
+  const seenPayCurrencies: string[] = [];
+  let paymentAttempt = 0;
+
+  globalThis.fetch = (async (url: any, init?: any) => {
+    const urlStr = String(url);
+    if (urlStr.includes("/merchant/coins")) {
+      return new Response(
+        JSON.stringify({ selectedCurrencies: ["USDTTRC20", "USDTBSC", "USDTMATIC", "USDTERC20", "TRX", "BTC"] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    paymentAttempt += 1;
+    const body = JSON.parse(String(init?.body || "{}"));
+    seenPayCurrencies.push(body.pay_currency);
+    if (paymentAttempt === 1) {
+      return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain" } });
+    }
+    return new Response(
+      JSON.stringify({
+        payment_id: "777666555",
+        payment_status: "waiting",
+        pay_address: "0xPolygonRecoveredAddress1234567890",
+        pay_amount: 299.7,
+        pay_currency: "usdtmatic",
+        order_id: body.order_id,
+      }),
+      { status: 201, headers: { "Content-Type": "application/json" } }
+    );
+  }) as any;
+
+  try {
+    // 1. Plain-text 404 must surface upstreamStatus=404 & upstreamMessage="Not found", NOT rewrite to usdtpolygon, and NOT poison cache
+    await assert.rejects(
+      () =>
+        createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+          userProfile: { id: "usr_1", email: "trader@example.com" },
+          amountUsd: 300,
+          payCurrency: "usdtmatic",
+          apiKey: "EDGE4041-EDGE4042-EDGE4043-EDGE4044",
+          runtimeEnv: "live_worker",
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 422 &&
+        err.code === "NOWPAYMENTS_UPSTREAM_REJECTED" &&
+        err.details?.source === "upstream_nowpayments" &&
+        err.details?.upstreamStatus === 404 &&
+        err.details?.upstreamMessage === "Not found" &&
+        err.details?.upstreamPayCurrencySent === "usdtmatic"
+    );
+    assert.deepEqual(seenPayCurrencies, ["usdtmatic"]);
+
+    // 2. Subsequent usdtmatic deposit succeeds immediately (proving cache was NOT poisoned)
+    const recovered = await createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+      userProfile: { id: "usr_1", email: "trader@example.com" },
+      amountUsd: 300,
+      payCurrency: "usdtmatic",
+      apiKey: "EDGE4041-EDGE4042-EDGE4043-EDGE4044",
+      runtimeEnv: "live_worker",
+    });
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.payment.pay_address, "0xPolygonRecoveredAddress1234567890");
+  } finally {
+    globalThis.fetch = origFetch;
+    console.error = origError;
+  }
+});
+
+test("createNowPaymentsInvoiceAtomic preserves primary usdtmatic 422 reason when usdtpolygon alias fallback also fails", async () => {
+  clearNowPaymentsCurrencyCache();
+  const queries: Array<{ sql: string; params?: any[] }> = [];
+  const origFetch = globalThis.fetch;
+  const origError = console.error;
+  const origWarn = console.warn;
+  console.error = () => {};
+  console.warn = () => {};
+
+  globalThis.fetch = (async (url: any, init?: any) => {
+    const urlStr = String(url);
+    if (urlStr.includes("/merchant/coins")) {
+      return new Response(
+        JSON.stringify({ selectedCurrencies: ["USDTMATIC", "TRX", "BTC"] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    const body = JSON.parse(String(init?.body || "{}"));
+    if (body.pay_currency === "usdtmatic") {
+      return new Response(
+        JSON.stringify({
+          code: "CURRENCY_MAINTENANCE",
+          message: "Can not create payment for usdtmatic right now",
+        }),
+        { status: 422, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        code: "BAD_REQUEST",
+        message: "Currency usdtpolygon was not found",
+      }),
+      { status: 400, headers: { "Content-Type": "application/json" } }
+    );
+  }) as any;
+
+  try {
+    await assert.rejects(
+      () =>
+        createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+          userProfile: { id: "usr_1", email: "trader@example.com" },
+          amountUsd: 300,
+          payCurrency: "usdtmatic",
+          apiKey: "POLY4221-POLY4222-POLY4223-POLY4224",
+          runtimeEnv: "live_worker",
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 422 &&
+        err.code === "CURRENCY_UNAVAILABLE" &&
+        err.details?.upstreamStatus === 422 &&
+        err.details?.upstreamCode === "CURRENCY_MAINTENANCE" &&
+        err.details?.upstreamMessage === "Can not create payment for usdtmatic right now" &&
+        err.details?.payCurrency === "usdtmatic"
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+    console.error = origError;
+    console.warn = origWarn;
+  }
+});
+
+test("resolveNowPaymentsRuntimeConfig honors NOWPAYMENTS_CURRENCY_* env aliases consistently", () => {
+  const fromList = resolveNowPaymentsRuntimeConfig({
+    runtimeEnv: "live_worker",
+    rawApiKey: "PROD1234-PROD5678-PROD9012-PROD3456",
+    rawCurrencyList: "usdtmatic, usdterc20, trx, btc",
+  });
+  assert.equal(fromList.currencyAllowlistEnvVar, "NOWPAYMENTS_CURRENCY_LIST");
+  assert.deepEqual(fromList.currencyAllowlist, ["usdtmatic", "usdterc20", "trx", "btc"]);
+
+  const fromDefault = resolveNowPaymentsRuntimeConfig({
+    runtimeEnv: "live_worker",
+    rawApiKey: "PROD1234-PROD5678-PROD9012-PROD3456",
+  });
+  assert.equal(fromDefault.currencyAllowlistEnvVar, "default");
+  assert.ok(fromDefault.currencyAllowlist.includes("usdtmatic"));
+});
+
 
 

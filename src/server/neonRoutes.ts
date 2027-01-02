@@ -364,6 +364,8 @@ export function registerNeonRoutes(
         rawAppUrl: process.env.APP_URL,
         requestOrigin: host ? `${proto}://${host}` : null,
         rawCurrencyAllowlist: process.env.NOWPAYMENTS_CURRENCY_ALLOWLIST,
+        rawCurrencyList: process.env.NOWPAYMENTS_CURRENCY_LIST,
+        rawCurrencies: process.env.NOWPAYMENTS_CURRENCIES,
       });
       return res.status(200).json({
         ok: true,
@@ -2214,6 +2216,8 @@ export function registerNeonRoutes(
           rawAppUrl: process.env.APP_URL,
           requestOrigin: host ? `${proto}://${host}` : null,
           rawCurrencyAllowlist: process.env.NOWPAYMENTS_CURRENCY_ALLOWLIST,
+          rawCurrencyList: process.env.NOWPAYMENTS_CURRENCY_LIST,
+          rawCurrencies: process.env.NOWPAYMENTS_CURRENCIES,
         });
         const result = await createNowPaymentsInvoiceAtomic(runNeonTransaction, {
           userProfile: user,
@@ -2278,7 +2282,9 @@ export function registerNeonRoutes(
           return res.status(err.status).json({
             ok: false,
             code: err.code,
+            message: err.message,
             error: err.message,
+            upstreamStatus: err.details?.upstreamStatus ?? null,
             ...(err.details || {}),
           });
         }
