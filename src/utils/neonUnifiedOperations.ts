@@ -511,7 +511,10 @@ export function sanitizeNowPaymentsLogText(raw: string, apiKey?: string | null):
   if (key) {
     text = text.split(key).join("[REDACTED]");
   }
-  text = text.replace(/([A-Za-z0-9]{6,}-[A-Za-z0-9]{6,}-[A-Za-z0-9]{6,}-[A-Za-z0-9]{6,})/g, "[REDACTED]");
+  text = text
+    .replace(/postgres(?:ql)?:\/\/[^\s"'<>]+/gi, "[REDACTED_DB_URL]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [REDACTED]")
+    .replace(/([A-Za-z0-9]{6,}-[A-Za-z0-9]{6,}-[A-Za-z0-9]{6,}-[A-Za-z0-9]{6,})/g, "[REDACTED]");
   return text.slice(0, 500);
 }
 
@@ -711,13 +714,60 @@ export function classifyNowPaymentsError(params: {
 }
 
 interface NowPaymentsCurrencyCacheEntry {
-  expiresAt: number;
+  fetchedAt: number;
+  freshUntil: number;
+  staleUntil: number;
   source: "merchant_coins" | "currencies";
   currencies: Set<string>;
 }
 
-const NOWPAYMENTS_CURRENCY_CACHE_TTL_MS = 5 * 60 * 1000;
+export type NowPayments503FailureCategory =
+  | "missing_config"
+  | "auth_key_error"
+  | "timeout"
+  | "upstream_rate_limit"
+  | "upstream_status"
+  | "upstream_network_error"
+  | "worker_db_error";
+
+export interface NowPaymentsCurrencyDiagnostics {
+  merchantStatus: number | null;
+  merchantBody: string | null;
+  merchantError: string | null;
+  merchantTimedOut: boolean;
+  currenciesStatus: number | null;
+  currenciesBody: string | null;
+  currenciesError: string | null;
+  currenciesTimedOut: boolean;
+  rateLimited: boolean;
+  sawTimeout: boolean;
+  failureCategory: NowPayments503FailureCategory | null;
+}
+
+interface NowPaymentsCurrencyRefreshOutcome {
+  ok: boolean;
+  entry?: NowPaymentsCurrencyCacheEntry;
+  authError?: {
+    status: number;
+    code?: string;
+    message?: string;
+    endpoint: "merchant_coins" | "currencies";
+    responseBody: string;
+  };
+  diagnostics: NowPaymentsCurrencyDiagnostics;
+}
+
+const NOWPAYMENTS_CURRENCY_CACHE_FRESH_TTL_MS = 5 * 60 * 1000;
+const NOWPAYMENTS_CURRENCY_CACHE_STALE_TTL_MS = 60 * 60 * 1000;
+const NOWPAYMENTS_UNAVAILABLE_NEGATIVE_TTL_MS = 10 * 60 * 1000;
+const NOWPAYMENTS_CURRENCY_FETCH_TIMEOUT_MS = 3_000;
+
 const nowPaymentsCurrencyCache = new Map<string, NowPaymentsCurrencyCacheEntry>();
+const nowPaymentsCurrencyInflightRefresh = new Map<
+  string,
+  Promise<NowPaymentsCurrencyRefreshOutcome>
+>();
+const nowPaymentsUnavailableCurrencyCache = new Map<string, number>();
 
 function buildNonSecretCacheTag(apiKey: string): string {
   // FNV-1a 32-bit digest + length so raw API keys are never stored as map keys.
@@ -729,37 +779,309 @@ function buildNonSecretCacheTag(apiKey: string): string {
   return `${apiKey.length}:${(hash >>> 0).toString(16)}`;
 }
 
-function evictNowPaymentsCurrencyFromCache(apiBaseUrl: string, apiKey: string, payCurrency: string): void {
+function markNowPaymentsCurrencyUnavailableInCache(
+  apiBaseUrl: string,
+  apiKey: string,
+  payCurrency: string,
+  nowMs = Date.now()
+): void {
   const cacheKey = `${apiBaseUrl}::${buildNonSecretCacheTag(apiKey)}`;
+  const expiresAt = nowMs + NOWPAYMENTS_UNAVAILABLE_NEGATIVE_TTL_MS;
+  const targets = new Set<string>();
+  const lower = String(payCurrency || "").trim().toLowerCase();
+  if (lower) targets.add(lower);
+  const alias = resolveNowPaymentsCurrencyFallback(lower);
+  if (alias) targets.add(alias);
+  const canonical = normalizeNowPaymentsPayCurrency(lower);
+  if (canonical) targets.add(canonical);
+
   const entry = nowPaymentsCurrencyCache.get(cacheKey);
-  if (!entry) return;
-  const target = String(payCurrency || "").trim().toLowerCase();
-  if (target) {
-    entry.currencies.delete(target);
-    const alias = resolveNowPaymentsCurrencyFallback(target);
-    if (alias) entry.currencies.delete(alias);
-    const canonical = normalizeNowPaymentsPayCurrency(target);
-    if (canonical) entry.currencies.delete(canonical);
+  for (const t of targets) {
+    nowPaymentsUnavailableCurrencyCache.set(`${cacheKey}::${t}`, expiresAt);
+    if (entry) {
+      entry.currencies.delete(t);
+    }
+  }
+}
+
+function isNowPaymentsCurrencyNegativelyCached(
+  cacheKey: string,
+  currency: string,
+  nowMs: number
+): boolean {
+  const key = `${cacheKey}::${String(currency || "").trim().toLowerCase()}`;
+  const exp = nowPaymentsUnavailableCurrencyCache.get(key);
+  if (!exp) return false;
+  if (exp <= nowMs) {
+    nowPaymentsUnavailableCurrencyCache.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function clearNegativelyCachedCurrenciesPresentInSet(
+  cacheKey: string,
+  currencies: Set<string>
+): void {
+  for (const c of currencies) {
+    nowPaymentsUnavailableCurrencyCache.delete(`${cacheKey}::${c}`);
+    const canonical = normalizeNowPaymentsPayCurrency(c);
+    if (canonical) {
+      nowPaymentsUnavailableCurrencyCache.delete(`${cacheKey}::${canonical}`);
+    }
   }
 }
 
 export function clearNowPaymentsCurrencyCache(): void {
   nowPaymentsCurrencyCache.clear();
+  nowPaymentsCurrencyInflightRefresh.clear();
+  nowPaymentsUnavailableCurrencyCache.clear();
 }
 
 export interface NowPaymentsCurrencyValidationResult {
   resolvedCurrency: string;
   activeCurrencies: string[];
-  source: "merchant_coins" | "currencies";
+  source: "merchant_coins" | "currencies" | "degraded_fallback";
   globallySupported: boolean;
   cacheHit: boolean;
+  staleServed: boolean;
+  degraded: boolean;
   coinCount: number;
+  diagnostics?: NowPaymentsCurrencyDiagnostics;
+}
+
+function isNowPaymentsAuthRejection(status: number, json: Record<string, any>): boolean {
+  if (status !== 401 && status !== 403) return false;
+  const code = String(json?.code || "").trim().toUpperCase();
+  const message = String(json?.message || json?.error || "").trim();
+  return (
+    code === "INVALID_API_KEY" ||
+    code === "UNAUTHORIZED" ||
+    /invalid[\s_-]*api[\s_-]*key|unauthorized/i.test(message)
+  );
+}
+
+async function fetchLiveNowPaymentsCurrencyList(params: {
+  apiBaseUrl: string;
+  apiKey: string;
+  cacheKey: string;
+  fetchImpl: typeof fetch;
+  timeoutMs: number;
+  nowMs: number;
+}): Promise<NowPaymentsCurrencyRefreshOutcome> {
+  const diagnostics: NowPaymentsCurrencyDiagnostics = {
+    merchantStatus: null,
+    merchantBody: null,
+    merchantError: null,
+    merchantTimedOut: false,
+    currenciesStatus: null,
+    currenciesBody: null,
+    currenciesError: null,
+    currenciesTimedOut: false,
+    rateLimited: false,
+    sawTimeout: false,
+    failureCategory: null,
+  };
+
+  // 1. Try merchant-specific enabled coins first with bounded timeout
+  const merchantCtrl = new AbortController();
+  const merchantTimer = setTimeout(() => merchantCtrl.abort(), params.timeoutMs);
+  try {
+    const mRes = await params.fetchImpl(`${params.apiBaseUrl}/merchant/coins`, {
+      method: "GET",
+      headers: {
+        "x-api-key": params.apiKey,
+        Accept: "application/json",
+        "User-Agent": "BinaryFundedTrader/1.0",
+      },
+      signal: merchantCtrl.signal,
+    });
+    diagnostics.merchantStatus = mRes.status;
+    if (mRes.status === 429) diagnostics.rateLimited = true;
+    const mText = await mRes.text().catch(() => "");
+    let mJson: Record<string, any> = {};
+    try {
+      mJson = mText ? (JSON.parse(mText) as Record<string, any>) : {};
+    } catch {
+      mJson = {};
+    }
+
+    const merchantList = Array.isArray(mJson.selectedCurrencies)
+      ? mJson.selectedCurrencies
+      : Array.isArray(mJson.currencies)
+        ? mJson.currencies
+        : Array.isArray(mJson)
+          ? mJson
+          : null;
+
+    if (mRes.ok && merchantList) {
+      const set = extractNowPaymentsCurrencySet(merchantList);
+      if (set.size > 0) {
+        const entry: NowPaymentsCurrencyCacheEntry = {
+          fetchedAt: params.nowMs,
+          freshUntil: params.nowMs + NOWPAYMENTS_CURRENCY_CACHE_FRESH_TTL_MS,
+          staleUntil: params.nowMs + NOWPAYMENTS_CURRENCY_CACHE_STALE_TTL_MS,
+          source: "merchant_coins",
+          currencies: set,
+        };
+        nowPaymentsCurrencyCache.set(params.cacheKey, entry);
+        clearNegativelyCachedCurrenciesPresentInSet(params.cacheKey, set);
+        return { ok: true, entry, diagnostics };
+      }
+      diagnostics.merchantError = "empty_merchant_coins_list";
+    } else if (isNowPaymentsAuthRejection(mRes.status, mJson)) {
+      const safeBody = sanitizeNowPaymentsLogText(mText, params.apiKey).slice(0, 200) || "<empty>";
+      diagnostics.merchantBody = safeBody;
+      diagnostics.failureCategory = "auth_key_error";
+      return {
+        ok: false,
+        authError: {
+          status: mRes.status,
+          code: mJson?.code,
+          message: mJson?.message,
+          endpoint: "merchant_coins",
+          responseBody: safeBody,
+        },
+        diagnostics,
+      };
+    } else {
+      diagnostics.merchantBody =
+        sanitizeNowPaymentsLogText(mText, params.apiKey).slice(0, 200) || "<empty>";
+    }
+  } catch (err: any) {
+    if (err?.name === "AbortError") {
+      diagnostics.merchantTimedOut = true;
+      diagnostics.sawTimeout = true;
+      diagnostics.merchantError = "timeout";
+    } else {
+      diagnostics.merchantError = sanitizeNowPaymentsLogText(
+        String(err?.message || "network_error"),
+        params.apiKey
+      ).slice(0, 160);
+    }
+  } finally {
+    clearTimeout(merchantTimer);
+  }
+
+  // 2. Fallback to live NOWPayments /v1/currencies (authenticated with x-api-key) with bounded timeout
+  const pubCtrl = new AbortController();
+  const pubTimer = setTimeout(() => pubCtrl.abort(), params.timeoutMs);
+  try {
+    const cRes = await params.fetchImpl(`${params.apiBaseUrl}/currencies`, {
+      method: "GET",
+      headers: {
+        "x-api-key": params.apiKey,
+        Accept: "application/json",
+        "User-Agent": "BinaryFundedTrader/1.0",
+      },
+      signal: pubCtrl.signal,
+    });
+    diagnostics.currenciesStatus = cRes.status;
+    if (cRes.status === 429) diagnostics.rateLimited = true;
+    const cText = await cRes.text().catch(() => "");
+    let cJson: Record<string, any> = {};
+    try {
+      cJson = cText ? (JSON.parse(cText) as Record<string, any>) : {};
+    } catch {
+      cJson = {};
+    }
+    const currenciesList = Array.isArray(cJson.currencies)
+      ? cJson.currencies
+      : Array.isArray(cJson)
+        ? cJson
+        : null;
+    if (cRes.ok && currenciesList) {
+      const set = extractNowPaymentsCurrencySet(currenciesList);
+      for (const coin of Array.from(set)) {
+        if (isNowPaymentsCurrencyNegativelyCached(params.cacheKey, coin, params.nowMs)) {
+          set.delete(coin);
+        }
+      }
+      if (set.size > 0) {
+        const entry: NowPaymentsCurrencyCacheEntry = {
+          fetchedAt: params.nowMs,
+          freshUntil: params.nowMs + NOWPAYMENTS_CURRENCY_CACHE_FRESH_TTL_MS,
+          staleUntil: params.nowMs + NOWPAYMENTS_CURRENCY_CACHE_STALE_TTL_MS,
+          source: "currencies",
+          currencies: set,
+        };
+        nowPaymentsCurrencyCache.set(params.cacheKey, entry);
+        return { ok: true, entry, diagnostics };
+      }
+      diagnostics.currenciesError = "empty_currencies_list";
+    } else if (isNowPaymentsAuthRejection(cRes.status, cJson)) {
+      const safeBody = sanitizeNowPaymentsLogText(cText, params.apiKey).slice(0, 200) || "<empty>";
+      diagnostics.currenciesBody = safeBody;
+      diagnostics.failureCategory = "auth_key_error";
+      return {
+        ok: false,
+        authError: {
+          status: cRes.status,
+          code: cJson?.code,
+          message: cJson?.message,
+          endpoint: "currencies",
+          responseBody: safeBody,
+        },
+        diagnostics,
+      };
+    } else {
+      diagnostics.currenciesBody =
+        sanitizeNowPaymentsLogText(cText, params.apiKey).slice(0, 200) || "<empty>";
+    }
+  } catch (err: any) {
+    if (err?.name === "AbortError") {
+      diagnostics.currenciesTimedOut = true;
+      diagnostics.sawTimeout = true;
+      diagnostics.currenciesError = "timeout";
+    } else {
+      diagnostics.currenciesError = sanitizeNowPaymentsLogText(
+        String(err?.message || "network_error"),
+        params.apiKey
+      ).slice(0, 160);
+    }
+  } finally {
+    clearTimeout(pubTimer);
+  }
+
+  diagnostics.failureCategory = diagnostics.sawTimeout
+    ? "timeout"
+    : diagnostics.rateLimited
+      ? "upstream_rate_limit"
+      : diagnostics.merchantStatus || diagnostics.currenciesStatus
+        ? "upstream_status"
+        : "upstream_network_error";
+
+  return { ok: false, diagnostics };
+}
+
+function triggerCoalescedNowPaymentsCurrencyRefresh(params: {
+  apiBaseUrl: string;
+  apiKey: string;
+  cacheKey: string;
+  fetchImpl: typeof fetch;
+  timeoutMs: number;
+  nowMs: number;
+}): Promise<NowPaymentsCurrencyRefreshOutcome> {
+  const existing = nowPaymentsCurrencyInflightRefresh.get(params.cacheKey);
+  if (existing) {
+    return existing;
+  }
+  const promise = fetchLiveNowPaymentsCurrencyList(params).finally(() => {
+    nowPaymentsCurrencyInflightRefresh.delete(params.cacheKey);
+  });
+  nowPaymentsCurrencyInflightRefresh.set(params.cacheKey, promise);
+  return promise;
 }
 
 /**
- * Validates the requested `pay_currency` against live NOWPayments production currencies:
- * first `/v1/merchant/coins`, then `/v1/currencies` (both authenticated with `x-api-key`).
- * Uses a 5-minute TTL cache and never skips validation into an unvalidated `/v1/payment` call.
+ * Validates the requested `pay_currency` against live NOWPayments production currencies
+ * with a bounded timeout and stale-while-revalidate (SWR) cache:
+ * - Fresh cache (< 5m): served immediately.
+ * - Stale cache (5m–60m): served immediately while a single coalesced refresh updates in the background.
+ * - Cold / expired cache: awaits a single bounded live check; on transient rate limits/5xx/timeouts
+ *   (excluding auth errors), preserves any stale last-known-good entry or gracefully degrades for
+ *   strictly allowlisted non-negatively-cached networks so transient upstream blips never trigger a
+ *   hard 503 across the Deposit modal.
  */
 export async function validateNowPaymentsCurrencyActive(params: {
   apiBaseUrl: string;
@@ -769,212 +1091,197 @@ export async function validateNowPaymentsCurrencyActive(params: {
   runtimeEnv?: string;
   fetchFn?: typeof fetch;
   timeoutMs?: number;
+  nowMs?: number;
 }): Promise<NowPaymentsCurrencyValidationResult> {
   const fetchImpl = params.fetchFn || fetch;
-  const timeoutMs = Math.max(1000, Math.min(8000, params.timeoutMs ?? 4500));
+  const timeoutMs = Math.max(
+    500,
+    Math.min(5000, params.timeoutMs ?? NOWPAYMENTS_CURRENCY_FETCH_TIMEOUT_MS)
+  );
   const apiMode: "production" | "sandbox" = params.apiBaseUrl.includes("api-sandbox")
     ? "sandbox"
     : "production";
   const cacheKey = `${params.apiBaseUrl}::${buildNonSecretCacheTag(params.apiKey)}`;
-  const now = Date.now();
-  let entry = nowPaymentsCurrencyCache.get(cacheKey);
-  if (entry && entry.expiresAt <= now) {
-    nowPaymentsCurrencyCache.delete(cacheKey);
-    entry = undefined;
-  }
-  const cacheHit = Boolean(entry);
-  let merchantStatus: number | null = null;
-  let currenciesStatus: number | null = null;
-  let sawTimeout = false;
+  const now = params.nowMs ?? Date.now();
+  const cachedEntry = nowPaymentsCurrencyCache.get(cacheKey);
+  const requested = params.payCurrency.toLowerCase();
 
-  if (!entry) {
-    // 1. Try merchant-specific enabled coins first
-    const merchantCtrl = new AbortController();
-    const merchantTimer = setTimeout(() => merchantCtrl.abort(), timeoutMs);
-    try {
-      const mRes = await fetchImpl(`${params.apiBaseUrl}/merchant/coins`, {
-        method: "GET",
-        headers: {
-          "x-api-key": params.apiKey,
-          Accept: "application/json",
-        },
-        signal: merchantCtrl.signal,
-      });
-      merchantStatus = mRes.status;
-      const mText = await mRes.text().catch(() => "");
-      let mJson: Record<string, any> = {};
-      try {
-        mJson = mText ? (JSON.parse(mText) as Record<string, any>) : {};
-      } catch {
-        mJson = {};
-      }
+  let entry: NowPaymentsCurrencyCacheEntry | undefined;
+  let cacheHit = false;
+  let staleServed = false;
+  let lastDiagnostics: NowPaymentsCurrencyDiagnostics | undefined;
 
-      const merchantList = Array.isArray(mJson.selectedCurrencies)
-        ? mJson.selectedCurrencies
-        : Array.isArray(mJson.currencies)
-          ? mJson.currencies
-          : null;
-
-      if (mRes.ok && merchantList) {
-        const set = extractNowPaymentsCurrencySet(merchantList);
-        if (set.size > 0) {
-          entry = {
-            expiresAt: now + NOWPAYMENTS_CURRENCY_CACHE_TTL_MS,
-            source: "merchant_coins",
-            currencies: set,
-          };
-          nowPaymentsCurrencyCache.set(cacheKey, entry);
+  if (cachedEntry && now < cachedEntry.freshUntil) {
+    entry = cachedEntry;
+    cacheHit = true;
+  } else if (cachedEntry && now < cachedEntry.staleUntil) {
+    // Stale-while-revalidate: serve immediately and coalesce one background refresh
+    entry = cachedEntry;
+    cacheHit = true;
+    staleServed = true;
+    void triggerCoalescedNowPaymentsCurrencyRefresh({
+      apiBaseUrl: params.apiBaseUrl,
+      apiKey: params.apiKey,
+      cacheKey,
+      fetchImpl,
+      timeoutMs,
+      nowMs: now,
+    })
+      .then((outcome) => {
+        if (!outcome.ok) {
+          console.warn(
+            "[NOWPayments] Background SWR currency refresh failed; keeping stale cache",
+            JSON.stringify({
+              runtimeEnv: params.runtimeEnv || "unknown",
+              apiBaseUrl: params.apiBaseUrl,
+              apiMode,
+              failureCategory: outcome.diagnostics.failureCategory,
+              merchantStatus: outcome.diagnostics.merchantStatus,
+              currenciesStatus: outcome.diagnostics.currenciesStatus,
+              rateLimited: outcome.diagnostics.rateLimited,
+              sawTimeout: outcome.diagnostics.sawTimeout,
+              merchantError: outcome.diagnostics.merchantError,
+              currenciesError: outcome.diagnostics.currenciesError,
+            })
+          );
         }
-      } else if (
-        (mRes.status === 401 || mRes.status === 403) &&
-        (String(mJson?.code || "").toUpperCase() === "INVALID_API_KEY" ||
-          /invalid[\s_-]*api[\s_-]*key|unauthorized/i.test(String(mJson?.message || "")))
-      ) {
-        console.error(
-          "[NOWPayments] API key rejected during /merchant/coins validation",
-          JSON.stringify({
-            url: `${params.apiBaseUrl}/merchant/coins`,
-            method: "GET",
-            status: mRes.status,
-            hasApiKey: true,
-            apiKeyLength: params.apiKey.length,
-            responseBody: sanitizeNowPaymentsLogText(mText, params.apiKey) || "<empty>",
-          })
-        );
-        const classified = classifyNowPaymentsError({
-          httpStatus: mRes.status,
-          providerCode: mJson?.code,
-          providerMessage: mJson?.message,
-          payCurrency: params.payCurrency,
-          networkLabel: params.networkLabel,
-        });
-        throw new LedgerBusinessError(classified.status, classified.code, classified.message, {
-          upstreamStatus: mRes.status,
-          payCurrency: params.payCurrency,
+      })
+      .catch(() => {});
+  } else {
+    const refresh = await triggerCoalescedNowPaymentsCurrencyRefresh({
+      apiBaseUrl: params.apiBaseUrl,
+      apiKey: params.apiKey,
+      cacheKey,
+      fetchImpl,
+      timeoutMs,
+      nowMs: now,
+    });
+    lastDiagnostics = refresh.diagnostics;
+
+    if (refresh.ok && refresh.entry) {
+      entry = refresh.entry;
+      cacheHit = false;
+    } else if (refresh.authError) {
+      console.error(
+        "[NOWPayments] 503 diagnostic: API key rejected during live currency validation",
+        JSON.stringify({
+          failureCategory: "auth_key_error",
+          runtimeEnv: params.runtimeEnv || "unknown",
+          apiBaseUrl: params.apiBaseUrl,
           apiMode,
-        });
-      }
-    } catch (err: any) {
-      if (err instanceof LedgerBusinessError) throw err;
-      if (err?.name === "AbortError") sawTimeout = true;
-      // Fall through to live /v1/currencies lookup
-    } finally {
-      clearTimeout(merchantTimer);
+          endpoint: refresh.authError.endpoint,
+          upstreamStatus: refresh.authError.status,
+          hasApiKey: true,
+          apiKeyLength: params.apiKey.length,
+          responseBody: refresh.authError.responseBody,
+        })
+      );
+      const classified = classifyNowPaymentsError({
+        httpStatus: refresh.authError.status,
+        providerCode: refresh.authError.code,
+        providerMessage: refresh.authError.message,
+        payCurrency: params.payCurrency,
+        networkLabel: params.networkLabel,
+      });
+      throw new LedgerBusinessError(classified.status, classified.code, classified.message, {
+        failureCategory: "auth_key_error",
+        upstreamStatus: refresh.authError.status,
+        payCurrency: params.payCurrency,
+        apiMode,
+      });
+    } else if (cachedEntry) {
+      // Transient upstream failure after stale window: preserve last-known-good verified set
+      entry = cachedEntry;
+      cacheHit = true;
+      staleServed = true;
+      console.warn(
+        "[NOWPayments] Serving last-known-good currency cache after transient upstream error",
+        JSON.stringify({
+          runtimeEnv: params.runtimeEnv || "unknown",
+          apiBaseUrl: params.apiBaseUrl,
+          apiMode,
+          failureCategory: refresh.diagnostics.failureCategory,
+          merchantStatus: refresh.diagnostics.merchantStatus,
+          currenciesStatus: refresh.diagnostics.currenciesStatus,
+          rateLimited: refresh.diagnostics.rateLimited,
+          sawTimeout: refresh.diagnostics.sawTimeout,
+          merchantError: refresh.diagnostics.merchantError,
+          currenciesError: refresh.diagnostics.currenciesError,
+        })
+      );
     }
   }
 
   if (!entry) {
-    // 2. Fallback to live NOWPayments /v1/currencies (authenticated with x-api-key)
-    const pubCtrl = new AbortController();
-    const pubTimer = setTimeout(() => pubCtrl.abort(), timeoutMs);
-    try {
-      const cRes = await fetchImpl(`${params.apiBaseUrl}/currencies`, {
-        method: "GET",
-        headers: {
-          "x-api-key": params.apiKey,
-          Accept: "application/json",
-        },
-        signal: pubCtrl.signal,
-      });
-      currenciesStatus = cRes.status;
-      const cText = await cRes.text().catch(() => "");
-      let cJson: Record<string, any> = {};
-      try {
-        cJson = cText ? (JSON.parse(cText) as Record<string, any>) : {};
-      } catch {
-        cJson = {};
-      }
-      if (cRes.ok && Array.isArray(cJson.currencies)) {
-        const set = extractNowPaymentsCurrencySet(cJson.currencies);
-        if (set.size > 0) {
-          entry = {
-            expiresAt: now + NOWPAYMENTS_CURRENCY_CACHE_TTL_MS,
-            source: "currencies",
-            currencies: set,
-          };
-          nowPaymentsCurrencyCache.set(cacheKey, entry);
-        }
-      } else if (
-        (cRes.status === 401 || cRes.status === 403) &&
-        (String(cJson?.code || "").toUpperCase() === "INVALID_API_KEY" ||
-          /invalid[\s_-]*api[\s_-]*key|unauthorized/i.test(String(cJson?.message || "")))
-      ) {
-        console.error(
-          "[NOWPayments] API key rejected during /currencies validation",
-          JSON.stringify({
-            url: `${params.apiBaseUrl}/currencies`,
-            method: "GET",
-            status: cRes.status,
-            hasApiKey: true,
-            apiKeyLength: params.apiKey.length,
-            responseBody: sanitizeNowPaymentsLogText(cText, params.apiKey) || "<empty>",
-          })
-        );
-        const classified = classifyNowPaymentsError({
-          httpStatus: cRes.status,
-          providerCode: cJson?.code,
-          providerMessage: cJson?.message,
-          payCurrency: params.payCurrency,
-          networkLabel: params.networkLabel,
-        });
-        throw new LedgerBusinessError(classified.status, classified.code, classified.message, {
-          upstreamStatus: cRes.status,
-          payCurrency: params.payCurrency,
-          apiMode,
-        });
-      }
-    } catch (err: any) {
-      if (err instanceof LedgerBusinessError) throw err;
-      if (err?.name === "AbortError") sawTimeout = true;
-    } finally {
-      clearTimeout(pubTimer);
-    }
-  }
-
-  if (!entry) {
-    console.error(
-      "[NOWPayments] Live currency validation unavailable; refusing unvalidated payment call",
+    // Cold cache + transient upstream error (rate limit, 5xx, timeout, or network error).
+    // Log the exact secret-free diagnostic reason, block any negatively-cached or non-allowlisted
+    // network cleanly with 422, and degrade gracefully for allowlisted networks instead of hard-503ing
+    // the entire Deposit modal.
+    console.warn(
+      "[NOWPayments] Currency verification degraded on cold cache after transient upstream error",
       JSON.stringify({
         runtimeEnv: params.runtimeEnv || "unknown",
         apiBaseUrl: params.apiBaseUrl,
         apiMode,
-        requestedCurrency: params.payCurrency,
-        merchantStatus,
-        currenciesStatus,
-        sawTimeout,
+        requestedCurrency: requested,
         hasApiKey: true,
         apiKeyLength: params.apiKey.length,
+        ...(lastDiagnostics || {}),
       })
     );
-    if (sawTimeout) {
+
+    const activeAllowlisted = PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES.filter(
+      (c) => !isNowPaymentsCurrencyNegativelyCached(cacheKey, c, now)
+    );
+    const canonicalRequested = normalizeNowPaymentsPayCurrency(requested);
+    const isAllowlisted = (PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES as readonly string[]).includes(
+      canonicalRequested
+    );
+    const isBlockedByNegativeCache =
+      isNowPaymentsCurrencyNegativelyCached(cacheKey, requested, now) ||
+      isNowPaymentsCurrencyNegativelyCached(cacheKey, canonicalRequested, now);
+
+    if (!isAllowlisted || isBlockedByNegativeCache) {
+      const suggestedAlternatives = buildNowPaymentsAlternativeCurrencies(
+        canonicalRequested,
+        activeAllowlisted
+      );
+      const altLabels = suggestedAlternatives.map((c) => formatCryptoNetworkLabel(c)).join(", ");
       throw new LedgerBusinessError(
-        504,
-        "NOWPAYMENTS_TIMEOUT",
-        "NOWPayments timed out while checking active deposit networks. Please try again.",
+        422,
+        "CURRENCY_UNAVAILABLE",
+        `${params.networkLabel} (${canonicalRequested}) is currently unavailable.${
+          altLabels ? ` Please use an active network such as ${altLabels}.` : ""
+        }`,
         {
-          payCurrency: params.payCurrency,
+          payCurrency: canonicalRequested,
           networkLabel: params.networkLabel,
-          apiMode,
+          upstreamReason: isBlockedByNegativeCache
+            ? "recently_unavailable_cached"
+            : "unsupported_currency",
+          currencySource: "degraded_fallback",
           cacheHit: false,
-          upstreamReason: "currency_list_timeout",
+          staleServed: false,
+          apiMode,
+          supportedCurrencies: activeAllowlisted,
+          suggestedAlternatives,
         }
       );
     }
-    throw new LedgerBusinessError(
-      503,
-      "NOWPAYMENTS_CURRENCY_VALIDATION_FAILED",
-      "Unable to verify active NOWPayments deposit networks right now. Please try again in a moment.",
-      {
-        payCurrency: params.payCurrency,
-        networkLabel: params.networkLabel,
-        apiMode,
-        cacheHit: false,
-        upstreamReason: "currency_list_unavailable",
-      }
-    );
+
+    return {
+      resolvedCurrency: canonicalRequested,
+      activeCurrencies: [...activeAllowlisted],
+      source: "degraded_fallback",
+      globallySupported: false,
+      cacheHit: false,
+      staleServed: false,
+      degraded: true,
+      coinCount: activeAllowlisted.length,
+      diagnostics: lastDiagnostics,
+    };
   }
 
-  const requested = params.payCurrency.toLowerCase();
   if (entry.currencies.has(requested)) {
     return {
       resolvedCurrency: requested,
@@ -982,7 +1289,10 @@ export async function validateNowPaymentsCurrencyActive(params: {
       source: entry.source,
       globallySupported: true,
       cacheHit,
+      staleServed,
+      degraded: false,
       coinCount: entry.currencies.size,
+      diagnostics: lastDiagnostics,
     };
   }
 
@@ -994,7 +1304,10 @@ export async function validateNowPaymentsCurrencyActive(params: {
       source: entry.source,
       globallySupported: true,
       cacheHit,
+      staleServed,
+      degraded: false,
       coinCount: entry.currencies.size,
+      diagnostics: lastDiagnostics,
     };
   }
 
@@ -1017,6 +1330,7 @@ export async function validateNowPaymentsCurrencyActive(params: {
       apiMode,
       currencySource: entry.source,
       cacheHit,
+      staleServed,
       coinCount: entry.currencies.size,
       requestedCurrency: requested,
       hasApiKey: true,
@@ -1036,6 +1350,7 @@ export async function validateNowPaymentsCurrencyActive(params: {
       upstreamReason: entry.source === "merchant_coins" ? "not_in_merchant_coins" : "not_in_currencies",
       currencySource: entry.source,
       cacheHit,
+      staleServed,
       apiMode,
       supportedCurrencies: supportedPreferred,
       suggestedAlternatives,
@@ -1077,22 +1392,41 @@ export async function createNowPaymentsInvoiceAtomic(
   const pkgName =
     params.packageName || `Self-Capital Deposit via ${networkLabel} ($${amount.toFixed(2)} USD)`;
 
-  const apiKey = String(params.apiKey || "").trim();
-  if (!apiKey) {
-    throw new LedgerBusinessError(
-      503,
-      "MISSING_NOWPAYMENTS_KEY",
-      "NOWPayments gateway is not configured on the server. Please verify NOWPAYMENTS_API_KEY and try again."
-    );
-  }
-
+  const apiKey = String(params.apiKey || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
   const baseUrl = resolveNowPaymentsApiBaseUrl(params.apiBaseUrl, {
     allowSandbox: params.allowSandbox,
   });
   const apiMode: "production" | "sandbox" = baseUrl.includes("api-sandbox") ? "sandbox" : "production";
+
+  if (!apiKey) {
+    console.error(
+      "[NOWPayments] 503 diagnostic: missing NOWPAYMENTS_API_KEY configuration",
+      JSON.stringify({
+        failureCategory: "missing_config",
+        runtimeEnv: params.runtimeEnv || "unknown",
+        apiBaseUrl: baseUrl,
+        apiMode,
+        payCurrency,
+        hasApiKey: false,
+      })
+    );
+    throw new LedgerBusinessError(
+      503,
+      "MISSING_NOWPAYMENTS_KEY",
+      "NOWPayments gateway is not configured on the server. Please verify NOWPAYMENTS_API_KEY and try again.",
+      {
+        failureCategory: "missing_config",
+        apiMode,
+        payCurrency,
+      }
+    );
+  }
+
   const apiKeyFormatValid = /^[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}$/.test(apiKey);
 
-  // Always validate requested currency against live NOWPayments production currencies before calling /v1/payment
+  // Validate requested currency against live NOWPayments production currencies with bounded timeout + SWR cache
   const validation = await validateNowPaymentsCurrencyActive({
     apiBaseUrl: baseUrl,
     apiKey,
@@ -1102,8 +1436,9 @@ export async function createNowPaymentsInvoiceAtomic(
   });
   payCurrency = validation.resolvedCurrency;
   const currencyGloballySupported: boolean = validation.globallySupported;
-  const currencySource: "merchant_coins" | "currencies" = validation.source;
+  const currencySource: "merchant_coins" | "currencies" | "degraded_fallback" = validation.source;
   const currencyCacheHit: boolean = validation.cacheHit;
+  const currencyStaleServed: boolean = validation.staleServed;
   const merchantCoinCount: number = validation.coinCount;
   const activeCurrencySet = extractNowPaymentsCurrencySet(validation.activeCurrencies);
   const activeSupportedCurrencies: string[] = getPreferredActiveCurrenciesFromSet(activeCurrencySet);
@@ -1118,7 +1453,7 @@ export async function createNowPaymentsInvoiceAtomic(
   let lastWasNetworkError = false;
   let triedAliasFallback = false;
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
@@ -1135,6 +1470,8 @@ export async function createNowPaymentsInvoiceAtomic(
         headers: {
           "x-api-key": apiKey,
           "Content-Type": "application/json",
+          Accept: "application/json",
+          "User-Agent": "BinaryFundedTrader/1.0",
         },
         body: JSON.stringify(requestPayload),
         signal: controller.signal,
@@ -1185,6 +1522,7 @@ export async function createNowPaymentsInvoiceAtomic(
           ipnCallbackHost: ipn.host,
           currencySource,
           cacheHit: currencyCacheHit,
+          staleServed: currencyStaleServed,
           merchantCoinCount,
           currencyGloballySupported,
           upstreamCode: parsedCode ? sanitizeNowPaymentsLogText(parsedCode, apiKey) : null,
@@ -1219,7 +1557,10 @@ export async function createNowPaymentsInvoiceAtomic(
       lastWasTimeout = false;
       lastWasNetworkError = false;
 
-      const isRetryableHttp = res.status >= 500 || res.status === 429 || res.status === 408;
+      // Never retry on 429 rate limit or 4xx client errors; at most 1 retry on transient 5xx/408
+      const isRetryableHttp =
+        (res.status === 502 || res.status === 503 || res.status === 504 || res.status === 408) &&
+        !validation.degraded;
       if (!isRetryableHttp || attempt >= 2) {
         break;
       }
@@ -1234,6 +1575,8 @@ export async function createNowPaymentsInvoiceAtomic(
       console.error(
         "[NOWPayments] Network error creating deposit invoice",
         JSON.stringify({
+          runtimeEnv: params.runtimeEnv || "unknown",
+          apiMode,
           url: outgoingUrl,
           method: "POST",
           rawPayCurrency,
@@ -1244,7 +1587,7 @@ export async function createNowPaymentsInvoiceAtomic(
           error: sanitizeNowPaymentsLogText(lastProviderMessage, apiKey),
         })
       );
-      if (attempt >= 2) {
+      if (attempt >= 2 || validation.degraded) {
         break;
       }
     } finally {
@@ -1279,7 +1622,7 @@ export async function createNowPaymentsInvoiceAtomic(
         ? activeSupportedCurrencies.filter((c) => c !== failedCanonical)
         : activeSupportedCurrencies;
       if (isCurrencyUnavailable) {
-        evictNowPaymentsCurrencyFromCache(baseUrl, apiKey, payCurrency);
+        markNowPaymentsCurrencyUnavailableInCache(baseUrl, apiKey, payCurrency);
       }
       const classified = isCurrencyUnavailable
         ? classifyNowPaymentsError({
@@ -1297,7 +1640,42 @@ export async function createNowPaymentsInvoiceAtomic(
       const suggestedAlternatives = isCurrencyUnavailable
         ? buildNowPaymentsAlternativeCurrencies(payCurrency, remainingSupportedCurrencies)
         : undefined;
+      const failureCategory: NowPayments503FailureCategory | undefined =
+        classified.code === "NOWPAYMENTS_AUTH_ERROR"
+          ? "auth_key_error"
+          : classified.code === "NOWPAYMENTS_TIMEOUT"
+            ? "timeout"
+            : classified.code === "NOWPAYMENTS_RATE_LIMITED"
+              ? "upstream_rate_limit"
+              : classified.code === "NOWPAYMENTS_UNAVAILABLE"
+                ? "upstream_network_error"
+                : classified.status >= 500
+                  ? "upstream_status"
+                  : undefined;
+
+      if (classified.status >= 500) {
+        console.error(
+          "[NOWPayments] 503/504 diagnostic: payment creation failed",
+          JSON.stringify({
+            failureCategory,
+            code: classified.code,
+            httpStatus: classified.status,
+            upstreamStatus: lastHttpStatus || null,
+            upstreamCode: sanitizedUpstreamCode || null,
+            upstreamMessage: sanitizedUpstreamMessage || null,
+            runtimeEnv: params.runtimeEnv || "unknown",
+            apiMode,
+            payCurrency: failedCanonical,
+            currencySource,
+            cacheHit: currencyCacheHit,
+            staleServed: currencyStaleServed,
+            metadataDiagnostics: validation.diagnostics || null,
+          })
+        );
+      }
+
       throw new LedgerBusinessError(classified.status, classified.code, classified.message, {
+        ...(failureCategory ? { failureCategory } : {}),
         ...(!isCurrencyUnavailable && lastHttpStatus && lastHttpStatus !== 404
           ? { upstreamStatus: lastHttpStatus }
           : {}),
@@ -1308,6 +1686,7 @@ export async function createNowPaymentsInvoiceAtomic(
         networkLabel,
         currencySource,
         cacheHit: currencyCacheHit,
+        staleServed: currencyStaleServed,
         apiMode,
         currencyGloballySupported,
         supportedCurrencies: remainingSupportedCurrencies,

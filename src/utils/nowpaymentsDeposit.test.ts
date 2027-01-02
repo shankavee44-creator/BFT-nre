@@ -603,23 +603,63 @@ test("createNowPaymentsInvoiceAtomic handles upstream 404/422 on /v1/payment cle
   }
 });
 
-test("createNowPaymentsInvoiceAtomic never skips live validation when currency list endpoints fail", async () => {
+test("createNowPaymentsInvoiceAtomic degrades gracefully on cold-cache transient metadata 503/429 instead of hard 503, and caches rejected currencies", async () => {
   clearNowPaymentsCurrencyCache();
   const queries: Array<{ sql: string; params?: any[] }> = [];
   const origFetch = globalThis.fetch;
   const origError = console.error;
+  const origWarn = console.warn;
+  const warnLogs: string[] = [];
   console.error = () => {};
+  console.warn = (...args: any[]) => {
+    warnLogs.push(args.map((a) => String(a)).join(" "));
+  };
   let paymentCalls = 0;
-  globalThis.fetch = (async (url: any) => {
+  globalThis.fetch = (async (url: any, init?: any) => {
     const urlStr = String(url);
     if (urlStr.includes("/merchant/coins") || urlStr.includes("/currencies")) {
       return new Response("Service Unavailable", { status: 503 });
     }
     paymentCalls += 1;
-    return new Response("Not Found", { status: 404 });
+    const body = JSON.parse(String(init?.body || "{}"));
+    if (body.pay_currency === "usdtmatic") {
+      return new Response(
+        JSON.stringify({
+          payment_id: "99887766",
+          payment_status: "waiting",
+          pay_address: "0xPolygonLiveAddress1234567890",
+          pay_amount: 50.12,
+          pay_currency: "usdtmatic",
+          order_id: body.order_id,
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({ message: "Can not create payment for selected currency" }),
+      { status: 404, headers: { "Content-Type": "application/json" } }
+    );
   }) as any;
 
   try {
+    // 1. Allowlisted active network succeeds instead of failing with a hard 503
+    const liveDeposit = await createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+      userProfile: { id: "usr_1", email: "trader@example.com" },
+      amountUsd: 50,
+      payCurrency: "usdtmatic",
+      apiKey: "FAILVAL1-FAILVAL2-FAILVAL3-FAILVAL4",
+      runtimeEnv: "live_worker",
+    });
+    assert.equal(liveDeposit.ok, true);
+    assert.equal(liveDeposit.payment.pay_address, "0xPolygonLiveAddress1234567890");
+    assert.equal(liveDeposit.payment.pay_currency, "usdtmatic");
+    assert.equal(paymentCalls, 1);
+    assert.ok(
+      warnLogs.some((l) => l.includes('"failureCategory":"upstream_status"') && l.includes('"merchantStatus":503')),
+      "Degraded metadata fallback must log exact secret-free upstream status diagnostics"
+    );
+
+    // 2. Disabled network rejected by /v1/payment returns clean 422 CURRENCY_UNAVAILABLE (not 503) and populates negative cache
     await assert.rejects(
       () =>
         createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
@@ -627,19 +667,40 @@ test("createNowPaymentsInvoiceAtomic never skips live validation when currency l
           amountUsd: 50,
           payCurrency: "usdtbsc",
           apiKey: "FAILVAL1-FAILVAL2-FAILVAL3-FAILVAL4",
+          runtimeEnv: "live_worker",
         }),
       (err: any) =>
         err instanceof LedgerBusinessError &&
-        err.status === 503 &&
-        err.code === "NOWPAYMENTS_CURRENCY_VALIDATION_FAILED" &&
-        err.details?.currencySource === undefined &&
-        err.details?.upstreamStatus === undefined
+        err.status === 422 &&
+        err.code === "CURRENCY_UNAVAILABLE" &&
+        err.details?.currencySource === "degraded_fallback" &&
+        err.details?.upstreamStatus === undefined &&
+        Array.isArray(err.details?.suggestedAlternatives) &&
+        !err.details.suggestedAlternatives.includes("usdtbsc")
     );
-    assert.equal(paymentCalls, 0, "Must never skip validation into an unvalidated /v1/payment call");
-    assert.equal(queries.length, 0);
+    assert.equal(paymentCalls, 2);
+
+    // 3. Subsequent attempt for the negatively-cached currency is blocked pre-flight with 0 additional /v1/payment calls
+    await assert.rejects(
+      () =>
+        createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+          userProfile: { id: "usr_1", email: "trader@example.com" },
+          amountUsd: 50,
+          payCurrency: "usdtbsc",
+          apiKey: "FAILVAL1-FAILVAL2-FAILVAL3-FAILVAL4",
+          runtimeEnv: "live_worker",
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 422 &&
+        err.code === "CURRENCY_UNAVAILABLE" &&
+        err.details?.upstreamReason === "recently_unavailable_cached"
+    );
+    assert.equal(paymentCalls, 2, "Negatively-cached currency must not hit /v1/payment again");
   } finally {
     globalThis.fetch = origFetch;
     console.error = origError;
+    console.warn = origWarn;
   }
 });
 
@@ -906,3 +967,178 @@ test("listUserPurchasesFromNeon returns deduplicated user purchases and never mi
   const empty = await listUserPurchasesFromNeon(mockQuery as any, {});
   assert.deepEqual(empty, []);
 });
+
+test("validateNowPaymentsCurrencyActive uses stale-while-revalidate and preserves last-known-good cache on transient 429/timeout", async () => {
+  clearNowPaymentsCurrencyCache();
+  const origWarn = console.warn;
+  console.warn = () => {};
+  let upstreamMode: "ok" | "rate_limit" | "timeout" = "ok";
+  let upstreamCalls = 0;
+
+  const mockFetch = (async (url: any) => {
+    const urlStr = String(url);
+    upstreamCalls += 1;
+    if (upstreamMode === "ok" && urlStr.includes("/merchant/coins")) {
+      return new Response(JSON.stringify({ selectedCurrencies: ["usdtmatic", "trx", "btc"] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (upstreamMode === "rate_limit") {
+      return new Response("Too Many Requests", { status: 429 });
+    }
+    const err = new Error("aborted");
+    err.name = "AbortError";
+    throw err;
+  }) as any;
+
+  try {
+    const t0 = 1_700_000_000_000;
+    // 1. Cold fetch populates fresh cache
+    const cold = await validateNowPaymentsCurrencyActive({
+      apiBaseUrl: NOWPAYMENTS_PRODUCTION_API_BASE_URL,
+      apiKey: "SWRKEY11-SWRKEY22-SWRKEY33-SWRKEY44",
+      payCurrency: "usdtmatic",
+      networkLabel: "USDT (Polygon)",
+      fetchFn: mockFetch,
+      nowMs: t0,
+    });
+    assert.equal(cold.source, "merchant_coins");
+    assert.equal(cold.cacheHit, false);
+    assert.equal(cold.staleServed, false);
+    assert.equal(upstreamCalls, 1);
+
+    // 2. Fresh hit at T0 + 2m makes 0 upstream calls
+    const fresh = await validateNowPaymentsCurrencyActive({
+      apiBaseUrl: NOWPAYMENTS_PRODUCTION_API_BASE_URL,
+      apiKey: "SWRKEY11-SWRKEY22-SWRKEY33-SWRKEY44",
+      payCurrency: "trx",
+      networkLabel: "TRON (TRX)",
+      fetchFn: mockFetch,
+      nowMs: t0 + 2 * 60 * 1000,
+    });
+    assert.equal(fresh.cacheHit, true);
+    assert.equal(fresh.staleServed, false);
+    assert.equal(upstreamCalls, 1);
+
+    // 3. Stale-while-revalidate window (T0 + 10m): serves immediately even if background refresh gets 429
+    upstreamMode = "rate_limit";
+    const swr = await validateNowPaymentsCurrencyActive({
+      apiBaseUrl: NOWPAYMENTS_PRODUCTION_API_BASE_URL,
+      apiKey: "SWRKEY11-SWRKEY22-SWRKEY33-SWRKEY44",
+      payCurrency: "btc",
+      networkLabel: "Bitcoin (BTC)",
+      fetchFn: mockFetch,
+      nowMs: t0 + 10 * 60 * 1000,
+    });
+    assert.equal(swr.cacheHit, true);
+    assert.equal(swr.staleServed, true);
+    assert.equal(swr.source, "merchant_coins");
+    // Allow background refresh promise to settle
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 4. Beyond stale window (T0 + 2h): awaits live refresh, falls back to last-known-good cache on timeout (no 503)
+    upstreamMode = "timeout";
+    const lkg = await validateNowPaymentsCurrencyActive({
+      apiBaseUrl: NOWPAYMENTS_PRODUCTION_API_BASE_URL,
+      apiKey: "SWRKEY11-SWRKEY22-SWRKEY33-SWRKEY44",
+      payCurrency: "usdtmatic",
+      networkLabel: "USDT (Polygon)",
+      fetchFn: mockFetch,
+      nowMs: t0 + 2 * 60 * 60 * 1000,
+    });
+    assert.equal(lkg.cacheHit, true);
+    assert.equal(lkg.staleServed, true);
+    assert.equal(lkg.source, "merchant_coins");
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+test("validateNowPaymentsCurrencyActive coalesces concurrent cold refreshes into a single upstream check", async () => {
+  clearNowPaymentsCurrencyCache();
+  let merchantCalls = 0;
+  const mockFetch = (async () => {
+    merchantCalls += 1;
+    await new Promise((r) => setTimeout(r, 15));
+    return new Response(JSON.stringify({ selectedCurrencies: ["usdtmatic", "trx", "btc"] }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as any;
+
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () =>
+      validateNowPaymentsCurrencyActive({
+        apiBaseUrl: NOWPAYMENTS_PRODUCTION_API_BASE_URL,
+        apiKey: "COALKEY1-COALKEY2-COALKEY3-COALKEY4",
+        payCurrency: "usdtmatic",
+        networkLabel: "USDT (Polygon)",
+        fetchFn: mockFetch,
+      })
+    )
+  );
+
+  assert.equal(results.length, 5);
+  assert.equal(merchantCalls, 1, "Concurrent cold validations must coalesce into 1 upstream call");
+});
+
+test("createNowPaymentsInvoiceAtomic does not retry on HTTP 429 and redacts secrets/DB URLs/Bearer tokens in 503 logs", async () => {
+  clearNowPaymentsCurrencyCache();
+  const queries: Array<{ sql: string; params?: any[] }> = [];
+  const origFetch = globalThis.fetch;
+  const origError = console.error;
+  const errorLogs: string[] = [];
+  const secretKey = "RATELIM1-RATELIM2-RATELIM3-RATELIM4";
+  console.error = (...args: any[]) => {
+    errorLogs.push(args.map((a) => String(a)).join(" "));
+  };
+
+  let paymentAttempts = 0;
+  globalThis.fetch = (async (url: any) => {
+    const urlStr = String(url);
+    if (urlStr.includes("/merchant/coins")) {
+      return new Response(JSON.stringify({ selectedCurrencies: ["usdtmatic", "trx"] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    paymentAttempts += 1;
+    return new Response(JSON.stringify({ message: "Rate limit exceeded" }), {
+      status: 429,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as any;
+
+  try {
+    await assert.rejects(
+      () =>
+        createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+          userProfile: { id: "usr_1", email: "trader@example.com" },
+          amountUsd: 50,
+          payCurrency: "usdtmatic",
+          apiKey: secretKey,
+          runtimeEnv: "live_worker",
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 429 &&
+        err.code === "NOWPAYMENTS_RATE_LIMITED"
+    );
+    assert.equal(paymentAttempts, 1, "HTTP 429 must never trigger a retry storm");
+
+    // Verify sanitizeNowPaymentsLogText redacts API keys, Postgres URLs, and Bearer tokens
+    const rawDiagnostic = `Failed key=${secretKey} db=postgresql://admin:supersecret@ep-xyz.neon.tech/neondb?sslmode=require auth=Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig`;
+    const redacted = sanitizeNowPaymentsLogText(rawDiagnostic, secretKey);
+    assert.equal(redacted.includes(secretKey), false);
+    assert.equal(redacted.includes("supersecret"), false);
+    assert.equal(redacted.includes("eyJhbGciOiJIUzI1NiJ9"), false);
+    assert.ok(redacted.includes("[REDACTED]"));
+    assert.ok(redacted.includes("[REDACTED_DB_URL]"));
+    assert.ok(redacted.includes("Bearer [REDACTED]"));
+  } finally {
+    globalThis.fetch = origFetch;
+    console.error = origError;
+  }
+});
+

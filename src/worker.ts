@@ -3514,6 +3514,21 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         );
       } catch (err: any) {
         if (err instanceof LedgerBusinessError) {
+          if (err.status >= 500) {
+            console.error(
+              "[Worker POST /api/deposits/nowpayments] 5xx diagnostic",
+              JSON.stringify({
+                runtimeEnv: "live_worker",
+                status: err.status,
+                code: err.code,
+                failureCategory: err.details?.failureCategory || "upstream_status",
+                upstreamStatus: err.details?.upstreamStatus ?? null,
+                apiMode: err.details?.apiMode || "production",
+                payCurrency: err.details?.payCurrency || null,
+                message: redactDatabaseSecrets(String(err.message || "")),
+              })
+            );
+          }
           return jsonResponse(
             request,
             {
@@ -3527,12 +3542,23 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           );
         }
         const safeErrMsg = redactDatabaseSecrets(String(err?.message || err || ""));
-        console.error("[Worker POST /api/deposits/nowpayments] Error:", safeErrMsg);
+        console.error(
+          "[Worker POST /api/deposits/nowpayments] 503 worker/DB diagnostic",
+          JSON.stringify({
+            runtimeEnv: "live_worker",
+            status: 503,
+            code: "NOWPAYMENTS_UNAVAILABLE",
+            failureCategory: "worker_db_error",
+            errorName: String(err?.name || "Error"),
+            error: safeErrMsg,
+          })
+        );
         return jsonResponse(
           request,
           {
             ok: false,
             code: "NOWPAYMENTS_UNAVAILABLE",
+            failureCategory: "worker_db_error",
             error: "Unable to create NOWPayments deposit address right now. Please try again.",
             timestamp: Date.now(),
           },

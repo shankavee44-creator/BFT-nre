@@ -61,6 +61,7 @@ import {
   repairMissedTradePayoutsAtomic,
   resolveNowPaymentsApiBaseUrl,
   revokeNeonUserSession,
+  sanitizeNowPaymentsLogText,
   settleExpiredTradesForUserAtomic,
   settleTradeAtomic,
   setupUser2faAtomic,
@@ -2214,6 +2215,21 @@ export function registerNeonRoutes(
         });
       } catch (err: any) {
         if (err instanceof LedgerBusinessError) {
+          if (err.status >= 500) {
+            console.error(
+              "[Express POST /api/deposits/nowpayments] 5xx diagnostic",
+              JSON.stringify({
+                runtimeEnv: "node_express",
+                status: err.status,
+                code: err.code,
+                failureCategory: err.details?.failureCategory || "upstream_status",
+                upstreamStatus: err.details?.upstreamStatus ?? null,
+                apiMode: err.details?.apiMode || "production",
+                payCurrency: err.details?.payCurrency || null,
+                message: sanitizeNowPaymentsLogText(err.message, process.env.NOWPAYMENTS_API_KEY),
+              })
+            );
+          }
           return res.status(err.status).json({
             ok: false,
             code: err.code,
@@ -2221,10 +2237,26 @@ export function registerNeonRoutes(
             ...(err.details || {}),
           });
         }
+        const safeErrMsg = sanitizeNowPaymentsLogText(
+          String(err?.message || err || "Unknown server/DB error"),
+          process.env.NOWPAYMENTS_API_KEY
+        );
+        console.error(
+          "[Express POST /api/deposits/nowpayments] 503 worker/DB diagnostic",
+          JSON.stringify({
+            runtimeEnv: "node_express",
+            status: 503,
+            code: "NOWPAYMENTS_UNAVAILABLE",
+            failureCategory: "worker_db_error",
+            errorName: String(err?.name || "Error"),
+            error: safeErrMsg,
+          })
+        );
         return res.status(503).json({
           ok: false,
           code: "NOWPAYMENTS_UNAVAILABLE",
-          error: err?.message || "Failed to create NOWPayments invoice.",
+          failureCategory: "worker_db_error",
+          error: "Unable to create NOWPayments deposit address right now. Please try again.",
         });
       }
     }
