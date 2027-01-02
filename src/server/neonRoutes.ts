@@ -60,6 +60,7 @@ import {
   recordNeonUserSession,
   repairMissedTradePayoutsAtomic,
   resolveNowPaymentsApiBaseUrl,
+  resolveNowPaymentsRuntimeConfig,
   revokeNeonUserSession,
   sanitizeNowPaymentsLogText,
   settleExpiredTradesForUserAtomic,
@@ -70,6 +71,7 @@ import {
   verifyAndEnable2faAtomic,
 } from "../utils/neonUnifiedOperations.ts";
 import { verifyTotpCode } from "../utils/neonUnifiedEngine.ts";
+import { resolveAuthoritativeTradeEntryPrice } from "../utils/priceFeedEngine.ts";
 import { NO_CACHE_HEADERS, isValidAccountLookupId, resolveAuthoritativeTwoFaFields } from "../utils/accountSync.ts";
 import {
   SSE_REALTIME_HEADERS,
@@ -346,25 +348,31 @@ export function registerNeonRoutes(
   });
 
   // 1. Health check (verifies live Neon PostgreSQL connectivity)
-  app.get(["/api/health", "/healthz"], async (_req, res) => {
+  app.get(["/api/health", "/healthz"], async (req, res) => {
     const databaseConfigured = isNeonDatabaseConfigured();
     try {
       const dbStatus = await testAndInitNeonConnection();
-      const npApiKey = String(process.env.NOWPAYMENTS_API_KEY || "").trim();
-      const npIpnSecret = String(
-        process.env.NOWPAYMENTS_IPN_SECRET || process.env.NOWPAYMENTS_IPN_SECRET_KEY || ""
-      ).trim();
-      const allowSandbox = /^(1|true|yes)$/i.test(String(process.env.NOWPAYMENTS_ALLOW_SANDBOX || ""));
-      const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(process.env.NOWPAYMENTS_API_BASE_URL, {
-        allowSandbox,
+      const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https");
+      const host = String(req.headers["x-forwarded-host"] || req.headers.host || "");
+      const npConfig = resolveNowPaymentsRuntimeConfig({
+        runtimeEnv: "node_express",
+        rawApiKey: process.env.NOWPAYMENTS_API_KEY,
+        rawIpnSecret: process.env.NOWPAYMENTS_IPN_SECRET || process.env.NOWPAYMENTS_IPN_SECRET_KEY,
+        rawApiBaseUrl: process.env.NOWPAYMENTS_API_BASE_URL,
+        rawAllowSandbox: process.env.NOWPAYMENTS_ALLOW_SANDBOX,
+        rawLegacySandboxFlag: process.env.NOWPAYMENTS_SANDBOX,
+        rawAppUrl: process.env.APP_URL,
+        requestOrigin: host ? `${proto}://${host}` : null,
+        rawCurrencyAllowlist: process.env.NOWPAYMENTS_CURRENCY_ALLOWLIST,
       });
       return res.status(200).json({
         ok: true,
         status: "healthy",
         databaseConfigured: true,
-        nowpaymentsConfigured: Boolean(npApiKey),
-        nowpaymentsIpnConfigured: Boolean(npIpnSecret),
-        nowpaymentsApiBaseUrl: npApiBaseUrl,
+        nowpaymentsConfigured: npConfig.apiKeyConfigured,
+        nowpaymentsIpnConfigured: npConfig.ipnSecretConfigured,
+        nowpaymentsApiBaseUrl: npConfig.apiBaseUrl,
+        nowpaymentsConfig: npConfig.diagnostics,
         database: "neon_postgresql",
         dbName: dbStatus.database,
         serverTime: dbStatus.serverTime,
@@ -1546,8 +1554,15 @@ export function registerNeonRoutes(
         });
       }
 
-      const serverPrice = deps.marketEngine.getPrice(String(asset));
-      const executionPrice = Number(strikePrice) || serverPrice || 1;
+      const openServerNowMs = Date.now();
+      const requestedStrike = Number(strikePrice);
+      const executionPrice = resolveAuthoritativeTradeEntryPrice(
+        String(asset),
+        Number.isFinite(requestedStrike) && requestedStrike > 0
+          ? requestedStrike
+          : deps.marketEngine.getPrice(String(asset)),
+        openServerNowMs
+      );
 
       const parsedMartingaleMult = Number(process.env.FUNDED_MARTINGALE_MULTIPLIER);
       const martingaleMultiplierThreshold =
@@ -1572,6 +1587,7 @@ export function registerNeonRoutes(
           expiresAt: expiresAt ?? expires_at ?? endTime ?? null,
           isPending: Boolean(isPending),
           martingaleMultiplierThreshold,
+          nowMs: openServerNowMs,
         });
       } catch (openErr: any) {
         if (
@@ -1745,6 +1761,7 @@ export function registerNeonRoutes(
           ok: false,
           code: err.code,
           error: err.message,
+          ...(err.details || {}),
         });
       }
       const safeErr = redactDatabaseSecrets(String(err?.message || err || ""));
@@ -2187,10 +2204,16 @@ export function registerNeonRoutes(
         ).trim();
         const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https");
         const host = String(req.headers["x-forwarded-host"] || req.headers.host || "");
-        const baseAppUrl = String(process.env.APP_URL || (host ? `${proto}://${host}` : "")).replace(/\/+$/, "");
-        const allowSandbox = /^(1|true|yes)$/i.test(String(process.env.NOWPAYMENTS_ALLOW_SANDBOX || ""));
-        const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(process.env.NOWPAYMENTS_API_BASE_URL, {
-          allowSandbox,
+        const npConfig = resolveNowPaymentsRuntimeConfig({
+          runtimeEnv: "node_express",
+          rawApiKey: process.env.NOWPAYMENTS_API_KEY,
+          rawIpnSecret: process.env.NOWPAYMENTS_IPN_SECRET || process.env.NOWPAYMENTS_IPN_SECRET_KEY,
+          rawApiBaseUrl: process.env.NOWPAYMENTS_API_BASE_URL,
+          rawAllowSandbox: process.env.NOWPAYMENTS_ALLOW_SANDBOX,
+          rawLegacySandboxFlag: process.env.NOWPAYMENTS_SANDBOX,
+          rawAppUrl: process.env.APP_URL,
+          requestOrigin: host ? `${proto}://${host}` : null,
+          rawCurrencyAllowlist: process.env.NOWPAYMENTS_CURRENCY_ALLOWLIST,
         });
         const result = await createNowPaymentsInvoiceAtomic(runNeonTransaction, {
           userProfile: user,
@@ -2200,12 +2223,14 @@ export function registerNeonRoutes(
           accountId: body.accountId || body.account_id || null,
           packageName: body.order_description || body.packageName || null,
           bonusCode: body.bonusCode || body.bonus_code || null,
-          ipnCallbackUrl: baseAppUrl ? `${baseAppUrl}/api/webhooks/nowpayments` : null,
-          apiKey: process.env.NOWPAYMENTS_API_KEY || null,
-          apiBaseUrl: npApiBaseUrl,
-          allowSandbox,
+          ipnCallbackUrl: npConfig.ipnCallbackUrl,
+          ipnCallbackSource: npConfig.ipnCallbackSource,
+          apiKey: npConfig.apiKey || null,
+          apiBaseUrl: npConfig.apiBaseUrl,
+          allowSandbox: npConfig.allowSandbox,
           runtimeEnv: "node_express",
-          rawApiBaseUrlCustom: Boolean(process.env.NOWPAYMENTS_API_BASE_URL && String(process.env.NOWPAYMENTS_API_BASE_URL).trim()),
+          rawApiBaseUrlCustom: npConfig.rawApiBaseUrlCustom,
+          currencyAllowlist: npConfig.currencyAllowlist,
         });
         return res.status(201).json({
           ...result,
@@ -2215,13 +2240,33 @@ export function registerNeonRoutes(
         });
       } catch (err: any) {
         if (err instanceof LedgerBusinessError) {
-          if (err.status >= 500) {
+          if (err.status === 422) {
+            console.error(
+              "[Express POST /api/deposits/nowpayments] 422 diagnostic",
+              JSON.stringify({
+                runtimeEnv: "node_express",
+                status: 422,
+                code: err.code,
+                source: err.details?.source || "upstream_nowpayments",
+                upstreamStatus: err.details?.upstreamStatus ?? null,
+                upstreamCode: err.details?.upstreamCode ?? null,
+                upstreamMessage: err.details?.upstreamMessage
+                  ? sanitizeNowPaymentsLogText(String(err.details.upstreamMessage), process.env.NOWPAYMENTS_API_KEY)
+                  : null,
+                apiMode: err.details?.apiMode || "production",
+                payCurrency: err.details?.payCurrency || null,
+                currencySource: err.details?.currencySource || null,
+                message: sanitizeNowPaymentsLogText(err.message, process.env.NOWPAYMENTS_API_KEY),
+              })
+            );
+          } else if (err.status >= 500) {
             console.error(
               "[Express POST /api/deposits/nowpayments] 5xx diagnostic",
               JSON.stringify({
                 runtimeEnv: "node_express",
                 status: err.status,
                 code: err.code,
+                source: err.details?.source || "upstream_nowpayments",
                 failureCategory: err.details?.failureCategory || "upstream_status",
                 upstreamStatus: err.details?.upstreamStatus ?? null,
                 apiMode: err.details?.apiMode || "production",

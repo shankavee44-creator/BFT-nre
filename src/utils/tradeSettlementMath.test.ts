@@ -15,7 +15,12 @@ import {
   repairMissedTradePayoutsAtomic,
   settleTradeAtomic,
 } from "./neonUnifiedOperations.ts";
-import type { SqlTransactionRunner } from "./neonLedgerOperations.ts";
+import { LedgerBusinessError, type SqlTransactionRunner } from "./neonLedgerOperations.ts";
+import {
+  resolveAuthoritativeTradeEntryPrice,
+  resolveCanonicalSettlementPriceAtExpiry,
+} from "./priceFeedEngine.ts";
+import { mergeTradesAuthoritatively } from "./supabaseTradeSync.ts";
 
 // ---------------------------------------------------------------------------
 // 1. Pure Settlement Math Tests
@@ -303,6 +308,11 @@ function createFakeRunTx(db: FakeDb): SqlTransactionRunner {
       // Insert trade
       if (s.startsWith("INSERT INTO trades (")) {
         const id = `00000000-0000-4000-8000-${String(db.trades.size + 1).padStart(12, "0")}`;
+        const openedMs = typeof params[13] === "number" && Number.isFinite(params[13]) ? params[13] : Date.now();
+        const expiresMs =
+          typeof params[12] === "number" && Number.isFinite(params[12])
+            ? params[12]
+            : openedMs + Number(params[8]) * 1000;
         const row = {
           id,
           account_id: String(params[0]),
@@ -318,6 +328,8 @@ function createFakeRunTx(db: FakeDb): SqlTransactionRunner {
           is_pending: Boolean(params[9]),
           status: String(params[10]),
           legacy_trade_id: String(params[11]),
+          opened_at: new Date(openedMs).toISOString(),
+          expires_at: new Date(expiresMs).toISOString(),
           credited_amount: 0,
           profit_loss: 0,
           settled_at: null,
@@ -728,4 +740,227 @@ test("openTradeAtomic persists exact Clock Mode expires_at and settleTradeAtomic
   assert.equal((dup.trade as any).payoutAmount, 960);
   assert.equal((dup.trade as any).closePrice, 1.087);
 });
+
+test("resolveAuthoritativeTradeEntryPrice accepts recent click ticks and overrides stale/spoofed prices", () => {
+  const serverNow = Date.UTC(2026, 11, 28, 12, 0, 30);
+  const canonicalNow = resolveCanonicalSettlementPriceAtExpiry("EUR/USD (OTC)", serverNow)!;
+  const canonical500msAgo = resolveCanonicalSettlementPriceAtExpiry("EUR/USD (OTC)", serverNow - 500)!;
+
+  // Live click price from 500ms ago is within the canonical execution band -> accepted
+  assert.equal(
+    resolveAuthoritativeTradeEntryPrice("EUR/USD (OTC)", canonical500msAgo, serverNow),
+    canonical500msAgo
+  );
+
+  // Stale tab or spoofed outlier price (+5% off) -> overridden to exact server canonical tick
+  const spoofedPrice = Number((canonicalNow * 1.05).toFixed(5));
+  assert.equal(
+    resolveAuthoritativeTradeEntryPrice("EUR/USD (OTC)", spoofedPrice, serverNow),
+    canonicalNow
+  );
+
+  // Missing / zero price -> overridden to exact server canonical tick
+  assert.equal(resolveAuthoritativeTradeEntryPrice("EUR/USD (OTC)", 0, serverNow), canonicalNow);
+});
+
+test("strict expiry lock blocks settlement even 100ms early, anchors to canonical expires_at tick, enforces deterministic tie policy, and emits full settlement audit log", async () => {
+  const db = makeAccountDb("live_funded", 25000);
+  const runTx = createFakeRunTx(db);
+  const userProfile = { id: db.legacyUserId, email: db.user.email };
+  const [acct] = Array.from(db.accounts.values());
+
+  const openTs = Date.UTC(2026, 11, 28, 14, 0, 0);
+  const durationSec = 60;
+  const expectedExpiresAt = openTs + durationSec * 1000;
+  const canonicalExpiryTick = resolveCanonicalSettlementPriceAtExpiry("EUR/USD (OTC)", expectedExpiresAt)!;
+
+  // Pick an entry price clearly below canonicalExpiryTick so BUY (CALL) is a deterministic canonical WIN
+  const winningBuyEntry = Number((canonicalExpiryTick - 0.005).toFixed(5));
+
+  const openRes = await openTradeAtomic(runTx, {
+    userProfile,
+    tradeId: "TRD-STRICT-LOCK-1",
+    accountId: acct.legacy_account_id,
+    accountTier: "live_funded",
+    asset: "EUR/USD (OTC)",
+    direction: "BUY",
+    strikePrice: winningBuyEntry,
+    investment: 500,
+    payoutPercentage: 92,
+    durationSeconds: durationSec,
+    nowMs: openTs,
+  });
+
+  assert.equal((openRes.trade as any).startTime, openTs);
+  assert.equal((openRes.trade as any).expiresAt, expectedExpiresAt);
+  assert.equal((openRes.trade as any).endTime, expectedExpiresAt);
+  assert.equal(openRes.accountBalance, 24500);
+
+  // 1. Attempting settlement even 100ms BEFORE expires_at MUST fail with 400 TRADE_NOT_EXPIRED (no 1-second bypass)
+  await assert.rejects(
+    () =>
+      settleTradeAtomic(runTx, {
+        userProfile,
+        tradeId: "TRD-STRICT-LOCK-1",
+        closePrice: winningBuyEntry + 0.01,
+        applyHouseEdge: true,
+        enforceExpiry: true,
+        useSharedFeedAnchor: true,
+        nowMs: expectedExpiresAt - 100,
+      }),
+    (err: any) =>
+      err instanceof LedgerBusinessError &&
+      err.status === 400 &&
+      err.code === "TRADE_NOT_EXPIRED" &&
+      err.details?.expiresAt === expectedExpiresAt &&
+      err.details?.serverTime === expectedExpiresAt - 100 &&
+      err.details?.retryAfterMs === 100
+  );
+
+  // 2. Settling AFTER expires_at (even 2 minutes late after tab switch, with a spoofed losing client closePrice)
+  //    MUST read the exact canonical market feed tick at expires_at, compute WIN, credit once, and emit structured audit log
+  const origInfo = console.info;
+  const auditLogs: any[] = [];
+  console.info = (...args: any[]) => {
+    if (String(args[0]) === "[TradeSettlement] audit" && typeof args[1] === "string") {
+      auditLogs.push(JSON.parse(args[1]));
+    }
+  };
+  try {
+    const settled = await settleTradeAtomic(runTx, {
+      userProfile,
+      tradeId: "TRD-STRICT-LOCK-1",
+      closePrice: winningBuyEntry - 0.05, // spoofed/stale losing client closePrice MUST be ignored
+      statusOverride: "loss",
+      applyHouseEdge: true,
+      enforceExpiry: true,
+      useSharedFeedAnchor: true,
+      idempotencyKey: "settle:TRD-STRICT-LOCK-1",
+      nowMs: expectedExpiresAt + 120_000,
+    });
+
+    assert.equal(settled.alreadySettled, false);
+    assert.equal(settled.trade.status, "won");
+    assert.equal(settled.trade.closePrice, canonicalExpiryTick);
+    assert.equal(settled.credit, 960);
+    assert.equal(settled.pnl, 460);
+    assert.equal(settled.accountBalance, 25460);
+
+    // Structured audit log verification (all mandatory fields present, zero watcher leakage)
+    assert.equal(auditLogs.length, 1);
+    const audit = auditLogs[0];
+    assert.equal(audit.trade_id, "TRD-STRICT-LOCK-1");
+    assert.equal(audit.direction, "CALL");
+    assert.equal(audit.entry_price, winningBuyEntry);
+    assert.equal(audit.exit_price, canonicalExpiryTick);
+    assert.equal(audit.expires_at, expectedExpiresAt);
+    assert.ok(typeof audit.settled_at === "string" && audit.settled_at.length > 0);
+    assert.equal(audit.computed_result, "won");
+    assert.equal(audit.balance_delta, 960);
+    assert.equal(audit.idempotency_key, "settle:TRD-STRICT-LOCK-1");
+    assert.equal("watcherMode" in audit, false);
+    assert.equal("riskScore" in audit, false);
+
+    // 3. Retry with conflicting client closePrice / auth refresh must NEVER overwrite status or double-credit
+    const retry = await settleTradeAtomic(runTx, {
+      userProfile,
+      tradeId: "TRD-STRICT-LOCK-1",
+      closePrice: 0.5,
+      applyHouseEdge: true,
+      enforceExpiry: true,
+      useSharedFeedAnchor: true,
+      idempotencyKey: "settle:TRD-STRICT-LOCK-1",
+      nowMs: expectedExpiresAt + 180_000,
+    });
+    assert.equal(retry.alreadySettled, true);
+    assert.equal(retry.trade.status, "won");
+    assert.equal(retry.accountBalance, 25460);
+    assert.equal(auditLogs.length, 1, "Idempotent retry must not emit duplicate settlement mutation");
+
+    // 4. Exact tie (entry_price === canonicalExpiryTick) follows deterministic server tie policy across retries
+    const tieOpenTs = openTs + 120_000;
+    const tieExpiresAt = tieOpenTs + 60_000;
+    const tieTick = resolveCanonicalSettlementPriceAtExpiry("EUR/USD (OTC)", tieExpiresAt)!;
+    await openTradeAtomic(runTx, {
+      userProfile,
+      tradeId: "TRD-EXACT-TIE-1",
+      accountId: acct.legacy_account_id,
+      accountTier: "live_funded",
+      asset: "EUR/USD (OTC)",
+      direction: "SELL",
+      strikePrice: tieTick,
+      investment: 100,
+      payoutPercentage: 92,
+      durationSeconds: 60,
+      nowMs: tieOpenTs,
+    });
+
+    const tieSettle1 = await settleTradeAtomic(runTx, {
+      userProfile,
+      tradeId: "TRD-EXACT-TIE-1",
+      closePrice: tieTick - 0.02, // spoofed winning SELL closePrice ignored
+      applyHouseEdge: true,
+      enforceExpiry: true,
+      useSharedFeedAnchor: true,
+      nowMs: tieExpiresAt,
+    });
+    assert.equal(tieSettle1.trade.status, "lost");
+    assert.equal(tieSettle1.settlementAdjustmentReason, "atm_tie_house_settlement");
+    assert.equal(tieSettle1.credit, 0);
+
+    const tieSettle2 = await settleTradeAtomic(runTx, {
+      userProfile,
+      tradeId: "TRD-EXACT-TIE-1",
+      closePrice: tieTick - 0.02,
+      applyHouseEdge: true,
+      enforceExpiry: true,
+      useSharedFeedAnchor: true,
+      nowMs: tieExpiresAt + 5000,
+    });
+    assert.equal(tieSettle2.alreadySettled, true);
+    assert.equal(tieSettle2.trade.status, "lost");
+  } finally {
+    console.info = origInfo;
+  }
+});
+
+test("mergeTradesAuthoritatively never overwrites active server trade with premature local optimistic status before expiresAt", () => {
+  const serverNow = 1_766_600_000_000;
+  const remoteExpiresAt = serverNow + 5_000; // 5s remaining on authoritative server clock
+
+  const localPremature = {
+    id: "TRD-PREMATURE-1",
+    accountId: "BFT-SELF-1",
+    asset: "EUR/USD (OTC)",
+    direction: "CALL" as const,
+    strikePrice: 1.085,
+    closePrice: 1.086,
+    investment: 100,
+    payoutPercentage: 92,
+    potentialPayout: 192,
+    startTime: serverNow - 55_000,
+    endTime: serverNow - 1_000, // skewed local clock thought it expired 1s ago
+    durationSeconds: 60,
+    status: "won" as const,
+    pnl: 92,
+    creditedAmount: 192,
+  };
+
+  const remoteAuthoritative = {
+    ...localPremature,
+    closePrice: undefined,
+    endTime: remoteExpiresAt,
+    expiresAt: remoteExpiresAt,
+    status: "active" as const,
+    pnl: 0,
+    creditedAmount: 0,
+  };
+
+  const merged = mergeTradesAuthoritatively([localPremature], [remoteAuthoritative], serverNow);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].status, "active", "Premature local WIN must not overwrite active server trade before expiresAt");
+  assert.equal(merged[0].expiresAt, remoteExpiresAt);
+  assert.equal(merged[0].endTime, remoteExpiresAt);
+});
+
 

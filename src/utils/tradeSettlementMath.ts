@@ -449,7 +449,7 @@ export function evaluateHouseEdgeTradeSettlement(
 
   const spreadBuffer = computeHouseEdgeSpreadBuffer(entry, input.pipDecimals);
 
-  if (input.enforceExpiry && expiresAtMs !== null && nowMs < expiresAtMs - 1000) {
+  if (input.enforceExpiry && expiresAtMs !== null && nowMs < expiresAtMs) {
     return {
       canSettle: false,
       locked: true,

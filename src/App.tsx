@@ -108,6 +108,7 @@ import {
   processWithdrawalCommission,
 } from './utils/affiliateEngine';
 import { registerDynamicAssets } from './utils/storage';
+import { getSynchronizedNowMs, setServerTimeOffset } from './utils/priceFeedEngine';
 import { supabaseMarketSync } from './utils/supabaseMarketSync';
 import { liveMarketFeed } from './utils/liveMarketFeed';
 import {
@@ -2286,6 +2287,9 @@ export default function App() {
       })
         .then((res) => {
           clearAccountMutationInFlight(trade.accountId);
+          if (typeof res?.serverTime === 'number' && Number.isFinite(res.serverTime)) {
+            setServerTimeOffset(res.serverTime);
+          }
           if (res?.ok) {
             const serverTrade = res.trade as Record<string, any> | undefined;
             if (serverTrade) {
@@ -2485,29 +2489,20 @@ export default function App() {
 
   const handleUpdateTrade = (trade: BinaryTrade) => {
     const canonicalTargetId = ensureTradeUuid(trade.id);
-    const prevSnapshot = tradesRef.current;
-    let foundInSnapshot = false;
-    const nextSnapshot = prevSnapshot.map((t) => {
-      if (t.id === trade.id || ensureTradeUuid(t.id) === canonicalTargetId) {
-        foundInSnapshot = true;
-        return {
-          ...t,
-          ...trade,
-          status: trade.status,
-          closePrice: trade.closePrice ?? t.closePrice,
-          pnl: trade.pnl ?? t.pnl,
-        };
-      }
-      return t;
-    });
-    const resolvedFinalTrades = foundInSnapshot ? nextSnapshot : [trade, ...prevSnapshot];
-    tradesRef.current = resolvedFinalTrades;
+    const isSettledStatus =
+      trade.status === 'won' ||
+      trade.status === 'lost' ||
+      trade.status === 'tie' ||
+      (trade.status as string) === 'draw';
 
-    setTrades((prev) => {
-      let found = false;
-      const updated = prev.map((t) => {
+    // For logged-in accounts settling a trade, NEVER prematurely overwrite local status/closePrice
+    // with unconfirmed client optimistic values before POST /api/trades/settle commits on the server.
+    if (!(isSettledStatus && userProfileRef.current.isLoggedIn)) {
+      const prevSnapshot = tradesRef.current;
+      let foundInSnapshot = false;
+      const nextSnapshot = prevSnapshot.map((t) => {
         if (t.id === trade.id || ensureTradeUuid(t.id) === canonicalTargetId) {
-          found = true;
+          foundInSnapshot = true;
           return {
             ...t,
             ...trade,
@@ -2518,24 +2513,37 @@ export default function App() {
         }
         return t;
       });
-      const finalTrades = found ? updated : [trade, ...prev];
-      tradesRef.current = finalTrades;
-      saveTrades(finalTrades);
-      try {
-        localStorage.setItem('bft_trades', JSON.stringify(finalTrades));
-      } catch {}
-      rehydrateActiveTradesInLedger(finalTrades);
-      return finalTrades;
-    });
-    broadcastSyncEvent('TRADE_UPDATED', trade);
+      const resolvedFinalTrades = foundInSnapshot ? nextSnapshot : [trade, ...prevSnapshot];
+      tradesRef.current = resolvedFinalTrades;
+
+      setTrades((prev) => {
+        let found = false;
+        const updated = prev.map((t) => {
+          if (t.id === trade.id || ensureTradeUuid(t.id) === canonicalTargetId) {
+            found = true;
+            return {
+              ...t,
+              ...trade,
+              status: trade.status,
+              closePrice: trade.closePrice ?? t.closePrice,
+              pnl: trade.pnl ?? t.pnl,
+            };
+          }
+          return t;
+        });
+        const finalTrades = found ? updated : [trade, ...prev];
+        tradesRef.current = finalTrades;
+        saveTrades(finalTrades);
+        try {
+          localStorage.setItem('bft_trades', JSON.stringify(finalTrades));
+        } catch {}
+        rehydrateActiveTradesInLedger(finalTrades);
+        return finalTrades;
+      });
+      broadcastSyncEvent('TRADE_UPDATED', trade);
+    }
 
     // Authoritatively settle trade & sync credited balance in Neon PostgreSQL
-    const isSettledStatus =
-      trade.status === 'won' ||
-      trade.status === 'lost' ||
-      trade.status === 'tie' ||
-      (trade.status as string) === 'draw';
-
     if (isSettledStatus && userProfileRef.current.isLoggedIn) {
       if (tradeSettlePromisesRef.current.has(trade.id)) {
         return;
@@ -2544,10 +2552,20 @@ export default function App() {
       const pendingOpen = tradeOpenPromisesRef.current.get(trade.id);
       const settleStatus = trade.status === 'tie' ? 'draw' : trade.status;
       const settleIdempotencyKey = `settle:${trade.id}`;
-      const retryDelaysMs = [1200, 2500, 4000];
+      const retryDelaysMs = [450, 900, 1500, 2500, 4000];
 
       const executeSettleWithRetry = async () => {
-        await Promise.resolve(pendingOpen).catch(() => null);
+        const openRes = await Promise.resolve(pendingOpen).catch(() => null);
+        const serverConfirmedExpiresAt = Number(
+          (openRes as any)?.trade?.expiresAt ?? trade.expiresAt ?? trade.endTime ?? 0
+        );
+        if (Number.isFinite(serverConfirmedExpiresAt) && serverConfirmedExpiresAt > 0) {
+          const remainingMs = serverConfirmedExpiresAt - getSynchronizedNowMs();
+          if (remainingMs > 0 && remainingMs <= 5000) {
+            await new Promise((resolve) => setTimeout(resolve, remainingMs + 60));
+          }
+        }
+
         let lastRes: any = null;
         for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
           lastRes = await apiSettleTrade({
@@ -2558,6 +2576,9 @@ export default function App() {
             status: settleStatus,
             idempotencyKey: settleIdempotencyKey,
           });
+          if (typeof lastRes?.serverTime === 'number' && Number.isFinite(lastRes.serverTime)) {
+            setServerTimeOffset(lastRes.serverTime);
+          }
           if (lastRes?.ok) {
             return lastRes;
           }
@@ -2570,7 +2591,11 @@ export default function App() {
           if (isPermanentClientError || attempt >= retryDelaysMs.length) {
             return lastRes;
           }
-          await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+          const waitMs =
+            errCode === 'TRADE_NOT_EXPIRED'
+              ? Math.min(5000, Math.max(150, Number(lastRes?.retryAfterMs || 400) + 50))
+              : retryDelaysMs[attempt];
+          await new Promise((resolve) => setTimeout(resolve, waitMs));
         }
         return lastRes;
       };

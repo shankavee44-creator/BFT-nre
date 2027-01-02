@@ -1641,6 +1641,7 @@ export async function apiCreateNowPaymentsPayment(params: {
       ok: false,
       status: res.status,
       code: data?.code,
+      source: data?.source,
       payCurrency: data?.payCurrency,
       upstreamStatus: data?.upstreamStatus,
       upstreamCode: data?.upstreamCode,

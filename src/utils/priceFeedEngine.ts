@@ -414,6 +414,50 @@ export function resolveCanonicalSettlementPriceAtExpiry(
 }
 
 /**
+ * Resolves the authoritative server-side entry_price at POST /api/trades commit time.
+ * - Accepts the client's click price only if it lies within the canonical shared market feed's
+ *   recent execution band (`[serverNowMs - 2000ms, serverNowMs + 500ms]`), matching normal
+ *   network latency against what the user saw on the synchronized chart.
+ * - Overrides missing, invalid, stale-tab, or drifted prices with the exact canonical tick at
+ *   `serverNowMs` so entry_price and exit_price always share the same canonical price source.
+ */
+export function resolveAuthoritativeTradeEntryPrice(
+  assetSymbol: string,
+  requestedStrike: number | null | undefined,
+  serverNowMs: number = Date.now()
+): number {
+  const asset = findAssetBySymbol(assetSymbol);
+  const canonicalNowSnap = computeSynchronizedTickAtTime(asset, serverNowMs);
+  const canonicalNow =
+    canonicalNowSnap && Number.isFinite(canonicalNowSnap.price) && canonicalNowSnap.price > 0
+      ? canonicalNowSnap.price
+      : 1;
+
+  const req = Number(requestedStrike);
+  if (!Number.isFinite(req) || req <= 0) {
+    return canonicalNow;
+  }
+
+  let bandMin = canonicalNow;
+  let bandMax = canonicalNow;
+  for (let offsetMs = -2000; offsetMs <= 500; offsetMs += 250) {
+    const snap = computeSynchronizedTickAtTime(asset, serverNowMs + offsetMs);
+    if (snap && Number.isFinite(snap.price) && snap.price > 0) {
+      if (snap.price < bandMin) bandMin = snap.price;
+      if (snap.price > bandMax) bandMax = snap.price;
+    }
+  }
+
+  const pipStep = Math.pow(10, -(asset?.pipDecimals ?? 5));
+  const tolerance = Math.max(pipStep * 2, canonicalNow * 0.00025);
+  if (req >= bandMin - tolerance && req <= bandMax + tolerance) {
+    return req;
+  }
+
+  return canonicalNow;
+}
+
+/**
  * Computes a single deterministic candlestick for bucket `candleTime`.
  * Tracks true intrabar `high` and `low` extremes independently from `open` and `close`
  * across deterministic sub-buckets and 250ms sub-ticks up to `nowMs`.

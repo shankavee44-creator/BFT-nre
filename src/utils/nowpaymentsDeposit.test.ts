@@ -7,9 +7,13 @@ import {
   clearNowPaymentsCurrencyCache,
   createNowPaymentsInvoiceAtomic,
   listUserPurchasesFromNeon,
+  normalizeNowPaymentsApiKey,
   normalizeNowPaymentsPayCurrency,
   processNowPaymentsWebhookOrStatusAtomic,
   resolveNowPaymentsApiBaseUrl,
+  resolveNowPaymentsCurrencyAllowlist,
+  resolveNowPaymentsIpnCallbackUrl,
+  resolveNowPaymentsRuntimeConfig,
   sanitizeNowPaymentsLogText,
   settleTradeAtomic,
   validateNowPaymentsCurrencyActive,
@@ -1141,4 +1145,240 @@ test("createNowPaymentsInvoiceAtomic does not retry on HTTP 429 and redacts secr
     console.error = origError;
   }
 });
+
+test("resolveNowPaymentsRuntimeConfig enforces Preview vs Live parity and never exposes secrets", () => {
+  const rawLiveKey = '  NOWPAYMENTS_API_KEY="PROD1234-PROD5678-PROD9012-PROD3456"\r\n';
+  const rawPreviewKey = "PROD1234-PROD5678-PROD9012-PROD3456";
+
+  assert.equal(normalizeNowPaymentsApiKey(rawLiveKey), rawPreviewKey);
+  assert.deepEqual(resolveNowPaymentsCurrencyAllowlist("USDT (TRC-20), usdtbsc, usdtpolygon"), [
+    "usdttrc20",
+    "usdtbsc",
+    "usdtmatic",
+  ]);
+
+  const previewCfg = resolveNowPaymentsRuntimeConfig({
+    runtimeEnv: "node_express",
+    rawApiKey: rawPreviewKey,
+    rawIpnSecret: "ipn-secret-preview",
+    rawApiBaseUrl: "https://api.nowpayments.io",
+    rawAllowSandbox: "false",
+    rawAppUrl: "https://preview.example.run.app/terminal",
+    requestOrigin: "https://preview.example.run.app",
+  });
+
+  const liveCfg = resolveNowPaymentsRuntimeConfig({
+    runtimeEnv: "live_worker",
+    rawApiKey: rawLiveKey,
+    rawIpnSecret: '"ipn-secret-live"',
+    rawApiBaseUrl: "https://api-sandbox.nowpayments.io/v1",
+    rawAllowSandbox: "",
+    rawAppUrl: '"http://localhost:3000"',
+    requestOrigin: "https://binaryfundedtrader.com",
+  });
+
+  // Identical production mode, base URL, key fingerprint, and currency allowlist across Preview & Live
+  assert.equal(previewCfg.apiMode, "production");
+  assert.equal(liveCfg.apiMode, "production");
+  assert.equal(previewCfg.apiBaseUrl, NOWPAYMENTS_PRODUCTION_API_BASE_URL);
+  assert.equal(liveCfg.apiBaseUrl, NOWPAYMENTS_PRODUCTION_API_BASE_URL);
+  assert.equal(previewCfg.apiKeyFingerprint, liveCfg.apiKeyFingerprint);
+  assert.equal(liveCfg.apiKeyFormatValid, true);
+  assert.equal(liveCfg.rawApiBaseUrlIsSandbox, true);
+  assert.deepEqual(previewCfg.currencyAllowlist, liveCfg.currencyAllowlist);
+
+  // APP_URL localhost in Live safely falls back to live requestOrigin; pure localhost omits IPN URL
+  assert.equal(previewCfg.ipnCallbackUrl, "https://preview.example.run.app/api/webhooks/nowpayments");
+  assert.equal(liveCfg.ipnCallbackUrl, "https://binaryfundedtrader.com/api/webhooks/nowpayments");
+  assert.equal(liveCfg.ipnCallbackSource, "request_origin");
+
+  const localOnlyIpn = resolveNowPaymentsIpnCallbackUrl({
+    envAppUrl: "http://localhost:3000",
+    requestOrigin: "http://127.0.0.1:3000",
+  });
+  assert.equal(localOnlyIpn.url, null);
+  assert.equal(localOnlyIpn.source, "omitted_local");
+
+  // Diagnostics snapshot must never contain raw secrets
+  const serializedDiag = JSON.stringify(liveCfg.diagnostics);
+  assert.equal(serializedDiag.includes(rawPreviewKey), false);
+  assert.equal(serializedDiag.includes("ipn-secret-live"), false);
+});
+
+test("createNowPaymentsInvoiceAtomic returns explicit 422 source/upstreamStatus diagnostics and never poisons cache on non-currency 422", async () => {
+  clearNowPaymentsCurrencyCache();
+  const queries: Array<{ sql: string; params?: any[] }> = [];
+  const origFetch = globalThis.fetch;
+  const origError = console.error;
+  const errorLogs: string[] = [];
+  const secretKey = "PARITY11-PARITY22-PARITY33-PARITY44";
+  console.error = (...args: any[]) => {
+    errorLogs.push(args.map((a) => String(a)).join(" "));
+  };
+
+  let paymentCall = 0;
+  globalThis.fetch = (async (url: any) => {
+    const urlStr = String(url);
+    if (urlStr.includes("/merchant/coins")) {
+      return new Response(
+        JSON.stringify({ selectedCurrencies: ["USDT_TRC20", "USDT-BSC", "usdtpolygon"] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    paymentCall += 1;
+    if (paymentCall === 1) {
+      // Upstream non-currency 422 (e.g., merchant payout wallet / bad request params)
+      return new Response(
+        JSON.stringify({
+          code: "BAD_CREATE_PAYMENT_REQUEST",
+          message: `Payout wallet not configured for ${secretKey}`,
+        }),
+        { status: 422, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    // Second call for the exact same currency must NOT be blocked by negative cache and must return pay_address
+    return new Response(
+      JSON.stringify({
+        payment_id: "888777666",
+        pay_address: "TParityLiveDepositAddress1234567890",
+        pay_amount: 100.0,
+        pay_currency: "usdttrc20",
+        payment_status: "waiting",
+      }),
+      { status: 201, headers: { "Content-Type": "application/json" } }
+    );
+  }) as any;
+
+  try {
+    // 1. Local pre-flight 422 logs source="local_validation" + upstreamStatus=null
+    await assert.rejects(
+      () =>
+        createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+          userProfile: { id: "usr_1", email: "trader@example.com" },
+          amountUsd: 100,
+          payCurrency: "btc",
+          apiKey: secretKey,
+          runtimeEnv: "live_worker",
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 422 &&
+        err.code === "CURRENCY_UNAVAILABLE" &&
+        err.details?.source === "local_validation"
+    );
+    assert.ok(
+      errorLogs.some(
+        (l) => l.includes('"source":"local_validation"') && l.includes('"upstreamStatus":null')
+      ),
+      "Local pre-flight 422 must log source=local_validation and upstreamStatus=null"
+    );
+
+    // 2. Upstream non-currency 422 returns explicit source="upstream_nowpayments", upstreamStatus=422, non-secret code/message
+    await assert.rejects(
+      () =>
+        createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+          userProfile: { id: "usr_1", email: "trader@example.com" },
+          amountUsd: 100,
+          payCurrency: "usdttrc20",
+          apiKey: secretKey,
+          runtimeEnv: "live_worker",
+          ipnCallbackUrl: "https://binaryfundedtrader.com/api/webhooks/nowpayments",
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 422 &&
+        err.code === "NOWPAYMENTS_VALIDATION_ERROR" &&
+        err.details?.source === "upstream_nowpayments" &&
+        err.details?.upstreamStatus === 422 &&
+        err.details?.upstreamCode === "BAD_CREATE_PAYMENT_REQUEST" &&
+        typeof err.details?.upstreamMessage === "string" &&
+        err.details.upstreamMessage.includes("Payout wallet not configured") &&
+        !err.details.upstreamMessage.includes(secretKey)
+    );
+    assert.ok(
+      errorLogs.some(
+        (l) =>
+          l.includes('"source":"upstream_nowpayments"') &&
+          l.includes('"upstreamStatus":422') &&
+          l.includes('"upstreamCode":"BAD_CREATE_PAYMENT_REQUEST"')
+      ),
+      "Upstream 422 must log source=upstream_nowpayments and upstreamStatus=422"
+    );
+    assert.equal(errorLogs.join(" ").includes(secretKey), false, "Secret key must never leak in logs");
+
+    // 3. Subsequent request for usdttrc20 succeeds (proving non-currency 422 did NOT poison currency cache, and USDT_TRC20 matched)
+    const okRes = await createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+      userProfile: { id: "usr_1", email: "trader@example.com" },
+      amountUsd: 100,
+      payCurrency: "usdttrc20",
+      apiKey: secretKey,
+      runtimeEnv: "live_worker",
+      ipnCallbackUrl: "https://binaryfundedtrader.com/api/webhooks/nowpayments",
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.payment.payment_id, "888777666");
+    assert.equal(okRes.payment.pay_address, "TParityLiveDepositAddress1234567890");
+    assert.equal(paymentCall, 2);
+  } finally {
+    globalThis.fetch = origFetch;
+    console.error = origError;
+  }
+});
+
+test("createNowPaymentsInvoiceAtomic returns upstreamStatus=422 and source=upstream_nowpayments when NOWPayments returns 422 currency error", async () => {
+  clearNowPaymentsCurrencyCache();
+  const queries: Array<{ sql: string; params?: any[] }> = [];
+  const origFetch = globalThis.fetch;
+  const origError = console.error;
+  const errorLogs: string[] = [];
+  console.error = (...args: any[]) => {
+    errorLogs.push(args.map((a) => String(a)).join(" "));
+  };
+
+  globalThis.fetch = (async (url: any) => {
+    if (String(url).includes("/merchant/coins")) {
+      return new Response(
+        JSON.stringify({ selectedCurrencies: ["usdttrc20", "usdtmatic", "trx"] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        code: "CURRENCY_NOT_AVAILABLE",
+        message: "Currency usdttrc20 is temporarily unavailable",
+      }),
+      { status: 422, headers: { "Content-Type": "application/json" } }
+    );
+  }) as any;
+
+  try {
+    await assert.rejects(
+      () =>
+        createNowPaymentsInvoiceAtomic(createMockRunTx(queries) as any, {
+          userProfile: { id: "usr_1", email: "trader@example.com" },
+          amountUsd: 100,
+          payCurrency: "usdttrc20",
+          apiKey: "CURR4221-CURR4222-CURR4223-CURR4224",
+          runtimeEnv: "live_worker",
+        }),
+      (err: any) =>
+        err instanceof LedgerBusinessError &&
+        err.status === 422 &&
+        err.code === "CURRENCY_UNAVAILABLE" &&
+        err.details?.source === "upstream_nowpayments" &&
+        err.details?.upstreamStatus === 422 &&
+        err.details?.upstreamCode === "CURRENCY_NOT_AVAILABLE" &&
+        err.details?.upstreamMessage === "Currency usdttrc20 is temporarily unavailable"
+    );
+    assert.ok(
+      errorLogs.some(
+        (l) => l.includes('"source":"upstream_nowpayments"') && l.includes('"upstreamStatus":422')
+      )
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+    console.error = origError;
+  }
+});
+
 

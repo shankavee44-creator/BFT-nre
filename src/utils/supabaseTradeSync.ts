@@ -1,7 +1,11 @@
 import { supabase } from './supabase.ts';
 import type { BinaryTrade, BinaryOptionDirection } from '../types/index.ts';
 import { liveMarketFeed } from './liveMarketFeed.ts';
-import { getAssetMarketState, resolveCanonicalSettlementPriceAtExpiry } from './priceFeedEngine.ts';
+import {
+  getAssetMarketState,
+  getSynchronizedNowMs,
+  resolveCanonicalSettlementPriceAtExpiry,
+} from './priceFeedEngine.ts';
 import { findAssetBySymbol } from './storage.ts';
 import {
   evaluateHouseEdgeTradeSettlement,
@@ -526,7 +530,7 @@ export function mapFromSupabaseRow(row: any): BinaryTrade {
  */
 export function reconcileLoadedTradesOnMount(
   loadedTrades: BinaryTrade[],
-  nowMs: number = Date.now(),
+  nowMs: number = getSynchronizedNowMs(),
   getFallbackClosePrice?: (assetSymbol: string, strikePrice: number) => number
 ): {
   reconciledTrades: BinaryTrade[];
@@ -549,7 +553,7 @@ export function reconcileLoadedTradesOnMount(
 
     const startMs = Number(t.startTime) || nowMs;
     const durSec = Math.max(5, Number(t.durationSeconds) || 60);
-    const endMs = Number(t.endTime) || startMs + durSec * 1000;
+    const endMs = Number(t.expiresAt ?? t.endTime) || startMs + durSec * 1000;
     const normSt = normalizeTradeStatus(t.status);
     const isCurrentlyOpen = normSt === 'open' || normSt === 'pending';
 
@@ -629,11 +633,11 @@ export function reconcileLoadedTradesOnMount(
 export function mergeTradesAuthoritatively(
   localTrades: BinaryTrade[],
   remoteTrades: BinaryTrade[],
-  nowMs: number = Date.now()
+  nowMs: number = getSynchronizedNowMs()
 ): BinaryTrade[] {
   const byCanonicalId = new Map<string, BinaryTrade>();
 
-  // 1. Seed with remote trades from Supabase
+  // 1. Seed with remote trades from authoritative backend
   if (Array.isArray(remoteTrades)) {
     for (const remote of remoteTrades) {
       if (!remote || !remote.id) continue;
@@ -651,7 +655,7 @@ export function mergeTradesAuthoritatively(
 
       if (!existingRemote) {
         // Local trade not yet in remote list (e.g. just placed, demo mode, or offline) -> keep it!
-        const endMs = Number(local.endTime) || Number(local.startTime) + Number(local.durationSeconds || 60) * 1000;
+        const endMs = Number(local.expiresAt ?? local.endTime) || Number(local.startTime) + Number(local.durationSeconds || 60) * 1000;
         if (local.status === 'active' && nowMs >= endMs) {
           // Expired locally; reconcile it so it stays in history
           const { reconciledTrades } = reconcileLoadedTradesOnMount([local], nowMs);
@@ -667,8 +671,11 @@ export function mergeTradesAuthoritatively(
         const localNorm = normalizeTradeStatus(local.status);
         const remoteIsOpen = remoteNorm === 'open' || remoteNorm === 'pending';
         const localIsOpen = localNorm === 'open' || localNorm === 'pending';
+        const remoteExpiresAt = Number(existingRemote.expiresAt ?? existingRemote.endTime ?? 0);
+        const effectiveExpiresAt =
+          remoteExpiresAt > 0 ? remoteExpiresAt : Number(local.expiresAt ?? local.endTime ?? 0);
 
-        // Priority 1: Remote is definitively settled ('won'|'lost'|'tie') -> accept settled outcome
+        // Priority 1: Remote is definitively settled ('won'|'lost'|'tie') -> ALWAYS accept server outcome & price
         if (!remoteIsOpen) {
           byCanonicalId.set(key, {
             ...existingRemote,
@@ -680,25 +687,48 @@ export function mergeTradesAuthoritatively(
             creditedAmount: existingRemote.creditedAmount ?? local.creditedAmount,
           });
         }
-        // Priority 2: Local trade is already settled ('won'|'lost'|'tie') while remote was still 'active' -> preserve local settled result!
+        // Priority 2: Local trade was settled optimistically while remote is still 'open'.
+        // Never overwrite an active server trade if server expiresAt has not yet been reached!
         else if (!localIsOpen && remoteIsOpen) {
-          byCanonicalId.set(key, {
+          if (remoteExpiresAt > 0 && nowMs < remoteExpiresAt) {
+            byCanonicalId.set(key, {
+              ...existingRemote,
+              id: local.id || existingRemote.id,
+              accountId:
+                local.accountId && !existingRemote.accountId?.startsWith('BFT-DEMO')
+                  ? local.accountId
+                  : local.accountId || existingRemote.accountId,
+              accountTier: local.accountTier || existingRemote.accountTier,
+              expiresAt: remoteExpiresAt,
+              endTime: remoteExpiresAt,
+            });
+          } else {
+            byCanonicalId.set(key, {
+              ...existingRemote,
+              id: local.id || existingRemote.id,
+              accountId: local.accountId || existingRemote.accountId,
+              status: local.status,
+              closePrice: local.closePrice ?? existingRemote.closePrice,
+              pnl: local.pnl ?? existingRemote.pnl,
+              creditedAmount: local.creditedAmount ?? existingRemote.creditedAmount,
+            });
+          }
+        }
+        // Priority 3: Both still 'active' and authoritative expiresAt reached -> evaluate against authoritative remote strike & expiresAt
+        else if (effectiveExpiresAt > 0 && nowMs >= effectiveExpiresAt) {
+          const optimistic = resolveOptimisticTradeResult({
+            ...local,
             ...existingRemote,
             id: local.id || existingRemote.id,
-            accountId: local.accountId || existingRemote.accountId,
-            status: local.status,
-            closePrice: local.closePrice ?? existingRemote.closePrice,
-            pnl: local.pnl ?? existingRemote.pnl,
-            creditedAmount: local.creditedAmount ?? existingRemote.creditedAmount,
+            expiresAt: effectiveExpiresAt,
+            endTime: effectiveExpiresAt,
           });
-        }
-        // Priority 3: Both still 'active' but timer reached expiry -> resolve optimistically so it immediately appears in history
-        else if (nowMs >= (Number(local.endTime) || Number(existingRemote.endTime) || 0)) {
-          const optimistic = resolveOptimisticTradeResult(local);
           byCanonicalId.set(key, {
             ...existingRemote,
             ...optimistic,
             id: local.id || existingRemote.id,
+            expiresAt: effectiveExpiresAt,
+            endTime: effectiveExpiresAt,
           });
         } else {
           // Preserve original local accountId if remote had generic fallback accountId
@@ -710,6 +740,7 @@ export function mergeTradesAuthoritatively(
                 ? local.accountId
                 : local.accountId || existingRemote.accountId,
             accountTier: local.accountTier || existingRemote.accountTier,
+            ...(remoteExpiresAt > 0 ? { expiresAt: remoteExpiresAt, endTime: remoteExpiresAt } : {}),
           });
         }
       }

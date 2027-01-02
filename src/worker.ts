@@ -60,7 +60,9 @@ import {
   recordNeonUserSession,
   repairMissedTradePayoutsAtomic,
   resolveNowPaymentsApiBaseUrl,
+  resolveNowPaymentsRuntimeConfig,
   revokeNeonUserSession,
+  sanitizeNowPaymentsLogText,
   settleExpiredTradesForUserAtomic,
   settleTradeAtomic,
   setupUser2faAtomic,
@@ -68,7 +70,10 @@ import {
   upsertUserChartDrawingsAtomic,
   verifyAndEnable2faAtomic,
 } from "./utils/neonUnifiedOperations";
-import { resolveCanonicalSettlementPriceAtExpiry } from "./utils/priceFeedEngine";
+import {
+  resolveAuthoritativeTradeEntryPrice,
+  resolveCanonicalSettlementPriceAtExpiry,
+} from "./utils/priceFeedEngine";
 import { NO_CACHE_HEADERS, isValidAccountLookupId, resolveAuthoritativeTwoFaFields } from "./utils/accountSync";
 import {
   SSE_REALTIME_HEADERS,
@@ -167,6 +172,8 @@ export interface WorkerEnv extends RuntimeDatabaseEnv {
   NOWPAYMENTS_IPN_SECRET_KEY?: string;
   NOWPAYMENTS_API_BASE_URL?: string;
   NOWPAYMENTS_ALLOW_SANDBOX?: string;
+  NOWPAYMENTS_SANDBOX?: string;
+  NOWPAYMENTS_CURRENCY_ALLOWLIST?: string;
   APP_URL?: string;
 }
 
@@ -1722,27 +1729,48 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
 
     // 1. Health — verify live Neon PostgreSQL connectivity using resolved server env
     if ((rawPath === "/api/health" || rawPath === "/healthz") && method === "GET") {
-      const [check, npApiKey, npIpnSecret, npIpnSecretAlt, npRawBaseUrl, npAllowSandboxRaw] =
-        await Promise.all([
-          query<{ db_name: string; server_time: string }>(
-            "SELECT current_database() AS db_name, NOW()::text AS server_time"
-          ),
-          resolveServerSecret(env, "NOWPAYMENTS_API_KEY"),
-          resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET"),
-          resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET_KEY"),
-          resolveServerSecret(env, "NOWPAYMENTS_API_BASE_URL"),
-          resolveServerSecret(env, "NOWPAYMENTS_ALLOW_SANDBOX"),
-        ]);
-      const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(npRawBaseUrl, {
-        allowSandbox: /^(1|true|yes)$/i.test(String(npAllowSandboxRaw || "")),
+      const [
+        check,
+        npApiKey,
+        npIpnSecret,
+        npIpnSecretAlt,
+        npRawBaseUrl,
+        npAllowSandboxRaw,
+        npLegacySandboxRaw,
+        npAllowlistRaw,
+        envAppUrl,
+      ] = await Promise.all([
+        query<{ db_name: string; server_time: string }>(
+          "SELECT current_database() AS db_name, NOW()::text AS server_time"
+        ),
+        resolveServerSecret(env, "NOWPAYMENTS_API_KEY"),
+        resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET"),
+        resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET_KEY"),
+        resolveServerSecret(env, "NOWPAYMENTS_API_BASE_URL"),
+        resolveServerSecret(env, "NOWPAYMENTS_ALLOW_SANDBOX"),
+        resolveServerSecret(env, "NOWPAYMENTS_SANDBOX"),
+        resolveServerSecret(env, "NOWPAYMENTS_CURRENCY_ALLOWLIST"),
+        resolveServerSecret(env, "APP_URL"),
+      ]);
+      const npConfig = resolveNowPaymentsRuntimeConfig({
+        runtimeEnv: "live_worker",
+        rawApiKey: npApiKey,
+        rawIpnSecret: npIpnSecret || npIpnSecretAlt,
+        rawApiBaseUrl: npRawBaseUrl,
+        rawAllowSandbox: npAllowSandboxRaw,
+        rawLegacySandboxFlag: npLegacySandboxRaw,
+        rawAppUrl: envAppUrl,
+        requestOrigin: `${url.protocol}//${url.host}`,
+        rawCurrencyAllowlist: npAllowlistRaw,
       });
       return jsonResponse(request, {
         ok: true,
         status: "healthy",
         databaseConfigured: true,
-        nowpaymentsConfigured: Boolean(npApiKey),
-        nowpaymentsIpnConfigured: Boolean(npIpnSecret || npIpnSecretAlt),
-        nowpaymentsApiBaseUrl: npApiBaseUrl,
+        nowpaymentsConfigured: npConfig.apiKeyConfigured,
+        nowpaymentsIpnConfigured: npConfig.ipnSecretConfigured,
+        nowpaymentsApiBaseUrl: npConfig.apiBaseUrl,
+        nowpaymentsConfig: npConfig.diagnostics,
         database: "neon_postgresql",
         dbName: check[0]?.db_name || "neondb",
         serverTime: check[0]?.server_time || new Date().toISOString(),
@@ -3035,11 +3063,13 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         );
       }
 
+      const openServerNowMs = Date.now();
       const requestedStrike = Number(body.strikePrice ?? body.entryPrice ?? body.strike_price ?? 0);
-      const executionPrice =
-        Number.isFinite(requestedStrike) && requestedStrike > 0
-          ? requestedStrike
-          : resolveCanonicalSettlementPriceAtExpiry(asset, Date.now(), 1) ?? 1;
+      const executionPrice = resolveAuthoritativeTradeEntryPrice(
+        asset,
+        requestedStrike,
+        openServerNowMs
+      );
 
       const parsedMartingaleMult = Number(env.FUNDED_MARTINGALE_MULTIPLIER);
       const martingaleMultiplierThreshold =
@@ -3064,6 +3094,7 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           expiresAt: body.expiresAt ?? body.expires_at ?? body.endTime ?? null,
           isPending: Boolean(body.isPending),
           martingaleMultiplierThreshold,
+          nowMs: openServerNowMs,
         });
       } catch (openErr: any) {
         if (
@@ -3478,15 +3509,36 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         const payCurrency = String(
           body.pay_currency || body.payCurrency || body.currency || "usdttrc20"
         ).trim();
-        const [npApiKey, npRawBaseUrl, npAllowSandboxRaw, envAppUrl] = await Promise.all([
+        const [
+          npApiKey,
+          npIpnSecret,
+          npIpnSecretAlt,
+          npRawBaseUrl,
+          npAllowSandboxRaw,
+          npLegacySandboxRaw,
+          npAllowlistRaw,
+          envAppUrl,
+        ] = await Promise.all([
           resolveServerSecret(env, "NOWPAYMENTS_API_KEY"),
+          resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET"),
+          resolveServerSecret(env, "NOWPAYMENTS_IPN_SECRET_KEY"),
           resolveServerSecret(env, "NOWPAYMENTS_API_BASE_URL"),
           resolveServerSecret(env, "NOWPAYMENTS_ALLOW_SANDBOX"),
+          resolveServerSecret(env, "NOWPAYMENTS_SANDBOX"),
+          resolveServerSecret(env, "NOWPAYMENTS_CURRENCY_ALLOWLIST"),
           resolveServerSecret(env, "APP_URL"),
         ]);
-        const allowSandbox = /^(1|true|yes)$/i.test(String(npAllowSandboxRaw || ""));
-        const npApiBaseUrl = resolveNowPaymentsApiBaseUrl(npRawBaseUrl, { allowSandbox });
-        const appUrl = envAppUrl || `${url.protocol}//${url.host}`;
+        const npConfig = resolveNowPaymentsRuntimeConfig({
+          runtimeEnv: "live_worker",
+          rawApiKey: npApiKey,
+          rawIpnSecret: npIpnSecret || npIpnSecretAlt,
+          rawApiBaseUrl: npRawBaseUrl,
+          rawAllowSandbox: npAllowSandboxRaw,
+          rawLegacySandboxFlag: npLegacySandboxRaw,
+          rawAppUrl: envAppUrl,
+          requestOrigin: `${url.protocol}//${url.host}`,
+          rawCurrencyAllowlist: npAllowlistRaw,
+        });
         const result = await createNowPaymentsInvoiceAtomic(runTx, {
           userProfile: user,
           amountUsd,
@@ -3495,12 +3547,14 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
           accountId: body.accountId || body.account_id || null,
           packageName: body.order_description || body.packageName || null,
           bonusCode: body.bonusCode || body.bonus_code || null,
-          ipnCallbackUrl: `${String(appUrl).replace(/\/+$/, "")}/api/webhooks/nowpayments`,
-          apiKey: npApiKey || null,
-          apiBaseUrl: npApiBaseUrl,
-          allowSandbox,
+          ipnCallbackUrl: npConfig.ipnCallbackUrl,
+          ipnCallbackSource: npConfig.ipnCallbackSource,
+          apiKey: npConfig.apiKey || null,
+          apiBaseUrl: npConfig.apiBaseUrl,
+          allowSandbox: npConfig.allowSandbox,
           runtimeEnv: "live_worker",
-          rawApiBaseUrlCustom: Boolean(npRawBaseUrl && String(npRawBaseUrl).trim()),
+          rawApiBaseUrlCustom: npConfig.rawApiBaseUrlCustom,
+          currencyAllowlist: npConfig.currencyAllowlist,
         });
         return jsonResponse(
           request,
@@ -3514,18 +3568,38 @@ export async function handleApiRequest(request: Request, rawEnv?: WorkerEnv): Pr
         );
       } catch (err: any) {
         if (err instanceof LedgerBusinessError) {
-          if (err.status >= 500) {
+          if (err.status === 422) {
+            console.error(
+              "[Worker POST /api/deposits/nowpayments] 422 diagnostic",
+              JSON.stringify({
+                runtimeEnv: "live_worker",
+                status: 422,
+                code: err.code,
+                source: err.details?.source || "upstream_nowpayments",
+                upstreamStatus: err.details?.upstreamStatus ?? null,
+                upstreamCode: err.details?.upstreamCode ?? null,
+                upstreamMessage: err.details?.upstreamMessage
+                  ? sanitizeNowPaymentsLogText(String(err.details.upstreamMessage))
+                  : null,
+                apiMode: err.details?.apiMode || "production",
+                payCurrency: err.details?.payCurrency || null,
+                currencySource: err.details?.currencySource || null,
+                message: sanitizeNowPaymentsLogText(redactDatabaseSecrets(String(err.message || ""))),
+              })
+            );
+          } else if (err.status >= 500) {
             console.error(
               "[Worker POST /api/deposits/nowpayments] 5xx diagnostic",
               JSON.stringify({
                 runtimeEnv: "live_worker",
                 status: err.status,
                 code: err.code,
+                source: err.details?.source || "upstream_nowpayments",
                 failureCategory: err.details?.failureCategory || "upstream_status",
                 upstreamStatus: err.details?.upstreamStatus ?? null,
                 apiMode: err.details?.apiMode || "production",
                 payCurrency: err.details?.payCurrency || null,
-                message: redactDatabaseSecrets(String(err.message || "")),
+                message: sanitizeNowPaymentsLogText(redactDatabaseSecrets(String(err.message || ""))),
               })
             );
           }

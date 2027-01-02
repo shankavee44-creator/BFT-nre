@@ -2583,8 +2583,14 @@ export const TradingTerminal: React.FC<TradingTerminalProps> = ({
             fallbackPrice
           ) ?? fallbackPrice;
 
+        const authoritativeExpiresAt = Number(trade.expiresAt ?? trade.endTime);
         const lockedSettlement = evaluateLockedTradeSettlement(
-          trade,
+          {
+            ...trade,
+            endTime: Number.isFinite(authoritativeExpiresAt) && authoritativeExpiresAt > 0
+              ? authoritativeExpiresAt
+              : trade.endTime,
+          },
           finalPrice,
           runningAccount.currentBalance,
           now,

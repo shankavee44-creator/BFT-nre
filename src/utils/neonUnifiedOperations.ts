@@ -518,18 +518,130 @@ export function sanitizeNowPaymentsLogText(raw: string, apiKey?: string | null):
   return text.slice(0, 500);
 }
 
+export function normalizeNowPaymentsApiKey(raw?: string | null): string {
+  let key = String(raw || "").trim();
+  if (!key) return "";
+  key = key.replace(/^(?:export\s+)?NOWPAYMENTS_API_KEY\s*=\s*/i, "").trim();
+  for (let i = 0; i < 2; i++) {
+    if (
+      (key.startsWith('"') && key.endsWith('"')) ||
+      (key.startsWith("'") && key.endsWith("'"))
+    ) {
+      key = key.slice(1, -1).trim();
+    }
+  }
+  key = key.replace(/[\r\n\t\s]+/g, "");
+  if (
+    !key ||
+    key === "[object Object]" ||
+    key.toLowerCase() === "undefined" ||
+    key.toLowerCase() === "null"
+  ) {
+    return "";
+  }
+  return key;
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const h = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "0.0.0.0";
+}
+
+function parseNormalizedOrigin(raw?: string | null): { origin: string; host: string; hostname: string } | null {
+  let value = String(raw || "").trim();
+  if (!value) return null;
+  for (let i = 0; i < 2; i++) {
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1).trim();
+    }
+  }
+  if (!value || value.toLowerCase() === "undefined" || value.toLowerCase() === "null") {
+    return null;
+  }
+  if (!/^https?:\/\//i.test(value)) {
+    const looksLocal = /^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(value);
+    value = `${looksLocal ? "http" : "https"}://${value}`;
+  }
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return {
+      origin: parsed.origin,
+      host: parsed.host,
+      hostname: parsed.hostname.toLowerCase(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function parseSafeIpnCallbackUrl(raw?: string | null): { url: string | null; host: string | null } {
-  const trimmed = String(raw || "").trim();
+  const trimmed = String(raw || "").trim().replace(/^["']|["']$/g, "");
   if (!trimmed) return { url: null, host: null };
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return { url: null, host: null };
     }
+    if (isLoopbackHost(parsed.hostname)) {
+      return { url: null, host: null };
+    }
     return { url: parsed.toString(), host: parsed.host };
   } catch {
     return { url: null, host: null };
   }
+}
+
+/**
+ * Resolves a clean, public IPN callback URL identically across Preview (Express)
+ * and Live (Cloudflare Worker). Prevents accidentally pasted localhost APP_URLs,
+ * quotes, or deep paths from triggering NOWPayments HTTP 422 rejections.
+ */
+export function resolveNowPaymentsIpnCallbackUrl(params: {
+  envAppUrl?: string | null;
+  requestOrigin?: string | null;
+  explicitCallbackUrl?: string | null;
+}): {
+  url: string | null;
+  host: string | null;
+  source: "explicit" | "env_app_url" | "request_origin" | "omitted_local" | "none";
+} {
+  if (params.explicitCallbackUrl) {
+    const explicit = parseSafeIpnCallbackUrl(params.explicitCallbackUrl);
+    if (explicit.url) {
+      return { url: explicit.url, host: explicit.host, source: "explicit" };
+    }
+  }
+
+  const envOrigin = parseNormalizedOrigin(params.envAppUrl);
+  const reqOrigin = parseNormalizedOrigin(params.requestOrigin);
+
+  if (envOrigin && !isLoopbackHost(envOrigin.hostname)) {
+    return {
+      url: `${envOrigin.origin}/api/webhooks/nowpayments`,
+      host: envOrigin.host,
+      source: "env_app_url",
+    };
+  }
+
+  if (reqOrigin && !isLoopbackHost(reqOrigin.hostname)) {
+    return {
+      url: `${reqOrigin.origin}/api/webhooks/nowpayments`,
+      host: reqOrigin.host,
+      source: "request_origin",
+    };
+  }
+
+  if (envOrigin || reqOrigin) {
+    return { url: null, host: null, source: "omitted_local" };
+  }
+
+  return { url: null, host: null, source: "none" };
 }
 
 export interface NowPaymentsClassifiedError {
@@ -547,22 +659,152 @@ export const PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES = [
   "btc",
 ] as const;
 
+/**
+ * Resolves the canonical currency allowlist from optional NOWPAYMENTS_CURRENCY_ALLOWLIST,
+ * defaulting identically across Preview and Live to PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES.
+ */
+export function resolveNowPaymentsCurrencyAllowlist(raw?: string | null): string[] {
+  const trimmed = String(raw || "").trim().replace(/^["']|["']$/g, "");
+  if (!trimmed) {
+    return [...PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES];
+  }
+  const parts = /[,;\r\n]/.test(trimmed)
+    ? trimmed.split(/[,;\r\n]+/)
+    : trimmed.includes("(")
+    ? [trimmed]
+    : trimmed.split(/\s+/);
+  const parsed = Array.from(
+    new Set(
+      parts
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .map((item) => normalizeNowPaymentsPayCurrency(item))
+        .filter(Boolean)
+    )
+  );
+  return parsed.length > 0 ? parsed : [...PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES];
+}
+
+export interface NowPaymentsRuntimeConfigDiagnostics {
+  runtimeEnv: string;
+  apiMode: "production" | "sandbox";
+  apiKeyMode: "production" | "sandbox" | "missing";
+  apiKeyConfigured: boolean;
+  apiKeyLength: number;
+  apiKeyFormatValid: boolean;
+  apiKeyFingerprint: string | null;
+  allowSandbox: boolean;
+  sandboxFlagRawSet: boolean;
+  apiBaseUrl: string;
+  rawApiBaseUrlCustom: boolean;
+  rawApiBaseUrlIsSandbox: boolean;
+  ipnSecretConfigured: boolean;
+  ipnCallbackHost: string | null;
+  ipnCallbackSource: "explicit" | "env_app_url" | "request_origin" | "omitted_local" | "none";
+  currencyAllowlist: string[];
+  currencyAllowlistCustom: boolean;
+}
+
+export interface ResolvedNowPaymentsRuntimeConfig extends NowPaymentsRuntimeConfigDiagnostics {
+  apiKey: string;
+  ipnCallbackUrl: string | null;
+  diagnostics: NowPaymentsRuntimeConfigDiagnostics;
+}
+
+/**
+ * Canonical Preview/Live NOWPayments runtime configuration resolver.
+ * Guarantees Express (Preview) and Cloudflare Worker (Live) interpret API key,
+ * sandbox flags, base URL, IPN callback URL, and currency allowlist identically,
+ * while producing a 100% non-secret diagnostic snapshot for parity checks.
+ */
+export function resolveNowPaymentsRuntimeConfig(params: {
+  runtimeEnv: "node_express" | "live_worker" | string;
+  rawApiKey?: string | null;
+  rawIpnSecret?: string | null;
+  rawApiBaseUrl?: string | null;
+  rawAllowSandbox?: string | null;
+  rawLegacySandboxFlag?: string | null;
+  rawAppUrl?: string | null;
+  requestOrigin?: string | null;
+  rawCurrencyAllowlist?: string | null;
+}): ResolvedNowPaymentsRuntimeConfig {
+  const apiKey = normalizeNowPaymentsApiKey(params.rawApiKey);
+  const ipnSecret = normalizeNowPaymentsApiKey(params.rawIpnSecret);
+  const allowSandbox = /^(1|true|yes)$/i.test(String(params.rawAllowSandbox || "").trim());
+  const sandboxFlagRawSet =
+    allowSandbox || /^(1|true|yes)$/i.test(String(params.rawLegacySandboxFlag || "").trim());
+  const rawBaseTrimmed = String(params.rawApiBaseUrl || "").trim().replace(/^["']|["']$/g, "");
+  const rawApiBaseUrlCustom = Boolean(rawBaseTrimmed);
+  const rawApiBaseUrlIsSandbox = /api-sandbox\.nowpayments\.io/i.test(rawBaseTrimmed);
+  const apiBaseUrl = resolveNowPaymentsApiBaseUrl(rawBaseTrimmed || null, { allowSandbox });
+  const apiMode: "production" | "sandbox" = apiBaseUrl.includes("api-sandbox")
+    ? "sandbox"
+    : "production";
+  const apiKeyConfigured = Boolean(apiKey);
+  const apiKeyMode: "production" | "sandbox" | "missing" = !apiKeyConfigured
+    ? "missing"
+    : apiMode;
+  const apiKeyLength = apiKey.length;
+  const apiKeyFormatValid = apiKeyConfigured
+    ? /^[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}$/.test(apiKey)
+    : false;
+  const apiKeyFingerprint = apiKeyConfigured ? buildNonSecretCacheTag(apiKey) : null;
+  const ipn = resolveNowPaymentsIpnCallbackUrl({
+    envAppUrl: params.rawAppUrl,
+    requestOrigin: params.requestOrigin,
+  });
+  const currencyAllowlistCustom = Boolean(
+    String(params.rawCurrencyAllowlist || "").trim().replace(/^["']|["']$/g, "")
+  );
+  const currencyAllowlist = resolveNowPaymentsCurrencyAllowlist(params.rawCurrencyAllowlist);
+
+  const diagnostics: NowPaymentsRuntimeConfigDiagnostics = {
+    runtimeEnv: params.runtimeEnv || "unknown",
+    apiMode,
+    apiKeyMode,
+    apiKeyConfigured,
+    apiKeyLength,
+    apiKeyFormatValid,
+    apiKeyFingerprint,
+    allowSandbox,
+    sandboxFlagRawSet,
+    apiBaseUrl,
+    rawApiBaseUrlCustom,
+    rawApiBaseUrlIsSandbox,
+    ipnSecretConfigured: Boolean(ipnSecret),
+    ipnCallbackHost: ipn.host,
+    ipnCallbackSource: ipn.source,
+    currencyAllowlist,
+    currencyAllowlistCustom,
+  };
+
+  return {
+    ...diagnostics,
+    apiKey,
+    ipnCallbackUrl: ipn.url,
+    diagnostics,
+  };
+}
+
 export function buildNowPaymentsAlternativeCurrencies(
   excludedCurrency: string,
-  activeCurrencies?: string[] | null
+  activeCurrencies?: string[] | null,
+  currencyAllowlist?: readonly string[] | null
 ): string[] {
   const excluded = normalizeNowPaymentsPayCurrency(excludedCurrency);
+  const baseAllowlist =
+    Array.isArray(currencyAllowlist) && currencyAllowlist.length > 0
+      ? currencyAllowlist
+      : PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES;
   if (Array.isArray(activeCurrencies)) {
     const activeNormalized = new Set(
       activeCurrencies
         .map((a) => normalizeNowPaymentsPayCurrency(String(a || "")))
         .filter(Boolean)
     );
-    return PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES.filter(
-      (c) => activeNormalized.has(c) && c !== excluded
-    );
+    return baseAllowlist.filter((c) => activeNormalized.has(c) && c !== excluded);
   }
-  return PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES.filter((c) => c !== excluded);
+  return baseAllowlist.filter((c) => c !== excluded);
 }
 
 function extractNowPaymentsCurrencySet(rawList: unknown): Set<string> {
@@ -576,13 +818,27 @@ function extractNowPaymentsCurrencySet(rawList: unknown): Set<string> {
           ? String((item as any).code || (item as any).currency || "")
           : "";
     const clean = raw.trim().toLowerCase();
-    if (clean) set.add(clean);
+    if (!clean) continue;
+    set.add(clean);
+    const compact = clean.replace(/[\s_()\-/]+/g, "");
+    if (compact) set.add(compact);
+    const canonical = normalizeNowPaymentsPayCurrency(clean);
+    if (canonical && (compact === canonical || clean === "usdtpolygon" || compact === "usdtpolygon" || compact === "usdtbep20" || compact === "usdttron" || compact === "usdteth")) {
+      set.add(canonical);
+    }
   }
   return set;
 }
 
-function getPreferredActiveCurrenciesFromSet(activeSet: Set<string>): string[] {
-  return PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES.filter((c) => {
+function getPreferredActiveCurrenciesFromSet(
+  activeSet: Set<string>,
+  currencyAllowlist?: readonly string[] | null
+): string[] {
+  const baseAllowlist =
+    Array.isArray(currencyAllowlist) && currencyAllowlist.length > 0
+      ? currencyAllowlist
+      : PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES;
+  return baseAllowlist.filter((c) => {
     if (activeSet.has(c)) return true;
     const alias = resolveNowPaymentsCurrencyFallback(c);
     return Boolean(alias && activeSet.has(alias));
@@ -648,7 +904,11 @@ export function classifyNowPaymentsError(params: {
     };
   }
 
-  if (/less than minimal|minimum amount|min_amount|amount.*too small|estimate failed/.test(combined)) {
+  if (
+    /less than minimal|minimum amount|min_amount|amount.*too small|estimate failed|amount_minimal_error/.test(
+      combined
+    )
+  ) {
     return {
       status: 400,
       code: "NOWPAYMENTS_MIN_AMOUNT",
@@ -656,24 +916,28 @@ export function classifyNowPaymentsError(params: {
     };
   }
 
+  const indicatesCurrencyUnavailable =
+    /currency|coin|not[\s_-]*found|unsupported|unavailable|can\s*not create payment for|cannot create payment for|disabled|invalid[\s_-]*currency/.test(
+      combined
+    );
+
   if (
     httpStatus === 422 &&
-    /ipn|callback|order_?id|price_amount|price_currency|pay_address|validation/i.test(combined) &&
-    !/currency|coin/i.test(combined)
+    !indicatesCurrencyUnavailable &&
+    (rawMessage || rawCode)
   ) {
+    const detail = rawMessage || rawCode;
     return {
       status: 422,
       code: "NOWPAYMENTS_VALIDATION_ERROR",
-      message: rawMessage
-        ? `NOWPayments rejected the deposit request: ${rawMessage}`
-        : "NOWPayments rejected the deposit request parameters. Please contact support.",
+      message: `NOWPayments rejected the deposit request: ${detail}`,
     };
   }
 
   if (
     httpStatus === 404 ||
-    httpStatus === 422 ||
-    /currency|not[\s_-]*found|unsupported|unavailable|coin/.test(combined)
+    (httpStatus === 422 && (indicatesCurrencyUnavailable || (!rawMessage && !rawCode))) ||
+    indicatesCurrencyUnavailable
   ) {
     const alternatives = buildNowPaymentsAlternativeCurrencies(
       params.payCurrency,
@@ -1089,6 +1353,9 @@ export async function validateNowPaymentsCurrencyActive(params: {
   payCurrency: string;
   networkLabel: string;
   runtimeEnv?: string;
+  currencyAllowlist?: readonly string[] | null;
+  ipnCallbackHost?: string | null;
+  allowSandbox?: boolean;
   fetchFn?: typeof fetch;
   timeoutMs?: number;
   nowMs?: number;
@@ -1101,7 +1368,12 @@ export async function validateNowPaymentsCurrencyActive(params: {
   const apiMode: "production" | "sandbox" = params.apiBaseUrl.includes("api-sandbox")
     ? "sandbox"
     : "production";
-  const cacheKey = `${params.apiBaseUrl}::${buildNonSecretCacheTag(params.apiKey)}`;
+  const allowlist: readonly string[] =
+    Array.isArray(params.currencyAllowlist) && params.currencyAllowlist.length > 0
+      ? params.currencyAllowlist
+      : PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES;
+  const cacheTag = buildNonSecretCacheTag(params.apiKey);
+  const cacheKey = `${params.apiBaseUrl}::${cacheTag}`;
   const now = params.nowMs ?? Date.now();
   const cachedEntry = nowPaymentsCurrencyCache.get(cacheKey);
   const requested = params.payCurrency.toLowerCase();
@@ -1165,10 +1437,12 @@ export async function validateNowPaymentsCurrencyActive(params: {
       console.error(
         "[NOWPayments] 503 diagnostic: API key rejected during live currency validation",
         JSON.stringify({
+          source: "upstream_nowpayments",
           failureCategory: "auth_key_error",
           runtimeEnv: params.runtimeEnv || "unknown",
           apiBaseUrl: params.apiBaseUrl,
           apiMode,
+          apiKeyFingerprint: cacheTag,
           endpoint: refresh.authError.endpoint,
           upstreamStatus: refresh.authError.status,
           hasApiKey: true,
@@ -1184,8 +1458,15 @@ export async function validateNowPaymentsCurrencyActive(params: {
         networkLabel: params.networkLabel,
       });
       throw new LedgerBusinessError(classified.status, classified.code, classified.message, {
+        source: "upstream_nowpayments",
         failureCategory: "auth_key_error",
         upstreamStatus: refresh.authError.status,
+        ...(refresh.authError.code
+          ? { upstreamCode: sanitizeNowPaymentsLogText(String(refresh.authError.code), params.apiKey).slice(0, 64) }
+          : {}),
+        ...(refresh.authError.message
+          ? { upstreamMessage: sanitizeNowPaymentsLogText(String(refresh.authError.message), params.apiKey).slice(0, 240) }
+          : {}),
         payCurrency: params.payCurrency,
         apiMode,
       });
@@ -1223,6 +1504,7 @@ export async function validateNowPaymentsCurrencyActive(params: {
         runtimeEnv: params.runtimeEnv || "unknown",
         apiBaseUrl: params.apiBaseUrl,
         apiMode,
+        apiKeyFingerprint: cacheTag,
         requestedCurrency: requested,
         hasApiKey: true,
         apiKeyLength: params.apiKey.length,
@@ -1230,13 +1512,11 @@ export async function validateNowPaymentsCurrencyActive(params: {
       })
     );
 
-    const activeAllowlisted = PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES.filter(
+    const activeAllowlisted = allowlist.filter(
       (c) => !isNowPaymentsCurrencyNegativelyCached(cacheKey, c, now)
     );
     const canonicalRequested = normalizeNowPaymentsPayCurrency(requested);
-    const isAllowlisted = (PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES as readonly string[]).includes(
-      canonicalRequested
-    );
+    const isAllowlisted = allowlist.includes(canonicalRequested);
     const isBlockedByNegativeCache =
       isNowPaymentsCurrencyNegativelyCached(cacheKey, requested, now) ||
       isNowPaymentsCurrencyNegativelyCached(cacheKey, canonicalRequested, now);
@@ -1244,9 +1524,33 @@ export async function validateNowPaymentsCurrencyActive(params: {
     if (!isAllowlisted || isBlockedByNegativeCache) {
       const suggestedAlternatives = buildNowPaymentsAlternativeCurrencies(
         canonicalRequested,
-        activeAllowlisted
+        activeAllowlisted,
+        allowlist
       );
       const altLabels = suggestedAlternatives.map((c) => formatCryptoNetworkLabel(c)).join(", ");
+      const localReason = isBlockedByNegativeCache
+        ? "recently_unavailable_cached"
+        : "unsupported_currency";
+      console.error(
+        "[NOWPayments] 422 diagnostic",
+        JSON.stringify({
+          source: "local_validation",
+          upstreamStatus: null,
+          upstreamCode: null,
+          upstreamMessage: null,
+          reason: localReason,
+          runtimeEnv: params.runtimeEnv || "unknown",
+          apiBaseUrl: params.apiBaseUrl,
+          apiMode,
+          allowSandbox: Boolean(params.allowSandbox),
+          apiKeyFingerprint: cacheTag,
+          ipnCallbackHost: params.ipnCallbackHost || null,
+          currencyAllowlist: allowlist,
+          currencySource: "degraded_fallback",
+          requestedCurrency: canonicalRequested,
+          suggestedAlternatives,
+        })
+      );
       throw new LedgerBusinessError(
         422,
         "CURRENCY_UNAVAILABLE",
@@ -1254,11 +1558,10 @@ export async function validateNowPaymentsCurrencyActive(params: {
           altLabels ? ` Please use an active network such as ${altLabels}.` : ""
         }`,
         {
+          source: "local_validation",
           payCurrency: canonicalRequested,
           networkLabel: params.networkLabel,
-          upstreamReason: isBlockedByNegativeCache
-            ? "recently_unavailable_cached"
-            : "unsupported_currency",
+          upstreamReason: localReason,
           currencySource: "degraded_fallback",
           cacheHit: false,
           staleServed: false,
@@ -1311,10 +1614,11 @@ export async function validateNowPaymentsCurrencyActive(params: {
     };
   }
 
-  const supportedPreferred = getPreferredActiveCurrenciesFromSet(entry.currencies);
+  const supportedPreferred = getPreferredActiveCurrenciesFromSet(entry.currencies, allowlist);
   const suggestedAlternatives = buildNowPaymentsAlternativeCurrencies(
     requested,
-    supportedPreferred
+    supportedPreferred,
+    allowlist
   );
   const altLabels = suggestedAlternatives.map((c) => formatCryptoNetworkLabel(c)).join(", ");
   const reason =
@@ -1325,9 +1629,17 @@ export async function validateNowPaymentsCurrencyActive(params: {
   console.error(
     "[NOWPayments] Currency pre-flight rejected request",
     JSON.stringify({
+      source: "local_validation",
+      upstreamStatus: null,
+      upstreamCode: null,
+      upstreamMessage: null,
       runtimeEnv: params.runtimeEnv || "unknown",
       apiBaseUrl: params.apiBaseUrl,
       apiMode,
+      allowSandbox: Boolean(params.allowSandbox),
+      apiKeyFingerprint: cacheTag,
+      ipnCallbackHost: params.ipnCallbackHost || null,
+      currencyAllowlist: allowlist,
       currencySource: entry.source,
       cacheHit,
       staleServed,
@@ -1345,6 +1657,7 @@ export async function validateNowPaymentsCurrencyActive(params: {
     "CURRENCY_UNAVAILABLE",
     `${reason}${altLabels ? ` Please use an active network such as ${altLabels}.` : ""}`,
     {
+      source: "local_validation",
       payCurrency: requested,
       networkLabel: params.networkLabel,
       upstreamReason: entry.source === "merchant_coins" ? "not_in_merchant_coins" : "not_in_currencies",
@@ -1374,6 +1687,8 @@ export async function createNowPaymentsInvoiceAtomic(
     allowSandbox?: boolean;
     runtimeEnv?: string;
     rawApiBaseUrlCustom?: boolean;
+    currencyAllowlist?: readonly string[] | null;
+    ipnCallbackSource?: string | null;
   }
 ) {
   const amount = roundMoney2(Number(params.amountUsd));
@@ -1389,25 +1704,33 @@ export async function createNowPaymentsInvoiceAtomic(
   const accountType = params.accountType === "challenge" || params.accountType === "live_funded"
     ? "live_funded"
     : "self_capital";
-  const pkgName =
-    params.packageName || `Self-Capital Deposit via ${networkLabel} ($${amount.toFixed(2)} USD)`;
-
-  const apiKey = String(params.apiKey || "")
+  const pkgName = String(
+    params.packageName || `Self-Capital Deposit via ${networkLabel} ($${amount.toFixed(2)} USD)`
+  )
     .trim()
-    .replace(/^["']|["']$/g, "");
+    .slice(0, 200);
+
+  const apiKey = normalizeNowPaymentsApiKey(params.apiKey);
   const baseUrl = resolveNowPaymentsApiBaseUrl(params.apiBaseUrl, {
     allowSandbox: params.allowSandbox,
   });
   const apiMode: "production" | "sandbox" = baseUrl.includes("api-sandbox") ? "sandbox" : "production";
+  const allowlist =
+    Array.isArray(params.currencyAllowlist) && params.currencyAllowlist.length > 0
+      ? params.currencyAllowlist
+      : PREFERRED_NOWPAYMENTS_DEPOSIT_CURRENCIES;
 
   if (!apiKey) {
     console.error(
       "[NOWPayments] 503 diagnostic: missing NOWPAYMENTS_API_KEY configuration",
       JSON.stringify({
+        source: "local_validation",
         failureCategory: "missing_config",
         runtimeEnv: params.runtimeEnv || "unknown",
         apiBaseUrl: baseUrl,
         apiMode,
+        allowSandbox: Boolean(params.allowSandbox),
+        currencyAllowlist: allowlist,
         payCurrency,
         hasApiKey: false,
       })
@@ -1417,6 +1740,7 @@ export async function createNowPaymentsInvoiceAtomic(
       "MISSING_NOWPAYMENTS_KEY",
       "NOWPayments gateway is not configured on the server. Please verify NOWPAYMENTS_API_KEY and try again.",
       {
+        source: "local_validation",
         failureCategory: "missing_config",
         apiMode,
         payCurrency,
@@ -1425,6 +1749,8 @@ export async function createNowPaymentsInvoiceAtomic(
   }
 
   const apiKeyFormatValid = /^[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}-[A-Za-z0-9]{4,}$/.test(apiKey);
+  const apiKeyFingerprint = buildNonSecretCacheTag(apiKey);
+  const ipn = parseSafeIpnCallbackUrl(params.ipnCallbackUrl);
 
   // Validate requested currency against live NOWPayments production currencies with bounded timeout + SWR cache
   const validation = await validateNowPaymentsCurrencyActive({
@@ -1433,6 +1759,9 @@ export async function createNowPaymentsInvoiceAtomic(
     payCurrency,
     networkLabel,
     runtimeEnv: params.runtimeEnv,
+    currencyAllowlist: allowlist,
+    ipnCallbackHost: ipn.host,
+    allowSandbox: params.allowSandbox,
   });
   payCurrency = validation.resolvedCurrency;
   const currencyGloballySupported: boolean = validation.globallySupported;
@@ -1441,10 +1770,12 @@ export async function createNowPaymentsInvoiceAtomic(
   const currencyStaleServed: boolean = validation.staleServed;
   const merchantCoinCount: number = validation.coinCount;
   const activeCurrencySet = extractNowPaymentsCurrencySet(validation.activeCurrencies);
-  const activeSupportedCurrencies: string[] = getPreferredActiveCurrenciesFromSet(activeCurrencySet);
+  const activeSupportedCurrencies: string[] = getPreferredActiveCurrenciesFromSet(
+    activeCurrencySet,
+    allowlist
+  );
 
   const outgoingUrl = `${baseUrl}/payment`;
-  const ipn = parseSafeIpnCallbackUrl(params.ipnCallbackUrl);
   let livePayment: Record<string, any> | null = null;
   let lastHttpStatus = 0;
   let lastProviderMessage = "";
@@ -1503,6 +1834,7 @@ export async function createNowPaymentsInvoiceAtomic(
       console.error(
         "[NOWPayments] Deposit address request failed",
         JSON.stringify({
+          source: "upstream_nowpayments",
           runtimeEnv: params.runtimeEnv || "unknown",
           apiBaseUrl: baseUrl,
           apiMode,
@@ -1511,6 +1843,7 @@ export async function createNowPaymentsInvoiceAtomic(
           url: outgoingUrl,
           method: "POST",
           status: res.status,
+          upstreamStatus: res.status,
           rawPayCurrency,
           pay_currency: payCurrency,
           networkLabel,
@@ -1519,7 +1852,10 @@ export async function createNowPaymentsInvoiceAtomic(
           hasApiKey: true,
           apiKeyLength: apiKey.length,
           apiKeyFormatValid,
+          apiKeyFingerprint,
           ipnCallbackHost: ipn.host,
+          ipnCallbackSource: params.ipnCallbackSource || (ipn.url ? "explicit" : "none"),
+          currencyAllowlist: allowlist,
           currencySource,
           cacheHit: currencyCacheHit,
           staleServed: currencyStaleServed,
@@ -1530,7 +1866,7 @@ export async function createNowPaymentsInvoiceAtomic(
           responseBody: sanitizedBody || "<empty>",
           ...(res.status === 404 || res.status === 422
             ? {
-                hint: "Verify live Worker NOWPAYMENTS_API_KEY matches production mode, NOWPAYMENTS_ALLOW_SANDBOX is unset, and pay_currency is enabled in NOWPayments dashboard.",
+                hint: "Verify live Worker NOWPAYMENTS_API_KEY matches production mode, NOWPAYMENTS_ALLOW_SANDBOX is unset, APP_URL is public HTTPS, and pay_currency is enabled in NOWPayments dashboard.",
               }
             : {}),
         })
@@ -1575,8 +1911,10 @@ export async function createNowPaymentsInvoiceAtomic(
       console.error(
         "[NOWPayments] Network error creating deposit invoice",
         JSON.stringify({
+          source: "upstream_nowpayments",
           runtimeEnv: params.runtimeEnv || "unknown",
           apiMode,
+          apiKeyFingerprint,
           url: outgoingUrl,
           method: "POST",
           rawPayCurrency,
@@ -1638,7 +1976,7 @@ export async function createNowPaymentsInvoiceAtomic(
           })
         : preliminary;
       const suggestedAlternatives = isCurrencyUnavailable
-        ? buildNowPaymentsAlternativeCurrencies(payCurrency, remainingSupportedCurrencies)
+        ? buildNowPaymentsAlternativeCurrencies(payCurrency, remainingSupportedCurrencies, allowlist)
         : undefined;
       const failureCategory: NowPayments503FailureCategory | undefined =
         classified.code === "NOWPAYMENTS_AUTH_ERROR"
@@ -1653,10 +1991,34 @@ export async function createNowPaymentsInvoiceAtomic(
                   ? "upstream_status"
                   : undefined;
 
-      if (classified.status >= 500) {
+      if (classified.status === 422) {
+        console.error(
+          "[NOWPayments] 422 diagnostic",
+          JSON.stringify({
+            source: "upstream_nowpayments",
+            code: classified.code,
+            httpStatus: classified.status,
+            upstreamStatus: lastHttpStatus || null,
+            upstreamCode: sanitizedUpstreamCode || null,
+            upstreamMessage: sanitizedUpstreamMessage || null,
+            runtimeEnv: params.runtimeEnv || "unknown",
+            apiMode,
+            allowSandbox: Boolean(params.allowSandbox),
+            apiBaseUrl: baseUrl,
+            apiKeyFingerprint,
+            ipnCallbackHost: ipn.host,
+            currencyAllowlist: allowlist,
+            payCurrency: failedCanonical,
+            currencySource,
+            cacheHit: currencyCacheHit,
+            staleServed: currencyStaleServed,
+          })
+        );
+      } else if (classified.status >= 500) {
         console.error(
           "[NOWPayments] 503/504 diagnostic: payment creation failed",
           JSON.stringify({
+            source: "upstream_nowpayments",
             failureCategory,
             code: classified.code,
             httpStatus: classified.status,
@@ -1665,6 +2027,7 @@ export async function createNowPaymentsInvoiceAtomic(
             upstreamMessage: sanitizedUpstreamMessage || null,
             runtimeEnv: params.runtimeEnv || "unknown",
             apiMode,
+            apiKeyFingerprint,
             payCurrency: failedCanonical,
             currencySource,
             cacheHit: currencyCacheHit,
@@ -1674,11 +2037,13 @@ export async function createNowPaymentsInvoiceAtomic(
         );
       }
 
+      const exposeUpstreamStatus =
+        lastHttpStatus > 0 && !(isCurrencyUnavailable && lastHttpStatus === 404);
+
       throw new LedgerBusinessError(classified.status, classified.code, classified.message, {
+        source: "upstream_nowpayments",
         ...(failureCategory ? { failureCategory } : {}),
-        ...(!isCurrencyUnavailable && lastHttpStatus && lastHttpStatus !== 404
-          ? { upstreamStatus: lastHttpStatus }
-          : {}),
+        ...(exposeUpstreamStatus ? { upstreamStatus: lastHttpStatus } : {}),
         ...(isCurrencyUnavailable ? { upstreamReason: "provider_currency_unavailable" } : {}),
         ...(sanitizedUpstreamCode ? { upstreamCode: sanitizedUpstreamCode } : {}),
         ...(sanitizedUpstreamMessage ? { upstreamMessage: sanitizedUpstreamMessage } : {}),
@@ -2425,12 +2790,16 @@ export async function openTradeAtomic(
     expiresAt?: number | string | null;
     isPending?: boolean;
     martingaleMultiplierThreshold?: number;
+    nowMs?: number;
   }
 ) {
   const stake = roundMoney2(Number(params.investment));
   const rawExpiryMode = String(params.expiryMode ?? "").trim().toLowerCase();
   const isClockMode = rawExpiryMode === "clock" || rawExpiryMode === "time";
-  const serverNowMs = Date.now();
+  const serverNowMs =
+    typeof params.nowMs === "number" && Number.isFinite(params.nowMs) && params.nowMs > 0
+      ? Math.floor(params.nowMs)
+      : Date.now();
 
   let parsedExpiresAtMs: number | null = null;
   if (params.expiresAt !== undefined && params.expiresAt !== null && params.expiresAt !== "") {
@@ -2883,11 +3252,8 @@ export async function openTradeAtomic(
           ) VALUES (
             $1::uuid, $2::uuid, $3, $4, $5, $5, $6,
             $7, $8, $9::int, $10, $11,
-            0, 0, NOW(),
-            CASE WHEN $13::double precision IS NOT NULL
-              THEN to_timestamp($13::double precision / 1000.0)
-              ELSE NOW() + ($9::int * interval '1 second')
-            END,
+            0, 0, to_timestamp($14::double precision / 1000.0),
+            to_timestamp($13::double precision / 1000.0),
             $12
           ) RETURNING *`,
           [
@@ -2903,7 +3269,8 @@ export async function openTradeAtomic(
             Boolean(params.isPending),
             params.isPending ? "pending" : "open",
             legacyTradeId,
-            useExactClockExpiresAt && parsedExpiresAtMs !== null ? parsedExpiresAtMs : null,
+            targetExpiresAtMs,
+            serverNowMs,
           ]
         ),
       () =>
@@ -2915,11 +3282,8 @@ export async function openTradeAtomic(
           ) VALUES (
             $1::uuid, $2::uuid, $3, $4, $5, $6,
             $7, $8, $9::int, $10, $11,
-            0, NOW(),
-            CASE WHEN $13::double precision IS NOT NULL
-              THEN to_timestamp($13::double precision / 1000.0)
-              ELSE NOW() + ($9::int * interval '1 second')
-            END,
+            0, to_timestamp($14::double precision / 1000.0),
+            to_timestamp($13::double precision / 1000.0),
             $12
           ) RETURNING *`,
           [
@@ -2935,7 +3299,8 @@ export async function openTradeAtomic(
             Boolean(params.isPending),
             params.isPending ? "pending" : "open",
             legacyTradeId,
-            useExactClockExpiresAt && parsedExpiresAtMs !== null ? parsedExpiresAtMs : null,
+            targetExpiresAtMs,
+            serverNowMs,
           ]
         )
     );
@@ -2953,7 +3318,7 @@ export async function openTradeAtomic(
         id, user_id, account_type, account_id, symbol, direction,
         stake_amount, payout_amount, profit_loss, duration_seconds,
         outcome, breach_flag, opened_at, strike_price, payout_percentage
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 0, 0, $8, 'active', FALSE, NOW(), $9, $10)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 0, 0, $8, 'active', FALSE, to_timestamp($11::double precision / 1000.0), $9, $10)
       ON CONFLICT (id) DO NOTHING`,
       [
         legacyTradeId,
@@ -2966,6 +3331,7 @@ export async function openTradeAtomic(
         durationSec,
         strike,
         payoutPct,
+        serverNowMs,
       ]
     );
 
@@ -3036,10 +3402,15 @@ export async function settleTradeAtomic(
     enforceExpiry?: boolean;
     useSharedFeedAnchor?: boolean;
     idempotencyKey?: string | null;
+    nowMs?: number;
   }
 ) {
   const cleanId = String(params.tradeId || "").trim();
   const closePrice = Number(params.closePrice);
+  const serverNowMs =
+    typeof params.nowMs === "number" && Number.isFinite(params.nowMs) && params.nowMs > 0
+      ? Math.floor(params.nowMs)
+      : Date.now();
   const resolvedIdempotencyKey =
     String(params.idempotencyKey || "").trim() || (cleanId ? `settle:${cleanId}` : "");
   if (!cleanId) {
@@ -3185,6 +3556,19 @@ export async function settleTradeAtomic(
           ? closePrice
           : legacyEntry;
 
+      if (params.enforceExpiry && legacyExpiresAtMs !== null && serverNowMs < legacyExpiresAtMs) {
+        throw new LedgerBusinessError(
+          400,
+          "TRADE_NOT_EXPIRED",
+          "Trade cannot be settled before its expiration time.",
+          {
+            expiresAt: legacyExpiresAtMs,
+            serverTime: serverNowMs,
+            retryAfterMs: Math.max(100, legacyExpiresAtMs - serverNowMs),
+          }
+        );
+      }
+
       let math;
       if (params.applyHouseEdge) {
         const houseEval = evaluateHouseEdgeTradeSettlement({
@@ -3197,14 +3581,20 @@ export async function settleTradeAtomic(
           pipDecimals: legacyAsset?.pipDecimals,
           statusOverride: params.statusOverride,
           expiresAtMs: legacyExpiresAtMs,
-          nowMs: Date.now(),
+          nowMs: serverNowMs,
           enforceExpiry: Boolean(params.enforceExpiry),
         });
         if (!houseEval.canSettle || houseEval.locked) {
           throw new LedgerBusinessError(
             400,
             "TRADE_NOT_EXPIRED",
-            "Trade cannot be settled before its expiration time."
+            "Trade cannot be settled before its expiration time.",
+            {
+              expiresAt: legacyExpiresAtMs,
+              serverTime: serverNowMs,
+              retryAfterMs:
+                legacyExpiresAtMs !== null ? Math.max(100, legacyExpiresAtMs - serverNowMs) : 250,
+            }
           );
         }
         math = houseEval;
@@ -3234,7 +3624,10 @@ export async function settleTradeAtomic(
             `UPDATE trade_history
              SET outcome = $1, close_price = $2, payout_amount = $3, credited_amount = $3,
                  profit_loss = $4, closed_at = NOW(), settled_at = NOW(), payout_credited_at = NOW()
-             WHERE id = $5 AND user_id = $6 AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
+             WHERE id = $5
+               AND user_id = $6
+               AND LOWER(COALESCE(outcome, 'active')) IN ('open', 'pending', 'active')
+               AND settled_at IS NULL
              RETURNING *`,
             [math.outcome, legacyEffectiveClosePrice, math.credit, math.pnl, cleanId, legacyUserId]
           ),
@@ -3281,12 +3674,13 @@ export async function settleTradeAtomic(
         };
       }
 
-      let newBalance: number | null = ta ? roundMoney2(Number(ta.balance)) : null;
+      const legacyBalanceBefore = ta ? roundMoney2(Number(ta.balance)) : null;
+      let newBalance: number | null = legacyBalanceBefore;
       const resolvedLegacyAcctId = String(ta?.legacy_account_id || legacyTrade.account_id || "");
       if (ta) {
         const creditedRows = await q(
           `UPDATE trading_accounts
-           SET balance = balance + $1, updated_at = NOW()
+           SET balance = ROUND((balance + $1)::numeric, 2), updated_at = NOW()
            WHERE id = $2::uuid
            RETURNING *`,
           [math.credit, ta.id]
@@ -3317,10 +3711,46 @@ export async function settleTradeAtomic(
           : legacyEffectiveClosePrice;
       const legacyAdjustmentReason =
         "settlementAdjustmentReason" in math ? (math as any).settlementAdjustmentReason ?? null : null;
+      const legacySettledAtIso = updatedLegacy[0]?.settled_at
+        ? new Date(updatedLegacy[0].settled_at).toISOString()
+        : updatedLegacy[0]?.closed_at
+        ? new Date(updatedLegacy[0].closed_at).toISOString()
+        : new Date(serverNowMs).toISOString();
+      const legacyBalanceDelta =
+        legacyBalanceBefore !== null && newBalance !== null
+          ? roundMoney2(newBalance - legacyBalanceBefore)
+          : math.credit;
+
+      console.info(
+        "[TradeSettlement] audit",
+        JSON.stringify({
+          trade_id: cleanId,
+          account_id: resolvedLegacyAcctId,
+          account_type: acctTypeHint,
+          asset: String(legacyTrade.symbol || ""),
+          direction: normalizeTradeDirection(legacyTrade.direction),
+          entry_price: legacyEntry,
+          exit_price: legacyEffectiveClosePrice,
+          raw_exit_price: legacyRawClosePrice,
+          expires_at: legacyExpiresAtMs,
+          settled_at: legacySettledAtIso,
+          computed_result: math.outcome,
+          stake: math.stake,
+          credit: math.credit,
+          pnl: math.pnl,
+          balance_before: legacyBalanceBefore,
+          balance_after: newBalance,
+          balance_delta: legacyBalanceDelta,
+          idempotency_key: resolvedIdempotencyKey,
+          adjustment_reason: legacyAdjustmentReason,
+          source: "legacy_trade_history",
+        })
+      );
 
       return {
         ok: true,
         alreadySettled: false,
+        idempotencyKey: resolvedIdempotencyKey,
         trade: {
           ...updatedLegacy[0],
           id: cleanId,
@@ -3338,9 +3768,13 @@ export async function settleTradeAtomic(
           payoutAmount: math.credit,
           creditedAmount: math.credit,
           status: math.outcome,
+          settledAt: legacySettledAtIso,
         },
         resolvedAccountId: resolvedLegacyAcctId,
         accountBalance: newBalance,
+        credit: math.credit,
+        creditedAmount: math.credit,
+        pnl: math.pnl,
         drawdown: null,
         affiliateCommissions: [],
         breached: false,
@@ -3476,6 +3910,19 @@ export async function settleTradeAtomic(
         ? marketClosePrice
         : entry;
 
+    if (params.enforceExpiry && expiresAtMs !== null && serverNowMs < expiresAtMs) {
+      throw new LedgerBusinessError(
+        400,
+        "TRADE_NOT_EXPIRED",
+        "Trade cannot be settled before its expiration time.",
+        {
+          expiresAt: expiresAtMs,
+          serverTime: serverNowMs,
+          retryAfterMs: Math.max(100, expiresAtMs - serverNowMs),
+        }
+      );
+    }
+
     let rawClosePriceForAudit = effectiveClosePrice;
     let settlementAdjustmentReason: string | null = null;
     let outcome: string;
@@ -3493,14 +3940,20 @@ export async function settleTradeAtomic(
         pipDecimals: assetMeta?.pipDecimals,
         statusOverride: params.statusOverride,
         expiresAtMs,
-        nowMs: Date.now(),
+        nowMs: serverNowMs,
         enforceExpiry: Boolean(params.enforceExpiry),
       });
       if (!houseEval.canSettle || houseEval.locked) {
         throw new LedgerBusinessError(
           400,
           "TRADE_NOT_EXPIRED",
-          "Trade cannot be settled before its expiration time."
+          "Trade cannot be settled before its expiration time.",
+          {
+            expiresAt: expiresAtMs,
+            serverTime: serverNowMs,
+            retryAfterMs:
+              expiresAtMs !== null ? Math.max(100, expiresAtMs - serverNowMs) : 250,
+          }
         );
       }
       rawClosePriceForAudit = houseEval.rawClosePrice;
@@ -3612,6 +4065,7 @@ export async function settleTradeAtomic(
     }
 
     // Credit trading_accounts balance atomically (win: +stake+profit, draw/tie: +stake, loss: +0)
+    const balanceBefore = roundMoney2(Number(ta.balance ?? 0));
     const acctRows = await q(
       `UPDATE trading_accounts
        SET balance = ROUND((balance + $1)::numeric, 2), updated_at = NOW()
@@ -3621,6 +4075,7 @@ export async function settleTradeAtomic(
     );
     const updatedTa = acctRows[0] || ta;
     const newBalance = roundMoney2(Number(updatedTa.balance));
+    const balanceDelta = roundMoney2(newBalance - balanceBefore);
     const acctType = String(updatedTa.account_type || "self_capital");
     const resolvedLegacyAccountId = String(updatedTa.legacy_account_id || updatedTa.id);
 
@@ -3823,6 +4278,42 @@ export async function settleTradeAtomic(
       }
     }
 
+    const settledAtIso = settledTrade.settled_at
+      ? new Date(settledTrade.settled_at).toISOString()
+      : settledTrade.closed_at
+      ? new Date(settledTrade.closed_at).toISOString()
+      : new Date(serverNowMs).toISOString();
+    const finalExitPrice = Number(settledTrade.exit_price ?? effectiveClosePrice);
+    const normalizedDirForAudit = normalizeTradeDirection(settledTrade.direction ?? trade.direction);
+
+    console.info(
+      "[TradeSettlement] audit",
+      JSON.stringify({
+        trade_id: String(settledTrade.legacy_trade_id || settledTrade.id),
+        canonical_trade_id: String(settledTrade.id),
+        account_id: resolvedLegacyAccountId,
+        account_type: acctType,
+        asset: String(settledTrade.asset_symbol || trade.asset_symbol || ""),
+        direction: normalizedDirForAudit,
+        entry_price: entry,
+        exit_price: finalExitPrice,
+        raw_exit_price: rawClosePriceForAudit,
+        expires_at: expiresAtMs,
+        settled_at: settledAtIso,
+        computed_result: outcome,
+        stake: lockedStake,
+        payout_rate: normalizePayoutRate(trade.payout_rate ?? 0.92),
+        credit,
+        pnl: profitLoss,
+        balance_before: balanceBefore,
+        balance_after: newBalance,
+        balance_delta: balanceDelta,
+        idempotency_key: resolvedIdempotencyKey,
+        adjustment_reason: settlementAdjustmentReason,
+        breached: didBreachOnSettle,
+      })
+    );
+
     return {
       ok: true,
       alreadySettled: false,
@@ -3834,9 +4325,9 @@ export async function settleTradeAtomic(
         accountId: resolvedLegacyAccountId,
         accountType: acctType,
         asset: settledTrade.asset_symbol,
-        direction: normalizeTradeDirection(settledTrade.direction ?? trade.direction),
+        direction: normalizedDirForAudit,
         strikePrice: Number(settledTrade.entry_price),
-        closePrice: Number(settledTrade.exit_price ?? effectiveClosePrice),
+        closePrice: finalExitPrice,
         rawClosePrice: rawClosePriceForAudit,
         settlementAdjustmentReason,
         investment: lockedStake,
@@ -3845,8 +4336,9 @@ export async function settleTradeAtomic(
         netPnl: profitLoss,
         payoutAmount: credit,
         creditedAmount: credit,
+        ...(expiresAtMs ? { expiresAt: expiresAtMs } : {}),
         status: outcome,
-        settledAt: settledTrade.settled_at || settledTrade.closed_at || new Date().toISOString(),
+        settledAt: settledAtIso,
       },
       resolvedAccountId: resolvedLegacyAccountId,
       accountType: acctType,
